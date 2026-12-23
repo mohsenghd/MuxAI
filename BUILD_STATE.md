@@ -7,7 +7,7 @@ Concise and current. Update after every integration milestone and before context
 - Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
 - Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
 - Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
-- Elapsed at last update: ≈H5:05 (04:51Z). Final acceptance in progress on a freshly reset `muxai_dev` (clean start from nothing at 04:26Z, HEAD cb3d6ce). Done and recorded in QA_REPORT: quality gate, Test L, clean start + verify 11/0/0, Playwright 59 passed, examples, C D E F G H I J by hand, failover, hostile input, SDKs, key spending limit, CSP walk, Test K browser pass. Integration stack RUNNING on 3000/4000 (built BEFORE LUNA's fix 9cd478e — rebuild needed). ATLAS is investigating a reported intermittent first-run seed failure on its own database — do NOT stop the data services until it reports.
+- Elapsed at last update: ≈H5:38 (05:24Z). FINAL ACCEPTANCE COMPLETE (G5 and G6 passed). HEAD 7fa5ceb+. All engineers idle. Integration stack RUNNING for the owner on 127.0.0.1:3000 (web) and 127.0.0.1:4000 (API) with freshly seeded demo data; stop with `scripts/stop.ps1 -Services`.
 
 ## Runtime verification
 
@@ -29,7 +29,9 @@ Concise and current. Update after every integration milestone and before context
 
 ## Current phase
 
-Final acceptance (G6) under way, far ahead of the clock. Contracts 0.1.12, five migrations. Remaining, in order: (1) ATLAS's report on the seed flake → review, run, commit; (2) Test A part 2: `node .local/snapshot.mjs` before → `scripts/stop.ps1 -Services` → `scripts/start.ps1` (rebuilds with 9cd478e) → snapshot after, compare; sign-in survives; (3) backup/restore rehearsal while stopped (copy `.data`, `storage`, `.env` inside the repo scratch, damage/restore, start, reconcile) and record that `docs/operations.md` says restore was not exercised → ATLAS updates the sentence if it works; (4) final `pnpm typecheck && pnpm lint && pnpm test && pnpm build` on HEAD; (5) final reset of `muxai_dev` + clean start so the delivered demo data is pristine (the current database holds ASTRA's test providers, keys, conversations), `verify.ps1`, full Playwright, commit fresh `docs/screenshots/acceptance`; (6) QA_REPORT: acceptance table A–L final, quality gates per module, feature status matrix from `.local/feature-matrix.md` (resolve the TO CONFIRM rows: all confirmed in the browser except backup/restore which waits for step 3), performance summary, screenshots list, defect 27 row; (7) final report in Persian per SPEC §25. Decide then whether to leave the stack running for the owner (say so in the report).
+Build finished at ≈H5:40 of 24. No feature work is open. Tests A–L passed at final acceptance by ASTRA (QA_REPORT.md: acceptance table, quality gates per module, feature status matrix, provider verification, performance, screenshots, remaining work and deployment checklist, gate evidence). The final report to the owner (Persian, SPEC §25) is the last step. If the session is resumed later: nothing to redo; `muxai_dev` holds pristine demo data (seeded 05:18Z), credentials in `.local/demo-credentials.txt`.
+
+Open items carried into the final report (none blocks the local MVP): no real provider, mail server, Docker, CI or reverse proxy was ever exercised; one unreproduced report of a first-run seed failure under load (defect 28); leftover folder `.data\atlas space test\` (≈1.8 GB, ATLAS's deletion was blocked by the permission system; ASTRA did not delete it on its behalf; the owner was asked once and has not answered — do not delete, do not ask again).
 
 ## Gates
 
@@ -39,19 +41,19 @@ Final acceptance (G6) under way, far ahead of the clock. Contracts 0.1.12, five 
 | G2 vertical slice + tests C D E J | H5 | PASSED at ≈H1:15 | Slice run by ASTRA over real HTTP on :4000/:3000 after scripts/start.ps1: top-up 3,000,000 TOMAN → 10.000000000 USD credited once (also under 8 parallel approvals), API key, streaming /v1/chat/completions, charged 0.000029400 = wallet decrease, reserved 0, reconciliation 0 differences; C, D, E (50×8 parallel), J checked by hand; Overview/Billing/API Access/People/Studio opened in a browser against the real API. Details in QA_REPORT.md |
 | G3 P0 complete + tests A B F G H I | H11 | PASSED at ≈H1:45 | verify.ps1 11/0/0; Playwright startup 6 passed; F, G, H (core), I by hand over real HTTP with reconciliation 0 differences; Studio chat in the browser on the seat allowance; stop/start snapshot of all 56 tables identical; identity+isolation+billing 309 passed / 1 failed (route net on 18 unreviewed Studio routes still being built); lint clean. Open at the gate: one typecheck error in a NOVA test in progress; data services were not restarted. Details in QA_REPORT.md |
 | G4 P1 features | H17 | PASSED at ≈H2:30 | typecheck 9/9 packages, lint clean, `pnpm test`: contracts 6, ui 9, billing 47, gateway 211, web 22, api 619 passed + 1 skipped (fresh four-migration database); `pnpm build` ok; on a reset and reseeded `muxai_dev`: verify.ps1 11/0/0, full Playwright suite 54 passed (fa/en, desktop/mobile); browser pass by ASTRA in fa and en as operator, workspace admin, member (mobile width) and reseller against the real API. Details in QA_REPORT.md |
-| G5 integrated, feature freeze | H20 | pending | |
-| G6 final acceptance | H24 | pending | |
+| G5 integrated, feature freeze | H20 | PASSED at ≈H5:20 (freeze declared at 05:08Z, HEAD 8e5efc7; only QA and screenshots after it) | Hardening round and migration 5 committed; every engineer idle; no open defect with a known reproduction |
+| G6 final acceptance | H24 | PASSED at ≈H5:35 | On HEAD 8e5efc7: typecheck 9/9, lint clean, tests contracts 6, ui 13, billing 47, gateway 216, web 43, api 729 passed + 1 skipped, build ok; start from nothing (no .env, empty database) and verify.ps1 11/0/0, three times; Playwright 59 passed / 3 skipped by design / 0 failed; Tests A–L by ASTRA incl. restart with data services (snapshot identical), backup and restore rehearsal, performance 5/20/50 clients with 0 errors and a clean ledger, browser pass over 228 pages plus Studio controls. Details in QA_REPORT.md |
 
 ## Active agents
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
-| ORION (opus) | acafe2ea1f59e82f5 | none | — | idle; operator notifications + migration 5 committed 20ffff9 (flake explained: test-only, 4 + 6 green combined runs) |
+| ORION (opus) | acafe2ea1f59e82f5 | none | — | idle; migration 5 + operator notifications 20ffff9, transaction limits 8e5efc7 |
 | TERRA (opus) | a2f8fd7a51f0e5163 | none | — | idle; plan tools + allowance alerts committed (3d10718) |
 | NOVA (opus) | a110756eda10c8b1a | none | — | idle; f1e78ce, 353a110, Persian demo image caption 739961c |
 | SOL (sonnet) | af0582638dc4316ae | none | — | idle; plan tools 9cf6428, image attachment per model + locked composer 5b046bd |
 | LUNA (sonnet) | a7d13c003291184d0 | none | — | idle; signed Persian amounts fix committed 9cd478e |
-| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Reproduce and explain the intermittent first-run failure of the demo seed reported by LUNA (own database `muxai_test_atlas`, ≥12 loops) | ≈H5:00 | running; docs for operator notifications committed 004da72 |
+| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | none | — | idle; seed log bbce425, backup and restore docs 691f762 |
 
 ## Architecture decisions (deviations from docs/planning only)
 
@@ -74,7 +76,7 @@ Final acceptance (G6) under way, far ahead of the clock. Contracts 0.1.12, five 
 
 ## Remaining tasks
 
-- Everything in `docs/planning/03-agent-plan.md`, Wave 1 onward.
+None inside the 24-hour mission. What a production launch still needs is listed in QA_REPORT.md under "Remaining work and deployment checklist".
 
 ## Known issues
 
@@ -124,36 +126,21 @@ Final acceptance (G6) under way, far ahead of the clock. Contracts 0.1.12, five 
 
 ## Test results (latest run only; history lives in QA_REPORT.md)
 
-- ≈03:10Z by ASTRA on a fresh `muxai_test_astra`: `test/billing test/isolation` 23 files / 271 passed; `packages/billing` 47; `pnpm typecheck` clean; eslint clean. Earlier the same hour: gateway 214, `test/gateway test/limits` 131, scaffold + identity + isolation 237.
-- G4 run ≈02:10Z by ASTRA (`.local/g4-run.txt`): `pnpm typecheck` 9/9 packages; `pnpm lint` clean; `pnpm test`: contracts 6, ui 9, billing 47, gateway 211, web 22, api 619 passed + 1 skipped (manual demo server), 0 failed; `pnpm build` ok (API 198 files, web 57 static pages).
-- ≈02:10Z on the reset `muxai_dev`: `scripts/verify.ps1` 11 passed, 0 failed, 0 skipped; Playwright full suite 54 passed in 1.6 min.
-- ≈02:17Z after ORION's create-operator: scaffold + identity + isolation 21 files, 213 passed, 0 failed (fresh `muxai_test_astra`); api and contracts typecheck clean; eslint on the touched paths clean; the command run by hand (created → exit 0, duplicate e-mail → 1, short password → 1, password as argument → 1).
+- 05:08–05:15Z by ASTRA on HEAD 8e5efc7 (`.local/g6-*.txt`): `pnpm typecheck` 9/9 packages; `pnpm lint` clean; `pnpm test` on a fresh five-migration `muxai_test_astra`: contracts 6, ui 13, billing 47, gateway 216, web 43, api 729 passed + 1 skipped (developer aid), 0 failed; `pnpm build` ok.
+- 05:16–05:20Z on a freshly reset `muxai_dev`: `scripts/start.ps1` from an empty database (five migrations, seed 55 / 0 / 0), `scripts/verify.ps1` 11 passed, 0 failed, 0 skipped; Playwright full suite 59 passed, 3 skipped by design, 0 failed; then reset and seeded once more; 228-page browser sweep clean.
+- 04:24Z Test L: 5 / 20 / 50 clients, 9,413 requests, 0 errors, reconciliation 0 differences.
 
 ## Next executable actions
 
-State at 03:30Z (≈H3:44). HEAD after this commit. Integration stack STOPPED (stop.ps1); data services running.
-muxai_dev is dirty (old runs) and must be reset (drop schemas public AND pgboss) before final acceptance.
-muxai_test_live holds the live-mode check (operator owner@live.muxai.test, password in .local/live-op.txt).
+State at 05:25Z (≈H5:39). Mission complete; final report delivered to the owner in Persian (SPEC §25).
+Integration stack RUNNING for the owner: web 127.0.0.1:3000, API 127.0.0.1:4000, PostgreSQL 54320,
+Redis-compatible server 63790 (loopback only). Stop: `powershell -ExecutionPolicy Bypass -File scripts\stop.ps1 -Services`.
+`muxai_dev` holds pristine demo data; credentials in `.local/demo-credentials.txt`.
 
-1. Hardening round (all six engineers, see Active agents). On each report: read the critical code, run the
-   suites named in the report on muxai_test_astra, typecheck, lint, commit that engineer's paths only.
-   After SOL + NOVA + ATLAS: tell SOL the demo vision model exists (image attachment browser check).
-   After ORION: tell LUNA notification type names if message keys are needed; tell ATLAS to document.
-   Queued for LUNA: defect 22 (demo provider kind preselected in live mode).
-2. Final acceptance A–L by ASTRA when the round is committed and engineers are idle:
-   reset muxai_dev; scripts/start.ps1 (rebuild); verify.ps1; full Playwright (commit fresh
-   docs/screenshots/acceptance); API examples; .local/g2-manual.mjs, g3-manual.mjs, h-failover*.mjs,
-   adversarial.mjs; SDK scripts .local/sdk-compat/run.mjs + run.py; API key with a spending limit run to
-   refusal by hand (no end-to-end test exists); pnpm typecheck && pnpm lint && pnpm test && pnpm build;
-   tests/perf/run.mjs (Test L; muxai_test_perf, MUXAI_AGENT=perf, main stack stopped);
-   restart incl. data services with .local/snapshot.mjs before/after (Test A); backup/restore rehearsal;
-   clean-configuration start (drop schemas, stop -Services, move .env aside, start.ps1, verify.ps1);
-   Test K browser pass: operate the Studio controls SOL marked "rendered, never operated" (rename, delete,
-   regenerate, reopen history, copy, playground controls, calculator, document delete, downloads, audio
-   playback), image attachment, plan-tool restriction, dark mode, fa + en, 375 + 1440.
-3. Complete QA_REPORT.md: acceptance table A–L, quality gates per module, feature status matrix (from the
-   inventories + my checks), provider verification, performance, screenshots, remaining work + deployment
-   checklist.
-4. G5 freeze at 19:46Z. Final report to the owner in Persian per SPEC §25. Stop the stack at the end.
+Only if the owner asks for more:
+1. Real providers: needs the owner's keys and an explicit budget; run one plain, one streamed, one tool and
+   one failing call per provider, compare recorded cost with the vendor invoice.
+2. Docker / CI / reverse proxy / real SMTP: need a machine or service that this one does not have.
+3. Follow-ups listed in QA_REPORT.md "Remaining work".
 
 Do not delete .data\atlas space test\ (owner was asked once; no answer; do not ask again).

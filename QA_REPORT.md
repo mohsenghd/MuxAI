@@ -27,7 +27,7 @@ provider, a real mail server, Docker or a reverse proxy.
 
 ## Quality gates per module
 
-Final run by ASTRA on HEAD 8e5efc7 (2026-12-23 05:08–05:15Z): `pnpm typecheck` exit 0 (10 packages),
+Final run by ASTRA on HEAD 8e5efc7 (2026-12-23 05:08–05:15Z): `pnpm typecheck` exit 0 (9 packages),
 `pnpm lint` exit 0 (`eslint . --max-warnings=0`), `pnpm test` exit 0 on a fresh five-migration
 database, `pnpm build` exit 0; then Playwright on a freshly seeded stack built from the same tree.
 
