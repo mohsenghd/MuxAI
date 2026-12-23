@@ -75,6 +75,11 @@ describe('pg-boss JobRegistry', () => {
     await api.enqueue('t.dedupe', { workspaceId: null, payload: 'y' });
     const depth = (await api.queueDepth()).find((q) => q.queue === queueName('t.dedupe'));
     expect(depth).toMatchObject({ waiting: 3, active: 0, failed: 0 });
+    // Nothing has run them: no last run, and the lag is how long they have been due.
+    expect(depth).toMatchObject({ lastRunAt: null, lastFailedAt: null });
+    await sleep(1100);
+    const later = (await api.queueDepth()).find((q) => q.queue === queueName('t.dedupe'));
+    expect(later?.lagSeconds).toBeGreaterThanOrEqual(1);
   });
 
   it('does not run handlers or schedules in the api process; a worker picks the job up later', async () => {
@@ -173,7 +178,9 @@ describe('pg-boss JobRegistry', () => {
     await waitFor(() => expect(done).toEqual(['good']), 5000);
     await waitFor(async () => {
       const depth = (await registry.queueDepth()).find((q) => q.queue === 't.poison');
-      expect(depth).toMatchObject({ failed: 1, waiting: 0, active: 0 });
+      expect(depth).toMatchObject({ failed: 1, waiting: 0, active: 0, lagSeconds: 0 });
+      expect(Date.parse(depth?.lastFailedAt ?? '')).not.toBeNaN();
+      expect(Date.parse(depth?.lastRunAt ?? '')).not.toBeNaN();
     });
     expect(poisonCalls).toBe(2);
   });

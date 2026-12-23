@@ -13,6 +13,20 @@ node tests/perf/run.mjs
 powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1
 ```
 
+### Through supply routing
+
+With `PERF_SUPPLY=1` the chat requests use `synthetic-chat-small`, which only the synthetic
+subscription supplier serves (a local test fixture, not a real provider). `start.ps1` starts it in
+demo mode and the seed registers its accounts. Give it a port of your own before starting the stack,
+for example `$env:SYNTHETIC_SUPPLIER_URL = 'http://127.0.0.1:4145'` (and another API port). The run
+then also requires: no capacity reservation left held, a reservation behind every successful request,
+and zero differences in the procurement reconciliation and the capacity invariants.
+
+```powershell
+$env:PERF_SUPPLY = '1'
+node tests/perf/run.mjs
+```
+
 `PERF_LEVELS` (default `5,20,50`), `PERF_DURATION_SECONDS` (20) and `PERF_WORKSPACES` (30) change the
 run. Exit code 1 means a request failed, a wallet or the ledger did not add up, or credit stayed held.
 Results of the last recorded run: [docs/performance.md](../../docs/performance.md).

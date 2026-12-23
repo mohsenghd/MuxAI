@@ -69,6 +69,8 @@ beforeAll(async () => {
   process.env.DATABASE_URL = createDatabase();
   process.env.REDIS_KEY_PREFIX = `atlas:seed:${process.pid}:`;
   process.env.MUXAI_MODE = 'demo';
+  // Never another stack's synthetic supplier: seeding would replace its account secrets.
+  process.env.SYNTHETIC_SUPPLIER_URL = 'http://127.0.0.1:9';
   resetEnvCache();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
   app = await moduleRef.init();

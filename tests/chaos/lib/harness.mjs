@@ -8,6 +8,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { syntheticControl } from '../../fixtures/synthetic-supplier/src/client.ts';
 
 export { sleep };
 export const root = path.resolve(import.meta.dirname, '..', '..', '..');
@@ -40,6 +41,7 @@ function options(extra) {
       'api-port': { type: 'string', default: '4148' },
       push: { type: 'boolean', default: false },
       'skip-build': { type: 'boolean', default: false },
+      'synthetic-port': { type: 'string', default: '4145' },
       ...extra,
     },
   });
@@ -84,6 +86,11 @@ export class Harness {
       REDIS_KEY_PREFIX: `${name}:`,
       STORAGE_DIR: path.join(root, '.local', 'chaos', `storage-${name}`),
       NO_COLOR: '1',
+      // Always this run's own address, also when nothing listens there: a seed against another
+      // stack's synthetic supplier would replace that stack's account secrets.
+      SYNTHETIC_SUPPLIER_URL: `http://127.0.0.1:${this.options['synthetic-port']}`,
+      // Frequent capacity sweeps, so that a stranded hold is taken within a run.
+      SUPPLY_SWEEP_INTERVAL_SECONDS: '10',
     };
     const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
     this.evidenceDir = path.join(root, '.local', 'chaos');
@@ -123,7 +130,7 @@ export class Harness {
   }
 
   /** Fresh database, API build, demo seed (operator) and load-test workspaces with API keys. */
-  async prepare({ workspaces = 3 } = {}) {
+  async prepare({ workspaces = 3, supply = false } = {}) {
     if (!(await portFree(this.port))) {
       throw new CannotRun(`port ${this.port} is in use; choose another with --api-port`);
     }
@@ -148,6 +155,8 @@ export class Harness {
     const dataset = path.join(this.evidenceDir, `dataset-${this.options.name}.json`);
     fs.rmSync(this.credentialsFile, { force: true });
     fs.rmSync(dataset, { force: true });
+    // Before the seed, which registers its synthetic accounts with it.
+    if (supply) await this.startSupplier();
     this.required('seed', [path.join(root, 'packages', 'database', 'seed', 'run.mjs')]);
     this.required(
       'perf-seed',
@@ -175,9 +184,14 @@ export class Harness {
   // ---------- Processes ----------
 
   spawnService(name, script) {
+    const args = ['--enable-source-maps', path.join(this.dist, script)];
+    return this.spawnProcess(name, args, this.apiDir);
+  }
+
+  spawnProcess(name, args, cwd) {
     const log = fs.openSync(path.join(this.logDir, `${name}.log`), 'a');
-    const child = spawn(process.execPath, ['--enable-source-maps', path.join(this.dist, script)], {
-      cwd: this.apiDir,
+    const child = spawn(process.execPath, args, {
+      cwd,
       env: this.env,
       stdio: ['ignore', log, log],
       windowsHide: true,
@@ -222,6 +236,24 @@ export class Harness {
     throw new Failed(
       `${label}: not reached within ${seconds} s${last ? ` (${last.message})` : ''}`,
     );
+  }
+
+  /** The SYNTHETIC supplier (a local fixture), as a process of this run. */
+  async startSupplier() {
+    const port = Number(this.options['synthetic-port']);
+    if (!(await portFree(port))) {
+      throw new CannotRun(`port ${port} is in use; choose another with --synthetic-port`);
+    }
+    const cli = path.join(root, 'tests', 'fixtures', 'synthetic-supplier', 'src', 'cli.ts');
+    this.spawnProcess('supplier', [cli, '--port', String(port)], root);
+    this.supplier = syntheticControl(
+      this.env.SYNTHETIC_SUPPLIER_URL,
+      this.env.SYNTHETIC_SUPPLIER_CONTROL_TOKEN ?? this.dotEnv.SYNTHETIC_SUPPLIER_CONTROL_TOKEN,
+    );
+    await this.waitFor('synthetic supplier ready', 30, async () => {
+      if (!this.alive('supplier')) throw new Error('the supplier exited; see supplier.log');
+      return (await this.supplier.state()).synthetic === true;
+    });
   }
 
   async startApi() {
@@ -286,7 +318,7 @@ export class Harness {
     this.note(`customer hold lifetime set to ${HOLD_TTL_SECONDS} s in this private database`);
   }
 
-  chat({ key = 0, content, stream = true, maxTokens = 100, signal }) {
+  chat({ key = 0, content, stream = true, maxTokens = 100, signal, model = 'muxai-demo-small' }) {
     const workspace = this.dataset.workspaces[key % this.dataset.workspaces.length];
     return fetch(`${this.api}/v1/chat/completions`, {
       method: 'POST',
@@ -295,7 +327,7 @@ export class Harness {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'muxai-demo-small',
+        model,
         messages: [{ role: 'user', content }],
         max_tokens: maxTokens,
         stream,
@@ -320,10 +352,11 @@ export class Harness {
   }
 
   /** Kills the API in the middle of a streamed answer; returns the hold it leaves behind. */
-  async killApiMidStream(killName = 'api') {
+  async killApiMidStream({ killName = 'api', model = undefined } = {}) {
     const response = await this.chat({
       content: 'Chaos request. [[demo:tokens=600]] [[demo:chunk_delay=100]]',
       maxTokens: 700,
+      ...(model ? { model } : {}),
     });
     if (!response.ok) throw new Failed(`stream refused: HTTP ${response.status}`);
     const reader = response.body.getReader();

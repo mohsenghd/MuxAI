@@ -1,24 +1,54 @@
-// Ledger reconciliation for scripts/verify.ps1. Owner: ATLAS.
-// Runs the billing domain's ReconciliationService against the configured database.
-// Exit code: 0 no differences, 1 differences found, 2 the check could not run.
+// Reconciliations for scripts/verify.ps1 and the test harnesses. Owner: ATLAS.
+// Runs the domains' own checks against the configured database: the customer ledger (billing), the
+// procurement book (supply economics) and the capacity invariants (supply capacity).
+// Usage: node reconcile.js [ledger] [procurement] [capacity]   (no argument = all three)
+// One summary line per check: "reconcile: <check>: <n> difference(s)" or "...: could not run".
+// Exit code: 0 no differences, 1 differences found, 2 a check could not run.
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.ts';
 import { createProcessLogger } from './domains/ops/process-logger.ts';
 import { ReconciliationService } from './domains/billing/ledger/reconciliation.service.ts';
+import { CapacityInvariantsService } from './domains/supply/capacity/capacity-invariants.service.ts';
+import { ProcurementReconciliationService } from './domains/supply/economics/procurement-reconciliation.service.ts';
+
+const CHECKS = ['ledger', 'procurement', 'capacity'] as const;
+type Check = (typeof CHECKS)[number];
+
+const say = (line: string): void => void process.stdout.write(`reconcile: ${line}\n`);
 
 async function bootstrap(): Promise<number> {
+  const asked = process.argv.slice(2);
+  const unknown = asked.filter((name) => !(CHECKS as readonly string[]).includes(name));
+  if (unknown.length > 0) {
+    console.error(`reconcile: unknown check ${unknown.join(', ')}; known: ${CHECKS.join(', ')}`);
+    return 2;
+  }
   const app = await NestFactory.createApplicationContext(AppModule, {
     logger: createProcessLogger('error'),
     abortOnError: false,
   });
+  const run: Record<Check, () => Promise<unknown[]>> = {
+    ledger: () => app.get(ReconciliationService, { strict: false }).findDifferences(),
+    procurement: () =>
+      app.get(ProcurementReconciliationService, { strict: false }).findDifferences(),
+    capacity: () => app.get(CapacityInvariantsService, { strict: false }).check(),
+  };
+  let code = 0;
   try {
-    const differences = await app.get(ReconciliationService, { strict: false }).findDifferences();
-    for (const difference of differences.slice(0, 20)) {
-      process.stdout.write(`reconcile: ${JSON.stringify(difference)}\n`);
+    for (const name of asked.length > 0 ? (asked as Check[]) : CHECKS) {
+      try {
+        const differences = await run[name]();
+        for (const difference of differences.slice(0, 20))
+          say(`${name}: ${JSON.stringify(difference)}`);
+        say(`${name}: ${differences.length} difference(s)`);
+        if (differences.length > 0) code = Math.max(code, 1);
+      } catch (error) {
+        say(`${name}: could not run (${error instanceof Error ? error.name : typeof error})`);
+        code = 2;
+      }
     }
-    process.stdout.write(`reconcile: ${differences.length} difference(s)\n`);
-    return differences.length === 0 ? 0 : 1;
+    return code;
   } finally {
     await app.close();
   }
@@ -27,7 +57,9 @@ async function bootstrap(): Promise<number> {
 bootstrap().then(
   (code) => process.exit(code),
   (error: unknown) => {
-    console.error(`reconcile: could not run: ${error instanceof Error ? error.name : typeof error}`);
+    console.error(
+      `reconcile: could not run: ${error instanceof Error ? error.name : typeof error}`,
+    );
     process.exit(2);
   },
 );

@@ -30,6 +30,7 @@ async function bootstrap(): Promise<void> {
     const { completed, refused, skipped } = report.requests;
     say(`seed: demo requests run ${completed}, refused ${refused}, already present ${skipped}`);
     for (const w of report.workspaces) say(`seed: ${w.id} available ${w.availableUsd} USD, reserved ${w.reservedUsd}`);
+    say(`seed: supply ${report.supply.status}, ${report.supply.accounts} synthetic accounts (${report.supply.detail})`);
     for (const warning of report.warnings) console.warn(`seed: ${warning}`);
     say(`seed: demo sign-in credentials are in ${credentialsFile}`);
     if (report.reconciliationDifferences > 0) {

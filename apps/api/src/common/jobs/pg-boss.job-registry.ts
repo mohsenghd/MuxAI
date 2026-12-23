@@ -45,6 +45,9 @@ export interface QueueDepth {
   waiting: number;
   active: number;
   failed: number;
+  lastRunAt: string | null;
+  lagSeconds: number;
+  lastFailedAt: string | null;
 }
 
 const DEFAULT_ATTEMPTS = 3;
@@ -130,21 +133,37 @@ export class PgBossJobRegistry implements JobRegistry, OnApplicationBootstrap, O
     if (this.bootstrapped && this.role === 'worker') this.startTimer(name, everySeconds);
   }
 
-  /** Jobs per queue, for the operator health screen. */
+  /**
+   * Jobs per queue, for the operator health screen. Every queue a worker has created is listed,
+   * also one with no job left. A scheduled job whose worker is gone shows as an old `lastRunAt`
+   * (nothing enqueues it any more), one that is enqueued but not picked up as `lagSeconds`.
+   */
   async queueDepth(): Promise<QueueDepth[]> {
     const boss = await this.boss();
     // The schema name comes from code, never from input.
     const { rows } = await boss.getDb().executeSql(
-      `SELECT name AS queue,
-              count(*) FILTER (WHERE state IN ('created','retry'))::int AS waiting,
-              count(*) FILTER (WHERE state = 'active')::int AS active,
-              count(*) FILTER (WHERE state = 'failed')::int AS failed
-         FROM "${this.schema}".job
-        WHERE name NOT LIKE '\\_\\_%'
-        GROUP BY name ORDER BY name`,
+      `SELECT q.name AS queue,
+              count(*) FILTER (WHERE j.state IN ('created','retry'))::int AS waiting,
+              count(*) FILTER (WHERE j.state = 'active')::int AS active,
+              count(*) FILTER (WHERE j.state = 'failed')::int AS failed,
+              max(j.completed_on) FILTER (WHERE j.state IN ('completed','failed')) AS "lastRunAt",
+              max(j.completed_on) FILTER (WHERE j.state = 'failed') AS "lastFailedAt",
+              COALESCE(floor(EXTRACT(EPOCH FROM now() - min(j.start_after)
+                FILTER (WHERE j.state IN ('created','retry') AND j.start_after <= now()))), 0)::int
+                AS "lagSeconds"
+         FROM "${this.schema}".queue q
+         LEFT JOIN "${this.schema}".job j ON j.name = q.name
+        WHERE q.name NOT LIKE '\\_\\_%'
+        GROUP BY q.name ORDER BY q.name`,
       [],
     );
-    return rows as QueueDepth[];
+    const iso = (value: unknown): string | null =>
+      value === null ? null : new Date(value as string | Date).toISOString();
+    return (rows as QueueDepth[]).map((row) => ({
+      ...row,
+      lastRunAt: iso(row.lastRunAt),
+      lastFailedAt: iso(row.lastFailedAt),
+    }));
   }
 
   async onApplicationBootstrap(): Promise<void> {

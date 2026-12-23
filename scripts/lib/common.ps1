@@ -148,6 +148,17 @@ function Get-SyntheticPort {
     return $uri.Port
 }
 
+# Demo accounts the synthetic supplier holds (it keeps them in memory), or -1 when it does not say.
+function Get-SyntheticAccountCount([int]$Port) {
+    $token = 'synthetic-control-local-only'
+    if ($env:SYNTHETIC_SUPPLIER_CONTROL_TOKEN) { $token = $env:SYNTHETIC_SUPPLIER_CONTROL_TOKEN }
+    try {
+        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/__control/state" -Headers @{ Authorization = "Bearer $token" } -UseBasicParsing -TimeoutSec 5
+        $state = $response.Content | ConvertFrom-Json
+        return @($state.accounts | Where-Object { $_.id -like 'demo-*' }).Count
+    } catch { return -1 }
+}
+
 # True when the listener on this port answers as the synthetic supplier (its response header).
 # The probe carries no key, so the expected answer is 401.
 function Test-SyntheticSupplier([int]$Port) {

@@ -12,8 +12,13 @@ only. The data services must be running (`pnpm services:start`).
 | `node tests/chaos/restart-data.mjs`       | (c) PostgreSQL and Garnet restarted under light load; **isolated copy only** | about 3 min        |
 | `node tests/chaos/soak.mjs --minutes 30`  | soak (H11); `--clients 5`                                                    | the minutes plus 1 |
 
-Options: `--name chaos`, `--api-port 4148`, `--skip-build`, `--push` (schema with `prisma db push`;
-needed only while the supply tables have no migration).
+Options: `--name chaos`, `--api-port 4148`, `--synthetic-port 4145`, `--skip-build`, `--push` (schema
+with `prisma db push`; needed only while the supply tables have no migration).
+
+`kill-api-midstream.mjs --supply` sends the request through supply routing to the synthetic supplier
+(a local test fixture, not a real provider), started by the script. It also expects a held capacity
+reservation that the capacity sweeper takes over, and shortens that route's timeout to 30 s in its
+own database so that this happens within the run.
 
 The last line is `PASS:`, `FAIL:` or `COULD NOT RUN:` (exit 0, 1, 2). Evidence:
 `.local/chaos/<scenario>-<time>.md`, process logs in the directory of the same name.
@@ -29,5 +34,5 @@ lifetime to 30 s in their own database; the default is 900 s.
 
 `lib/probes.mjs`, one entry per invariant: customer holds past expiry, wallet reserved, ledger
 reconciliation, capacity holds past expiry, capacity invariants
-(`GET /api/admin/supply/capacity/invariants`), procurement reconciliation (not wired yet, reported
-as SKIP). A SKIP is never counted as a pass.
+(`GET /api/admin/supply/capacity/invariants`), procurement reconciliation. A SKIP is never counted
+as a pass.

@@ -76,6 +76,9 @@ try {
         if ($state -and $state.PSObject.Properties['syntheticPort']) { $synthetic = [int]$state.syntheticPort }
         if ($synthetic -eq 0) { $synthetic = Get-SyntheticPort }
         Add-Check (Test-SyntheticSupplier $synthetic) 'synthetic supplier' "port $synthetic, expects the x-muxai-synthetic header (test fixture, not a real provider)"
+        # The seed registers them; a supplier restarted on its own has forgotten them.
+        $registered = Get-SyntheticAccountCount $synthetic
+        Add-Check ($registered -ge 4) 'synthetic accounts registered' "$registered of 4 demo accounts (run stop.ps1 then start.ps1 to register them)"
     }
 
     Write-Step 'Data services (direct connection)'
@@ -104,20 +107,34 @@ try {
         }
     }
 
-    Write-Step 'Ledger reconciliation'
+    Write-Step 'Reconciliations (customer ledger, procurement book, supply capacity)'
     $apiDir = Join-Path $Script:Root 'apps\api'
     $apiDist = 'dist'
     if ($env:MUXAI_AGENT) { $apiDist = "dist-$($env:MUXAI_AGENT)" }
     if ($state -and $state.PSObject.Properties['apiDist']) { $apiDist = $state.apiDist }
     $reconcile = Join-Path $apiDir "$apiDist\reconcile.js"
+    $checks = [ordered]@{
+        ledger      = 'ledger reconciliation'
+        procurement = 'procurement reconciliation'
+        capacity    = 'supply capacity invariants'
+    }
     if (-not (Test-Path -LiteralPath $reconcile)) {
-        Add-Result 'SKIP' 'ledger reconciliation' "not run: $reconcile is missing (run start.ps1 to build)"
+        foreach ($name in $checks.Values) { Add-Result 'SKIP' $name "not run: $reconcile is missing (run start.ps1 to build)" }
     } else {
-        try {
-            Invoke-Native 'node' @('--enable-source-maps', $reconcile) $apiDir
-            Add-Result 'PASS' 'ledger reconciliation' 'no differences'
-        } catch {
-            Add-Result 'FAIL' 'ledger reconciliation' 'differences found or the check could not run (see output above)'
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        Push-Location -LiteralPath $apiDir
+        try { $output = @(& node --enable-source-maps $reconcile 2>&1 | ForEach-Object { "$_" }) }
+        finally {
+            Pop-Location
+            $ErrorActionPreference = $previous
+        }
+        $output | ForEach-Object { Write-Host "    $_" }
+        foreach ($key in $checks.Keys) {
+            # One summary line per check; anything else than "0 difference(s)" is a failure.
+            $summary = @($output | Where-Object { $_ -match "^reconcile: $($key): (\d+ difference\(s\)|could not run.*)$" }) | Select-Object -Last 1
+            if (-not $summary) { Add-Result 'FAIL' $checks[$key] 'the check did not report (see output above)' }
+            else { Add-Check ($summary -eq "reconcile: $($key): 0 difference(s)") $checks[$key] ($summary -replace "^reconcile: $($key): ", '') }
         }
     }
 

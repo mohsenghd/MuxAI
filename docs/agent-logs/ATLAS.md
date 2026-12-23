@@ -169,3 +169,25 @@ CycloneDX 1.7, 811 components. No dependency added.
 (needs the isolated copy and ASTRA's signal). Observation for NOVA/TERRA: a request killed in
 flight stays `PENDING` / `HELD` in `gateway_requests` even after its reservation is released.
 Open: supply variant of (a) after NOVA's routing; procurement probe; 30 minute soak.
+
+## Phase 2 — supply seed, reconciliations, job monitoring, supply chaos and load (2026-12-23)
+
+Model: Sonnet 5.6 (`claude-sonnet-5-6`).
+
+- Demo supply seed (`apps/api/src/domains/ops/seed/supply.ts`, `synthetic-control.ts`, last step of
+  `run-seed.ts`): synthetic supplier, plan, approved agreement, 4 accounts in a shared and a
+  dedicated pool (`ws_demo_reseller`), quota definitions, cost rates; registers the accounts with the
+  synthetic supplier on every run. Skips, with the reason, when the supplier is not running or the
+  database has no supply tables.
+- Planning rate is 0.10 / 0.01 USD per 1M tokens, not the 0.20 / 0.02 asked: with the default 40%
+  target margin the margin guard refused every account.
+- `reconcile.ts [ledger|procurement|capacity]`; `verify.ps1` reports the three separately and checks
+  that the synthetic accounts are registered (15 checks in demo mode).
+- System Health queues: `lastRunAt`, `lagSeconds`, `lastFailedAt`; queues without jobs are listed.
+  The screen does not show the new fields yet (apps/web).
+- `tests/chaos/kill-api-midstream.mjs --supply`, procurement probe wired, `PERF_SUPPLY=1` load.
+- Verified: `test/ops` 33/33; supply chaos (a) probes 6/0/0; supply load 5/20/50 short run clean;
+  in the isolated copy (with a throwaway migration there only) start, verify 15/0, stop, start,
+  verify 15/0, stop.
+- A seed run against another stack's synthetic supplier replaces that stack's account secrets:
+  tests and harnesses always set their own `SYNTHETIC_SUPPLIER_URL`.

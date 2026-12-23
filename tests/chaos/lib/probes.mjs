@@ -30,7 +30,7 @@ export const PROBES = [
   {
     id: 'ledger reconciliation',
     async run(h) {
-      const result = h.run('reconcile', [path.join(h.dist, 'reconcile.js')], h.apiDir);
+      const result = h.run('reconcile', [path.join(h.dist, 'reconcile.js'), 'ledger'], h.apiDir);
       const last = result.output.split('\n').at(-1);
       return result.status === 0 ? pass(last) : fail(last);
     },
@@ -70,8 +70,11 @@ export const PROBES = [
   },
   {
     id: 'procurement reconciliation',
-    async run() {
-      return skip('to be wired when TERRA provides the check');
+    async run(h) {
+      const args = [path.join(h.dist, 'reconcile.js'), 'procurement'];
+      const result = h.run('reconcile-procurement', args, h.apiDir);
+      const last = result.output.split('\n').at(-1);
+      return result.status === 0 ? pass(last) : fail(last);
     },
   },
 ];

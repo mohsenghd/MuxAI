@@ -35,6 +35,12 @@ export const queueDepthSchema = z.object({
   waiting: count,
   active: count,
   failed: count,
+  /** When a job of this queue last finished, successfully or not; `null` = not yet (or purged). */
+  lastRunAt: z.string().nullable().optional(),
+  /** How long the oldest job that is due has been waiting for a worker. */
+  lagSeconds: count.optional(),
+  /** When a job last failed for good (after its retries). */
+  lastFailedAt: z.string().nullable().optional(),
 });
 
 /** GET /api/admin/system/health (operator only). Counters are for this API process since start. */

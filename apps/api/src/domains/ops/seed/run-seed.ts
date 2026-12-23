@@ -28,6 +28,7 @@ import {
 } from './data.ts';
 import { gatewayAdapter } from './gateway.adapter.ts';
 import { identityAdapter } from './identity.adapter.ts';
+import { seedSupply, type SupplySeedReport } from './supply.ts';
 
 export interface SeedOptions {
   credentialsFile: string;
@@ -38,9 +39,11 @@ export interface SeedReport {
   requests: { completed: number; refused: number; skipped: number };
   warnings: string[];
   reconciliationDifferences: number;
+  supply: SupplySeedReport;
 }
 
 interface Context {
+  app: INestApplicationContext;
   identity: ReturnType<typeof identityAdapter>;
   billing: ReturnType<typeof billingAdapter>;
   gateway: ReturnType<typeof gatewayAdapter>;
@@ -321,6 +324,20 @@ const embeddings: Step = {
   },
 };
 
+// Capacity bought from the synthetic supplier (a local fixture). Skipped, with the reason in the
+// report, when the supplier is not running.
+const supply: Step = {
+  name: 'synthetic supply',
+  async run({ app, billing, operator, report }) {
+    report.supply = await seedSupply({
+      app,
+      operator,
+      ensurePublicPrice: (principal, modelId, prices) =>
+        billing.ensurePublicPrice(principal as SessionPrincipal, modelId, prices),
+    });
+  },
+};
+
 const STEPS: readonly Step[] = [
   people,
   pricing,
@@ -332,6 +349,7 @@ const STEPS: readonly Step[] = [
   budgets,
   resellerTransfer,
   embeddings,
+  supply,
 ];
 
 /**
@@ -362,6 +380,7 @@ export async function runSeed(app: INestApplicationContext, options: SeedOptions
     return id;
   };
   const context: Context = {
+    app,
     identity: identityAdapter(app),
     billing: billingAdapter(app),
     gateway: gatewayAdapter(app),
@@ -375,7 +394,9 @@ export async function runSeed(app: INestApplicationContext, options: SeedOptions
       });
     },
     users,
-    report: { workspaces: [], requests: { completed: 0, refused: 0, skipped: 0 }, warnings: [], reconciliationDifferences: 0 },
+    report: { workspaces: [], requests: { completed: 0, refused: 0, skipped: 0 }, warnings: [], reconciliationDifferences: 0,
+      supply: { status: 'skipped', accounts: 0, detail: 'not run' },
+    },
   };
 
   await assertOwnCredentials(context, options.credentialsFile);
