@@ -100,7 +100,7 @@ function mediaBody(v: Values) {
   };
 }
 
-function ModelDialog({ model }: { model?: AdminModelDto }) {
+export function ModelDialog({ model }: { model?: AdminModelDto }) {
   const t = useTranslations('admin.models');
   const catalog = useTranslations('models');
   const capabilities = modelCapabilitiesDtoSchema.keyof().options;
@@ -177,6 +177,7 @@ function ModelDialog({ model }: { model?: AdminModelDto }) {
         contextWindow: integer(v, 'contextWindow'),
         maxOutputTokens: integer(v, 'maxOutputTokens'),
       })}
+      changesOnly={model !== undefined}
       schema={model ? updateModelSchema : createModelSchema}
       submit={(body) =>
         model
@@ -266,7 +267,7 @@ function CapacityCost({ route }: { route: AdminRouteDto }) {
   );
 }
 
-function RouteActions({ route }: { route: AdminRouteDto }) {
+export function RouteActions({ route }: { route: AdminRouteDto }) {
   const t = useTranslations('admin.models');
   const priceFields = usePriceFields();
   const path = `/api/admin/routes/${route.id}`;
@@ -305,6 +306,7 @@ function RouteActions({ route }: { route: AdminRouteDto }) {
           idleTimeoutMs: integer(v, 'idleTimeoutMs') ?? undefined,
           totalTimeoutMs: integer(v, 'totalTimeoutMs') ?? undefined,
         })}
+        changesOnly
         schema={updateRouteSchema}
         submit={(body) => apiData(path, adminRouteDtoSchema, { method: 'PATCH', body })}
       />

@@ -239,3 +239,4 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - Not covered by the link: SOL's planning-rate form (plain sentence).
 - errors en/fa: SECOND_FACTOR_MANDATORY, with a test.
 - holds.customer_waiting no longer says held (en, fa); notifications test run.
+- D36: edit forms send only changed fields (key, pool, supply account, model, route, provider); test changed-fields.test.tsx.

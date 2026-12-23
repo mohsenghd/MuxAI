@@ -35,7 +35,7 @@ function localDay(iso: string): string {
 /** "25.500000000" -> "25.5" for editing. */
 const trimMoney = (value: string) => value.replace(/\.?0+$/, '');
 
-function EditKey({ apiKey, workspaceId, isAdmin }: { apiKey: ApiKeyDto; workspaceId: string; isAdmin: boolean }) {
+export function EditKey({ apiKey, workspaceId, isAdmin }: { apiKey: ApiKeyDto; workspaceId: string; isAdmin: boolean }) {
   const t = useTranslations('api');
   const models = useModels(workspaceId);
   const members = useMembers(workspaceId, isAdmin);
@@ -92,6 +92,7 @@ function EditKey({ apiKey, workspaceId, isAdmin }: { apiKey: ApiKeyDto; workspac
         ...(isAdmin && text(v, 'ownerUserId') !== initial.ownerUserId && { ownerUserId: text(v, 'ownerUserId') || null }),
         allowedModels: v.restrict ? (v.allowedModels as string[]) : null,
       })}
+      changesOnly
       schema={updateApiKeyRequestSchema}
       submit={(body) => apiData(`${BASE}/${apiKey.id}`, apiKeyDtoSchema, { method: 'PATCH', body })}
     />

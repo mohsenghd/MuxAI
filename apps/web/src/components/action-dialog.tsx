@@ -23,6 +23,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import type { z } from 'zod';
+import { changedFields } from './changed-fields.ts';
 import { FailureText } from './failure-text.tsx';
 import { invalidPaths, useErrorMessage } from '@/lib/errors';
 import { RefusalAccountLink } from './refusal-account.tsx';
@@ -105,6 +106,8 @@ export interface ActionDialogProps<R> {
   submitLabel: string;
   danger?: boolean;
   success?: string;
+  /** An edit form: only changed fields are sent, and an untouched form closes without a request. */
+  changesOnly?: boolean;
   /** When given, the response stays on screen (one-time links and secrets) instead of closing. */
   result?: (response: R) => ReactNode;
   onDone?: (response: R) => void;
@@ -161,6 +164,8 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
   const client = useQueryClient();
   const prefix = useId();
   const [values, setValues] = useState(() => initialValues(props.fields, props.initial));
+  // As loaded when the dialog opened: a later refetch must not make an untouched field look changed.
+  const [loaded] = useState(values);
   const [key] = useState(() => crypto.randomUUID());
   const [invalid, setInvalid] = useState<string[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
@@ -181,7 +186,12 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
     setCause(null);
     setViolations([]);
     setInvalid([]);
-    const body = props.toBody(values, key);
+    let body = props.toBody(values, key);
+    if (props.changesOnly) {
+      const changed = changedFields(body as object, props.toBody(loaded, key) as object);
+      if (Object.keys(changed).length === 0) return close();
+      body = changed;
+    }
     const parsed = props.schema?.safeParse(body);
     if (parsed && !parsed.success) {
       const names = parsed.error.issues.map((i) => i.path.join('.'));

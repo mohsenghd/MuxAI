@@ -247,7 +247,7 @@ function CheckButton({ provider }: { provider: ProviderDto }) {
   );
 }
 
-function Provider({ id }: { id: string }) {
+export function Provider({ id }: { id: string }) {
   const t = useTranslations('admin.providers');
   const locale = useUiLocale();
   const kinds = useKinds();
@@ -306,6 +306,7 @@ function Provider({ id }: { id: string }) {
                         renewalDate: text(v, 'renewalDate') || null,
                         lowBalanceThreshold: digits(v, 'lowBalanceThreshold') || null,
                       })}
+                      changesOnly
                       schema={updateProviderSchema}
                       submit={(body) => apiData(path, providerDtoSchema, { method: 'PATCH', body })}
                     />

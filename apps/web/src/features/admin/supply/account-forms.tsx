@@ -107,6 +107,7 @@ export function AccountDialog({ account }: { account?: SupplyAccountDto }) {
           : { supplyType: CAPACITY_SUPPLY_TYPES[0], allModels: true }
       }
       toBody={toBody}
+      changesOnly={account !== undefined}
       schema={account ? updateSupplyAccountSchema : createSupplyAccountSchema}
       submit={(body) =>
         apiData(account ? `${BASE}/accounts/${seg(account.id)}` : `${BASE}/accounts`, supplyAccountSchema, {

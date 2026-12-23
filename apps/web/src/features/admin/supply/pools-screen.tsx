@@ -25,7 +25,7 @@ import { useUiLocale } from '@/lib/locale';
 import { WorkspaceProfiles } from './workspace-profiles.tsx';
 import { BASE, Facts, Gate, okSchema, options, orNull, seg, SupplyStatus, useAccountOptions, useAdminModels, useSuppliers, useValueLabel, useWorkspaces } from './shared.tsx';
 
-function PoolDialog({ pool }: { pool?: SupplyPoolDto }) {
+export function PoolDialog({ pool }: { pool?: SupplyPoolDto }) {
   const t = useTranslations('supply.pools');
   const tc = useTranslations('supply.common');
   const label = useValueLabel();
@@ -90,6 +90,7 @@ function PoolDialog({ pool }: { pool?: SupplyPoolDto }) {
           : undefined
       }
       toBody={toBody}
+      changesOnly={pool !== undefined}
       schema={pool ? updateSupplyPoolSchema : createSupplyPoolSchema}
       submit={(body) =>
         apiData(pool ? `${BASE}/pools/${seg(pool.id)}` : `${BASE}/pools`, supplyPoolSchema, { method: pool ? 'PATCH' : 'POST', body })
