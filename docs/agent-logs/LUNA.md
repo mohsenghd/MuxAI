@@ -238,3 +238,4 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - `holds.customer_waiting` / `holds.capacity_waiting` texts and links; SectionTabs reads `?tab=`.
 - Not covered by the link: SOL's planning-rate form (plain sentence).
 - errors en/fa: SECOND_FACTOR_MANDATORY, with a test.
+- holds.customer_waiting no longer says held (en, fa); notifications test run.

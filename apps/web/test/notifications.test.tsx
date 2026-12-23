@@ -46,8 +46,8 @@ describe('held work waiting for an operator', () => {
   const oldestSince = '2027-01-15T12:00:00.000Z';
 
   it('counts in the singular and the plural and dates the oldest', () => {
-    expect(sentence('en', 'holds.customer_waiting', { count: 1, oldestSince })).toMatch(/^1 held customer request waits .*2027/);
-    expect(sentence('en', 'holds.customer_waiting', { count: 3, oldestSince })).toContain('3 held customer requests wait ');
+    expect(sentence('en', 'holds.customer_waiting', { count: 1, oldestSince })).toMatch(/^1 customer request waits .*2027/);
+    expect(sentence('en', 'holds.customer_waiting', { count: 3, oldestSince })).toContain('3 customer requests wait ');
     expect(sentence('en', 'holds.capacity_waiting', { count: 1, oldestSince })).toContain('1 supplier capacity reservation waits');
     expect(sentence('en', 'holds.capacity_waiting', { count: 2, oldestSince })).toContain('2 supplier capacity reservations wait ');
   });

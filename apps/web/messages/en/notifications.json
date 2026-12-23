@@ -48,7 +48,7 @@
       "margin_warning": "Margin warning: {accountName} is close to the target margin for model {modelId}."
     },
     "holds": {
-      "customer_waiting": "{count, plural, one {# held customer request waits} other {# held customer requests wait}} for your decision. The oldest since {oldestSince}.",
+      "customer_waiting": "{count, plural, one {# customer request waits} other {# customer requests wait}} for your decision. The oldest since {oldestSince}.",
       "capacity_waiting": "{count, plural, one {# supplier capacity reservation waits} other {# supplier capacity reservations wait}} for your decision. The oldest since {oldestSince}."
     },
     "billing": {

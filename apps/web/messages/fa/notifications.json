@@ -48,7 +48,7 @@
       "margin_warning": "هشدار حاشیه سود: {accountName} برای مدل {modelId} به حاشیه سود هدف نزدیک است."
     },
     "holds": {
-      "customer_waiting": "{count, number} درخواست نگه‌داشته‌شدهٔ مشتری منتظر تصمیم شماست. قدیمی‌ترین از {oldestSince}.",
+      "customer_waiting": "{count, number} درخواست مشتری منتظر تصمیم شماست. قدیمی‌ترین از {oldestSince}.",
       "capacity_waiting": "{count, number} رزرو ظرفیت تأمین‌کننده منتظر تصمیم شماست. قدیمی‌ترین از {oldestSince}."
     },
     "billing": {
