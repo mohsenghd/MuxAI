@@ -1,5 +1,6 @@
 // Cross-domain ports other than billing and gateway, plus the DI tokens for every port.
 // A domain reads only its own tables; anything else comes through one of these.
+import type { NanoUsd } from './money.ts';
 import type { Principal, WorkspaceRole } from './principal.ts';
 
 // ---------- DI tokens (NestJS injection tokens) ----------
@@ -53,6 +54,11 @@ export interface DirectoryPort {
   /** True when the user is an ACTIVE member of the workspace. */
   isActiveMember(workspaceId: string, userId: string): Promise<boolean>;
   getApiKeyNames(workspaceId: string, apiKeyIds: string[]): Promise<Map<string, string>>;
+  /**
+   * Hard spending cap configured on an API key (configuration lives with the key; billing keeps
+   * the consumed/reserved counters and enforces it inside the reservation). `null` = no cap.
+   */
+  getApiKeySpendingLimit(workspaceId: string, apiKeyId: string): Promise<NanoUsd | null>;
 }
 
 // ---------- Access policy (identity domain, ORION) ----------
