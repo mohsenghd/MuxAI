@@ -137,3 +137,34 @@ Spikes:
 - Read directly: `invitations/invitation.service.ts` (hashed single-use tokens, one winner under workspace lock, e-mail match for existing accounts), `auth/one-time-links.ts` and `public/dev-mailbox.controller.ts` (mailbox demo-only, 404 in live), `workspaces/member.service.ts` (last-admin rule under row lock, key revocation on removal), password reset in `account/account.service.ts` (no account enumeration, sessions revoked on change), header of `test/isolation/endpoint-matrix.test.ts` (Test B matrix).
 - Accepted limitations: no mail channel (links returned to inviter/operator), unverified e-mail addresses, live-mode self-service reset delivers nothing, API keys get 401 (not 404) on session-only routes.
 - NOT verified by ASTRA: real browser flows, limiters with Redis down, upgrade path of the second migration.
+
+### SOL Wave 1, TERRA Wave 2, NOVA Wave 2 reviews (H1:10–H1:15)
+
+- SOL: `vitest run test/studio` on fresh `muxai_test_astra` → 26 passed, 1 skipped (manual fixture server); web `test/studio` 7 passed. Read: conversations.service (workspace + user scoping), attachments.service, file-type (extension allow-list + content sniffing), stream-run, controller. LIMIT at review time: subscription funding verified only against a fake BillingPort.
+- TERRA: `vitest run test/billing` → 8 files, 111 passed; `@muxai/billing` 46 passed; full `pnpm typecheck` clean at that moment. Read line by line: charging/reservations.service.ts (lock order, exactly-once close, write-off leg, late settlement); read: reseller transfer. Sent back: audit entries must be atomic with the business transaction (contract 0.1.3 `{ transaction }`), budget counters vs refunds.
+- NOVA: `@muxai/gateway` 130 passed; `vitest run test/gateway test/limits` → 86 passed on a database built from migrations. DEFECT found by ASTRA: the harness refused any Redis prefix other than `nova:` (5 files failed under `astra:`); NOVA fixed it (claims 86 passed with another prefix; re-verify at G3). Read: credential-vault.ts (AES-256-GCM, provider ID as AAD), destination guard (private ranges blocked in live mode).
+
+### G2 — vertical slice (2026-12-23 04:30 Asia/Tehran, ≈H1:15) — PASSED
+
+Stack started by ASTRA with `scripts/start.ps1 -SkipInstall` on API :4000 / web :3000 (migrations init + wave2 applied, web built, seed run, api/worker/web ready), stopped with `scripts/stop.ps1` (worker stopped gracefully). Scripts used: `.local/g2-slice.mjs`, `.local/g2-manual.mjs` (git-ignored; they read demo credentials, print no secrets).
+
+Slice (workspace ws_demo_empty, real HTTP):
+- Admin login 200; cookie flags HttpOnly, SameSite=Lax, Path=/ (no Secure flag on http://localhost — must be verified for production mode).
+- POST without CSRF token → 403 CSRF_INVALID.
+- Top-up 3,000,000 TOMAN → invoice MUX-2026-000008, tax 1000 bps = 300,000, total 3,300,000, credit 10.000000000 USD; payee/seller fields carry labelled DEMO values.
+- Admin approving own payment → 403. Operator approves twice → 200/200, wallet 0 → 10.000000000 (exactly 10,000,000,000 nano-USD once).
+- API key created (secret returned once; absent from the list response).
+- Streaming POST /v1/chat/completions (muxai-demo-small): 200 text/event-stream, 10 SSE events ending with [DONE], usage 15/33 tokens; response text states it is a demo response.
+- Usage record: charged 0.000029400, funding wallet, surface api; wallet 9.999970600; decrease = charged exactly; reserved 0; ledger RESERVE + SETTLE; reconciliation ok, 0 differences.
+- Revoked key → 401 invalid_api_key. Another workspace reading the payment → 404.
+- Browser (built-in, real API): fa sign-in → Overview shows 9.99 USD, 30-day cost 0.000029, 1 request, the request row; Billing, API Access, People and Studio pages render real data; Studio shows the honest 'no active seat' state. No console errors except the expected 401 before sign-in.
+
+Manual checks:
+- C: one payment approved by 8 parallel requests → all 200, credited exactly 10,000,000,000 nano-USD, one new PAYMENT transaction.
+- D: one request on muxai-demo-large: RESERVE available −0.002507500 / reserved +0.002507500; SETTLE reserved −0.002507500, available +0.000875500; charged 0.001632000 = wallet delta; reserved 0.
+- J: public price doubled → new record charged 0.003264000 on the new price version; old record keeps its version and 0.001632000; original price republished.
+- E: 50 iterations × 8 parallel requests on ws_demo_low (0.038861200): 1 accepted, 399 refused with 402, no negative balance seen, final 0.015683200, reserved 0, reconciliation 0 differences.
+- Stream pacing with `[[demo:chunk_delay=250]]`: chunks arrived at 29, 285, 548, … 2389 ms — not buffered by the API.
+
+Not covered at G2: streaming in a browser (Studio needs a seat; checked at G3), typecheck was red at that moment from in-progress Wave 3 edits (billing pricing/budgets), screens beyond the five opened.
+Layout defects seen at ~1200 px width (sent to LUNA): API keys table header misaligned with columns and name wrapping; billing transactions table needs horizontal scroll.

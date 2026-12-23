@@ -29,14 +29,14 @@ Concise and current. Update after every integration milestone and before context
 
 ## Current phase
 
-Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; LUNA and ATLAS finishing Wave 1; SOL on chat + playground. G2 (slice run by ASTRA) waits for ORION's first migration, ATLAS's seed and LUNA's screens.
+Wave 3 (P1 breadth) for ORION, TERRA, NOVA, SOL; LUNA on Wave 2 items 4–6; ATLAS on docs, e2e and perf. G2 PASSED. Next gate G3: Tests A, B, F, G, H, I run by ASTRA on the integrated stack, plus a real Studio chat with real entitlement in a browser.
 
 ## Gates
 
 | Gate | Target | Status | Evidence |
 |------|--------|--------|----------|
 | G1 scaffold green | H1 | PASSED at H0:20 | typecheck 8/8 packages, lint clean, tests 9/9 (contracts 5, api 4 incl. real PostgreSQL + Redis), build api (SWC) + web (next build); API booted on :4000 and served /api/meta and /health/ready; worker entrypoint booted |
-| G2 vertical slice + tests C D E J | H5 | pending | |
+| G2 vertical slice + tests C D E J | H5 | PASSED at ≈H1:15 | Slice run by ASTRA over real HTTP on :4000/:3000 after scripts/start.ps1: top-up 3,000,000 TOMAN → 10.000000000 USD credited once (also under 8 parallel approvals), API key, streaming /v1/chat/completions, charged 0.000029400 = wallet decrease, reserved 0, reconciliation 0 differences; C, D, E (50×8 parallel), J checked by hand; Overview/Billing/API Access/People/Studio opened in a browser against the real API. Details in QA_REPORT.md |
 | G3 P0 complete + tests A B F G H I | H11 | pending | |
 | G4 P1 features | H17 | pending | |
 | G5 integrated, feature freeze | H20 | pending | |
@@ -47,10 +47,10 @@ Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; L
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
 | ORION (opus) | acafe2ea1f59e82f5 | Wave 3: purge job, data deletion controls, download authorization helper, hardening pass; cuts migration 2 on ASTRA's message | H1:12 | running (Wave 2 accepted H1:10, commit fc4cbe9) |
-| TERRA (opus) | a2f8fd7a51f0e5163 | Wave 2: subscriptions + EntitlementPort, budgets/caps, credit lots, reseller transfers, refunds/reversals, sweeper + reconciliation, operator pricing endpoints, Tests F G | H0:42 | running (Wave 1 accepted H0:41) |
-| NOVA (opus) | a110756eda10c8b1a | Wave 2: routing engine, circuit breaker, health job, rate limits (Lua), tools/structured output, /v1/embeddings, /v1/messages, provider admin API with encrypted credentials, Tests H I | H0:45 | running (Wave 1 accepted H0:44) |
-| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Phase 2 items 3–5: verify.ps1 real checks, Test A Playwright API spec, end-to-end start/verify/stop re-run, docs; seed backlog (plans, reseller transfer, payee details) waits for TERRA Wave 2 | H1:05 | running (seed accepted H1:04, commit e3eca53) |
-| SOL (sonnet) | af0582638dc4316ae | studio.prisma, chat backend (SSE, temp chats, attachments), chat UI, playground | H0:46 | running |
+| TERRA (opus) | a2f8fd7a51f0e5163 | Wave 3: atomic audit via { transaction }, budget/refund rule, low-balance alerts, CSV export, financial reports, minimum price guard, volume discounts, dispatch-aware sweeper | H1:12 | running (Wave 2 accepted, commit 6383cb7) |
+| NOVA (opus) | a110756eda10c8b1a | Wave 3: provider adapters (Anthropic, Gemini), /v1/responses, media capabilities (contract 0.1.4), batch, ops data for LUNA; fixes 1–7 reported done | H1:14 | running (Wave 2 accepted, commit 17a318b) |
+| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Next: README/docs/api-examples, Test K browser suite, Test L perf harness | H1:20 | phase 2 accepted (commit 5c59bcc); next brief being sent |
+| SOL (sonnet) | af0582638dc4316ae | Real-entitlement tests, next build, history trimming, stopped-answer cost; then compare, assistants, knowledge base/RAG, media studios | H1:12 | running (Wave 1 accepted, commit adf55e4) |
 | LUNA (sonnet) | a7d13c003291184d0 | Wave 2: wire remaining contracts (proof upload, invoice, key edit/rotate, password/sessions), People, budgets/subscriptions, admin screens, reseller area, landing + request access, mobile and a11y pass | H0:58 | running (Wave 1 accepted H0:57, commit dd00097) |
 
 ## Architecture decisions (deviations from docs/planning only)
@@ -100,8 +100,8 @@ Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; L
 ## Next executable actions
 
 1. If engineers are not running (session resumed): `pnpm services:start`, then re-brief each engineer from `docs/agent-logs/<NAME>.md` and the Active agents table above.
-2. `muxai_dev` has migration `20261223003106_init` applied (H0:50). A SECOND migration is required before G2: TERRA Wave 2 (budgets, plans, subscriptions, seats, allowance meters, new columns), SOL studio tables, NOVA `gateway/sql/02-administration.sql` are not in `init`. When TERRA, SOL and NOVA report their schemas settled, message ORION to cut it with `packages/database/scripts/cut-migration.mjs` (follow-up path unproven), then `pnpm db:migrate`.
-3. Review each incoming report per 03-agent-plan §9 (read critical code, re-run tests on a fresh `muxai_test_astra`, check ownership, commit only that engineer's paths): LUNA Wave 1, ORION Wave 2, TERRA Wave 2, NOVA Wave 2, SOL chat, ATLAS phase 2 seed.
-4. Seed is accepted (e3eca53) but NOT yet run on `muxai_dev` (blocked on the second migration). After that migration: run the seed on `muxai_dev`, start API :4000 and web :3000, run the slice script by hand; Tests C, D, E, J; gate G2. Tell ATLAS when TERRA Wave 2 is committed (seed step for plans/subscriptions/budgets).
-5. LUNA Wave 2 is briefed (H0:58). When ATLAS's seed is accepted, tell LUNA to re-verify every screen against the real API (give it a port in 3100–3109 for web plus an API port and `muxai_test_luna`). TERRA was asked (H0:58) to add payee/seller details to the billing contract.
-6. OWNER DECISION PENDING: `.data/atlas space test/` (ATLAS's clean-install copy, ~0.5 GB+, git-ignored) — deletion by ATLAS was blocked by the permission system; ASTRA must not delete it without the owner's explicit approval.
+2. `muxai_dev` has migrations `init` and `wave2` applied and is seeded. The working tree is AHEAD of the migrations again (billing alert_level and volume discounts, core deletion timestamps, studio omitted_messages, gateway ai_models.media, more to come). A THIRD migration is needed before the next `start.ps1` on `muxai_dev`: when ORION, TERRA, NOVA and SOL report Wave 3 schemas settled, message ORION to cut it (dry run first, upgrade proof on a populated wave2 database), read the SQL, `pnpm db:migrate`. Until then tests use `test-db.mjs <name> --push`.
+3. Review each incoming Wave 3 report per 03-agent-plan §9; commit only that engineer's paths. LUNA's interim Wave 2 work (People, budgets, subscriptions, admin screens) is in the tree, uncommitted, with 3 lint errors in progress.
+4. Gate G3: start the stack (`scripts/start.ps1`), run `scripts/verify.ps1` and the Playwright `startup` project (Test A, incl. stop/start and balance comparison), re-run isolation (B), billing F and G, gateway H, limits I on a fresh database, and by hand in a browser: Studio chat as the seated funded member (allowance consumed, wallet unchanged, streaming visible), failover before/after first content, a rate limit hit. Record in QA_REPORT.md.
+5. After G3: tell LUNA to verify every screen against the real API (web port 3100, API port 3102, database `muxai_test_luna` seeded with `MUXAI_AGENT=luna`).
+6. OWNER DECISION PENDING: `.data/atlas space test/` (ATLAS's clean-install copy, ~1.8 GB, git-ignored) — deletion by ATLAS was blocked by the permission system; ASTRA must not delete it without the owner's explicit approval.
