@@ -37,23 +37,42 @@ Implemented but unverified · Blocked · Deferred.
 
 ## Critical code paths reviewed directly by ASTRA
 
+Files were read by ASTRA in the main session; "see" points at the gate-evidence entry with the details.
+
 | Path | Files read | Findings | Fixed in | Re-verified |
 |------|-----------|----------|----------|-------------|
-| Authentication and sessions | | | | |
-| Authorization and workspace isolation | | | | |
-| Ledger posting, reserve, settle, release | | | | |
-| Payment approval idempotency | | | | |
-| Migrations (SQL read line by line) | | | | |
-| Provider cost and usage normalization | | | | |
-| Routing and failover | | | | |
-| Rate limiting | | | | |
-| Secret handling and log redaction | | | | |
-| File upload, download, CSV export | | | | |
+| Authentication and sessions | `common/auth/principal.guard.ts`, `identity/auth/{identity-principal-resolver,session.service,auth.service,login-limiter}.ts`, `api-keys/api-key-verifier.ts`, `common/security/{csrf,crypto,production-config}.ts`, `common/http/configure-app.ts`, `create-operator.ts` and its CLI | No defect needing a fix at first review. Later: the `?key=` API-key query parameter was accepted on every route. Risks kept: e-mail lockout can be triggered by a third party; CSRF secret stored unhashed; no `Secure` cookie flag on http://localhost | `?key=` limited to `/v1beta/` (ORION, 1ac2238) | identity + isolation 213 passed (02:17Z) |
+| Authorization and workspace isolation | `test/isolation/{endpoint-matrix,route-map,route-authorization}.test.ts`, `invitations/invitation.service.ts`, `workspaces/member.service.ts`, `studio/access.ts`, `studio/{documents,knowledge,assistants,conversations}.service.ts`, `billing/reports/customer-reports.service.ts` (`ownOnly`) | Plain members could read the workspace wallet balance; 18 Studio routes were outside the reviewed route list while being built | Wallet endpoint admin-only, member overview without wallet (TERRA, LUNA); Studio routes listed (ORION) | route net green in the 619-test run; member pass in the browser at G4 |
+| Ledger posting, reserve, settle, release | `billing/ledger/{ledger.service,wallet-closing.service}.ts`, `charging/{billing.service,reservations.service}.ts`, reseller transfer | Sound design (wallet row lock → idempotent ledger transaction → cached balance in one transaction). Found: audit entries were written after commit; the hold sweeper could release a hold whose request had been dispatched; workspace deletion ignored remaining credit; timestamps 3.5 h off | Contracts 0.1.3 (atomic audit), 0.1.4 (`claimUndispatched`), 0.1.7 (`closeWallet`); `-c TimeZone=UTC` in `packages/database` | `test/billing` inside the 619-test run; reconciliation 0 differences after G2, G3, failover check, G4 and the examples |
+| Payment approval idempotency | `payments/payments.service.ts` (approve, reject, audit, announce) | Approval is one conditional UPDATE; no defect | — | 8 parallel approvals over HTTP credited once (G2); e2e top-up ×4 (G4) |
+| Migrations (SQL read line by line) | `20261223003106_init`, `20261223005410_wave2`, `20261223011306_wave3`, `20261223015217_wave4` | No float money column, no destructive data statement; domain SQL (constraints, append-only triggers) repeated verbatim per migration | — | applied to fresh databases in every suite run and to `muxai_dev` after the reset |
+| Provider cost and usage normalization | `packages/gateway/src/router.ts`, `gateway/orchestrator.service.ts`, `request-log.service.ts`, `pricing/volume-discounts.service.ts`, `packages/gateway/src/adapters/vertex.ts`, SigV4 vector in `test/cloud-adapters.test.ts` | A failed attempt that reached a provider has an unknown supplier cost and is not booked as zero (kept as designed). Price publication accepted only nine fraction digits | Shared money input schema, contracts 0.1.9 | failover check by hand (01:37Z); gateway 211 passed |
+| Routing and failover | `packages/gateway/src/router.ts` (attempt loop, abort, timeouts), `orchestrator.service.ts`, `gateway/batch/batch.service.ts` | Failover only before the first content; settle or release on every path including consumer abandonment; demo and real routes cannot mix | — | by hand with two mock routes (01:37Z); `test/gateway` in the 619-test run |
+| Rate limiting | `test/limits` harness, Lua counters (spike at G1) | Test harness refused any Redis prefix but `nova:` | NOVA | 12 parallel requests → 5 × 200, 7 × 429 (G3); `test/gateway test/limits` 114 passed under `astra:` |
+| Secret handling and log redaction | `gateway/credential-vault.ts` (AES-256-GCM, provider ID as AAD), destination guard, `ops/seed/credentials.ts`, `common/jobs/pg-boss.job-registry.ts` (no payloads in logs), `system-health.controller.ts`, `compose.yaml` (`${VAR:?}` secrets, 127.0.0.1 ports), create-operator CLI (password never echoed or accepted as argument) | Exposure incident: a developer web server listened on all interfaces for a few minutes (command in CLAUDE.md lacked `--hostname`) | CLAUDE.md command fixed; no listener on 0.0.0.0 afterwards (netstat) | API key list shows the prefix only (browser, G4); acceptance screenshots mask invitation links |
+| File upload, download, CSV export | `common/downloads/{download-links.service,send-file}.ts`, `studio/attachments.service.ts`, `studio/file-type.ts`, `studio/purge.service.ts` | No defect. Limits: no range requests; CSV links export the full history | — | knowledge upload → index → cited answer, image and video download links in the browser (02:30Z) |
 
 ## Defect log
 
+Defects found during the build, by whoever found them. "Regression run" names the check ASTRA ran after the fix.
+
 | # | Found by | Reproduction | Cause | Assigned | Fix reviewed | Regression run |
 |---|----------|--------------|-------|----------|--------------|----------------|
+| 1 | TERRA | Daily-spend test fails; rows written 3.5 h off | pg driver adapter sends UTC text without offset while the session ran in Asia/Tehran | ASTRA (`packages/database`) | yes | `test/billing` daily-spend test passes; all later runs |
+| 2 | ASTRA | `test/gateway` with `REDIS_KEY_PREFIX=astra:` → 5 files fail | Harness hard-coded the `nova:` prefix | NOVA | yes | `test/gateway test/limits` 114 passed under `astra:` |
+| 3 | ASTRA (screenshots) | Admin payments: Invoice column clipped; table actions off-screen at 390 px | Fixed-width tables | LUNA | yes | browser pass at G4 (card rows, sticky actions) |
+| 4 | ASTRA (code review) | Written-off amounts could be read as revenue in reports | Report summed charged + written-off | TERRA | yes | `test/billing/reports/financial-report.test.ts` (write-offs kept out of revenue) |
+| 5 | ASTRA (code review) | Audit entry could be missing after a committed business change | Audit written after commit | all API owners, contract 0.1.3 | yes | suites of each domain; create-operator "keeps no account when the audit entry cannot be written" |
+| 6 | ASTRA (code review) | Sweeper could release the hold of a request already sent to a provider | Expiry looked at time only | TERRA + NOVA, contract 0.1.4 | yes | `test/billing` and `test/gateway` in the 619-test run |
+| 7 | ORION / ASTRA | Workspace deleted while it still held credit | Deletion did not look at the wallet | ORION + TERRA, contract 0.1.7 | yes | identity + billing suites; `CREDIT_CHANGED`, `CREDIT_REMAINING` cases |
+| 8 | ASTRA (failover check) | `POST /api/admin/pricing` refused `"2.00"` | Money input required exactly nine fraction digits | TERRA, contract 0.1.9 | yes | `packages/contracts/test/money.test.ts`; billing suite |
+| 9 | SOL | `next dev` on port 3110 reachable from the network for a few minutes | Command in CLAUDE.md had no `--hostname 127.0.0.1` | ASTRA | — | netstat: no project listener on 0.0.0.0 |
+| 10 | ATLAS (e2e) | Invitation acceptance failed in 4 of 54 Playwright tests | Dialog refetched the preview of a token that had just been spent | LUNA | yes | Playwright 54 passed (G4) |
+| 11 | ASTRA (decision) | A plain member could read the workspace wallet balance | Endpoint open to members | TERRA + LUNA | yes | member pass in the browser (G4); isolation suite |
+| 12 | ASTRA (code review) | `?key=` accepted as an API key on every route | Gemini dialect handling applied globally | ORION | yes | identity suite |
+| 13 | ASTRA | API could not boot for about a minute at 01:24Z | NOVA mid-edit in the shared tree (provider injected before it was in the module) | NOVA (process: atomic edits) | — | later boots and runs |
+| 14 | ASTRA (browser, G4) | Member overview: "Your requests" shows 10 while the member made 17 requests | Tiles count wallet-funded usage only and do not say so | LUNA (label) | open | |
+| 15 | ASTRA / LUNA | Date inputs show `mm/dd/yyyy` in fa; percent digits and per-million wording in fa | Native date control; copy | LUNA | open (second round) | |
 
 ## Feature status matrix
 
