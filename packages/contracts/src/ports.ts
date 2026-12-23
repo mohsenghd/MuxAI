@@ -144,6 +144,8 @@ export type DomainEvent =
   | { type: 'member.removed'; workspaceId: string; userId: string }
   | { type: 'workspace.created'; workspaceId: string }
   | { type: 'workspace.suspended'; workspaceId: string }
+  | { type: 'workspace.deleted'; workspaceId: string }
+  | { type: 'user.deleted'; userId: string }
   | { type: 'provider.health_changed'; providerId: string; healthy: boolean }
   | { type: 'provider.low_balance'; providerId: string };
 
