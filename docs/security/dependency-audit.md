@@ -4,6 +4,10 @@ Run 2026-12-23 against the public npm registry (`https://registry.npmjs.org/`), 
 It sends package names and versions only. An advisory database changes daily: re-run before every
 release.
 
+Re-run the same day after `undici` 8.14.1 became a direct dependency of `packages/gateway` (it was
+already installed as a development dependency): the four commands gave the same results, and
+`undici` is now listed as a production package (MIT) in `licences.md` and the SBOM.
+
 ## Result
 
 | Command | Result |

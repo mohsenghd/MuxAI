@@ -52,11 +52,11 @@ Garnet is downloaded by `start.ps1` and checked against a pinned SHA-512. Both a
 development data services. **Before redistributing an installation that contains them,** add the
 missing licence texts, or use a PostgreSQL and Redis installation supplied by the operator.
 
-## Production npm dependencies (407)
+## Production npm dependencies (408)
 
 | Licence | Packages |
 |---|---|
-| MIT | 349 |
+| MIT | 350 |
 | Apache-2.0 | 21 |
 | ISC | 19 |
 | BSD-3-Clause | 9 |
@@ -459,6 +459,7 @@ missing licence texts, or use a PostgreSQL and Redis installation supplied by th
 | type-fest | 5.10.0 | (MIT OR CC0-1.0) | `node_modules/.pnpm/type-fest@5.10.0/node_modules/type-fest/license-cc0` |
 | uid | 2.0.2 | MIT | `node_modules/.pnpm/uid@2.0.2/node_modules/uid/license` |
 | uint8array-extras | 1.6.0 | MIT | `node_modules/.pnpm/uint8array-extras@1.6.0/node_modules/uint8array-extras/license` |
+| undici | 8.14.1 | MIT | `node_modules/.pnpm/undici@8.14.1/node_modules/undici/LICENSE` |
 | undici-types | 7.24.6 | MIT | `node_modules/.pnpm/undici-types@7.24.6/node_modules/undici-types/LICENSE` |
 | unified | 11.0.5 | MIT | `node_modules/.pnpm/unified@11.0.5/node_modules/unified/license` |
 | unist-util-is | 6.0.1 | MIT | `node_modules/.pnpm/unist-util-is@6.0.1/node_modules/unist-util-is/license` |

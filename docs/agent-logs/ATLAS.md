@@ -210,3 +210,19 @@ Model: Sonnet 5.6 (`claude-sonnet-5-6`).
   clean; `reconcile.js` and `rotate-keys.js credentials --check | api-keys` against an empty private database, exit 0;
   Idempotency-Key example over HTTP on port 4140.
 - Waiting: chaos (c), soak, recorded performance runs, H10 rehearsals, e2e specs; re-run `supply-chain.mjs`.
+
+## ATLAS report — Phase 2: recovery procedure, Supply e2e suite, Idempotency-Key chaos, supply chain (2026-12-23)
+
+Model: Sonnet 5.6 (`claude-sonnet-5-6`).
+
+- `operations.md`: recovery of a sole locked-out operator (`create-operator --additional`, then reset), run over
+  HTTP on a private database; README and README.fa corrected.
+- E2E: `tests/e2e/supply-stack.mjs` (private stack, synthetic supplier, ports 4141/4142/3122),
+  `playwright.supply.config.ts`, `specs/supply/`. 13 tests x fa/en x 1440/375: 47 passed, 5 failed. Both
+  failures are product defects, not weakened: (1) pool-draft preview with the default model choice answers 400
+  (all four projects); (2) Incidents at 1440 LTR, the disabled Acknowledge button covers Resolve (desktop-en).
+  The Phase 1 browser suite was not re-run (its config now ignores `supply/**`; screenshot folder is overridable).
+- Chaos: `tests/chaos/kill-api-idempotency.mjs` PASS (6 probes), one supplier dispatch, nothing charged.
+- Supply chain regenerated: 408 production packages (undici now production), 4 flagged licences, 811 SBOM
+  components; `pnpm audit` 4 advisories (dev paths), `--prod` none.
+- Waiting: chaos (c), soak, recorded performance runs, H10 rehearsals.

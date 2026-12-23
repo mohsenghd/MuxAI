@@ -318,13 +318,22 @@ export class Harness {
     this.note(`customer hold lifetime set to ${HOLD_TTL_SECONDS} s in this private database`);
   }
 
-  chat({ key = 0, content, stream = true, maxTokens = 100, signal, model = 'muxai-demo-small' }) {
+  chat({
+    key = 0,
+    content,
+    stream = true,
+    maxTokens = 100,
+    signal,
+    model = 'muxai-demo-small',
+    headers = {},
+  }) {
     const workspace = this.dataset.workspaces[key % this.dataset.workspaces.length];
     return fetch(`${this.api}/v1/chat/completions`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${workspace.apiKey.secret}`,
         'content-type': 'application/json',
+        ...headers,
       },
       body: JSON.stringify({
         model,
@@ -352,12 +361,15 @@ export class Harness {
   }
 
   /** Kills the API in the middle of a streamed answer; returns the hold it leaves behind. */
-  async killApiMidStream({ killName = 'api', model = undefined } = {}) {
-    const response = await this.chat({
+  async killApiMidStream({ killName = 'api', model = undefined, headers = {} } = {}) {
+    // Kept, so that a scenario can send exactly the same request again.
+    this.midStreamRequest = {
       content: 'Chaos request. [[demo:tokens=600]] [[demo:chunk_delay=100]]',
       maxTokens: 700,
+      headers,
       ...(model ? { model } : {}),
-    });
+    };
+    const response = await this.chat(this.midStreamRequest);
     if (!response.ok) throw new Failed(`stream refused: HTTP ${response.status}`);
     const reader = response.body.getReader();
     const decoder = new TextDecoder();

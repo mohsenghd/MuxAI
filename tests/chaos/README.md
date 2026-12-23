@@ -5,12 +5,13 @@ API into `apps/api/dist-ch_<name>`, seeds it, starts its own API and worker on 1
 them and then runs the invariant probes. It kills only processes it started, by PID. Demo provider
 only. The data services must be running (`pnpm services:start`).
 
-| Command                                   | Scenario                                                                     | Time               |
-| ----------------------------------------- | ---------------------------------------------------------------------------- | ------------------ |
-| `node tests/chaos/kill-api-midstream.mjs` | (a) API killed during a streamed answer                                      | about 2 min        |
-| `node tests/chaos/kill-worker.mjs`        | (b) worker killed while a document and an expired hold are due               | about 2 min        |
-| `node tests/chaos/restart-data.mjs`       | (c) PostgreSQL and Garnet restarted under light load; **isolated copy only** | about 3 min        |
-| `node tests/chaos/soak.mjs --minutes 30`  | soak (H11); `--clients 5`                                                    | the minutes plus 1 |
+| Command                                     | Scenario                                                                                     | Time               |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------ |
+| `node tests/chaos/kill-api-midstream.mjs`   | (a) API killed during a streamed answer                                                      | about 2 min        |
+| `node tests/chaos/kill-api-idempotency.mjs` | API killed, then the same `Idempotency-Key` repeated until after `gateway.close-interrupted` | about 12 min       |
+| `node tests/chaos/kill-worker.mjs`          | (b) worker killed while a document and an expired hold are due                               | about 2 min        |
+| `node tests/chaos/restart-data.mjs`         | (c) PostgreSQL and Garnet restarted under light load; **isolated copy only**                 | about 3 min        |
+| `node tests/chaos/soak.mjs --minutes 30`    | soak (H11); `--clients 5`                                                                    | the minutes plus 1 |
 
 Options: `--name chaos`, `--api-port 4148`, `--synthetic-port 4145`, `--skip-build`, `--push` (schema
 with `prisma db push`; needed only while the supply tables have no migration).

@@ -179,6 +179,15 @@ Browser tests need an installed Chrome or Edge and a running stack:
 pnpm --filter @muxai/e2e exec playwright test
 ```
 
+The Supply section has its own suite (both languages, 1440 and 375 px). One command builds and
+starts a private stack with the synthetic supplier (database `muxai_test_atlas`, dropped and
+recreated; ports 4141, 4142 and 3122), runs the suite and stops it:
+
+```powershell
+node tests/e2e/supply-stack.mjs
+node tests/e2e/supply-stack.mjs -- --project desktop-en   # arguments after -- go to Playwright
+```
+
 A second, separate stack (own ports, database, logs and credentials file) is started by setting
 `MUXAI_AGENT` to a short name and `DATABASE_URL` to a `muxai_test_<name>` database.
 
@@ -209,5 +218,5 @@ A second, separate stack (own ports, database, logs and credentials file) is sta
 - Batches have no discount.
 - Alert thresholds (default 70, 90, 100 %) are platform-wide settings, not per workspace.
 - Gemini clients must set the API version to `v1beta`.
-- The only operator who loses both the second-factor device and the recovery codes has no
-  supported way back in.
+- An operator who loses the second-factor device and the recovery codes needs another operator, or
+  someone with shell access to the server ([procedure](docs/operations.md#recovery-when-there-is-no-other-operator)).

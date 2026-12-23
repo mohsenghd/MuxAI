@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
-  "serialNumber": "urn:uuid:217a196c-8d6b-46b0-bf2b-16a3b7d29af9",
+  "serialNumber": "urn:uuid:24fe2f50-5f29-4d81-8fb4-ac506bce8afb",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-23T09:17:26.187Z",
+    "timestamp": "2026-12-23T11:02:28.298Z",
     "lifecycles": [
       {
         "phase": "build"
@@ -32544,13 +32544,6 @@
       "version": "8.14.1",
       "purl": "pkg:npm/undici@8.14.1",
       "bom-ref": "pkg:npm/undici@8.14.1",
-      "scope": "excluded",
-      "properties": [
-        {
-          "name": "cdx:npm:package:development",
-          "value": "true"
-        }
-      ],
       "description": "An HTTP/1.1 client, written from scratch for Node.js",
       "licenses": [
         {
@@ -38476,6 +38469,7 @@
         "pkg:npm/tw-animate-css@1.5.0",
         "pkg:npm/typescript-eslint@8.77.0",
         "pkg:npm/typescript@6.0.3",
+        "pkg:npm/undici@8.14.1",
         "pkg:npm/unpdf@3.1.0",
         "pkg:npm/unplugin-swc@2.0.0",
         "pkg:npm/vite@8.4.5",

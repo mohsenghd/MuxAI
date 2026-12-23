@@ -125,8 +125,36 @@ in the last 15 minutes.
 2. Both lost: **another** operator resets it (`POST /api/admin/users/<id>/second-factor/reset`, or
    from the user list in the operator console). That operator needs a fresh code if they have one. The user's sessions end and
    they sign in with the password alone, then enrol again. Verify who is asking before doing this.
-3. The only operator has lost both: there is no command or screen for this. Keep a second operator,
-   or keep the recovery codes somewhere safe.
+3. The only operator has lost both: create a second operator from the command line and let that one
+   do step 2.
+
+### Recovery when there is no other operator
+
+> **This needs a shell on the server and the installation's configuration** (`.env` with the database
+> address and keys). Whoever has that access can make themselves an operator. Protect it, and treat
+> every use of this procedure as a security event to be recorded and reviewed.
+
+1. After `pnpm build`, from the repository root, create a temporary operator. The password is typed at
+   the hidden prompt, never given as an argument:
+
+   ```powershell
+   node apps/api/dist/create-operator.js --email <temporary address> --additional
+   ```
+
+   Without `--additional` the command refuses while an active operator exists, also one who cannot
+   sign in. It never changes an existing account, so use a new address.
+2. Sign in as the temporary operator. It has no second factor, so no code is asked for.
+3. Reset the locked operator's second factor (step 2 above). If the password is lost too, issue a
+   password reset link for that account from the same list.
+4. The first operator signs in with the password alone, enrols again and stores the new recovery
+   codes.
+5. The first operator removes the temporary account's operator rights.
+
+The audit log records `operator.created` (source `cli`, `additional: true`) and
+`second_factor.reset`. Run on this machine against a private database (the `node` form, with the
+password piped in; the hidden prompt was not tried by hand): enrol, password-only sign-in refused,
+command refused without `--additional`, temporary operator created, factor reset, password-only
+sign-in accepted, temporary operator's rights removed.
 
 ## Reconciliation
 
@@ -181,6 +209,7 @@ database that it drops and recreates, starts its own processes and stops only th
 ```powershell
 node tests/chaos/kill-api-midstream.mjs            # API killed during a streamed answer
 node tests/chaos/kill-api-midstream.mjs --supply   # the same through supply routing
+node tests/chaos/kill-api-idempotency.mjs          # the same, then the Idempotency-Key is repeated
 node tests/chaos/kill-worker.mjs                   # worker killed with work due
 node tests/chaos/soak.mjs --minutes 30             # soak
 ```

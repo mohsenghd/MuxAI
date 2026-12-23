@@ -39,7 +39,8 @@ export default defineConfig<Options>({
     ...(['desktop', 'mobile'] as const).flatMap((size) =>
       (['fa', 'en'] as const).map((uiLocale) => ({
         name: `${size}-${uiLocale}`,
-        testIgnore: 'startup/**',
+        // The Supply specs need their own stack and widths: playwright.supply.config.ts.
+        testIgnore: ['startup/**', 'supply/**'],
         use: { ...viewports[size], uiLocale, locale: uiLocale === 'fa' ? 'fa-IR' : 'en-US' },
       })),
     ),

@@ -21,7 +21,9 @@ const credentialsFile =
   path.join(
     root,
     '.local',
-    process.env.MUXAI_AGENT ? `demo-credentials-${process.env.MUXAI_AGENT}.txt` : 'demo-credentials.txt',
+    process.env.MUXAI_AGENT
+      ? `demo-credentials-${process.env.MUXAI_AGENT}.txt`
+      : 'demo-credentials.txt',
   );
 
 export const USERS = {
@@ -39,7 +41,12 @@ function translator(locale: UiLocale): Translate {
     const [namespace, ...rest] = key.split('.') as [string, ...string[]];
     let node: unknown =
       files.get(namespace) ??
-      JSON.parse(readFileSync(path.join(root, 'apps', 'web', 'messages', locale, `${namespace}.json`), 'utf8'));
+      JSON.parse(
+        readFileSync(
+          path.join(root, 'apps', 'web', 'messages', locale, `${namespace}.json`),
+          'utf8',
+        ),
+      );
     files.set(namespace, node);
     for (const part of rest) node = (node as Record<string, unknown> | undefined)?.[part];
     if (typeof node !== 'string') throw new Error(`no message "${key}" for ${locale}`);
@@ -76,8 +83,12 @@ export class Session {
       window: window.innerWidth,
     }));
     expect(layout.direction, 'document direction').toBe(this.locale === 'fa' ? 'rtl' : 'ltr');
-    expect.soft(layout.content, `horizontal overflow on ${this.page.url().split('#')[0]}`).toBeLessThanOrEqual(this.width);
-    expect.soft(layout.window, 'layout viewport grew beyond the device').toBeLessThanOrEqual(this.width);
+    expect
+      .soft(layout.content, `horizontal overflow on ${this.page.url().split('#')[0]}`)
+      .toBeLessThanOrEqual(this.width);
+    expect
+      .soft(layout.window, 'layout viewport grew beyond the device')
+      .toBeLessThanOrEqual(this.width);
   }
 
   /** `mask` hides anything that must not end up in a committed image (links with tokens). */
@@ -91,11 +102,16 @@ export class Session {
     // image with an open dialog to the viewport.
     await this.page.evaluate(() => window.scrollTo(0, 0));
     const dialog = await this.page.getByRole('dialog').count();
-    await this.page.screenshot({ path: path.join(this.shots, `${name}.png`), fullPage: dialog === 0, mask });
+    await this.page.screenshot({
+      path: path.join(this.shots, `${name}.png`),
+      fullPage: dialog === 0,
+      mask,
+    });
   }
 
   async signIn(email: string, t: Translate): Promise<void> {
-    const password = (JSON.parse(readFileSync(credentialsFile, 'utf8')) as Credentials).users[email]?.password;
+    const password = (JSON.parse(readFileSync(credentialsFile, 'utf8')) as Credentials).users[email]
+      ?.password;
     expect(Boolean(password), `no stored password for ${email}`).toBe(true);
     await this.open('/sign-in');
     await this.page.getByLabel(t('auth.email'), { exact: true }).fill(email);
@@ -129,7 +145,11 @@ export const test = base.extend<Fixtures>({
     const contexts: Awaited<ReturnType<Browser['newContext']>>[] = [];
     const options = testInfo.project.use;
     const width = options.viewport?.width ?? 1440;
-    const shots = path.join(root, 'docs', 'screenshots', 'acceptance', `${uiLocale}-${width}`);
+    // The committed images are only rewritten by the suite that owns them.
+    const shots = path.join(
+      process.env.E2E_SCREENSHOT_DIR ?? path.join(root, 'docs', 'screenshots', 'acceptance'),
+      `${uiLocale}-${width}`,
+    );
     mkdirSync(shots, { recursive: true });
 
     await use(async () => {
