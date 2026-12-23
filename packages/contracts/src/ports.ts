@@ -57,6 +57,11 @@ export interface DirectoryPort {
   isActiveMember(workspaceId: string, userId: string): Promise<boolean>;
   getApiKeyNames(workspaceId: string, apiKeyIds: string[]): Promise<Map<string, string>>;
   /**
+   * True when the key exists in the workspace and is neither revoked nor expired now. For work that
+   * runs long after the key was authenticated (batches); request authentication does not use it.
+   */
+  isApiKeyActive(workspaceId: string, apiKeyId: string): Promise<boolean>;
+  /**
    * Hard spending cap configured on an API key (configuration lives with the key; billing keeps
    * the consumed/reserved counters and enforces it inside the reservation). `null` = no cap.
    */

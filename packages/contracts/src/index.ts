@@ -16,6 +16,7 @@
 // 0.1.5  BillingPort.getWorkspaceCredit (used by identity before a workspace deletion).
 // 0.1.6  RouteCostPort / RouteCost (token ROUTE_COST_PORT): billing's minimum-price check at publication.
 // 0.1.7  BillingPort.closeWallet (workspace deletion closes the wallet in its own transaction).
+// 0.1.8  DirectoryPort.isApiKeyActive (batch items re-check their key before they start).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
