@@ -1,8 +1,6 @@
 // AI Studio models. Owner: SOL.
 // Cross-domain references (workspaceId, userId) are plain strings: no relations to other domains.
 // Temporary conversations are never written to any of these tables.
-// Next wave (assistants, documents + chunks, media jobs) adds its own models here; a
-// conversation can then gain a nullable assistantId without changing what exists.
 
 enum StudioMessageRole {
   USER
@@ -36,12 +34,15 @@ model StudioConversation {
   title              String   @default("")
   model              String
   systemInstructions String?  @map("system_instructions")
+  /// Set when the conversation uses an assistant; cleared if that assistant is deleted.
+  assistantId        String?  @map("assistant_id")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
   lastMessageAt      DateTime @default(now()) @map("last_message_at") @db.Timestamptz(3)
 
   messages    StudioMessage[]
   attachments StudioAttachment[]
+  assistant   StudioAssistant?   @relation(fields: [assistantId], references: [id], onDelete: SetNull)
 
   @@index([workspaceId, userId, lastMessageAt])
   @@map("studio_conversations")
@@ -70,6 +71,14 @@ model StudioMessage {
   usageSource       String? @map("usage_source")
   /// Amount billing charged, integer nano-USD. Null when the gateway did not report it.
   chargedNanoUsd    BigInt? @map("charged_nano_usd")
+
+  /// Older history messages left out to fit the model's context window.
+  omittedMessages Int     @default(0) @map("omitted_messages")
+  /// [{ "documentId", "chunkId" }] in marker order. Excerpts are read at view time, so a reader
+  /// only ever sees what they may still read.
+  citations       Json?
+  /// Assistant tool steps: [{ "tool", "summary" }].
+  steps           Json?
 
   requestId    String?  @map("request_id")
   errorCode    String?  @map("error_code")
@@ -106,4 +115,142 @@ model StudioAttachment {
 
   @@index([workspaceId, userId, conversationId])
   @@map("studio_attachments")
+}
+
+enum StudioVisibility {
+  PRIVATE
+  WORKSPACE
+}
+
+/// A named preset. PRIVATE: only its owner. WORKSPACE: every member may use it; the owner and
+/// workspace admins may change it.
+model StudioAssistant {
+  id              String           @id @default(cuid())
+  workspaceId     String           @map("workspace_id")
+  ownerUserId     String           @map("owner_user_id")
+  visibility      StudioVisibility @default(PRIVATE)
+  name            String
+  description     String           @default("")
+  instructions    String           @default("")
+  model           String
+  temperature     Float?
+  maxOutputTokens Int?             @map("max_output_tokens")
+  /// Names of read-only tools: "knowledge_search", "calculator".
+  tools           String[]         @default([])
+  /// Model calls one answer may take.
+  maxSteps        Int              @default(4) @map("max_steps")
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  conversations StudioConversation[]
+  documents     StudioAssistantDocument[]
+
+  @@index([workspaceId, visibility])
+  @@map("studio_assistants")
+}
+
+model StudioAssistantDocument {
+  assistantId String @map("assistant_id")
+  documentId  String @map("document_id")
+  workspaceId String @map("workspace_id")
+
+  assistant StudioAssistant @relation(fields: [assistantId], references: [id], onDelete: Cascade)
+  document  StudioDocument  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@id([assistantId, documentId])
+  @@map("studio_assistant_documents")
+}
+
+enum StudioDocumentStatus {
+  PENDING
+  PROCESSING
+  READY
+  /// A PDF without an extractable text layer (scanned). Nothing is indexed.
+  NEEDS_OCR
+  FAILED
+}
+
+/// A knowledge base document. The file lives in private storage (area "documents").
+model StudioDocument {
+  id             String               @id @default(cuid())
+  workspaceId    String               @map("workspace_id")
+  ownerUserId    String               @map("owner_user_id")
+  visibility     StudioVisibility     @default(PRIVATE)
+  name           String
+  mediaType      String               @map("media_type")
+  size           Int
+  objectId       String               @map("object_id")
+  status         StudioDocumentStatus @default(PENDING)
+  errorCode      String?              @map("error_code")
+  chunkCount     Int                  @default(0) @map("chunk_count")
+  embeddingModel String?              @map("embedding_model")
+  /// Indexed with demo embeddings.
+  demo           Boolean              @default(false)
+  /// Total charged for indexing, integer nano-USD.
+  chargedNanoUsd BigInt?              @map("charged_nano_usd")
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  chunks     StudioChunk[]
+  assistants StudioAssistantDocument[]
+
+  @@index([workspaceId, visibility])
+  @@index([workspaceId, ownerUserId])
+  @@map("studio_documents")
+}
+
+model StudioChunk {
+  id          String  @id @default(cuid())
+  workspaceId String  @map("workspace_id")
+  documentId  String  @map("document_id")
+  position    Int
+  /// Page the chunk starts on (PDF only).
+  page        Int?
+  text        String
+  embedding   Float[]
+
+  document StudioDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, position])
+  @@index([workspaceId, documentId])
+  @@map("studio_chunks")
+}
+
+enum StudioMediaStatus {
+  QUEUED
+  RUNNING
+  COMPLETE
+  FAILED
+  CANCELLED
+}
+
+/// One image, speech, transcription or video generation.
+model StudioMediaJob {
+  id             String            @id @default(cuid())
+  workspaceId    String            @map("workspace_id")
+  userId         String            @map("user_id")
+  /// "image" | "speech" | "transcription" | "video"
+  operation      String
+  model          String
+  prompt         String            @default("")
+  /// Request options without file contents.
+  params         Json
+  status         StudioMediaStatus @default(QUEUED)
+  /// 0 to 100.
+  progress       Int               @default(0)
+  /// The result came from a local demo fixture.
+  demo           Boolean           @default(false)
+  /// Stored result files: [{ "objectId", "name", "mediaType", "size" }]
+  files          Json?
+  /// Stored input file (transcription audio, source image).
+  input          Json?
+  text           String?
+  errorCode      String?           @map("error_code")
+  requestId      String?           @map("request_id")
+  chargedNanoUsd BigInt?           @map("charged_nano_usd")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([workspaceId, userId, createdAt])
+  @@map("studio_media_jobs")
 }

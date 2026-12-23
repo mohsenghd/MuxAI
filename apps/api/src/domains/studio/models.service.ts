@@ -31,6 +31,11 @@ export class StudioModelsService {
     return model;
   }
 
+  /** Models the member's plan allows; null when it does not restrict them. */
+  async planModels(principal: SessionPrincipal): Promise<string[] | null> {
+    return (await this.entitlements.getAllowance(principal))?.allowedModels ?? null;
+  }
+
   async context(principal: SessionPrincipal): Promise<StudioContextDto> {
     let allowance: StudioContextDto['allowance'] = null;
     let allowanceUnavailable: StudioContextDto['allowanceUnavailable'] = null;

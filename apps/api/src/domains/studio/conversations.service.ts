@@ -13,7 +13,9 @@ import type {
 } from '@muxai/contracts';
 import { PrismaService } from '../../common/prisma.service.ts';
 import { AttachmentsService } from './attachments.service.ts';
-import { toAttachmentDto, toConversationDto, toMessageDto } from './mappers.ts';
+import { AssistantsService } from './assistants.service.ts';
+import { KnowledgeService } from './knowledge.service.ts';
+import { citationRefs, toAttachmentDto, toConversationDto, toMessageDto } from './mappers.ts';
 import { StudioModelsService } from './models.service.ts';
 
 export const ownerOf = (principal: SessionPrincipal) => ({
@@ -27,6 +29,8 @@ export class ConversationsService {
     private readonly prisma: PrismaService,
     private readonly models: StudioModelsService,
     private readonly attachments: AttachmentsService,
+    private readonly assistants: AssistantsService,
+    private readonly knowledge: KnowledgeService,
   ) {}
 
   async list(principal: SessionPrincipal, query: PageQuery): Promise<ApiPage<ConversationDto>> {
@@ -44,11 +48,14 @@ export class ConversationsService {
   }
 
   async create(principal: SessionPrincipal, input: CreateConversation): Promise<ConversationDto> {
-    await this.models.require(principal, input.model);
+    const assistant = input.assistantId ? await this.assistants.require(principal, input.assistantId) : null;
+    const model = assistant?.model ?? input.model;
+    await this.models.require(principal, model);
     const row = await this.prisma.client.studioConversation.create({
       data: {
         ...ownerOf(principal),
-        model: input.model,
+        model,
+        assistantId: assistant?.id ?? null,
         title: input.title ?? '',
         systemInstructions: input.systemInstructions?.trim() || null,
       },
@@ -67,7 +74,11 @@ export class ConversationsService {
     if (!row) throw AppError.notFound();
     return {
       ...toConversationDto(row),
-      messages: row.messages.map(toMessageDto),
+      messages: await Promise.all(
+        row.messages.map(async (message) =>
+          toMessageDto(message, await this.knowledge.citations(principal, citationRefs(message.citations))),
+        ),
+      ),
       pendingAttachments: row.attachments.map(toAttachmentDto),
     };
   }

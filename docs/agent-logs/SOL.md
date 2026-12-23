@@ -35,3 +35,55 @@ Integration requirements:
 - Seed (ATLAS): a subscription seat for the demo member, and demo customer prices.
 - A vision-capable model is needed for image attachments to work end to end (demo models have none).
 - `apps/web/test/studio/studio-lib.test.ts` sits in LUNA's test folder (web vitest only includes test/**).
+
+## SOL report — interim: real billing, web build, context budget, stopped charge (items 1-4)
+
+Work completed:
+- Real billing module in `test/studio/billing.test.ts` (no fakes): seat allowance consumed, wallet unchanged,
+  402 ALLOWANCE_EXHAUSTED with resetAt, seatless member 402 NO_ACTIVE_SUBSCRIPTION, 403 MODEL_NOT_IN_PLAN,
+  stopped answer stores its charge, reconciliation clean.
+- Web build passes with `NEXT_DIST_DIR=.next-sol`; `next-env.d.ts` restored to the git content.
+- Context budget (`domains/studio/context-budget.ts`): oldest turns first, system and latest user turn kept,
+  `omittedMessages` stored and shown in fa/en.
+- Manual G3 check on `muxai_test_sol`: ATLAS seed, sign in as member@funded.demo.muxai.test, one chat,
+  allowance consumed by exactly the charge, wallet unchanged (temporary test, removed afterwards).
+
+Files modified: studio domain (context-budget.ts, chat.service.ts, stream-run.ts, mappers.ts), studio.prisma
+(`omitted_messages`), contracts http/studio.ts, web features/studio (chat.tsx, message.tsx), messages/*/studio.json,
+test/studio (billing, context-budget, subscription added; gateway.test.ts and fake-billing.ts deleted).
+Dependencies added: none.
+
+Tests executed: `vitest run test/studio` (api, muxai_test_sol, REDIS_KEY_PREFIX=sol:), web `vitest run test/studio`,
+both typechecks, eslint on studio paths, prisma validate, web build, browser check of the trimming note (en 1440, fa 390).
+Actual results: api 33 passed, 1 skipped (manual server); web 7 passed; web typecheck and eslint clean; api typecheck
+has 2 errors, both in NOVA's unfinished gateway files.
+
+Known limitations: chat.test.ts still uses a fake GatewayClient and fake EntitlementPort (protocol and error paths).
+context-budget.test.ts is a pure unit test.
+Integration requirements: third migration for `studio_messages.omitted_messages` BEFORE running an API built from
+this tree against `muxai_dev`.
+
+## SOL report — Wave 3: comparison, assistants, knowledge base, media studios (items 5-8)
+
+Work completed:
+- Comparison: up to three models, one gateway call each (own reservation, stop, time, tokens, charge);
+  per-model and combined maximum cost before running.
+- Knowledge base: PDF/TXT/Markdown, private or workspace, `studio.ingest` job, demo embeddings labelled,
+  scanned/unreadable files reported, signed downloads, delete removes passages and file.
+- Assistants: private or shared presets, bounded steps, `knowledge_search` and `calculator` only, cited
+  excerpts re-checked against the reader's access on every view.
+- Media: image, speech, transcription (WAV), video as `studio.media` jobs with progress and cancel; demo
+  labelled in UI, API, record and file name; unavailable state when no capable model.
+- Purge on `workspace.deleted` / `user.deleted`.
+
+Tests executed: `vitest run test/studio` (muxai_test_sol, prefix sol:) 50 passed, 1 skipped (manual server);
+web vitest 19 passed; api and web typecheck clean; eslint on studio paths clean; web build passed;
+Playwright on Edge (en/fa, 1440/390) for knowledge, assistants, cited chat, comparison, image, audio, video.
+`vitest run test/isolation`: 33 passed, 1 failed (reviewed route list lacks the new studio routes; ORION's file).
+
+Known limitations: no image edit; transcription takes WAV only; a media job whose worker dies stays RUNNING
+until cancelled; indexing cost is not stored per document (`embed` returns no `charged`); cancelling a
+media job the provider already started leaves its hold in RECONCILE; assistants exercised with the demo
+provider only; live-mode unavailable state not exercised in a browser.
+Integration requirements: ORION add studio routes to the isolation test's reviewed list; worker process
+needed for indexing and media.

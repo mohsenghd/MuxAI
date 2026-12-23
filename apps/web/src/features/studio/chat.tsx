@@ -7,7 +7,7 @@ import {
   type StudioContextDto,
   type StudioStreamEvent,
 } from '@muxai/contracts';
-import { Button, Checkbox, Dialog, DialogContent, EmptyState, ErrorState, SkeletonRows, Textarea, toast } from '@muxai/ui';
+import { Button, Checkbox, Dialog, DialogContent, EmptyState, ErrorState, Select, SkeletonRows, Textarea, toast } from '@muxai/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { History, MessageSquare, Paperclip, SendHorizontal, Square, VenetianMask } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -29,9 +29,11 @@ interface Live {
 
 function apply(live: Live, event: StudioStreamEvent): Live {
   const answer = { ...live.answer };
-  if (event.type === 'started') Object.assign(answer, { model: event.model, demo: event.demo });
+  if (event.type === 'started') Object.assign(answer, { model: event.model, demo: event.demo, omittedMessages: event.omittedMessages });
   if (event.type === 'delta') answer.text += event.text;
   if (event.type === 'reasoning') answer.reasoning = (answer.reasoning ?? '') + event.text;
+  if (event.type === 'step') answer.steps = [...(answer.steps ?? []), event.step];
+  if (event.type === 'citations') answer.citations = event.citations;
   if (event.type === 'usage') Object.assign(answer, { usage: event.usage, charged: event.charged });
   if (event.type === 'finish') answer.status = event.status;
   if (event.type === 'error') Object.assign(answer, { status: 'ERROR', failure: event });
@@ -40,13 +42,23 @@ function apply(live: Live, event: StudioStreamEvent): Live {
 
 const emptyAnswer: ShownMessage = { role: 'assistant', text: '', status: 'STREAMING' };
 
-export function Chat({ workspaceId, context }: { workspaceId: string; context: StudioContextDto }) {
+export function Chat({
+  workspaceId,
+  context,
+  start,
+}: {
+  workspaceId: string;
+  context: StudioContextDto;
+  /** A request from the assistants tab to begin a chat; `at` tells two requests apart. */
+  start: { assistantId: string; at: number } | null;
+}) {
   const t = useTranslations('studio');
   const common = useTranslations('common');
   const describe = useStudioError();
   const client = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
   const [temporary, setTemporary] = useState(false);
+  const [chosenAssistant, setChosenAssistant] = useState<string | null>(null);
   const [history, setHistory] = useState<ShownMessage[]>([]);
   const [live, setLive] = useState<Live | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,9 +82,12 @@ export function Chat({ workspaceId, context }: { workspaceId: string; context: S
     // An answer still being written (another tab, or just stopped) is polled until it is final.
     refetchInterval: (query) => (query.state.data?.messages.some((m) => m.status === 'STREAMING') ? 1_000 : false),
   });
+  const assistants = useQuery({ queryKey: ['ws', workspaceId, 'studio', 'assistants'], queryFn: studioApi.assistants });
   const conversation = temporary ? undefined : detail.data;
+  const assistantId = temporary ? null : selected ? (conversation?.assistantId ?? null) : chosenAssistant;
+  const assistant = assistants.data?.find((a) => a.id === assistantId);
   const fallback = context.models[0]?.id ?? '';
-  const model = chosenModel ?? conversation?.model ?? fallback;
+  const model = assistant?.model ?? chosenModel ?? conversation?.model ?? fallback;
   const system = instructions ?? conversation?.systemInstructions ?? '';
 
   useEffect(() => () => stopper.current?.abort(), []);
@@ -80,7 +95,8 @@ export function Chat({ workspaceId, context }: { workspaceId: string; context: S
     bottom.current?.scrollIntoView({ block: 'nearest' });
   }, [live?.answer.text, conversation?.messages.length, history.length]);
 
-  const reset = (next: { selected?: string | null; temporary?: boolean }) => {
+  const reset = (next: { selected?: string | null; temporary?: boolean; assistant?: string | null }) => {
+    setChosenAssistant(next.assistant ?? null);
     setSelected(next.selected ?? null);
     setTemporary(next.temporary ?? false);
     setHistory([]);
@@ -92,9 +108,18 @@ export function Chat({ workspaceId, context }: { workspaceId: string; context: S
     setListOpen(false);
   };
 
+  useEffect(() => {
+    if (start) reset({ assistant: start.assistantId });
+    // Only a new request resets the chat.
+  }, [start?.at]);
+
   const ensureConversation = async (): Promise<string> => {
     if (selected) return selected;
-    const created = await studioApi.create({ model, systemInstructions: system });
+    const created = await studioApi.create({
+      model,
+      systemInstructions: system,
+      ...(chosenAssistant ? { assistantId: chosenAssistant } : {}),
+    });
     setSelected(created.id);
     void client.invalidateQueries({ queryKey: listKey });
     return created.id;
@@ -196,6 +221,8 @@ export function Chat({ workspaceId, context }: { workspaceId: string; context: S
       if (temporary) {
         const messages = [...history, user]
           .filter((m) => m.text)
+          // The server trims to the model's window; this only keeps the request bounded.
+          .slice(-399)
           .map((m) => ({ role: m.role, text: m.text }));
         return ['/temporary/messages', { model, systemInstructions: system, messages }];
       }
@@ -268,9 +295,26 @@ export function Chat({ workspaceId, context }: { workspaceId: string; context: S
             aria-label={t('model')}
             models={context.models}
             value={model}
-            disabled={busy}
+            disabled={busy || !!assistant}
             onChange={(e) => setChosenModel(e.target.value)}
           />
+          {!temporary && !!assistants.data?.length && (
+            <Select
+              className="h-8 w-full sm:w-auto"
+              aria-label={t('assistantSelect')}
+              value={assistantId ?? ''}
+              disabled={busy}
+              // An assistant applies to a conversation from its start.
+              onChange={(e) => reset({ assistant: e.target.value || null })}
+            >
+              <option value="">{t('noAssistant')}</option>
+              {assistants.data.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </Select>
+          )}
           <label className="ms-auto flex items-center gap-2 text-sm">
             <Checkbox checked={temporary} disabled={busy} onChange={(e) => reset({ temporary: e.target.checked })} />
             <VenetianMask className="size-4" aria-hidden="true" />

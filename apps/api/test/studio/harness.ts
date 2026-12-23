@@ -47,6 +47,7 @@ const model = (id: string, extra: Partial<ModelDescriptor['capabilities']> = {})
   maxOutputTokens: 8_192,
   prices: { input: 2_000_000_000n, cachedInput: 0n, cacheWrite: 0n, output: 8_000_000_000n },
   demo: true,
+  media: null,
 });
 
 export interface GatewayCall {
@@ -78,6 +79,13 @@ export const stallAfter = (text: string): Script =>
     });
   };
 
+/** Like the orchestrator after a stop: settlement is reported once the caller has gone. */
+export const stallThenSettle = (text: string, charged: bigint): Script =>
+  async function* (call) {
+    yield* stallAfter(text)(call);
+    yield { type: 'usage', usage, charged };
+  };
+
 export const refuse = (error: Error): Script =>
   // eslint-disable-next-line require-yield
   async function* () {
@@ -101,6 +109,12 @@ export class FakeGateway implements GatewayClient {
     return this.script(call);
   }
   async embed(): Promise<never> {
+    throw new Error('not used');
+  }
+  async media(): Promise<never> {
+    throw new Error('not used');
+  }
+  async estimateMedia(): Promise<never> {
     throw new Error('not used');
   }
   async listModels(): Promise<ModelDescriptor[]> {
@@ -163,6 +177,7 @@ export async function startStudio(): Promise<Harness> {
     db: app.get(PrismaService).client,
     identity: app.get(IdentityProvisioningService),
     clock: undefined as never,
+    routes: [],
     gateway,
     entitlements,
   };

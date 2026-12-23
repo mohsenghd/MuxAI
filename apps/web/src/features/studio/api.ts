@@ -3,7 +3,18 @@
 import {
   apiErrorSchema,
   CSRF_HEADER,
+  type AssistantDto,
+  type AssistantInput,
   type AttachmentDto,
+  type DocumentDto,
+  type DownloadLinkDto,
+  type MediaJobDto,
+  type MediaModelDto,
+  type MediaOperationName,
+  type MediaRequestInput,
+  type Visibility,
+  type CompareEstimate,
+  type CompareEstimateDto,
   type ConversationDetailDto,
   type ConversationDto,
   type CreateConversation,
@@ -20,7 +31,7 @@ import { createSseParser } from './sse.ts';
 let csrf: string | null = null;
 
 async function request(
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   { body, signal }: { body?: unknown; signal?: AbortSignal } = {},
   retried = false,
@@ -88,6 +99,57 @@ export const studioApi = {
   },
   estimate: async (body: PlaygroundRequest, signal?: AbortSignal) =>
     data<{ maxCost: string }>(await request('POST', '/playground/estimate', { body, signal })),
+
+  compareEstimate: async (body: CompareEstimate, signal?: AbortSignal) =>
+    data<CompareEstimateDto>(await request('POST', '/compare/estimate', { body, signal })),
+
+  assistants: async () => data<AssistantDto[]>(await request('GET', '/assistants')),
+  saveAssistant: async (assistantId: string | null, body: AssistantInput) =>
+    data<AssistantDto>(
+      await request(assistantId ? 'PUT' : 'POST', assistantId ? `/assistants/${id(assistantId)}` : '/assistants', { body }),
+    ),
+  removeAssistant: async (assistantId: string) => {
+    await request('DELETE', `/assistants/${id(assistantId)}`);
+  },
+  documents: async () => data<DocumentDto[]>(await request('GET', '/documents')),
+  uploadDocument: async (file: File, visibility: Visibility) => {
+    const form = new FormData();
+    form.append('file', file);
+    return data<DocumentDto>(await request('POST', `/documents?visibility=${visibility}`, { body: form }));
+  },
+  shareDocument: async (documentId: string, visibility: Visibility) =>
+    data<DocumentDto>(await request('PATCH', `/documents/${id(documentId)}`, { body: { visibility } })),
+  retryDocument: async (documentId: string) =>
+    data<DocumentDto>(await request('POST', `/documents/${id(documentId)}/retry`)),
+  documentLink: async (documentId: string) =>
+    data<DownloadLinkDto>(await request('GET', `/documents/${id(documentId)}/download`)),
+  removeDocument: async (documentId: string) => {
+    await request('DELETE', `/documents/${id(documentId)}`);
+  },
+
+  mediaModels: async () => data<MediaModelDto[]>(await request('GET', '/media/models')),
+  mediaEstimate: async (body: MediaRequestInput, signal?: AbortSignal) =>
+    data<{ maxCost: string }>(await request('POST', '/media/estimate', { body, signal })),
+  mediaJobs: async (operation: MediaOperationName) =>
+    data<MediaJobDto[]>(await request('GET', `/media/jobs?operation=${operation}`)),
+  createMediaJob: async (body: MediaRequestInput) =>
+    data<MediaJobDto>(await request('POST', '/media/jobs', { body })),
+  transcribe: async (file: File, model: string, language: '' | 'fa' | 'en') => {
+    const form = new FormData();
+    form.append('file', file);
+    const query = new URLSearchParams({ model, ...(language ? { language } : {}) });
+    return data<MediaJobDto>(await request('POST', `/media/transcriptions?${query}`, { body: form }));
+  },
+  cancelMediaJob: async (jobId: string) => {
+    await request('POST', `/media/jobs/${id(jobId)}/cancel`);
+  },
+  removeMediaJob: async (jobId: string) => {
+    await request('DELETE', `/media/jobs/${id(jobId)}`);
+  },
+  mediaLink: async (jobId: string, index: number, inline: boolean) =>
+    data<DownloadLinkDto>(
+      await request('GET', `/media/jobs/${id(jobId)}/files/${index}${inline ? '?inline=1' : ''}`),
+    ),
 
   /** Resolves when the stream ends. A refusal before any output throws `ApiError`. */
   stream: async (

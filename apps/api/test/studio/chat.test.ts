@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { BillingError, GatewayError } from '@muxai/contracts';
 import type { ChatMessageDto, ConversationDetailDto, ConversationDto, StudioContextDto } from '@muxai/contracts';
 import { billingToGatewayError } from '@muxai/gateway';
-import { answerWith, events, pdf, refuse, signIn, stallAfter, startStudio, waitFor, type Harness, type User } from './harness.ts';
+import { answerWith, events, pdf, refuse, signIn, stallAfter, stallThenSettle, startStudio, waitFor, type Harness, type User } from './harness.ts';
 
 const PORT = 4130;
 const BASE = '/api/studio';
@@ -183,6 +183,43 @@ describe('sending', () => {
     expect(t.gateway.calls[0]!.options.signal?.aborted).toBe(true);
     expect(await lastMessage(id)).toMatchObject({ status: 'PARTIAL', text: 'Half of an ans', errorCode: null, charged: null });
     expect((await detail(id)).messages).toHaveLength(2);
+  });
+
+  it('stores the charge that is reported after the client has stopped', async () => {
+    const id = await newConversation();
+    t.gateway.script = stallThenSettle('Partial', 4_200n);
+    const stop = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${PORT}${BASE}/conversations/${id}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: alice.cookie, origin: t.env.WEB_ORIGIN, 'x-muxai-csrf': alice.csrf },
+      body: JSON.stringify({ text: 'stop me' }),
+      signal: stop.signal,
+    });
+    const reader = res.body!.getReader();
+    let seen = '';
+    while (!seen.includes('Partial')) seen += new TextDecoder().decode((await reader.read()).value);
+    stop.abort();
+    await waitFor(async () => (await lastMessage(id)).status !== 'STREAMING');
+    expect(await lastMessage(id)).toMatchObject({ status: 'PARTIAL', charged: '0.000004200' });
+  });
+
+  it('leaves out the oldest turns when the model window is too small, and says so', async () => {
+    const roomy = t.gateway.models;
+    t.gateway.models = roomy.map((m) => ({ ...m, contextWindow: 2_000, maxOutputTokens: 500 }));
+    const id = await newConversation();
+    const long = (mark: string) => `${mark} ${'word '.repeat(320)}`;
+    t.gateway.script = answerWith('ok');
+    await send(id, long('first'));
+    await send(id, long('second'));
+    await send(id, long('third'));
+    const res = await send(id, long('fourth'));
+    const sent = JSON.stringify(t.gateway.calls.at(-1)!.request.messages);
+    expect(sent).not.toContain('first ');
+    expect(sent).toContain('fourth ');
+    const started = events(res.body)[0] as { omittedMessages: number };
+    expect(started.omittedMessages).toBeGreaterThan(0);
+    expect((await lastMessage(id)).omittedMessages).toBe(started.omittedMessages);
+    t.gateway.models = roomy;
   });
 
   it('records an upstream failure after some output, with its code', async () => {

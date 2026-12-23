@@ -1,5 +1,5 @@
 import { formatNanoUsd } from '@muxai/contracts';
-import type { AttachmentDto, ChatMessageDto, ConversationDto, StudioUsageDto } from '@muxai/contracts';
+import type { AssistantStepDto, AttachmentDto, ChatMessageDto, CitationDto, ConversationDto, StudioUsageDto } from '@muxai/contracts';
 import type { StudioAttachment, StudioConversation, StudioMessage } from '@muxai/database';
 
 export function toConversationDto(row: StudioConversation): ConversationDto {
@@ -8,6 +8,7 @@ export function toConversationDto(row: StudioConversation): ConversationDto {
     title: row.title,
     model: row.model,
     systemInstructions: row.systemInstructions,
+    assistantId: row.assistantId,
     createdAt: row.createdAt.toISOString(),
     lastMessageAt: row.lastMessageAt.toISOString(),
   };
@@ -45,7 +46,14 @@ function usageOf(row: StudioMessage): StudioUsageDto | null {
   };
 }
 
-export function toMessageDto(row: StudioMessage & { attachments: StudioAttachment[] }): ChatMessageDto {
+export function citationRefs(value: unknown): { documentId: string; chunkId: string }[] {
+  return Array.isArray(value) ? (value as { documentId: string; chunkId: string }[]) : [];
+}
+
+export function toMessageDto(
+  row: StudioMessage & { attachments: StudioAttachment[] },
+  citations: CitationDto[] = [],
+): ChatMessageDto {
   return {
     id: row.id,
     role: row.role === 'USER' ? 'user' : 'assistant',
@@ -57,7 +65,10 @@ export function toMessageDto(row: StudioMessage & { attachments: StudioAttachmen
     usage: usageOf(row),
     charged: row.chargedNanoUsd === null ? null : formatNanoUsd(row.chargedNanoUsd),
     errorCode: row.errorCode,
+    omittedMessages: row.omittedMessages,
     finishReason: row.finishReason,
+    citations,
+    steps: Array.isArray(row.steps) ? (row.steps as unknown as AssistantStepDto[]) : [],
     attachments: row.attachments.map(toAttachmentDto),
     createdAt: row.createdAt.toISOString(),
   };

@@ -1,0 +1,258 @@
+// Image, speech, transcription and video. Every generation is a job run by the worker; results are
+// private files, and demo results are marked in the record, the file name and the response.
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  AppError,
+  formatNanoUsd,
+  GATEWAY_CLIENT,
+  JOB_REGISTRY,
+  MAX_AUDIO_BYTES,
+  STORAGE_PORT,
+} from '@muxai/contracts';
+import type {
+  CanonicalMediaRequest,
+  DownloadLinkDto,
+  GatewayClient,
+  JobRegistry,
+  MediaJobDto,
+  MediaModelDto,
+  MediaOperationName,
+  MediaRequestInput,
+  NanoUsd,
+  SessionPrincipal,
+  StoragePort,
+  TranscriptionQuery,
+} from '@muxai/contracts';
+import type { Prisma, StudioMediaJob } from '@muxai/database';
+import { DownloadLinks } from '../../common/downloads/download-links.service.ts';
+import { PrismaService } from '../../common/prisma.service.ts';
+import { sanitizeFileName } from '../../common/storage/local-storage.ts';
+import { StudioModelsService } from './models.service.ts';
+import { wavSeconds } from './wav.ts';
+
+export const MEDIA_JOB = 'studio.media';
+const MAX_LISTED = 30;
+
+export interface StoredMedia {
+  objectId: string;
+  name: string;
+  mediaType: string;
+  size: number;
+}
+
+export interface MediaParams {
+  count?: number;
+  size?: string;
+  voice?: string;
+  durationSeconds?: number;
+  language?: string;
+}
+
+@Injectable()
+export class MediaService {
+  private readonly logger = new Logger('StudioMedia');
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly models: StudioModelsService,
+    private readonly links: DownloadLinks,
+    @Inject(GATEWAY_CLIENT) private readonly gateway: GatewayClient,
+    @Inject(STORAGE_PORT) private readonly storage: StoragePort,
+    @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
+  ) {}
+
+  /** Models with a media adapter that the member's plan allows. None means: not available. */
+  async available(principal: SessionPrincipal): Promise<MediaModelDto[]> {
+    const [all, allowed] = await Promise.all([
+      this.gateway.listModels(principal),
+      this.models.planModels(principal),
+    ]);
+    return all.flatMap((model) =>
+      model.media && (!allowed || allowed.includes(model.id))
+        ? [
+            {
+              id: model.id,
+              displayName: model.displayName,
+              operations: model.media.operations,
+              sizes: model.media.sizes ?? [],
+              voices: model.media.voices ?? [],
+              maxCount: model.media.maxCount ?? 1,
+              maxDurationSeconds: model.media.maxDurationSeconds ?? null,
+              demo: model.demo,
+            },
+          ]
+        : [],
+    );
+  }
+
+  estimate(principal: SessionPrincipal, input: MediaRequestInput): Promise<NanoUsd> {
+    return this.gateway.estimateMedia(toRequest(input), principal, 'subscription');
+  }
+
+  async create(principal: SessionPrincipal, input: MediaRequestInput): Promise<MediaJobDto> {
+    await this.requireSubscription(principal);
+    // Refuses an unsupported size, voice or model now, not later in the job.
+    await this.estimate(principal, input);
+    const params: MediaParams =
+      input.type === 'image'
+        ? { count: input.count, ...(input.size ? { size: input.size } : {}) }
+        : input.type === 'speech'
+          ? input.voice
+            ? { voice: input.voice }
+            : {}
+          : { durationSeconds: input.durationSeconds, ...(input.size ? { size: input.size } : {}) };
+    return this.queue(principal, {
+      operation: input.type,
+      model: input.model,
+      prompt: input.type === 'speech' ? input.text : input.prompt,
+      params: params as Prisma.InputJsonValue,
+    });
+  }
+
+  async transcribe(
+    principal: SessionPrincipal,
+    query: TranscriptionQuery,
+    fileName: string,
+    body: Buffer,
+  ): Promise<MediaJobDto> {
+    await this.requireSubscription(principal);
+    if (body.length > MAX_AUDIO_BYTES) {
+      throw new AppError(413, 'FILE_TOO_LARGE', 'The file exceeds the size limit', { limitBytes: MAX_AUDIO_BYTES });
+    }
+    const seconds = wavSeconds(body);
+    if (seconds === null) {
+      throw new AppError(415, 'UNSUPPORTED_AUDIO', 'Upload a WAV recording; its length must be measurable');
+    }
+    const name = sanitizeFileName(fileName);
+    const audio = { data: body, mediaType: 'audio/wav' };
+    const params: MediaParams = { durationSeconds: seconds, ...(query.language ? { language: query.language } : {}) };
+    await this.gateway.estimateMedia(
+      { type: 'transcription', model: query.model, audio, durationSeconds: seconds },
+      principal,
+      'subscription',
+    );
+    const stored = await this.storage.put({ workspaceId: principal.workspaceId, area: 'media', name }, body, {
+      contentType: 'audio/wav',
+    });
+    const input: StoredMedia = { objectId: stored.objectId, name, mediaType: 'audio/wav', size: body.length };
+    return this.queue(principal, {
+      operation: 'transcription',
+      model: query.model,
+      prompt: name,
+      params: params as Prisma.InputJsonValue,
+      input: input as unknown as Prisma.InputJsonValue,
+    });
+  }
+
+  async list(principal: SessionPrincipal, operation?: MediaOperationName): Promise<MediaJobDto[]> {
+    const rows = await this.prisma.client.studioMediaJob.findMany({
+      where: { ...own(principal), ...(operation ? { operation } : {}) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: MAX_LISTED,
+    });
+    return rows.map(toJobDto);
+  }
+
+  /** A job that already reached the provider may still finish; its result is then kept. */
+  async cancel(principal: SessionPrincipal, id: string): Promise<MediaJobDto> {
+    await this.require(principal, id);
+    await this.prisma.client.studioMediaJob.updateMany({
+      where: { id, ...own(principal), status: { in: ['QUEUED', 'RUNNING'] } },
+      data: { status: 'CANCELLED' },
+    });
+    return toJobDto(await this.require(principal, id));
+  }
+
+  async remove(principal: SessionPrincipal, id: string): Promise<{ id: string }> {
+    const row = await this.require(principal, id);
+    const { count } = await this.prisma.client.studioMediaJob.deleteMany({
+      where: { id, ...own(principal), status: { notIn: ['QUEUED', 'RUNNING'] } },
+    });
+    if (!count) throw AppError.conflict('JOB_STILL_RUNNING', 'Cancel the job before deleting it');
+    for (const file of [...storedFiles(row), ...(row.input ? [row.input as unknown as StoredMedia] : [])]) {
+      try {
+        await this.storage.delete(
+          { workspaceId: principal.workspaceId, area: 'media', objectId: file.objectId },
+          principal,
+        );
+      } catch (error) {
+        this.logger.error(`could not delete object ${file.objectId}: ${error instanceof Error ? error.name : 'error'}`);
+      }
+    }
+    return { id };
+  }
+
+  async fileLink(principal: SessionPrincipal, id: string, index: number, inline: boolean): Promise<DownloadLinkDto> {
+    const file = storedFiles(await this.require(principal, id))[index];
+    if (!file) throw AppError.notFound('File not found');
+    return this.links.create(principal, {
+      ref: { workspaceId: principal.workspaceId, area: 'media', objectId: file.objectId },
+      fileName: file.name,
+      contentType: file.mediaType,
+      disposition: inline ? 'inline' : 'attachment',
+    });
+  }
+
+  private async require(principal: SessionPrincipal, id: string): Promise<StudioMediaJob> {
+    const row = await this.prisma.client.studioMediaJob.findFirst({ where: { id, ...own(principal) } });
+    if (!row) throw AppError.notFound();
+    return row;
+  }
+
+  private async requireSubscription(principal: SessionPrincipal): Promise<void> {
+    const { allowanceUnavailable } = await this.models.context(principal);
+    if (allowanceUnavailable) {
+      throw new AppError(402, allowanceUnavailable, 'An active subscription seat is required');
+    }
+  }
+
+  private async queue(
+    principal: SessionPrincipal,
+    data: Pick<Prisma.StudioMediaJobUncheckedCreateInput, 'operation' | 'model' | 'prompt' | 'params' | 'input'>,
+  ): Promise<MediaJobDto> {
+    const row = await this.prisma.client.studioMediaJob.create({ data: { ...data, ...own(principal) } });
+    // One attempt: an automatic retry could bill the same generation twice.
+    await this.jobs.enqueue(MEDIA_JOB, { workspaceId: row.workspaceId, payload: { jobId: row.id } }, { attempts: 1 });
+    return toJobDto(row);
+  }
+}
+
+const own = (principal: SessionPrincipal) => ({ workspaceId: principal.workspaceId, userId: principal.userId });
+
+function toRequest(input: MediaRequestInput): CanonicalMediaRequest {
+  switch (input.type) {
+    case 'image':
+      return { type: 'image', model: input.model, prompt: input.prompt, count: input.count, ...(input.size ? { size: input.size } : {}) };
+    case 'speech':
+      return { type: 'speech', model: input.model, text: input.text, ...(input.voice ? { voice: input.voice } : {}) };
+    case 'video':
+      return {
+        type: 'video',
+        model: input.model,
+        prompt: input.prompt,
+        durationSeconds: input.durationSeconds,
+        ...(input.size ? { size: input.size } : {}),
+      };
+  }
+}
+
+export function storedFiles(row: Pick<StudioMediaJob, 'files'>): StoredMedia[] {
+  return Array.isArray(row.files) ? (row.files as unknown as StoredMedia[]) : [];
+}
+
+function toJobDto(row: StudioMediaJob): MediaJobDto {
+  return {
+    id: row.id,
+    operation: row.operation as MediaOperationName,
+    model: row.model,
+    prompt: row.prompt,
+    status: row.status,
+    progress: row.progress,
+    demo: row.demo,
+    files: storedFiles(row).map(({ name, mediaType, size }, index) => ({ index, name, mediaType, size })),
+    text: row.text,
+    errorCode: row.errorCode,
+    charged: row.chargedNanoUsd === null ? null : formatNanoUsd(row.chargedNanoUsd),
+    createdAt: row.createdAt.toISOString(),
+  };
+}

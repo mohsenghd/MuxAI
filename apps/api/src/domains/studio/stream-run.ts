@@ -13,7 +13,10 @@ import type {
   StudioMessageStatus,
   StudioStreamEvent,
   StudioUsageDto,
+  AssistantStepDto,
 } from '@muxai/contracts';
+import type { AssistantEvent } from './assistant-run.ts';
+import type { CitationRef } from './knowledge.service.ts';
 
 export interface RunResult {
   text: string;
@@ -23,6 +26,8 @@ export interface RunResult {
   charged: NanoUsd | null;
   finishReason: string | null;
   errorCode: string | null;
+  steps: AssistantStepDto[];
+  citations: CitationRef[];
 }
 
 export interface RunSink {
@@ -39,6 +44,9 @@ export interface RunOptions {
   signal: AbortSignal;
   ids: { conversationId: string | null; userMessageId: string | null; messageId: string | null };
   demo: boolean;
+  omittedMessages?: number;
+  /** Replaces the single gateway call (assistants make several). */
+  source?: () => AsyncIterable<AssistantEvent>;
 }
 
 export function newRequestId(): string {
@@ -77,15 +85,17 @@ export async function* runStream(
   onInternalError: (error: unknown) => void,
 ): AsyncGenerator<StudioStreamEvent, void, undefined> {
   const { signal } = options;
-  const call = gateway.chat(request, principal, {
-    funding: 'subscription',
-    requestId: newRequestId(),
-    surface: options.surface,
-    signal,
-  });
+  const call: AsyncIterable<AssistantEvent> = options.source
+    ? options.source()
+    : gateway.chat(request, principal, {
+        funding: 'subscription',
+        requestId: newRequestId(),
+        surface: options.surface,
+        signal,
+      });
   const events = call[Symbol.asyncIterator]();
 
-  let step: IteratorResult<unknown> | null = null;
+  let step: IteratorResult<AssistantEvent> | null = null;
   try {
     step = await events.next();
   } catch (error) {
@@ -103,6 +113,8 @@ export async function* runStream(
     charged: null,
     finishReason: null,
     errorCode: null,
+    steps: [],
+    citations: [],
   };
   let failure: Extract<StudioStreamEvent, { type: 'error' }> | null = null;
   let saved = false;
@@ -118,8 +130,14 @@ export async function* runStream(
   };
 
   try {
-    yield { type: 'started', ...options.ids, model: request.model, demo: options.demo };
-    let next = step as Awaited<ReturnType<typeof events.next>> | null;
+    yield {
+      type: 'started',
+      ...options.ids,
+      model: request.model,
+      demo: options.demo,
+      omittedMessages: options.omittedMessages ?? 0,
+    };
+    let next = step;
     for (; next && !next.done; next = await events.next()) {
       const event = next.value;
       switch (event.type) {
@@ -146,6 +164,14 @@ export async function* runStream(
             usage: toUsageDto(event.usage),
             charged: event.charged === undefined ? null : formatNanoUsd(event.charged),
           };
+          break;
+        case 'step':
+          result.steps.push(event.step);
+          yield { type: 'step', step: event.step };
+          break;
+        case 'sources':
+          result.citations = event.refs;
+          yield { type: 'citations', citations: event.citations };
           break;
         case 'finish':
           result.finishReason = event.reason;

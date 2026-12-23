@@ -1,6 +1,12 @@
 'use client';
 
-import type { AttachmentDto, ChatMessageDto, StudioUsageDto } from '@muxai/contracts';
+import type {
+  AssistantStepDto,
+  AttachmentDto,
+  ChatMessageDto,
+  CitationDto,
+  StudioUsageDto,
+} from '@muxai/contracts';
 import { Badge, Button, cn, Ltr } from '@muxai/ui';
 import { FileText, ImageIcon, RotateCcw, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -41,6 +47,9 @@ export interface ShownMessage {
   usage?: StudioUsageDto | null;
   charged?: string | null;
   failure?: Failure | null;
+  omittedMessages?: number;
+  steps?: AssistantStepDto[];
+  citations?: CitationDto[];
   attachments?: AttachmentDto[];
 }
 
@@ -71,16 +80,63 @@ export function Message({ message, onRegenerate }: { message: ShownMessage; onRe
         {message.demo && <DemoLabel />}
         {message.status === 'PARTIAL' && <Badge tone="warning">{t('partial')}</Badge>}
       </div>
+      {!!message.omittedMessages && (
+        <p role="note" className="rounded-md border border-dashed border-border-strong px-2 py-1 text-xs text-fg-muted">
+          {t('omitted', { count: message.omittedMessages })}
+        </p>
+      )}
       {message.reasoning && (
         <details className="text-xs text-fg-muted">
           <summary>{t('reasoning')}</summary>
           <p dir="auto" className="whitespace-pre-wrap">{message.reasoning}</p>
         </details>
       )}
+      {!!message.steps?.length && (
+        <ul className="grid gap-0.5 text-xs text-fg-muted">
+          {message.steps.map((step, i) => (
+            <li key={i} className="break-words">
+              {step.tool === 'knowledge_search' && step.ok ? (
+                t('steps.search', { count: Number(step.summary) })
+              ) : step.tool === 'calculator' && step.ok ? (
+                <>
+                  {t('steps.calculator')} <Ltr>{step.summary}</Ltr>
+                </>
+              ) : (
+                <>
+                  {t('steps.failed')} <Ltr>{step.summary}</Ltr>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {message.text ? (
         <Markdown text={message.text} />
       ) : (
         <p className="text-fg-muted">{streaming ? t('thinking') : t('noOutput')}</p>
+      )}
+      {!!message.citations?.length && (
+        <section aria-label={t('sources.title')} className="grid gap-1 rounded-md border border-border p-2 text-xs">
+          <h3 className="font-medium">{t('sources.title')}</h3>
+          {message.citations.map((source) =>
+            source.excerpt === null ? (
+              <p key={source.index} className="text-fg-muted">
+                <Ltr>[{source.index}]</Ltr> {t('sources.gone')}
+              </p>
+            ) : (
+              <details key={source.index} className="min-w-0">
+                <summary className="break-words">
+                  <Ltr>[{source.index}]</Ltr> <bdi>{source.documentName}</bdi>
+                  {source.page !== null && <span className="text-fg-muted"> · {t('sources.page', { page: source.page })}</span>}
+                </summary>
+                <blockquote dir="auto" className="mt-1 border-s-2 border-border-strong ps-2 break-words whitespace-pre-wrap text-fg-muted">
+                  {source.excerpt}
+                </blockquote>
+              </details>
+            ),
+          )}
+          <p className="text-fg-muted">{t('sources.embeddingCost')}</p>
+        </section>
       )}
       {message.failure && (
         <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">

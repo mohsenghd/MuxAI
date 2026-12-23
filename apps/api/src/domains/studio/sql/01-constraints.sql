@@ -11,3 +11,15 @@ BEGIN
       ADD CONSTRAINT studio_messages_charged_not_negative CHECK (charged_nano_usd IS NULL OR charged_nano_usd >= 0);
   END IF;
 END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'studio_documents_charged_not_negative') THEN
+    ALTER TABLE studio_documents
+      ADD CONSTRAINT studio_documents_charged_not_negative CHECK (charged_nano_usd IS NULL OR charged_nano_usd >= 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'studio_media_jobs_charged_not_negative') THEN
+    ALTER TABLE studio_media_jobs
+      ADD CONSTRAINT studio_media_jobs_charged_not_negative CHECK (charged_nano_usd IS NULL OR charged_nano_usd >= 0);
+  END IF;
+END $$;

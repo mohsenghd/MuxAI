@@ -1,0 +1,220 @@
+// Media studios with NO fakes: real gateway, demo media, real billing. The job is run directly
+// (it only executes in the worker process).
+import { Test } from '@nestjs/testing';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadEnv, type Env } from '@muxai/config';
+import {
+  CSRF_HEADER,
+  SESSION_COOKIE,
+  type DownloadLinkDto,
+  type MediaJobDto,
+  type MediaModelDto,
+  type StudioContextDto,
+} from '@muxai/contracts';
+import { AppModule } from '../../src/app.module.ts';
+import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
+import { PrismaService } from '../../src/common/prisma.service.ts';
+import { ReconciliationService } from '../../src/domains/billing/ledger/reconciliation.service.ts';
+import { IdentityProvisioningService } from '../../src/domains/identity/provisioning/identity-provisioning.service.ts';
+import { StudioMediaJobRunner } from '../../src/domains/studio/jobs/media.job.ts';
+import { wavSeconds } from '../../src/domains/studio/wav.ts';
+import { createUser, createWorkspaceWith, login, type TestApp } from '../identity/helpers.ts';
+import { waitFor } from './harness.ts';
+import { principalOf, setUpBilling, type Billing } from './subscription.ts';
+
+let t: TestApp;
+let billing: Billing;
+
+beforeAll(async () => {
+  const env: Env = { ...loadEnv(), LOG_LEVEL: 'error' };
+  if (!/\/muxai_test_\w+/.test(env.DATABASE_URL)) throw new Error('needs a muxai_test_<name> database');
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const { adapter, logger } = createHttpStack(env);
+  const app = moduleRef.createNestApplication<NestFastifyApplication>(adapter);
+  await configureApp(app, env, logger);
+  await app.init();
+  await adapter.getInstance().ready();
+  t = {
+    app,
+    env,
+    db: app.get(PrismaService).client,
+    identity: app.get(IdentityProvisioningService),
+    logs: () => '',
+    clock: undefined as never,
+    routes: [],
+  };
+  billing = await setUpBilling(app);
+});
+afterAll(async () => {
+  await t.app.close();
+});
+
+async function member(subscribed = true) {
+  const actor = await createUser(t);
+  const workspace = await createWorkspaceWith(t, actor);
+  if (subscribed) await billing.subscribe(principalOf(actor.userId, workspace), actor.userId);
+  const session = await login(t, actor);
+  const headers = { origin: t.env.WEB_ORIGIN, [CSRF_HEADER]: session.me.csrfToken };
+  const cookies = { [SESSION_COOKIE]: session.token };
+  const call = (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) =>
+    t.app.inject({ method, url: `/api/studio${url}`, cookies, headers, ...(payload ? { payload } : {}) });
+  const data = async <T>(method: 'GET' | 'POST', url: string, payload?: object): Promise<T> => {
+    const res = await call(method, url, payload);
+    expect(res.statusCode, res.body).toBeLessThan(300);
+    return res.json<{ data: T }>().data;
+  };
+  const run = (jobId: string) =>
+    t.app.get(StudioMediaJobRunner, { strict: false }).run({ workspaceId: workspace, payload: { jobId } });
+  const job = async (id: string) => (await data<MediaJobDto[]>('GET', '/media/jobs')).find((j) => j.id === id)!;
+  const generate = async (input: object) => {
+    const { id } = await data<MediaJobDto>('POST', '/media/jobs', input);
+    await run(id);
+    return job(id);
+  };
+  const remaining = async () => (await data<StudioContextDto>('GET', '/context')).allowance!;
+  return { userId: actor.userId, workspaceId: workspace, headers, cookies, call, data, run, job, generate, remaining };
+}
+
+const image = { type: 'image', model: 'muxai-demo-image', prompt: 'a lighthouse', count: 2, size: '512x512' };
+const video = { type: 'video', model: 'muxai-demo-video', prompt: 'waves', durationSeconds: 2 };
+const money = (value: string) => BigInt(value.replace('.', ''));
+
+/** A mono 16-bit 8 kHz WAV of the given length. */
+function wav(seconds: number): Buffer {
+  const data = Buffer.alloc(seconds * 16_000);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(8_000, 24);
+  head.writeUInt32LE(16_000, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+describe('media studios', () => {
+  it('lists the capable demo models with their limits', async () => {
+    const owner = await member();
+    const models = await owner.data<MediaModelDto[]>('GET', '/media/models');
+    expect(models.map((m) => m.id).sort()).toEqual([
+      'muxai-demo-image',
+      'muxai-demo-speech',
+      'muxai-demo-transcribe',
+      'muxai-demo-video',
+    ]);
+    expect(models.every((m) => m.demo)).toBe(true);
+    expect(models.find((m) => m.id === 'muxai-demo-image')!.maxCount).toBe(4);
+  });
+
+  it('generates a labelled demo image, charges the allowance, and serves it only to its owner', async () => {
+    const owner = await member();
+    const before = await owner.remaining();
+    const estimate = await owner.data<{ maxCost: string }>('POST', '/media/estimate', image);
+    const done = await owner.generate(image);
+    expect(done).toMatchObject({ status: 'COMPLETE', demo: true, progress: 100 });
+    expect(done.files).toHaveLength(2);
+    expect(done.files[0]!.name).toMatch(/^demo-image-.*\.png$/);
+    expect(money(done.charged!)).toBeGreaterThan(0n);
+    expect(money(done.charged!)).toBeLessThanOrEqual(money(estimate.maxCost));
+    expect(money((await owner.remaining()).consumed) - money(before.consumed)).toBe(money(done.charged!));
+    expect((await t.db.studioMediaJob.findFirstOrThrow({ where: { id: done.id } })).demo).toBe(true);
+
+    const link = await owner.data<DownloadLinkDto>('GET', `/media/jobs/${done.id}/files/0?inline=1`);
+    const url = new URL(link.url);
+    const file = await t.app.inject({ method: 'GET', url: url.pathname + url.search, cookies: owner.cookies });
+    expect(file.statusCode).toBe(200);
+    expect(file.rawPayload.subarray(1, 4).toString()).toBe('PNG');
+
+    const stranger = await member();
+    expect((await stranger.call('GET', `/media/jobs/${done.id}/files/0`)).statusCode).toBe(404);
+    expect((await stranger.call('DELETE', `/media/jobs/${done.id}`)).statusCode).toBe(404);
+    expect((await stranger.call('POST', `/media/jobs/${done.id}/cancel`)).statusCode).toBe(404);
+    expect((await t.app.inject({ method: 'GET', url: url.pathname + url.search, cookies: stranger.cookies })).statusCode).toBe(404);
+
+    expect((await owner.call('DELETE', `/media/jobs/${done.id}`)).statusCode).toBe(200);
+    expect((await t.app.inject({ method: 'GET', url: url.pathname + url.search, cookies: owner.cookies })).statusCode).toBe(404);
+  });
+
+  it('runs speech, video and transcription, measuring the audio length itself', async () => {
+    const owner = await member();
+    expect(await owner.generate({ type: 'speech', model: 'muxai-demo-speech', text: 'hello', voice: 'demo-high' })).toMatchObject({
+      status: 'COMPLETE',
+      demo: true,
+      files: [{ mediaType: 'audio/wav' }],
+    });
+    expect(await owner.generate(video)).toMatchObject({ status: 'COMPLETE', files: [{ mediaType: 'video/mp4' }] });
+
+    const boundary = 'studio-test-boundary';
+    const upload = (body: Buffer) =>
+      t.app.inject({
+        method: 'POST',
+        url: '/api/studio/media/transcriptions?model=muxai-demo-transcribe&language=en',
+        cookies: owner.cookies,
+        headers: { ...owner.headers, 'content-type': `multipart/form-data; boundary=${boundary}` },
+        payload: Buffer.concat([
+          Buffer.from(`--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="a.wav"\r\ncontent-type: audio/wav\r\n\r\n`),
+          body,
+          Buffer.from(`\r\n--${boundary}--\r\n`),
+        ]),
+      });
+    expect((await upload(Buffer.from('not audio'))).statusCode).toBe(415);
+    const queued = (await upload(wav(3))).json<{ data: MediaJobDto }>().data;
+    await owner.run(queued.id);
+    const done = await owner.job(queued.id);
+    expect(done).toMatchObject({ status: 'COMPLETE', demo: true });
+    expect(done.text).toContain('[DEMO]');
+    const usage = await t.db.usageRecord.findMany({ where: { workspaceId: owner.workspaceId } });
+    expect(usage).toHaveLength(3);
+    expect(await t.app.get(ReconciliationService, { strict: false }).findDifferences()).toEqual([]);
+  });
+
+  it('charges nothing for a cancelled or failed generation', async () => {
+    const owner = await member();
+    const before = await owner.remaining();
+
+    const queued = await owner.data<MediaJobDto>('POST', '/media/jobs', video);
+    await owner.data('POST', `/media/jobs/${queued.id}/cancel`);
+    await owner.run(queued.id);
+    expect(await owner.job(queued.id)).toMatchObject({ status: 'CANCELLED', files: [] });
+
+    const slow = await owner.data<MediaJobDto>('POST', '/media/jobs', { ...video, prompt: '[[demo:latency=8000]] waves' });
+    const running = owner.run(slow.id);
+    await waitFor(async () => (await owner.job(slow.id)).status === 'RUNNING');
+    expect((await owner.call('DELETE', `/media/jobs/${slow.id}`)).statusCode).toBe(409);
+    await owner.data('POST', `/media/jobs/${slow.id}/cancel`);
+    await running;
+    expect(await owner.job(slow.id)).toMatchObject({ status: 'CANCELLED', files: [], charged: null });
+
+    const failed = await owner.generate({ ...image, prompt: '[[demo:error]] x' });
+    expect(failed).toMatchObject({ status: 'FAILED', errorCode: 'UPSTREAM_ERROR', charged: null });
+
+    // Nothing is charged. The cancel reached a provider that was already working, so billing keeps
+    // that one hold for review (the supplier may have charged); the failed call's hold is released.
+    const videoHold = (await owner.data<{ maxCost: string }>('POST', '/media/estimate', video)).maxCost;
+    expect(await owner.remaining()).toMatchObject({ consumed: before.consumed, reserved: videoHold });
+  });
+
+  it('refuses bad parameters and members without a subscription before queuing anything', async () => {
+    const owner = await member();
+    expect((await owner.call('POST', '/media/jobs', { ...image, size: '999x999' })).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await owner.call('POST', '/media/jobs', { ...video, durationSeconds: 60 })).statusCode).toBeGreaterThanOrEqual(400);
+    const outsider = await member(false);
+    expect((await outsider.call('POST', '/media/jobs', image)).statusCode).toBe(402);
+    expect(await t.db.studioMediaJob.count({ where: { workspaceId: { in: [owner.workspaceId, outsider.workspaceId] } } })).toBe(0);
+  });
+});
+
+describe('wav length', () => {
+  it('is measured from the samples that are really there', () => {
+    expect(wavSeconds(wav(3))).toBe(3);
+    expect(wavSeconds(wav(3).subarray(0, 44 + 16_000))).toBe(1);
+    expect(wavSeconds(Buffer.from('RIFFxxxxWAVE'))).toBeNull();
+  });
+});
