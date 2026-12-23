@@ -147,8 +147,12 @@ A second, separate stack (own ports, database, logs and credentials file) is sta
 
 ## Known limitations
 
-- **No e-mail is sent.** Invitation and password links are handed over by the person who creates
-  them. In demo mode they are also listed in the demo mailbox.
+- **E-mail is off by default** (`MAIL_DRIVER=none`): invitation and password links are handed over by
+  the person who creates them, and demo mode also lists them in the demo mailbox. With
+  `MAIL_DRIVER=smtp`, `SMTP_URL` and `MAIL_FROM` they are mailed instead and never shown. Sending was
+  verified against a local SMTP sink only: no real mail server, no real STARTTLS upgrade and no
+  `smtps://` connection has been tested from this build. See
+  [docs/operations.md](docs/operations.md#e-mail).
 - **Docker Compose is untested.** `compose.yaml` and `infra/docker` were written without Docker on
   the build machine and have never been run.
 - **Video generation has no real provider.** Only the demo provider produces video.

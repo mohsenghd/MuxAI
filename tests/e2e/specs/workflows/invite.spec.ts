@@ -1,6 +1,12 @@
 // Test K: invitation from People, accepted through the link in the demo mailbox.
 import { randomBytes } from 'node:crypto';
-import { expect, test, USERS } from './support.ts';
+import { apiUrl, expect, test, USERS } from './support.ts';
+
+// The link is read from the development mailbox, which only exists for a stack without a mail service.
+test.beforeAll(async ({ request }) => {
+  const meta = (await (await request.get(`${apiUrl}/api/meta`)).json()) as { data: { mail?: string } };
+  test.skip(meta.data.mail === 'smtp', 'MAIL_DRIVER=smtp: links are mailed, not listed. Run with MAIL_DRIVER=none.');
+});
 
 test('a member is invited and joins through the demo mailbox link', async ({ newSession, t, uiLocale }, testInfo) => {
   const admin = await newSession();

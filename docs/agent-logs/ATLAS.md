@@ -95,3 +95,7 @@ Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 5
 ## ATLAS report summary — API reference links (2026-12-23)
 - Linked docs/api-reference.md from README.md, README.fa.md and docs/api-examples; operations.md now says what the database stores and that the encryption key also covers batch contents.
 - Reported to ASTRA: api-reference says a timed-out request is charged "nothing"; the code holds the credit (PROVIDER_OUTCOME_UNKNOWN).
+
+## ATLAS report summary — mail channel documents (2026-12-23)
+- README (en, fa), docs/operations.md (E-mail section, checklist), compose.yaml (MAIL_DRIVER, SMTP_URL, MAIL_FROM), invite.spec.ts skips when /api/meta says smtp, verify.ps1 prints the mail mode.
+- invite.spec: 4 passed with none, 4 skipped with smtp; verify.ps1 11/0/0 with smtp; e2e lint and typecheck clean. ASTRA's health.controller.ts line kept.

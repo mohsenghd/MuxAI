@@ -4,6 +4,7 @@
 #
 # Secrets have no default and must come from the environment or from .env (never committed):
 #   POSTGRES_PASSWORD, API_KEY_PEPPER, CREDENTIALS_ENCRYPTION_KEY
+# Mail is optional and off by default: MAIL_DRIVER=smtp with SMTP_URL (a secret) and MAIL_FROM.
 # The API refuses to start with NODE_ENV=production when one of them is weak or a placeholder.
 # Then:            docker compose up -d --wait
 # Demo data:       docker compose --profile demo run --rm seed
@@ -31,6 +32,9 @@ x-app-env: &app-env
   CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:?set CREDENTIALS_ENCRYPTION_KEY (32 random bytes, base64)}
   CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: ${CREDENTIALS_ENCRYPTION_KEY_PREVIOUS:-}
   NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+  MAIL_DRIVER: ${MAIL_DRIVER:-none}
+  SMTP_URL: ${SMTP_URL:-}
+  MAIL_FROM: ${MAIL_FROM:-}
 
 services:
   postgres:

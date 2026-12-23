@@ -93,6 +93,42 @@ the script ends by saying that no demo accounts exist and how to create the oper
 - **Limitation:** the hidden prompt is tested with a simulated terminal only. It has not been tried
   by hand in a real Windows console.
 
+## E-mail
+
+`MAIL_DRIVER=none` is the default: nothing is sent. Invitation links are handed over by the inviter or
+operator, operators issue password reset links, and demo mode lists links in the development mailbox.
+In live mode a self-service "forgot password" request creates no link.
+
+With `MAIL_DRIVER=smtp`, set:
+
+- `SMTP_URL`: `smtp://user:password@host:587` or `smtps://user:password@host:465`, without path or
+  parameters. Percent-encode special characters in the login. It holds a password: treat it as a secret.
+- `MAIL_FROM`: an address, or `Name <address>`.
+
+A malformed `SMTP_URL` or `MAIL_FROM` stops the start; production also refuses a placeholder password.
+A remote `smtp://` server must upgrade with STARTTLS before the login, otherwise nothing is sent; a
+server on this machine needs no TLS.
+
+**What is mailed**, in Persian or English: workspace invitations and their resends, first-administrator
+invitations by an operator or reseller, operator-issued password resets and self-service resets. The
+API then never returns the link, and there is deliberately no way to hand it over instead: whoever
+holds it can join as that person or take over the account. The development mailbox receives no new
+links.
+
+**Sending** is done by the worker (job `identity.send-mail`), so it must run. A message is tried up to
+5 times, waiting 10 seconds, then 1, 5 and 15 minutes; a rejected address fails at once. API and worker
+need the same mail settings and the same `API_KEY_PEPPER`: the link token is derived from it, so
+changing the pepper also breaks links still waiting to be sent.
+
+**Status** shown to the inviter or operator: queued, accepted by the mail server (this is not
+"delivered": bounces are not seen), or failed (address rejected, server unavailable, or no result after
+an hour). If the worker stops between sending and recording, the same message can arrive twice.
+
+**Limits:** 5 invitation mails per hour per workspace and address, 200 per hour per sender.
+
+**Tested** against a local SMTP sink only. No real mail server, no real STARTTLS upgrade and no
+`smtps://` connection has been tested from this build.
+
 ## Deployment checklist
 
 Nothing has been deployed. Before putting this in front of real users:
@@ -102,7 +138,8 @@ Nothing has been deployed. Before putting this in front of real users:
 - [ ] Generate new `API_KEY_PEPPER`, `CREDENTIALS_ENCRYPTION_KEY` and database password. The API
       refuses weak or placeholder values in production.
 - [ ] Serve web and API over HTTPS behind a reverse proxy; do not expose PostgreSQL or Redis.
-- [ ] Decide how invitation and password links reach people: no e-mail is sent.
+- [ ] Configure and test mail delivery (see **E-mail**), or decide how invitation and password links
+      reach people without it.
 - [ ] Set the real seller and payee details, exchange rate and tax under **Platform settings**.
 - [ ] Test each provider with a real key and a spending limit in the vendor's console.
 - [ ] Set up backups and rehearse a restore.

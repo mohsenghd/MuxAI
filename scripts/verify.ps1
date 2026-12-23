@@ -60,6 +60,11 @@ try {
     Add-Check ($ready.Status -eq 200) '/health/ready' "HTTP $($ready.Status) $($ready.Body)"
     $meta = Get-HttpStatus "http://127.0.0.1:$ApiPort/api/meta"
     Add-Check ($meta.Status -eq 200) '/api/meta' "HTTP $($meta.Status) $($meta.Body)"
+    # The mail mode of the running API (never the server address, which carries a password).
+    if ($meta.Status -eq 200) {
+        $mail = ($meta.Body | ConvertFrom-Json).data.mail
+        if ($mail) { Write-Host "    mail: MAIL_DRIVER=$mail" }
+    }
     $webRoot = Get-HttpStatus "http://127.0.0.1:$WebPort/"
     Add-Check ($webRoot.Status -ge 200 -and $webRoot.Status -lt 400) 'web root' "HTTP $($webRoot.Status)"
 
