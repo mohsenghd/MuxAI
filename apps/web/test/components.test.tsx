@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { timeline } from '../src/features/admin/health-history.tsx';
-import { formatCalendarDate, formatPercent } from '@muxai/ui';
+import { formatCalendarDate, formatPercent, Tabs, TabsList, TabsTrigger } from '@muxai/ui';
 import { parseTiers, tiersToText } from '../src/features/admin/tiers.ts';
 import { render, screen, within } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -120,5 +120,21 @@ describe('mail delivery state', () => {
     expect(view({ status: 'QUEUED', reason: null, at })).toBe('Being sent');
     expect(view({ status: 'SENT', reason: null, at })).toBe('Accepted by the mail server');
     expect(view({ status: 'FAILED', reason: 'RECIPIENT_REJECTED', at })).toBe('Mail not deliveredCheck the address.');
+  });
+});
+
+describe('tab strip', () => {
+  // jsdom does no layout, so this guards the cause: a trigger reaching outside the scrolling list
+  // gives the list a vertical scrollbar.
+  it('scrolls sideways without any trigger overlapping its edge', () => {
+    render(
+      <Tabs value="a">
+        <TabsList>
+          <TabsTrigger value="a">A</TabsTrigger>
+        </TabsList>
+      </Tabs>,
+    );
+    expect(screen.getByRole('tablist').className).toContain('overflow-x-auto');
+    expect(screen.getByRole('tab').className).not.toMatch(/(^| )-m[by]?-/);
   });
 });

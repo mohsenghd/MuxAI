@@ -76,3 +76,8 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
   workspace. Seen with intercepted responses only; ORION's backend was not in the tree (unread-count returns 403).
 - Checks: web tests 42/42, ui 10/10, typecheck 9/9, eslint clean, production build OK,
   `test/real-api/csp.ts` 18/18 steps, no CSP violations; 16 console 403 entries (operator, see above).
+
+## Tab strip scrollbar
+
+- `TabsList` baseline is an inset shadow and triggers lost `-mb-px`; focus outline drawn inside. Measured in Edge on
+  seven tabbed screens, en/fa at 375 and 1280: no vertical overflow, underline 2px, horizontal scroll works.
