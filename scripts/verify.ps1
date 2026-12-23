@@ -33,6 +33,19 @@ try {
     if ($ApiPort -eq 0) { $ApiPort = 4000 }
     if ($WebPort -eq 0) { $WebPort = 3000 }
 
+    # Check the data the running stack uses, not whatever DATABASE_URL this shell happens to hold.
+    $source = 'environment / .env (the stack recorded no database; restart it to record one)'
+    if (-not $state) { $source = 'environment / .env (no recorded stack)' }
+    if ($state -and $state.PSObject.Properties['databaseServer']) {
+        $source = 'recorded by start.ps1'
+        $env:DATABASE_URL = Set-UrlTarget $env:DATABASE_URL $state.databaseServer $state.databasePath
+        $env:REDIS_URL = Set-UrlTarget $env:REDIS_URL $state.redisServer $state.redisPath
+        if ($state.redisKeyPrefix) { $env:REDIS_KEY_PREFIX = $state.redisKeyPrefix }
+    }
+    $target = Get-UrlTarget $env:DATABASE_URL
+    Write-Step "Verifying API port $ApiPort, web port $WebPort"
+    Write-Host "    database $($target.Path.TrimStart('/')) on $($target.Server), from $source"
+
     Write-Step 'Processes recorded by start.ps1'
     foreach ($name in $Script:ServiceNames) {
         $process = Get-ServiceProcess $name

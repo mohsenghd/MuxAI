@@ -1,0 +1,144 @@
+# MuxAI
+
+Multi-tenant access to AI models for organisations: prepaid API credit, workspace subscriptions,
+an OpenAI-compatible gateway, AI Studio, reseller accounts and an operator console. The interface
+is in Persian (default, right to left) and English.
+
+This is a local MVP. It runs on one Windows machine and has not been deployed anywhere.
+Persian quick start: [README.fa.md](README.fa.md).
+
+## Quick start (Windows)
+
+You need Node.js 24 or newer, pnpm, the .NET 10 runtime (for the local Redis-compatible server)
+and an internet connection for the first run. Nothing is installed system-wide, no administrator
+rights are needed and no machine setting is changed.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+`-ExecutionPolicy Bypass` applies to that one process only. The script installs dependencies,
+starts PostgreSQL and the Redis-compatible server inside the project folder, applies the database
+migrations, builds, creates demo data, starts the API, the worker and the web app, and prints
+their addresses. It is safe to run again.
+
+| What | Command |
+|---|---|
+| Check the running stack (processes, health, database, migrations, ledger) | `powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1` |
+| Stop the application, keep the data services | `powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1` |
+| Stop the data services too | add `-Services` |
+
+Default addresses, on this machine only:
+
+| Service | Address |
+|---|---|
+| Web app | http://localhost:3000 |
+| API | http://localhost:4000 |
+| Readiness | http://localhost:4000/health/ready |
+| PostgreSQL | 127.0.0.1:54320 |
+| Redis-compatible server | 127.0.0.1:63790 |
+
+If 3000 or 4000 is busy, the next free port is used and printed. Choose ports yourself with
+`-ApiPort` and `-WebPort`. Logs are in `.data\logs`.
+
+## Demo accounts
+
+The first start generates random passwords and API keys and writes them to
+`.local\demo-credentials.txt` (ignored by git). They are printed nowhere else.
+
+| Account | What it shows |
+|---|---|
+| `operator@demo.muxai.test` | Operator console: payments, providers, models and prices, reports, health |
+| `admin@funded.demo.muxai.test`, `member@funded.demo.muxai.test` | Funded company with a subscription; the member has a seat |
+| `admin@low.demo.muxai.test` | Almost no credit |
+| `admin@empty.demo.muxai.test` | No credit; one pending and one rejected payment |
+| `admin@reseller.demo.muxai.test` | Reseller |
+| `admin@client.demo.muxai.test` | The reseller's customer |
+
+### If the database was recreated
+
+API keys belong to one database. After deleting or recreating the database, the old credentials
+file no longer matches, and the start stops with `demo seed refused` without changing anything.
+Move the file aside and start again:
+
+```powershell
+Move-Item .local\demo-credentials.txt .local\demo-credentials.old
+```
+
+## Demo mode and live mode
+
+`MUXAI_MODE` in `.env` selects the mode. The default is `demo`.
+
+- **demo**: a local demo provider answers model requests. No AI model is called and nothing is
+  charged by any vendor. It is labelled: a DEMO badge in the header, a "simulated answer" label on
+  answers, "(local demo fixture)" in model names, and every demo answer says it is one. Seller and
+  bank details on demo invoices are obviously fictitious. Do not send money to them.
+- **live**: the demo provider is absent and there is no fallback to demo answers. No demo data is
+  created.
+
+**Limitation:** there is no command that creates the first operator account. Live mode on an empty
+database therefore has nobody who can sign in to the operator console.
+
+## Using the API
+
+Base URL `http://localhost:4000/v1`, with `Authorization: Bearer <API key>`. Create keys under
+**API Access**. Executed examples for cURL, PowerShell, Python, JavaScript and the OpenAI SDK are
+in [docs/api-examples](docs/api-examples/README.md).
+
+## Configuring a real provider
+
+Real vendor adapters exist but **none has ever been called against the vendor** (see
+[docs/providers.md](docs/providers.md)). Calls to a real provider cost money.
+
+1. Sign in as the operator and open **Providers**, then **Add provider**. It is created disabled.
+2. On the provider's page choose **Set credentials** and enter the key. It is write-only: it is
+   stored encrypted (AES-256-GCM) and never shown again. Never put a provider key in `.env`, in a
+   file in this folder, in a command line or in a chat.
+3. **Check connection** calls the provider's model list.
+4. Under **Models & Pricing** add a model, a route, its supplier cost and a customer price.
+5. **Enable** the provider and the route.
+
+Set a spending limit in the vendor's own console first. These steps were not run with a real key.
+
+## Documentation
+
+| Document | Content |
+|---|---|
+| [docs/api-examples](docs/api-examples/README.md) | API calls with real output |
+| [docs/providers.md](docs/providers.md) | Provider matrix |
+| [docs/financial-rules.md](docs/financial-rules.md) | How credit, holds, charges and subscriptions work |
+| [docs/operations.md](docs/operations.md) | Backup, key rotation, reconciliation, held requests, deployment checklist |
+| [docs/performance.md](docs/performance.md) | Load test and its results |
+
+## Developing
+
+```powershell
+pnpm typecheck
+pnpm lint
+```
+
+Test suites and their latest results are listed in [QA_REPORT.md](QA_REPORT.md). Run tests only
+against a `muxai_test_*` database, never against the database of a stack you care about.
+
+Browser tests need an installed Chrome or Edge and a running stack:
+
+```powershell
+pnpm --filter @muxai/e2e exec playwright test
+```
+
+A second, separate stack (own ports, database, logs and credentials file) is started by setting
+`MUXAI_AGENT` to a short name and `DATABASE_URL` to a `muxai_test_<name>` database.
+
+## Known limitations
+
+- **No e-mail is sent.** Invitation and password links are handed over by the person who creates
+  them. In demo mode they are also listed in the demo mailbox.
+- **Docker Compose is untested.** `compose.yaml` and `infra/docker` were written without Docker on
+  the build machine and have never been run.
+- **CI is untested.** The workflow in `.github` has never run.
+- **Background jobs use PostgreSQL (pg-boss).** The BullMQ driver is not available: the local
+  Redis-compatible server (Garnet) has no Redis streams.
+- **PowerShell 7 is untested.** The scripts were run on Windows PowerShell 5.1.
+- No online payment gateway: top-ups are manual bank transfers approved by the operator.
+- Invoices are pro forma documents and are not connected to an official tax system.
+- Performance numbers describe one development machine only.

@@ -2,12 +2,13 @@
 # NOT TESTED: the build machine has no Docker. The verified local path is scripts/start.ps1 with
 # project-local data services. All published ports bind to localhost only.
 #
-# Prerequisites: a .env file (`node infra/local/services.mjs env` creates one) that also sets
-# POSTGRES_PASSWORD. Then: docker compose up -d --wait
-# Data services only (what start.ps1 uses): docker compose up -d --wait postgres redis
-#
-# Known blocker for the `api` service: apps/api/src/main.ts listens on 127.0.0.1 only, which is
-# unreachable through a published container port. It needs to honour API_HOST (set below).
+# Secrets have no default and must come from the environment or from .env (never committed):
+#   POSTGRES_PASSWORD, API_KEY_PEPPER, CREDENTIALS_ENCRYPTION_KEY
+# The API refuses to start with NODE_ENV=production when one of them is weak or a placeholder.
+# Then:            docker compose up -d --wait
+# Demo data:       docker compose --profile demo run --rm seed
+#                  (needs MUXAI_MODE=demo; credentials land in the muxai_demo volume)
+# Data services only (what start.ps1 -DataServices docker uses): docker compose up -d --wait postgres redis
 name: muxai
 
 x-app: &app
@@ -26,6 +27,9 @@ x-app-env: &app-env
   DATABASE_URL: postgresql://muxai:${POSTGRES_PASSWORD}@postgres:5432/muxai_dev
   REDIS_URL: redis://redis:6379
   STORAGE_DIR: /app/storage
+  API_KEY_PEPPER: ${API_KEY_PEPPER:?set API_KEY_PEPPER (64 random hex characters)}
+  CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:?set CREDENTIALS_ENCRYPTION_KEY (32 random bytes, base64)}
+  CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: ${CREDENTIALS_ENCRYPTION_KEY_PREVIOUS:-}
   NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
 
 services:
@@ -65,6 +69,21 @@ services:
     command: ['pnpm', 'db:migrate']
     depends_on:
       postgres:
+        condition: service_healthy
+
+  seed:
+    <<: *app
+    profiles: ['demo']
+    restart: 'no'
+    environment: *app-env
+    command: ['node', '--enable-source-maps', 'apps/api/dist/seed.js']
+    volumes:
+      - muxai_storage:/app/storage
+      - muxai_demo:/app/.local
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
         condition: service_healthy
 
   api:
@@ -134,3 +153,4 @@ volumes:
   muxai_pg:
   muxai_redis:
   muxai_storage:
+  muxai_demo:

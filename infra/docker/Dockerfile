@@ -18,5 +18,5 @@ ENV NODE_ENV=production
 RUN pnpm --filter @muxai/api run build && pnpm --filter @muxai/web run build
 
 FROM build AS runtime
-RUN mkdir -p /app/storage && chown -R node:node /app/storage /app/apps/web/.next
+RUN mkdir -p /app/storage /app/.local && chown -R node:node /app/storage /app/.local /app/apps/web/.next
 USER node

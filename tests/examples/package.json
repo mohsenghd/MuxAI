@@ -1,0 +1,10 @@
+{
+  "name": "@muxai/examples",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Runnable API examples documented in docs/api-examples",
+  "devDependencies": {
+    "openai": "^6.0.0"
+  }
+}

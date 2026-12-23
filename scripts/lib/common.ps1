@@ -53,6 +53,18 @@ function Import-DotEnv {
     }
 }
 
+# Where a connection URL points, without its credentials: "host:port" and the path ("/name").
+function Get-UrlTarget([string]$Url) {
+    if ($Url -notmatch '^[a-z0-9+]+://([^@/]*@)?([^/?]+)(/[^?]*)?') { return $null }
+    return @{ Server = $Matches[2]; Path = [string]$Matches[3] }
+}
+
+# The same URL, credentials and options kept, pointed at another server and path.
+function Set-UrlTarget([string]$Url, [string]$Server, [string]$Path) {
+    if ($Url -notmatch '^([a-z0-9+]+://(?:[^@/]*@)?)[^/?]+(?:/[^?]*)?(\?.*)?$') { return $Url }
+    return "$($Matches[1])$Server$Path$($Matches[2])"
+}
+
 function Test-PortInUse([int]$Port) {
     $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
     foreach ($endpoint in $listeners) { if ($endpoint.Port -eq $Port) { return $true } }

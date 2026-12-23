@@ -76,3 +76,9 @@ Redis prefix and asserts a public price for every demo model; browser suite
 Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 54 tests, 46 passed,
 8 failed (4 top-up: duplicate hidden text, locator fixed, rerun 4/4; 4 invite: real 400 on
 `/api/public/invitations/preview` in the invite page, open, owner LUNA).
+
+## ATLAS report summary — phase 3 items 5-7 (2026-12-23)
+- Migrations replace --push; verify.ps1 reads the running stack's database from state; start.ps1 refuses -SkipBuild for a web build made for another API address.
+- Perf harness (tests/perf), examples (tests/examples), README (en, fa), docs, compose secrets without defaults (compose untested).
+- E2E 54/54 on a fresh private DB with the unmigrated schema diff applied (studio_assistants.max_cost_nano_usd, activity_slots): ORION must add that migration.
+- api test/ops 27/27, lint clean; perf clean at 5/20/50 clients.

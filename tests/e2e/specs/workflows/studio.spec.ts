@@ -1,13 +1,16 @@
 // Test K: Studio chat as the seated member. The answer streams in, the seat allowance moves and
-// the workspace wallet does not.
-import { expect, nano, test, USERS } from './support.ts';
+// the workspace wallet does not. Only an admin may read the wallet, so a second session reads it.
+import { apiUrl, expect, nano, test, USERS } from './support.ts';
 
 test('Studio chat is paid from the seat allowance', async ({ newSession, t }) => {
   const session = await newSession();
   await session.signIn(USERS.fundedMember, t);
   const { page } = session;
   const allowance = () => session.api<{ consumed: string; reserved: string }>('/api/subscriptions/allowance');
-  const wallet = () => session.api<{ available: string; reserved: string }>('/api/billing/wallet');
+  expect((await page.request.get(`${apiUrl}/api/billing/wallet`)).status(), 'wallet as a member').toBe(403);
+  const admin = await newSession();
+  await admin.signIn(USERS.fundedAdmin, t);
+  const wallet = () => admin.api<{ available: string; reserved: string }>('/api/billing/wallet');
   const [allowanceBefore, walletBefore] = [await allowance(), await wallet()];
 
   await session.open('/studio');

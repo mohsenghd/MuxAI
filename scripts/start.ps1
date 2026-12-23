@@ -201,7 +201,16 @@ try {
     }
 
     Write-Step 'Building the API and the web app'
+    # The API address is compiled into the web app, so a build made for another port cannot be reused.
+    $webDist = '.next'
+    if ($env:NEXT_DIST_DIR) { $webDist = $env:NEXT_DIST_DIR }
+    $webApiStamp = Join-Path (Join-Path $webDir $webDist) 'muxai-api-url.txt'
     if ($SkipBuild) {
+        $builtFor = ''
+        if (Test-Path -LiteralPath $webApiStamp) { $builtFor = (Get-Content -LiteralPath $webApiStamp -TotalCount 1).Trim() }
+        if ($builtFor -ne $env:NEXT_PUBLIC_API_URL) {
+            throw "The existing web build was not made for $($env:NEXT_PUBLIC_API_URL). Run start.ps1 without -SkipBuild."
+        }
         Write-Host '    skipped (-SkipBuild)'
     } else {
         $swc = Join-Path $apiDir 'node_modules\@swc\cli\bin\swc.js'
@@ -211,6 +220,7 @@ try {
         $env:NODE_ENV = 'production'
         Invoke-Native $node @((Join-Path $webDir 'node_modules\next\dist\bin\next'), 'build') $webDir
         $env:NODE_ENV = $nodeEnv
+        Set-Content -LiteralPath $webApiStamp -Value $env:NEXT_PUBLIC_API_URL -Encoding ASCII
     }
 
     Write-Step 'Seeding demo data'
@@ -220,7 +230,14 @@ try {
 
     Write-Step 'Starting API, worker and web'
     $env:NO_COLOR = '1' # plain text in the log files
-    $state = [pscustomobject]@{ apiPort = $api; webPort = $web; dataServices = $mode; apiDist = $apiDist }
+    # Which database and Redis this stack uses (never the credentials), so verify.ps1 checks them.
+    $database = Get-UrlTarget $env:DATABASE_URL
+    $redis = Get-UrlTarget $env:REDIS_URL
+    $state = [pscustomobject]@{
+        apiPort = $api; webPort = $web; dataServices = $mode; apiDist = $apiDist
+        databaseServer = $database.Server; databasePath = $database.Path
+        redisServer = $redis.Server; redisPath = $redis.Path; redisKeyPrefix = $env:REDIS_KEY_PREFIX
+    }
     Set-Content -LiteralPath $Script:StateFile -Value ($state | ConvertTo-Json) -Encoding ASCII
 
     $apiProcess = Start-Background 'api' $apiDir @('--enable-source-maps', (Join-Path $apiDir "$apiDist\main.js")) $node
