@@ -7,7 +7,7 @@ Concise and current. Update after every integration milestone and before context
 - Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
 - Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
 - Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
-- Elapsed at last update: ≈H3:57 (03:43Z). Hardening round: TERRA, NOVA, ATLAS, SOL, LUNA committed (HEAD 9ca1070); ORION building operator notifications with migration 5; SOL checking image attachment; ATLAS documenting the round. Integration stack STOPPED.
+- Elapsed at last update: ≈H4:20 (04:06Z). Hardening round committed (HEAD d57b9b8) except ORION's operator notifications + migration 5, which wait for ORION's final report on an intermittent test failure (interim: the test file's own worker re-announced a low balance on its schedule; test-only fix). All other engineers idle. Integration stack STOPPED; data services running.
 
 ## Runtime verification
 
@@ -29,7 +29,7 @@ Concise and current. Update after every integration milestone and before context
 
 ## Current phase
 
-Gate G4 passed at ≈H2:30. `muxai_dev` was reset by ASTRA at ≈02:06Z and rebuilt by `scripts/start.ps1 -SkipInstall` (four migrations + demo seed); it now also holds the data of one full Playwright run and ASTRA's browser pass. The integrated stack is RUNNING (API :4000, worker, web :3000; started by ASTRA with start.ps1, stop with `scripts/stop.ps1`). Contracts at 0.1.9, schema frozen. Next: review LUNA's second round and ATLAS's docs update, Wave 4 triage, then final acceptance on a freshly reset database including a restart of the data services.
+Gate G4 passed at ≈H2:30. Hardening round after the feature inventories is committed except migration 5 (see Clock). `muxai_dev` is dirty and on four migrations; it must be reset (drop schemas `public` and `pgboss`) before final acceptance. Contracts at 0.1.12. Next, in order: (1) ASTRA reviews ORION's fix, runs `test/scaffold.test.ts test/identity test/isolation test/billing/alerts` several times on `muxai_test_astra`, commits ORION's paths; (2) final acceptance A–L on a reset `muxai_dev` (list under "Next executable actions"); (3) complete QA_REPORT.md (feature matrix draft in `.local/feature-matrix.md`, quality gates, performance, screenshots); (4) final report in Persian per SPEC §25.
 
 ## Gates
 
@@ -46,12 +46,12 @@ Gate G4 passed at ≈H2:30. `muxai_dev` was reset by ASTRA at ≈02:06Z and rebu
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
-| ORION (opus) | acafe2ea1f59e82f5 | Operator (platform) notifications: migration 5 (notifications.workspace_id nullable + partial unique index), subscriber for provider.low_balance / health_changed idempotent on (providerId, occurredAt), /api/notifications for operators without a workspace; trusted proxy committed a863863 | ≈H3:50 | running |
+| ORION (opus) | acafe2ea1f59e82f5 | Final report on the intermittent failure in `test/identity/platform-notifications.test.ts` (6 consecutive combined runs) | ≈H4:05 | running; migration 5 + operator notifications uncommitted in the tree |
 | TERRA (opus) | a2f8fd7a51f0e5163 | none | — | idle; plan tools + allowance alerts committed (3d10718) |
-| NOVA (opus) | a110756eda10c8b1a | none | — | idle; demo vision, x-ratelimit headers, tests (f1e78ce); event fields + repeat (353a110) |
-| SOL (sonnet) | af0582638dc4316ae | Image attachment end to end in a browser with the demo vision model; composer state without the assistants tool | ≈H4:00 | running; plan tools enforcement committed 9cf6428 |
-| LUNA (sonnet) | a7d13c003291184d0 | none | — | idle; security headers, plan checkboxes, live-mode provider kinds, notification kinds committed (9ca1070) |
-| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Documentation pass for the hardening round (plan tools, alerts, headers/CSP, events, live-mode HTTPS rule, known limitations) | ≈H4:00 | running; seed + e2e specs committed 63d1022 |
+| NOVA (opus) | a110756eda10c8b1a | none | — | idle; f1e78ce, 353a110, Persian demo image caption 739961c |
+| SOL (sonnet) | af0582638dc4316ae | none | — | idle; plan tools 9cf6428, image attachment per model + locked composer 5b046bd |
+| LUNA (sonnet) | a7d13c003291184d0 | none | — | idle; security headers etc. 9ca1070, tab strips eb8c3f4 |
+| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | none | — | idle; seed + e2e 63d1022, docs 645c6e9. Pending small task after migration 5 is committed: check the provider-notification paragraphs in docs/operations.md and docs/api-reference.md against the code |
 
 ## Architecture decisions (deviations from docs/planning only)
 
