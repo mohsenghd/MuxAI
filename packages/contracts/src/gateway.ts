@@ -61,6 +61,12 @@ export interface CanonicalChatRequest {
   topP?: number;
   maxOutputTokens?: number;
   stop?: string[];
+  /** Forwarded to upstreams that support them; otherwise reported as ignored. */
+  seed?: number;
+  frequencyPenalty?: number;
+  presencePenalty?: number;
+  parallelToolCalls?: boolean;
+  reasoningEffort?: string;
   stream: boolean;
 }
 

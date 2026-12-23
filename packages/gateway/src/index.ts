@@ -1,3 +1,13 @@
-// @muxai/gateway — canonical model, provider adapters, router. Owner: NOVA.
-// No framework or database imports, so it can be extracted later. Depends on @muxai/contracts only.
-export {};
+// @muxai/gateway — canonical model, dialects, provider adapters, router. Owner: NOVA.
+// No framework, database or billing imports, so it can be extracted later.
+export * from './errors.ts';
+export * from './tokens.ts';
+export * from './requirements.ts';
+export * from './collector.ts';
+export * from './router.ts';
+export * from './destination.ts';
+export * from './demo-catalog.ts';
+export * from './dialects/openai-chat.ts';
+export * from './dialects/openai-errors.ts';
+export * from './adapters/demo.ts';
+export * from './adapters/openai-compatible.ts';

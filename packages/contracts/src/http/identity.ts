@@ -1,18 +1,98 @@
 // HTTP DTOs of the identity domain. File owner: ORION (extend freely; ASTRA reviews).
-// Wave 1 surface (normative so the web app can be built in parallel).
-// Error codes: UNAUTHENTICATED 401, INVALID_CREDENTIALS 401, ACCOUNT_SUSPENDED 403,
-// CSRF_INVALID 403, ORIGIN_NOT_ALLOWED 403, NO_ACTIVE_WORKSPACE 403, FORBIDDEN 403, NOT_FOUND 404,
-// TOO_MANY_ATTEMPTS 429 (details.retryAfterSeconds), VALIDATION_ERROR 400.
-// `status: SUSPENDED` in a membership also covers a suspended workspace: it cannot be activated.
-//   POST /api/auth/login            loginRequestSchema  -> { data: MeResponse }  (sets cookie)
-//   POST /api/auth/logout           -> { data: { ok: true } }
-//   GET  /api/me                    -> { data: MeResponse }
-//   POST /api/me/active-workspace   switchWorkspaceRequestSchema -> { data: MeResponse }
-//   GET  /api/workspaces/current/api-keys            -> { data: ApiKeyDto[] }
-//   POST /api/workspaces/current/api-keys            createApiKeyRequestSchema -> { data: CreatedApiKeyDto }
-//   POST /api/workspaces/current/api-keys/:id/revoke -> { data: ApiKeyDto }
+// Everything needs a session unless marked (public). Lists marked "page" take ?cursor&limit and
+// return { data, nextCursor }; other responses are { data }. {ok} means { ok: true }.
+//
+// Authentication and own account
+//   POST   /api/auth/login (public)                    loginRequestSchema -> MeResponse (sets cookie)
+//   POST   /api/auth/logout                            -> {ok}
+//   POST   /api/auth/password-reset/request (public)   passwordResetRequestSchema -> PasswordResetRequested
+//   POST   /api/auth/password-reset/confirm (public)   passwordResetConfirmSchema -> {ok}
+//   GET    /api/me                                     -> MeResponse
+//   PATCH  /api/me                                     updateProfileRequestSchema -> MeResponse
+//   POST   /api/me/active-workspace                    switchWorkspaceRequestSchema -> MeResponse
+//   POST   /api/me/password                            changePasswordRequestSchema -> {ok} (ends other sessions)
+//   GET    /api/me/sessions                            -> SessionDto[] (live sessions only)
+//   POST   /api/me/sessions/:id/revoke                 -> {ok}
+//   POST   /api/me/sessions/revoke-others              -> { revoked: number }
+//   POST   /api/me/invitations/accept                  invitationTokenSchema -> MeResponse (workspace activated)
+//
+// Invitation links (public): `<web>/<locale>/invite#token=<token>`; reset links:
+// `<web>/<locale>/reset-password#token=<token>`. The token is in the fragment so that it never
+// reaches a server log; the page reads it and POSTs it.
+//   POST   /api/public/invitations/preview             invitationTokenSchema -> InvitationPreview
+//   POST   /api/public/invitations/accept              acceptInvitationRequestSchema -> MeResponse (sets cookie)
+//          New accounts only. 409 ACCOUNT_EXISTS: sign in, then POST /api/me/invitations/accept.
+//   POST   /api/public/access-requests                 createAccessRequestSchema -> {ok}
+//
+// Current workspace (ADMIN unless noted)
+//   GET    /api/workspaces/current (any member)        -> WorkspaceDto
+//   PATCH  /api/workspaces/current                     updateWorkspaceRequestSchema -> WorkspaceDto
+//   GET    /api/workspaces/current/members             -> MemberDto[]
+//   PATCH  /api/workspaces/current/members/:userId     updateMemberRequestSchema -> MemberDto
+//   POST   /api/workspaces/current/members/:userId/suspend | reactivate -> MemberDto
+//   DELETE /api/workspaces/current/members/:userId     -> {ok} (also revokes the API keys they own)
+//   GET    /api/workspaces/current/invitations         page of InvitationDto
+//   POST   /api/workspaces/current/invitations         createInvitationRequestSchema -> CreatedInvitation
+//   POST   /api/workspaces/current/invitations/:id/resend -> CreatedInvitation (the old link stops working)
+//   POST   /api/workspaces/current/invitations/:id/revoke -> InvitationDto
+//   GET    /api/workspaces/current/api-keys            -> ApiKeyDto[]
+//   POST   /api/workspaces/current/api-keys            createApiKeyRequestSchema -> CreatedApiKeyDto
+//   PATCH  /api/workspaces/current/api-keys/:id        updateApiKeyRequestSchema -> ApiKeyDto
+//   POST   /api/workspaces/current/api-keys/:id/rotate -> CreatedApiKeyDto (same key record, new secret)
+//   POST   /api/workspaces/current/api-keys/:id/revoke -> ApiKeyDto
+//   GET    /api/workspaces/current/audit               auditQuerySchema, page of AuditEntryDto
+//
+// Notifications of the signed-in user in the active workspace
+//   GET    /api/notifications?unread=true              page of NotificationDto
+//   GET    /api/notifications/unread-count             -> { count: number }
+//   POST   /api/notifications/:id/read                 -> NotificationDto
+//   POST   /api/notifications/read-all                 -> { updated: number }
+//
+// Reseller (ADMIN of a reseller workspace). Balances come from the billing domain.
+//   GET    /api/reseller/customers                     -> ResellerCustomerDto[]
+//   POST   /api/reseller/customers                     createCustomerRequestSchema -> CreatedCustomer
+//   POST   /api/reseller/customers/:id/admin-invitation adminInvitationRequestSchema -> CreatedInvitation
+//          Replaces a lost first-admin link; 409 CUSTOMER_ALREADY_ONBOARDED once somebody joined.
+//
+// Operator
+//   GET    /api/admin/workspaces                       adminWorkspacesQuerySchema, page of AdminWorkspaceDto
+//   POST   /api/admin/workspaces                       adminCreateWorkspaceRequestSchema -> AdminCreatedWorkspace
+//   GET    /api/admin/workspaces/:id                   -> AdminWorkspaceDetailDto
+//   POST   /api/admin/workspaces/:id/suspend | reactivate -> AdminWorkspaceDto
+//   POST   /api/admin/workspaces/:id/reseller          toggleRequestSchema -> AdminWorkspaceDto
+//   POST   /api/admin/workspaces/:id/link-reseller     linkResellerRequestSchema -> AdminWorkspaceDto
+//   POST   /api/admin/workspaces/:id/unlink-reseller   -> AdminWorkspaceDto
+//   POST   /api/admin/workspaces/:id/admin-invitation  adminInvitationRequestSchema -> CreatedInvitation
+//   GET    /api/admin/users                            adminUsersQuerySchema, page of AdminUserDto
+//   POST   /api/admin/users/:id/operator               toggleRequestSchema -> AdminUserDto
+//   POST   /api/admin/users/:id/password-reset         -> CreatedPasswordReset
+//   GET    /api/admin/audit                            adminAuditQuerySchema, page of AuditEntryDto
+//   GET    /api/admin/access-requests                  accessRequestsQuerySchema, page of AccessRequestDto
+//   POST   /api/admin/access-requests/:id/handle       -> AccessRequestDto
+//
+// Development mailbox (MUXAI_MODE=demo only; 404 in live)
+//   GET    /api/dev/mailbox                            page of DevMailDto. An operator sees every
+//          message; a workspace ADMIN only those they triggered in the active workspace.
+//
+// NO EMAIL IS EVER SENT. MuxAI has no email service: invitation and reset links must be passed on
+// by the person who receives them in the response. The UI must not say "email sent".
+//
+// Error codes
+//   400 VALIDATION_ERROR, EXPIRY_IN_PAST, SPENDING_LIMIT_TOO_LARGE, OWNER_NOT_A_MEMBER,
+//       INVALID_INVITATION, INVALID_RESET_TOKEN (both: unknown, expired, used or revoked)
+//   401 UNAUTHENTICATED, INVALID_CREDENTIALS
+//   403 FORBIDDEN, ACCOUNT_SUSPENDED, CSRF_INVALID, ORIGIN_NOT_ALLOWED, NO_ACTIVE_WORKSPACE,
+//       WRONG_PASSWORD (current password), INVITATION_EMAIL_MISMATCH
+//   404 NOT_FOUND
+//   409 ALREADY_MEMBER, INVITATION_OPEN, INVITATION_CLOSED, ACCOUNT_EXISTS, LAST_ADMIN,
+//       LAST_OPERATOR, API_KEY_NOT_ACTIVE, CUSTOMER_ALREADY_ONBOARDED, NOT_A_RESELLER,
+//       RESELLER_NESTING, RESELLER_HAS_CUSTOMERS, ALREADY_LINKED
+//   429 TOO_MANY_ATTEMPTS (details.retryAfterSeconds)
+//   503 SERVICE_UNAVAILABLE
+// `status: SUSPENDED` in a membership of MeResponse also covers a suspended workspace: it cannot
+// be activated.
 import { z } from 'zod';
-import { isoDateTime, localeSchema, modeSchema } from './common.ts';
+import { isoDateTime, localeSchema, modeSchema, pageQuerySchema } from './common.ts';
 import { workspaceRoleSchema } from '../principal.ts';
 import { nonNegativeMoneyStringSchema } from '../money.ts';
 
@@ -61,6 +141,8 @@ export const apiKeyDtoSchema = z.object({
   expiresAt: isoDateTime.nullable(),
   lastUsedAt: isoDateTime.nullable(),
   revokedAt: isoDateTime.nullable(),
+  /** When the secret was last replaced; null = never rotated. */
+  rotatedAt: isoDateTime.nullable(),
   /** Hard spending cap for this key; null = none. Enforced by billing budgets. */
   spendingLimit: nonNegativeMoneyStringSchema.nullable(),
   /** null = all models permitted. */
@@ -84,3 +166,338 @@ export const createdApiKeyDtoSchema = z.object({
   secret: z.string(),
 });
 export type CreatedApiKeyDto = z.infer<typeof createdApiKeyDtoSchema>;
+
+/** Omitted fields stay as they are; null clears a restriction. Revoked keys cannot be edited. */
+export const updateApiKeyRequestSchema = createApiKeyRequestSchema.partial();
+export type UpdateApiKeyRequest = z.infer<typeof updateApiKeyRequestSchema>;
+
+// ---------- Shared pieces ----------
+const emailSchema = z.string().trim().toLowerCase().email().max(254);
+const personNameSchema = z.string().trim().min(1).max(100);
+const workspaceNameSchema = z.string().trim().min(1).max(120);
+const oneTimeTokenSchema = z.string().min(1).max(200);
+/** null = all models; [] = none. */
+const allowedModelsSchema = z.array(z.string().min(1).max(200)).max(200).nullable();
+export const PASSWORD_MIN_LENGTH = 10;
+export const newPasswordSchema = z.string().min(PASSWORD_MIN_LENGTH).max(256);
+export const memberStatusSchema = z.enum(['ACTIVE', 'SUSPENDED']);
+/** Turns a capability on or off. */
+export const toggleRequestSchema = z.object({ enabled: z.boolean() });
+export type ToggleRequest = z.infer<typeof toggleRequestSchema>;
+
+// ---------- Own account ----------
+export const updateProfileRequestSchema = z.object({
+  name: personNameSchema.optional(),
+  locale: localeSchema.optional(),
+});
+export type UpdateProfileRequest = z.infer<typeof updateProfileRequestSchema>;
+
+export const changePasswordRequestSchema = z.object({
+  currentPassword: z.string().min(1).max(256),
+  newPassword: newPasswordSchema,
+});
+export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
+
+export const passwordResetRequestSchema = z.object({ email: emailSchema });
+export type PasswordResetRequest = z.infer<typeof passwordResetRequestSchema>;
+/** Identical whether or not the account exists. */
+export const passwordResetRequestedSchema = z.object({
+  ok: z.literal(true),
+  /**
+   * Where a link would appear; depends on the server mode only. `dev_mailbox` (demo): an operator
+   * can open it there. `none` (live): nothing is delivered; ask an operator for a reset link.
+   */
+  delivery: z.enum(['dev_mailbox', 'none']),
+});
+export type PasswordResetRequested = z.infer<typeof passwordResetRequestedSchema>;
+
+/** Ends every session of the user. */
+export const passwordResetConfirmSchema = z.object({ token: oneTimeTokenSchema, password: newPasswordSchema });
+export type PasswordResetConfirm = z.infer<typeof passwordResetConfirmSchema>;
+
+export const sessionDtoSchema = z.object({
+  id: z.string(),
+  /** The session making this request. */
+  current: z.boolean(),
+  createdAt: isoDateTime,
+  lastSeenAt: isoDateTime,
+  expiresAt: isoDateTime,
+  userAgent: z.string().nullable(),
+  ip: z.string().nullable(),
+});
+export type SessionDto = z.infer<typeof sessionDtoSchema>;
+
+// ---------- Workspace and members ----------
+export const workspaceDtoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  isReseller: z.boolean(),
+  /** Name of the reseller this workspace buys through, if any. */
+  resellerName: z.string().nullable(),
+  allowedModels: allowedModelsSchema,
+  createdAt: isoDateTime,
+});
+export type WorkspaceDto = z.infer<typeof workspaceDtoSchema>;
+
+export const updateWorkspaceRequestSchema = z.object({
+  name: workspaceNameSchema.optional(),
+  allowedModels: allowedModelsSchema.optional(),
+});
+export type UpdateWorkspaceRequest = z.infer<typeof updateWorkspaceRequestSchema>;
+
+export const memberDtoSchema = z.object({
+  userId: z.string(),
+  email: z.string(),
+  name: z.string(),
+  role: workspaceRoleSchema,
+  status: memberStatusSchema,
+  allowedModels: allowedModelsSchema,
+  joinedAt: isoDateTime,
+});
+export type MemberDto = z.infer<typeof memberDtoSchema>;
+
+export const updateMemberRequestSchema = z.object({
+  role: workspaceRoleSchema.optional(),
+  allowedModels: allowedModelsSchema.optional(),
+});
+export type UpdateMemberRequest = z.infer<typeof updateMemberRequestSchema>;
+
+// ---------- Invitations ----------
+export const invitationDtoSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  role: workspaceRoleSchema,
+  status: z.enum(['PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED']),
+  createdAt: isoDateTime,
+  expiresAt: isoDateTime,
+  invitedByName: z.string().nullable(),
+});
+export type InvitationDto = z.infer<typeof invitationDtoSchema>;
+
+export const createInvitationRequestSchema = z.object({
+  email: emailSchema,
+  role: workspaceRoleSchema.default('MEMBER'),
+});
+export type CreateInvitationRequest = z.infer<typeof createInvitationRequestSchema>;
+
+export const createdInvitationSchema = z.object({
+  invitation: invitationDtoSchema,
+  /**
+   * The single-use link, returned exactly once. No email is sent: show it with a copy button and
+   * say that the admin has to pass it on. If it is lost, resend to get a new one.
+   */
+  inviteUrl: z.string(),
+});
+export type CreatedInvitation = z.infer<typeof createdInvitationSchema>;
+
+export const invitationTokenSchema = z.object({ token: oneTimeTokenSchema });
+export type InvitationToken = z.infer<typeof invitationTokenSchema>;
+
+export const invitationPreviewSchema = z.object({
+  workspaceName: z.string(),
+  email: z.string(),
+  role: workspaceRoleSchema,
+  expiresAt: isoDateTime,
+  /** true: sign in with this email first; false: show the name and password form. */
+  accountExists: z.boolean(),
+});
+export type InvitationPreview = z.infer<typeof invitationPreviewSchema>;
+
+export const acceptInvitationRequestSchema = z.object({
+  token: oneTimeTokenSchema,
+  name: personNameSchema,
+  password: newPasswordSchema,
+  locale: localeSchema.optional(),
+});
+export type AcceptInvitationRequest = z.infer<typeof acceptInvitationRequestSchema>;
+
+// ---------- Audit log ----------
+export const auditQuerySchema = pageQuerySchema.extend({
+  /** Exact action ("apikey.revoked") or a prefix ending with a dot ("apikey."). */
+  action: z.string().min(1).max(100).optional(),
+  actorId: z.string().min(1).max(100).optional(),
+  from: isoDateTime.optional(),
+  to: isoDateTime.optional(),
+});
+export type AuditQuery = z.infer<typeof auditQuerySchema>;
+export const adminAuditQuerySchema = auditQuerySchema.extend({
+  workspaceId: z.string().min(1).max(100).optional(),
+});
+export type AdminAuditQuery = z.infer<typeof adminAuditQuerySchema>;
+
+export const auditEntryDtoSchema = z.object({
+  id: z.string(),
+  occurredAt: isoDateTime,
+  workspaceId: z.string().nullable(),
+  /**
+   * Workspace view: people outside the workspace (platform staff, reseller) are PLATFORM without
+   * ID or name, and `ip` is null for them.
+   */
+  actor: z.object({
+    type: z.enum(['USER', 'API_KEY', 'SYSTEM', 'PLATFORM']),
+    id: z.string().nullable(),
+    name: z.string().nullable(),
+  }),
+  action: z.string(),
+  targetType: z.string(),
+  targetId: z.string().nullable(),
+  /** Workspace view: null for actions of other domains, which may carry internal figures. */
+  metadata: z.record(z.string(), z.unknown()).nullable(),
+  ip: z.string().nullable(),
+});
+export type AuditEntryDto = z.infer<typeof auditEntryDtoSchema>;
+
+// ---------- Notifications ----------
+export const notificationsQuerySchema = pageQuerySchema.extend({
+  unread: z.enum(['true', 'false']).optional(),
+});
+export type NotificationsQuery = z.infer<typeof notificationsQuerySchema>;
+
+export const notificationDtoSchema = z.object({
+  id: z.string(),
+  /** Message key, e.g. "wallet.low_balance"; `params` fill the localized text. */
+  kind: z.string(),
+  params: z.record(z.string(), z.union([z.string(), z.number()])),
+  createdAt: isoDateTime,
+  readAt: isoDateTime.nullable(),
+});
+export type NotificationDto = z.infer<typeof notificationDtoSchema>;
+
+// ---------- Reseller ----------
+export const resellerCustomerDtoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: memberStatusSchema,
+  createdAt: isoDateTime,
+});
+export type ResellerCustomerDto = z.infer<typeof resellerCustomerDtoSchema>;
+
+export const createCustomerRequestSchema = z.object({ name: workspaceNameSchema, adminEmail: emailSchema });
+export type CreateCustomerRequest = z.infer<typeof createCustomerRequestSchema>;
+
+export const createdCustomerSchema = z.object({
+  customer: resellerCustomerDtoSchema,
+  adminInvitation: createdInvitationSchema,
+});
+export type CreatedCustomer = z.infer<typeof createdCustomerSchema>;
+
+export const adminInvitationRequestSchema = z.object({ email: emailSchema });
+export type AdminInvitationRequest = z.infer<typeof adminInvitationRequestSchema>;
+
+// ---------- Operator: workspaces and users ----------
+export const adminWorkspacesQuerySchema = pageQuerySchema.extend({
+  /** Part of the name, or the exact ID. */
+  search: z.string().trim().min(1).max(120).optional(),
+  status: memberStatusSchema.optional(),
+  reseller: z.enum(['true', 'false']).optional(),
+});
+export type AdminWorkspacesQuery = z.infer<typeof adminWorkspacesQuerySchema>;
+
+export const adminWorkspaceDtoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.enum(['ORGANIZATION', 'PERSONAL']),
+  status: memberStatusSchema,
+  isReseller: z.boolean(),
+  /** Parent reseller, if this is a reseller's customer. */
+  reseller: z.object({ id: z.string(), name: z.string() }).nullable(),
+  memberCount: z.number().int(),
+  createdAt: isoDateTime,
+});
+export type AdminWorkspaceDto = z.infer<typeof adminWorkspaceDtoSchema>;
+
+export const adminWorkspaceDetailDtoSchema = adminWorkspaceDtoSchema.extend({
+  members: z.array(memberDtoSchema),
+  customers: z.array(resellerCustomerDtoSchema),
+  openInvitations: z.array(invitationDtoSchema),
+});
+export type AdminWorkspaceDetailDto = z.infer<typeof adminWorkspaceDetailDtoSchema>;
+
+export const adminCreateWorkspaceRequestSchema = z
+  .object({
+    name: workspaceNameSchema,
+    adminEmail: emailSchema,
+    isReseller: z.boolean().default(false),
+    resellerWorkspaceId: z.string().min(1).nullable().default(null),
+  })
+  .refine((v) => !(v.isReseller && v.resellerWorkspaceId), {
+    message: 'a customer of a reseller cannot be a reseller',
+    path: ['resellerWorkspaceId'],
+  });
+export type AdminCreateWorkspaceRequest = z.infer<typeof adminCreateWorkspaceRequestSchema>;
+
+export const adminCreatedWorkspaceSchema = z.object({
+  workspace: adminWorkspaceDtoSchema,
+  adminInvitation: createdInvitationSchema,
+});
+export type AdminCreatedWorkspace = z.infer<typeof adminCreatedWorkspaceSchema>;
+
+export const linkResellerRequestSchema = z.object({ resellerWorkspaceId: z.string().min(1) });
+export type LinkResellerRequest = z.infer<typeof linkResellerRequestSchema>;
+
+export const adminUsersQuerySchema = pageQuerySchema.extend({
+  /** Part of the email or name, or the exact ID. */
+  search: z.string().trim().min(1).max(254).optional(),
+  operator: z.enum(['true', 'false']).optional(),
+});
+export type AdminUsersQuery = z.infer<typeof adminUsersQuerySchema>;
+
+export const adminUserDtoSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string(),
+  status: memberStatusSchema,
+  isPlatformOperator: z.boolean(),
+  createdAt: isoDateTime,
+  memberships: z.array(
+    z.object({
+      workspaceId: z.string(),
+      workspaceName: z.string(),
+      role: workspaceRoleSchema,
+      status: memberStatusSchema,
+    }),
+  ),
+});
+export type AdminUserDto = z.infer<typeof adminUserDtoSchema>;
+
+/** Single-use link, returned exactly once and valid for one hour. The operator passes it on. */
+export const createdPasswordResetSchema = z.object({ resetUrl: z.string(), expiresAt: isoDateTime });
+export type CreatedPasswordReset = z.infer<typeof createdPasswordResetSchema>;
+
+// ---------- Access requests ----------
+/** "Request access" form of the landing page. Creates no account. */
+export const createAccessRequestSchema = z.object({
+  company: z.string().trim().min(1).max(200),
+  name: personNameSchema,
+  email: emailSchema,
+  message: z.string().trim().max(2000).default(''),
+});
+export type CreateAccessRequest = z.infer<typeof createAccessRequestSchema>;
+
+export const accessRequestsQuerySchema = pageQuerySchema.extend({
+  status: z.enum(['NEW', 'HANDLED']).optional(),
+});
+export type AccessRequestsQuery = z.infer<typeof accessRequestsQuerySchema>;
+
+export const accessRequestDtoSchema = z.object({
+  id: z.string(),
+  company: z.string(),
+  name: z.string(),
+  email: z.string(),
+  message: z.string(),
+  status: z.enum(['NEW', 'HANDLED']),
+  createdAt: isoDateTime,
+  handledAt: isoDateTime.nullable(),
+});
+export type AccessRequestDto = z.infer<typeof accessRequestDtoSchema>;
+
+// ---------- Development mailbox (demo mode) ----------
+export const devMailDtoSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['INVITATION', 'PASSWORD_RESET']),
+  /** Address the message would have gone to. */
+  to: z.string(),
+  link: z.string(),
+  createdAt: isoDateTime,
+});
+export type DevMailDto = z.infer<typeof devMailDtoSchema>;

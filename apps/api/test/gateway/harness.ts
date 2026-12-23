@@ -1,0 +1,219 @@
+// In-process app with the real gateway domain and PostgreSQL, and in-memory fakes for the ports
+// and the principal resolver other domains own.
+import { Global, Module } from '@nestjs/common';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Test } from '@nestjs/testing';
+import { loadDotEnv, loadEnv, type Env } from '@muxai/config';
+import { ACCESS_PORT, BILLING_PORT, BillingError, PRICING_PORT } from '@muxai/contracts';
+import type {
+  AccessPort,
+  ApiKeyPrincipal,
+  Authorization,
+  AuthorizeInput,
+  BillingPort,
+  PricingPort,
+  SessionPrincipal,
+  SettleInput,
+  Settlement,
+  UnitPrices,
+} from '@muxai/contracts';
+import { DEMO_MODELS } from '@muxai/gateway';
+import { PrincipalResolver } from '../../src/common/auth/principal-resolver.ts';
+import { CommonModule } from '../../src/common/common.module.ts';
+import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
+import { PrismaService } from '../../src/common/prisma.service.ts';
+import { ENV } from '../../src/common/tokens.ts';
+import { GatewayDomainModule } from '../../src/domains/gateway/gateway.module.ts';
+
+// These suites truncate gateway tables: never let them near a database that is not a test one.
+loadDotEnv();
+if (!/\/muxai_test_[a-z0-9_]+(\?|$)/.test(process.env.DATABASE_URL ?? '')) {
+  process.env.DATABASE_URL = (process.env.DATABASE_URL ?? '').replace(
+    /\/[^/?]+(\?.*)?$/,
+    '/muxai_test_nova$1',
+  );
+  process.env.REDIS_KEY_PREFIX = 'nova:';
+}
+
+export const API_KEY = 'mux_test_key';
+export const keyPrincipal: ApiKeyPrincipal = {
+  kind: 'api_key',
+  apiKeyId: 'key_1',
+  workspaceId: 'ws_1',
+  ownerUserId: 'user_1',
+};
+export const sessionPrincipal: SessionPrincipal = {
+  kind: 'session',
+  userId: 'user_1',
+  sessionId: 's_1',
+  workspaceId: 'ws_1',
+  role: 'MEMBER',
+  isPlatformOperator: false,
+  workspaceIsReseller: false,
+};
+
+export class FakeBilling implements BillingPort {
+  authorized: AuthorizeInput[] = [];
+  settled: SettleInput[] = [];
+  released: { reservationId: string; reason: string }[] = [];
+  refuseWith: BillingError | null = null;
+  maxLandedUnitCosts: UnitPrices | null = null;
+  /** Number of settle calls that fail before one succeeds. */
+  settleFailures = 0;
+
+  reset(): void {
+    this.authorized = [];
+    this.settled = [];
+    this.released = [];
+    this.refuseWith = null;
+    this.maxLandedUnitCosts = null;
+    this.settleFailures = 0;
+  }
+  async authorize(input: AuthorizeInput): Promise<Authorization> {
+    if (this.refuseWith) throw this.refuseWith;
+    this.authorized.push(input);
+    return {
+      reservationId: `res_${input.requestId}`,
+      reserved: 1_000n,
+      priceVersionId: 'price_1',
+      unitPrices: { input: 1n, cachedInput: 1n, cacheWrite: 1n, output: 1n },
+      maxLandedUnitCosts: this.maxLandedUnitCosts,
+    };
+  }
+  async settle(input: SettleInput): Promise<Settlement> {
+    if (this.settleFailures > 0) {
+      this.settleFailures -= 1;
+      throw new Error('connection lost');
+    }
+    this.settled.push(input);
+    return { charged: 1n, released: 999n, usageRecordId: 'u', reconciliation: 'none' };
+  }
+  async release(reservationId: string, reason: string): Promise<void> {
+    this.released.push({ reservationId, reason });
+  }
+  async estimateCost(): Promise<bigint> {
+    return 42n;
+  }
+}
+
+class FakeAccess implements AccessPort {
+  allowedModels: string[] | null = null;
+  async getModelAccess(): Promise<{ allowedModels: string[] | null }> {
+    return { allowedModels: this.allowedModels };
+  }
+}
+
+class FakePricing implements PricingPort {
+  unpriced = new Set<string>();
+  async getCustomerPrices(
+    _principal: unknown,
+    modelIds: string[],
+  ): Promise<Map<string, UnitPrices>> {
+    return new Map(
+      DEMO_MODELS.filter((m) => modelIds.includes(m.id) && !this.unpriced.has(m.id)).map((m) => [
+        m.id,
+        m.suggestedPrices,
+      ]),
+    );
+  }
+}
+
+class FakeResolver extends PrincipalResolver {
+  async resolveSession(request: {
+    headers: Record<string, unknown>;
+  }): Promise<SessionPrincipal | null> {
+    return request.headers.cookie === 'session=ok' ? sessionPrincipal : null;
+  }
+  async resolveApiKey(request: {
+    headers: Record<string, unknown>;
+  }): Promise<ApiKeyPrincipal | null> {
+    return request.headers.authorization === `Bearer ${API_KEY}` ? keyPrincipal : null;
+  }
+}
+
+export interface Harness {
+  app: NestFastifyApplication;
+  prisma: PrismaService['client'];
+  billing: FakeBilling;
+  access: FakeAccess;
+  pricing: FakePricing;
+  chat(
+    body: Record<string, unknown>,
+    headers?: Record<string, string>,
+  ): ReturnType<NestFastifyApplication['inject']>;
+}
+
+export async function startHarness(
+  options: { mode?: Env['MUXAI_MODE']; keepData?: boolean } = {},
+): Promise<Harness> {
+  const billing = new FakeBilling();
+  const access = new FakeAccess();
+  const pricing = new FakePricing();
+
+  @Global()
+  @Module({
+    providers: [
+      { provide: BILLING_PORT, useValue: billing },
+      { provide: ACCESS_PORT, useValue: access },
+      { provide: PRICING_PORT, useValue: pricing },
+      { provide: PrincipalResolver, useClass: FakeResolver },
+    ],
+    exports: [BILLING_PORT, ACCESS_PORT, PRICING_PORT, PrincipalResolver],
+  })
+  class FakePortsModule {}
+
+  const env: Env = { ...loadEnv(), MUXAI_MODE: options.mode ?? 'demo' };
+  const moduleRef = await Test.createTestingModule({
+    imports: [CommonModule, FakePortsModule, GatewayDomainModule],
+  })
+    .overrideProvider(ENV)
+    .useValue(env)
+    .compile();
+  const prisma = moduleRef.get(PrismaService).client;
+  if (!options.keepData) {
+    await prisma.$executeRawUnsafe(
+      'TRUNCATE gateway_attempts, gateway_requests, route_cost_versions, provider_routes, ai_models, gateway_providers',
+    );
+  }
+  const { adapter, logger } = createHttpStack({ ...env, LOG_LEVEL: 'silent' });
+  const app = moduleRef.createNestApplication<NestFastifyApplication>(adapter);
+  await configureApp(app, env, logger);
+  await app.init();
+  await app.getHttpAdapter().getInstance().ready();
+  return {
+    app,
+    prisma,
+    billing,
+    access,
+    pricing,
+    chat: (body, headers = {}) =>
+      app.inject({
+        method: 'POST',
+        url: '/v1/chat/completions',
+        headers: { authorization: `Bearer ${API_KEY}`, ...headers },
+        payload: {
+          model: 'muxai-demo-large',
+          messages: [{ role: 'user', content: 'Hello' }],
+          ...body,
+        },
+      }),
+  };
+}
+
+export function sseFrames(payload: string): string[] {
+  return payload
+    .split('\n\n')
+    .filter(Boolean)
+    .map((frame) => frame.replace(/^data: /, ''));
+}
+
+export async function waitFor(
+  condition: () => boolean | Promise<boolean>,
+  timeoutMs = 3_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await condition())) {
+    if (Date.now() > deadline) throw new Error('condition not reached in time');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}

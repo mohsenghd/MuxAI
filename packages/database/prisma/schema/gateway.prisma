@@ -1,2 +1,218 @@
 // Gateway domain models: providers, models, routes, attempts, request records, rate-limit
 // configuration. Owner: NOVA.
+// No relations to other domains: workspaceId, userId, apiKeyId, reservationId are plain columns.
+// No prompt, response or tool content is ever stored here.
+
+enum GatewayHealthStatus {
+  UNKNOWN
+  HEALTHY
+  UNHEALTHY
+
+  @@map("gateway_health_status")
+}
+
+enum GatewayModelKind {
+  CHAT
+  EMBEDDING
+  IMAGE
+  AUDIO
+  VIDEO
+
+  @@map("gateway_model_kind")
+}
+
+enum GatewayRequestStatus {
+  /// Accepted; execution or settlement has not finished (or the process crashed).
+  PENDING
+  COMPLETED
+  PARTIAL
+  FAILED
+  /// Refused by billing before anything was dispatched.
+  REJECTED
+
+  @@map("gateway_request_status")
+}
+
+enum GatewaySettlementState {
+  /// No reservation exists yet, or authorization was refused.
+  NONE
+  /// A reservation is held; settle/release has not been confirmed.
+  HELD
+  SETTLED
+  RELEASED
+
+  @@map("gateway_settlement_state")
+}
+
+enum GatewayAttemptResult {
+  success
+  error
+  timeout
+  rate_limited
+  aborted
+
+  @@map("gateway_attempt_result")
+}
+
+/// One upstream supplier connection.
+model GatewayProvider {
+  id                   String              @id @default(cuid())
+  /// ProviderKind from @muxai/contracts; validated in code.
+  kind                 String
+  name                 String              @unique
+  baseUrl              String              @map("base_url")
+  /// AES-256-GCM blob. Never returned, logged or exported.
+  encryptedCredentials Bytes?              @map("encrypted_credentials")
+  options              Json                @default("{}")
+  enabled              Boolean             @default(false)
+  healthStatus         GatewayHealthStatus @default(UNKNOWN) @map("health_status")
+  healthCheckedAt      DateTime?           @map("health_checked_at") @db.Timestamptz(3)
+  healthLatencyMs      Int?                @map("health_latency_ms")
+  /// Sanitized detail only.
+  healthDetail         String?             @map("health_detail")
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  routes ProviderRoute[]
+
+  @@map("gateway_providers")
+}
+
+/// Customer-visible model. `id` is the MuxAI model ID used in requests.
+model AiModel {
+  id              String           @id
+  displayName     String           @map("display_name")
+  kind            GatewayModelKind @default(CHAT)
+  /// ModelCapabilities from @muxai/contracts.
+  capabilities    Json
+  contextWindow   Int?             @map("context_window")
+  maxOutputTokens Int?             @map("max_output_tokens")
+  enabled         Boolean          @default(false)
+  /// Served by the labelled local demo provider; invisible in LIVE mode.
+  demo            Boolean          @default(false)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  routes ProviderRoute[]
+
+  @@map("ai_models")
+}
+
+/// Mapping of a model to one supplier.
+model ProviderRoute {
+  id                    String   @id @default(cuid())
+  modelId               String   @map("model_id")
+  providerId            String   @map("provider_id")
+  upstreamModel         String   @map("upstream_model")
+  /// Lower number is tried first.
+  priority              Int      @default(100)
+  enabled               Boolean  @default(true)
+  /// Capabilities this route lacks although the model has them: { tools: false }.
+  capabilityOverrides   Json     @default("{}") @map("capability_overrides")
+  options               Json     @default("{}")
+  /// Maximum concurrent upstream requests; null = unlimited.
+  maxConcurrency        Int?     @map("max_concurrency")
+  firstContentTimeoutMs Int      @default(60000) @map("first_content_timeout_ms")
+  idleTimeoutMs         Int      @default(60000) @map("idle_timeout_ms")
+  totalTimeoutMs        Int      @default(600000) @map("total_timeout_ms")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  model        AiModel            @relation(fields: [modelId], references: [id], onDelete: Restrict)
+  provider     GatewayProvider    @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  costVersions RouteCostVersion[]
+
+  @@unique([modelId, providerId, upstreamModel])
+  @@index([providerId])
+  @@map("provider_routes")
+}
+
+/// Immutable landed unit costs (supplier cost + procurement fees), integer nano-USD per
+/// 1,000,000 tokens (or per unit). A change is a new row; UPDATE and DELETE are rejected.
+model RouteCostVersion {
+  id             String   @id @default(cuid())
+  routeId        String   @map("route_id")
+  input          BigInt
+  cachedInput    BigInt   @map("cached_input")
+  cacheWrite     BigInt   @map("cache_write")
+  output         BigInt
+  perImage       BigInt?  @map("per_image")
+  perAudioSecond BigInt?  @map("per_audio_second")
+  perVideoSecond BigInt?  @map("per_video_second")
+  perRequest     BigInt?  @map("per_request")
+  effectiveFrom  DateTime @map("effective_from") @db.Timestamptz(3)
+  /// Where the figure came from (document URL, invoice reference, "demo fixture").
+  source         String?
+  createdBy      String?  @map("created_by")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  route ProviderRoute @relation(fields: [routeId], references: [id], onDelete: Restrict)
+
+  @@index([routeId, effectiveFrom])
+  @@map("route_cost_versions")
+}
+
+/// One logical customer request. `id` is the request ID and the billing idempotency key.
+model GatewayRequest {
+  id                String                 @id
+  workspaceId       String                 @map("workspace_id")
+  principalKind     String                 @map("principal_kind")
+  userId            String?                @map("user_id")
+  apiKeyId          String?                @map("api_key_id")
+  modelId           String                 @map("model_id")
+  /// openai_chat | internal | ...
+  dialect           String
+  surface           String
+  funding           String
+  stream            Boolean
+  status            GatewayRequestStatus   @default(PENDING)
+  settlement        GatewaySettlementState @default(NONE)
+  reservationId     String?                @map("reservation_id")
+  errorCode         String?                @map("error_code")
+  finishReason      String?                @map("finish_reason")
+  /// Usage handed to billing, kept so an unconfirmed settlement can be repeated.
+  inputTokens       Int                    @default(0) @map("input_tokens")
+  cachedInputTokens Int                    @default(0) @map("cached_input_tokens")
+  cacheWriteTokens  Int                    @default(0) @map("cache_write_tokens")
+  outputTokens      Int                    @default(0) @map("output_tokens")
+  reasoningTokens   Int                    @default(0) @map("reasoning_tokens")
+  usageSource       String?                @map("usage_source")
+  createdAt         DateTime               @map("created_at") @db.Timestamptz(3)
+  /// Set before the first upstream call. NULL proves nothing was dispatched.
+  dispatchedAt      DateTime?              @map("dispatched_at") @db.Timestamptz(3)
+  firstContentMs    Int?                   @map("first_content_ms")
+  completedAt       DateTime?              @map("completed_at") @db.Timestamptz(3)
+  totalMs           Int?                   @map("total_ms")
+
+  attempts GatewayAttempt[]
+
+  @@index([workspaceId, createdAt])
+  @@index([status, createdAt])
+  @@index([settlement, createdAt])
+  @@map("gateway_requests")
+}
+
+/// One upstream attempt of a request. Route and provider IDs are historical snapshots.
+model GatewayAttempt {
+  id              String               @id @default(cuid())
+  requestId       String               @map("request_id")
+  sequence        Int
+  routeId         String               @map("route_id")
+  providerId      String               @map("provider_id")
+  upstreamModel   String               @map("upstream_model")
+  costVersionId   String?              @map("cost_version_id")
+  startedAt       DateTime             @map("started_at") @db.Timestamptz(3)
+  firstByteMs     Int?                 @map("first_byte_ms")
+  totalMs         Int                  @map("total_ms")
+  result          GatewayAttemptResult
+  reachedProvider Boolean              @map("reached_provider")
+  /// NormalizedUsage as reported by the provider; null when none arrived.
+  usage           Json?
+
+  request GatewayRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+
+  @@unique([requestId, sequence])
+  @@index([routeId, startedAt])
+  @@index([providerId, startedAt])
+  @@map("gateway_attempts")
+}

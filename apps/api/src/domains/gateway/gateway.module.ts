@@ -1,19 +1,32 @@
-// Gateway domain module. Register this domain's controllers, providers and port implementations
-// here; no shared file needs editing. The module is global: other domains inject this domain's
-// ports by token (`@Inject(GATEWAY_CLIENT)`) and never import its services or tables.
+// Gateway domain module. The module is global: other domains inject this domain's ports by token
+// (`@Inject(GATEWAY_CLIENT)`) and never import its services or tables. Owner: NOVA.
 import { Global, Module } from '@nestjs/common';
+import type { Env } from '@muxai/config';
 import { GATEWAY_CLIENT, RATE_LIMIT_PORT } from '@muxai/contracts';
-import { notImplementedPort } from '../../common/not-implemented.ts';
+import { ENV } from '../../common/tokens.ts';
+import { ADAPTERS, createAdapterRegistry } from './adapters.provider.ts';
+import { CatalogService } from './catalog.service.ts';
+import { DemoCatalogService } from './demo-catalog.service.ts';
+import { GatewayClientService } from './gateway-client.service.ts';
+import { ModelsController } from './models.controller.ts';
+import { OpenAiController } from './openai.controller.ts';
+import { OrchestratorService } from './orchestrator.service.ts';
+import { RateLimitService } from './rate-limit.service.ts';
+import { RequestLogService } from './request-log.service.ts';
 
 @Global()
 @Module({
   imports: [],
-  controllers: [],
+  controllers: [OpenAiController, ModelsController],
   providers: [
-    // Stub: replace `useValue` with the real implementation (`useClass` / `useExisting`).
-    { provide: GATEWAY_CLIENT, useValue: notImplementedPort('GatewayClient') },
-    // Stub: replace `useValue` with the real implementation (`useClass` / `useExisting`).
-    { provide: RATE_LIMIT_PORT, useValue: notImplementedPort('RateLimitPort') },
+    { provide: ADAPTERS, inject: [ENV], useFactory: (env: Env) => createAdapterRegistry(env) },
+    DemoCatalogService,
+    CatalogService,
+    RequestLogService,
+    OrchestratorService,
+    GatewayClientService,
+    { provide: GATEWAY_CLIENT, useExisting: GatewayClientService },
+    { provide: RATE_LIMIT_PORT, useClass: RateLimitService },
   ],
   exports: [GATEWAY_CLIENT, RATE_LIMIT_PORT],
 })

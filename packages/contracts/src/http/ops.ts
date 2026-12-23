@@ -6,3 +6,49 @@ export const healthSchema = z.object({
   checks: z.record(z.string(), z.object({ ok: z.boolean(), detail: z.string().optional() })).optional(),
 });
 export type Health = z.infer<typeof healthSchema>;
+
+const count = z.number().int().nonnegative();
+const millis = z.number().nonnegative();
+
+export const dependencyProbeSchema = z.object({
+  ok: z.boolean(),
+  /** Round-trip time; null when the probe failed. */
+  latencyMs: millis.nullable(),
+});
+export type DependencyProbe = z.infer<typeof dependencyProbeSchema>;
+
+export const latencyCounterSchema = z.object({
+  /** "METHOD /route/:pattern" for HTTP routes, or the name an operation was recorded under. */
+  name: z.string(),
+  count,
+  clientErrors: count,
+  serverErrors: count,
+  avgMs: millis,
+  /** Over the most recent samples only. */
+  p95Ms: millis,
+  maxMs: millis,
+});
+export type LatencyCounter = z.infer<typeof latencyCounterSchema>;
+
+export const queueDepthSchema = z.object({
+  queue: z.string(),
+  waiting: count,
+  active: count,
+  failed: count,
+});
+
+/** GET /api/admin/system/health (operator only). Counters are for this API process since start. */
+export const systemHealthSchema = z.object({
+  status: z.enum(['ok', 'degraded', 'down']),
+  generatedAt: z.string(),
+  uptimeSeconds: count,
+  memory: z.object({ rssBytes: count, heapUsedBytes: count, heapTotalBytes: count }),
+  eventLoopLag: z.object({ meanMs: millis, p99Ms: millis, maxMs: millis }),
+  database: dependencyProbeSchema,
+  redis: dependencyProbeSchema,
+  /** `queues` is null when queue depth cannot be read. */
+  jobs: z.object({ queues: z.array(queueDepthSchema).nullable() }),
+  routes: z.array(latencyCounterSchema),
+  operations: z.array(latencyCounterSchema),
+});
+export type SystemHealth = z.infer<typeof systemHealthSchema>;
