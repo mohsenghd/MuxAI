@@ -1,6 +1,7 @@
 // Attempt limiting for unauthenticated and password-checking endpoints. All counters of one
 // attempt are checked and incremented by one Lua script, so parallel attempts cannot overshoot.
 // A Redis failure fails closed.
+import { isIPv6 } from 'node:net';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Redis } from 'ioredis';
 import { AppError } from '@muxai/contracts';
@@ -55,6 +56,23 @@ if count > 0 then redis.call('DECR', KEYS[1]) end
 return 1
 `;
 
+/**
+ * The unit the per-IP limits count: an IPv4 address, or the /64 of an IPv6 address. One IPv6
+ * customer owns at least a /64 and could otherwise use a new address for every attempt.
+ */
+export function clientNetwork(ip: string): string {
+  const address = ip.replace(/%.*$/, '').toLowerCase();
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(address);
+  if (mapped?.[1]) return mapped[1];
+  if (!isIPv6(address)) return address;
+  const groups = (part: string) => part.split(':').flatMap((g) => (g === '' ? [] : g.includes('.') ? ['v4', 'v4'] : [g]));
+  const [head = '', tail] = address.split('::');
+  const left = groups(head);
+  const right = tail === undefined ? [] : groups(tail);
+  const all = [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right];
+  return `${all.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
+
 @Injectable()
 export class AttemptLimiter {
   private readonly logger = new Logger('AttemptLimiter');
@@ -88,6 +106,6 @@ export class AttemptLimiter {
   }
 
   private keys(kind: AttemptKind, ip: string, subject: string): [string, string] {
-    return [`auth:${kind}:ip:${ip}`, `auth:${kind}:subject:${sha256Hex(subject)}`];
+    return [`auth:${kind}:ip:${clientNetwork(ip)}`, `auth:${kind}:subject:${sha256Hex(subject)}`];
   }
 }

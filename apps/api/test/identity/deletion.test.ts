@@ -225,8 +225,8 @@ describe('data deletion', () => {
       const requested = (await admin.request('POST', DELETION, { confirmName: name })).json().data;
       expect(requested.credit).toEqual({ available: '0.000000000', reserved: '0.000000000' });
       const spy = vi
-        .spyOn(t.app.get<BillingPort>(BILLING_PORT), 'getWorkspaceCredit')
-        .mockResolvedValue(new Map([[ws, { available: 0n, reserved: 1n }]]));
+        .spyOn(t.app.get<BillingPort>(BILLING_PORT), 'closeWallet')
+        .mockResolvedValue({ available: 0n, reserved: 1n });
       try {
         const refused = await confirm(ws, name);
         expect(refused.json().error).toMatchObject({
@@ -238,6 +238,75 @@ describe('data deletion', () => {
       }
       // Without credit no acknowledgement is needed.
       expect((await confirm(ws, name)).statusCode).toBe(200);
+    });
+
+    const grant = (ws: string, amount: string) =>
+      op.request('POST', '/api/admin/billing/grants', {
+        workspaceId: ws,
+        amount,
+        kind: 'PROMO',
+        expiresAt: null,
+        idempotencyKey: randomUUID(),
+      });
+
+    it('leaves the wallet open when the deletion is refused', async () => {
+      const { ws, admin, name } = await setup();
+      await grant(ws, '1.000000000');
+      await admin.request('POST', DELETION, { confirmName: name });
+      expect(code(await confirm(ws, name))).toBe('CREDIT_REMAINING');
+      expect((await grant(ws, '1.000000000')).statusCode).toBe(201);
+      expect(await t.db.auditLogEntry.count({ where: { workspaceId: ws, action: 'wallet.closed' } })).toBe(0);
+    });
+
+    it('refuses when the credit is not what the operator was shown', async () => {
+      const { ws, admin, name } = await setup();
+      await grant(ws, '5.000000000');
+      const expectedCredit = (await admin.request('POST', DELETION, { confirmName: name })).json().data.credit;
+      await grant(ws, '500.000000000');
+      const body = { confirmName: name, acknowledgeCredit: true, expectedCredit };
+      const refused = await op.request('POST', url(ws), body);
+      expect(refused.statusCode).toBe(409);
+      const current = { available: '505.000000000', reserved: '0.000000000' };
+      expect(refused.json().error).toMatchObject({ code: 'CREDIT_CHANGED', details: current });
+      expect((await op.request('POST', url(ws), { ...body, expectedCredit: current })).statusCode).toBe(200);
+    });
+
+    it('lets no credit slip in between the check and the deletion', async () => {
+      const { ws, admin, name } = await setup();
+      await admin.request('POST', DELETION, { confirmName: name });
+      const billing = t.app.get<BillingPort>(BILLING_PORT);
+      const close = billing.closeWallet.bind(billing);
+      let funding: ReturnType<typeof grant> | undefined;
+      let finishedInside = false;
+      // The worst moment: the check has passed and the deletion is not committed yet.
+      const spy = vi.spyOn(billing, 'closeWallet').mockImplementation(async (id, options) => {
+        const left = await close(id, options);
+        funding = grant(ws, '500.000000000').then((res) => {
+          finishedInside = true;
+          return res;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(finishedInside).toBe(false); // waits for the wallet lock
+        return left;
+      });
+      try {
+        expect((await confirm(ws, name)).statusCode).toBe(200);
+      } finally {
+        spy.mockRestore();
+      }
+      const late = await funding;
+      expect(late?.json().error).toMatchObject({ code: 'WORKSPACE_SUSPENDED', details: { deleted: true } });
+      expect((await billing.getWorkspaceCredit([ws])).get(ws)).toEqual({ available: 0n, reserved: 0n });
+    });
+
+    it('never deletes unacknowledged credit, whoever wins a real race', async () => {
+      for (let i = 0; i < 8; i += 1) {
+        const { ws, admin, name } = await setup();
+        await admin.request('POST', DELETION, { confirmName: name });
+        const [funded, deleted] = await Promise.all([grant(ws, '1.000000000'), confirm(ws, name)]);
+        expect([funded.statusCode === 201, deleted.statusCode === 200]).toContain(false);
+        expect([funded.statusCode === 201, deleted.statusCode === 200]).toContain(true);
+      }
     });
   });
 

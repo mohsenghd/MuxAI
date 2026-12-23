@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import {
   accessRequestsQuerySchema,
+  activityQuerySchema,
   adminAuditQuerySchema,
   adminCreateWorkspaceRequestSchema,
   adminInvitationRequestSchema,
@@ -10,6 +11,7 @@ import {
   toggleRequestSchema,
   type AccessRequestDto,
   type AccessRequestsQuery,
+  type ActivityQuery,
   type AdminAuditQuery,
   type AdminCreatedWorkspace,
   type AdminCreateWorkspaceRequest,
@@ -25,12 +27,14 @@ import {
   type CreatedInvitation,
   type CreatedPasswordReset,
   type LinkResellerRequest,
+  type PlatformActivityDto,
   type Principal,
   type ToggleRequest,
 } from '@muxai/contracts';
 import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { AccountService } from '../account/account.service.ts';
+import { ActivityService } from '../activity/activity.service.ts';
 import { AuditQueryService } from '../audit/audit-query.service.ts';
 import { AccessRequestService } from '../public/access-request.service.ts';
 import { AdminService } from './admin.service.ts';
@@ -43,7 +47,15 @@ export class AdminIdentityController {
     private readonly account: AccountService,
     private readonly audit: AuditQueryService,
     private readonly accessRequests: AccessRequestService,
+    private readonly activity: ActivityService,
   ) {}
+
+  @Get('activity')
+  async getActivity(
+    @Query(new ZodPipe(activityQuerySchema)) query: ActivityQuery,
+  ): Promise<ApiData<PlatformActivityDto>> {
+    return { data: await this.activity.platformActivity(query) };
+  }
 
   @Get('workspaces')
   listWorkspaces(

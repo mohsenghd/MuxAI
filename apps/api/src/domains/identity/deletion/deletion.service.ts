@@ -17,6 +17,7 @@ import {
   type DeletionRequestsQuery,
   type EventBus,
   type SessionPrincipal,
+  type WorkspaceCredit,
   type WorkspaceDeletionDto,
 } from '@muxai/contracts';
 import type { DataDeletion, Prisma } from '@muxai/database';
@@ -114,7 +115,7 @@ export class DeletionService {
   async deleteWorkspace(
     principal: SessionPrincipal,
     workspaceId: string,
-    { confirmName, acknowledgeCredit }: ConfirmWorkspaceDeletion,
+    { confirmName, acknowledgeCredit, expectedCredit }: ConfirmWorkspaceDeletion,
   ): Promise<WorkspaceDeletionDto> {
     const { wasActive, revokedKeys } = await this.prisma.client.$transaction(async (tx) => {
       const workspace = await lockWorkspace(tx, workspaceId);
@@ -122,12 +123,18 @@ export class DeletionService {
       await this.closeRequest(tx, principal, workspaceId, 'COMPLETED');
       assertConfirmed(confirmName, workspace.name);
       await this.assertNoCustomers(tx, workspaceId);
-      // Billing closes the wallet on `workspace.deleted`; what is left in it stays on record there.
-      const credit = (await this.creditOf([workspaceId])).get(workspaceId);
-      if (credit?.left && !acknowledgeCredit) {
-        throw AppError.conflict('CREDIT_REMAINING', 'The workspace still has credit, acknowledge it to continue', {
-          ...credit.amounts,
-        });
+      // Closed under billing's wallet lock in this transaction: no credit can arrive between the
+      // check and the deletion, and a refusal leaves the wallet open. What is left stays on record.
+      const left = await this.billing.closeWallet(workspaceId, { transaction: tx });
+      const credit = creditDto(left);
+      if (
+        expectedCredit &&
+        (expectedCredit.available !== credit.available || expectedCredit.reserved !== credit.reserved)
+      ) {
+        throw AppError.conflict('CREDIT_CHANGED', 'The credit of the workspace changed meanwhile', credit);
+      }
+      if ((left.available > 0n || left.reserved > 0n) && !acknowledgeCredit) {
+        throw AppError.conflict('CREDIT_REMAINING', 'The workspace still has credit, acknowledge it to continue', credit);
       }
 
       const keys = await this.revokeKeys(tx, { workspaceId });
@@ -140,7 +147,7 @@ export class DeletionService {
       await tx.workspace.update({ where: { id: workspaceId }, data: { status: 'SUSPENDED' } });
       await this.recordWorkspace(tx, principal, workspaceId, 'workspace.deleted', {
         revokedApiKeyIds: keys,
-        credit: credit?.amounts,
+        credit,
         creditAcknowledged: acknowledgeCredit,
       });
       return { wasActive: workspace.status === 'ACTIVE', revokedKeys: keys };
@@ -260,13 +267,14 @@ export class DeletionService {
 
   /** Everything outside the identity tables. Idempotent; the purge job repeats it. */
   async purgeWorkspaceData(workspaceId: string): Promise<void> {
+    // First, so billing closes the wallet without waiting for the files.
+    this.events.publish({ type: 'workspace.deleted', workspaceId });
     try {
       // Payment proofs are financial records and stay.
       await this.storage.deleteAreas(workspaceId, ['documents', 'media', 'exports']);
     } catch (error) {
       this.logger.error(`files of deleted workspace ${workspaceId} remain, the purge job retries: ${describeError(error)}`);
     }
-    this.events.publish({ type: 'workspace.deleted', workspaceId });
   }
 
   /** Repeat the purge for everything deleted since `since`. */
@@ -286,15 +294,7 @@ export class DeletionService {
 
   private async creditOf(workspaceIds: string[]) {
     const credit = workspaceIds.length > 0 ? await this.billing.getWorkspaceCredit(workspaceIds) : new Map<string, never>();
-    return new Map(
-      [...credit].map(([id, { available, reserved }]) => [
-        id,
-        {
-          left: available > 0n || reserved > 0n,
-          amounts: { available: formatNanoUsd(available), reserved: formatNanoUsd(reserved) },
-        },
-      ]),
-    );
+    return new Map([...credit].map(([id, amounts]) => [id, creditDto(amounts)]));
   }
 
   private async closeRequest(
@@ -389,10 +389,15 @@ export class DeletionService {
       requestedByName: names.get(row.requestedByUserId) ?? null,
       requestedAt: row.requestedAt.toISOString(),
       closedAt: row.closedAt?.toISOString() ?? null,
-      credit: row.status === 'REQUESTED' ? (credit.get(row.subjectId)?.amounts ?? null) : null,
+      credit: row.status === 'REQUESTED' ? (credit.get(row.subjectId) ?? null) : null,
     }));
   }
 }
+
+const creditDto = ({ available, reserved }: WorkspaceCredit) => ({
+  available: formatNanoUsd(available),
+  reserved: formatNanoUsd(reserved),
+});
 
 function assertConfirmed(typed: string, expected: string): void {
   if (typed.trim() !== expected.trim()) {

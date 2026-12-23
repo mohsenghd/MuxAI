@@ -326,3 +326,20 @@ model DataDeletion {
   @@index([subject, status, requestedAt])
   @@map("data_deletions")
 }
+
+enum ActivitySubject {
+  WORKSPACE
+  USER
+}
+
+/// Who was active in which half hour; one row per subject and slot. Half hours, because every
+/// time zone's midnight (Tehran is UTC+3:30) falls on a slot boundary. No foreign keys: the
+/// figures of a past period outlive their subjects.
+model ActivitySlot {
+  slot      DateTime        @db.Timestamptz(0)
+  subject   ActivitySubject
+  subjectId String          @map("subject_id")
+
+  @@id([slot, subject, subjectId])
+  @@map("activity_slots")
+}

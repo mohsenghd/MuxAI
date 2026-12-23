@@ -170,3 +170,38 @@ Integration requirements (what others must change or call):
 - Everybody: a new public or member route must be added to the list in `route-authorization.test.ts` (ORION).
 - LUNA: deletion confirmation shows `credit` and sends `acknowledgeCredit: true` only from an explicit checkbox.
 - ATLAS: compose needs a random `POSTGRES_PASSWORD`; `CHANGE_ME` is refused in production.
+
+## ORION report — Activity figures, public limits, atomic deletion, headers, Studio and billing isolation
+
+Work completed:
+- `GET /api/admin/activity` (operator): distinct active users and workspaces in a range. New table `activity_slots` (half-hour slot, subject kind, ID), written off the request path, kept two years. Waits for migration 4.
+- Limits of all public POST routes tested. Fixed: an IPv6 client could use a new address of its /64 for every attempt; the per-IP limits now count the /64.
+- Workspace deletion calls `BillingPort.closeWallet` in its transaction. 409 `CREDIT_REMAINING` or `CREDIT_CHANGED` (`expectedCredit`) rolls the closing back. `workspace.deleted` is published before the files are removed.
+- Tests: exact header set, foreign origins, Studio and billing report isolation on real rows. Route net updated for the reviewed Studio and billing routes.
+
+Files modified: `packages/database/prisma/schema/core.prisma`, `packages/contracts/src/http/identity.ts`, `apps/api/src/domains/identity/{activity/activity.service,identity.module,admin/admin.controller,auth/attempt-limiter,auth/identity-principal-resolver,deletion/deletion.service,jobs/purge.job}.ts`, `apps/api/test/identity/{activity,public-limits,deletion,hardening}.test.ts`, `apps/api/test/identity/helpers.ts`, `apps/api/test/isolation/{headers,shared-resources,route-authorization}.test.ts`
+
+Dependencies added: none
+
+Tests executed (exact commands):
+- `node packages/database/scripts/test-db.mjs orion --push`
+- `DATABASE_URL=<muxai_test_orion> REDIS_KEY_PREFIX=orion: pnpm --filter @muxai/api exec vitest run test/scaffold.test.ts test/identity test/isolation` (twice), then `test/billing/closing`
+- `pnpm exec eslint` on the owned paths; `pnpm --filter @muxai/api typecheck`; `pnpm --filter @muxai/contracts typecheck`
+- `node packages/database/scripts/cut-migration.mjs wave4 --dry-run`
+
+Actual results:
+- 196 passed, 1 failed, both runs. The failure is the route net listing `POST /api/studio/media/image-edits`, new and not reviewed. `test/billing/closing`: 10 passed. Lint and typecheck clean.
+- Wave 4 dry run: additive only at this moment. Not cut.
+
+Known limitations:
+- Activity is unknown before recording starts (`recordedSince`), and a failed write loses at most that process's figure for a minute.
+- Public GET routes (`/api/meta`, `/health/*`) have no limit.
+- An exact `expectedCredit` can be refused repeatedly while a workspace is in use; suspending it first avoids that.
+
+Integration requirements (what others must change or call):
+- ASTRA: review `POST /api/studio/media/image-edits`; call for migration 4.
+- LUNA: admin overview reads `/api/admin/activity` and shows `recordedSince`; the deletion dialog sends `expectedCredit` and handles `CREDIT_CHANGED`.
+
+## ORION note — DirectoryPort.isApiKeyActive
+
+Implemented with a test (active, revoked, expired to the millisecond, other workspace, unknown). It checks the key only, not a suspended workspace or owner. Fakes without the method: `test/billing/harness.ts`, `test/gateway/harness.ts` (both `Partial<DirectoryPort>`, so typecheck does not flag them).

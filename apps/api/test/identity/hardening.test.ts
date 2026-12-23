@@ -1,7 +1,7 @@
 // Security headers on every kind of response, JSON depth, and limiters without Redis.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MAX_JSON_DEPTH } from '../../src/common/http/configure-app.ts';
-import { ATTEMPT_POLICIES } from '../../src/domains/identity/auth/attempt-limiter.ts';
+import { ATTEMPT_POLICIES, clientNetwork } from '../../src/domains/identity/auth/attempt-limiter.ts';
 import { createUser, createWorkspaceWith, login, postLogin, publicPost, startTestApp, uniqueEmail, type TestApp } from './helpers.ts';
 
 const nested = (depth: number) => `${'['.repeat(depth)}${']'.repeat(depth)}`;
@@ -56,7 +56,7 @@ describe('hardening', () => {
 
   it('limits invitation previews per address', async () => {
     const ip = 'fd00::99';
-    const key = `auth:invitation:ip:${ip}`;
+    const key = `auth:invitation:ip:${clientNetwork(ip)}`;
     const preview = (i: number) => publicPost(t, '/api/public/invitations/preview', { token: `guess-${i}` }, ip);
     for (let i = 0; i < ATTEMPT_POLICIES.invitation.perIp; i += 1) expect((await preview(i)).statusCode).toBe(400);
     const blocked = await preview(-1);

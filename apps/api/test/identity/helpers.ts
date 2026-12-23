@@ -113,7 +113,7 @@ export class SessionClient {
     readonly me: MeResponse,
   ) {}
 
-  request(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object, headers: Record<string, string> = {}) {
+  request(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object, headers: Record<string, string> = {}) {
     return this.t.app.inject({
       method,
       url,
@@ -161,8 +161,8 @@ export async function addMember(t: TestApp, workspaceId: string, role: Workspace
   return actor;
 }
 
-/** A fresh source address per call, so suites do not share the per-IP counter. */
+/** A fresh source network per call, so suites do not share the per-IP counter. */
 export function randomIp(): string {
   const part = () => Math.floor(Math.random() * 65_536).toString(16);
-  return `fd00::${part()}:${part()}:${part()}:${part()}`;
+  return `fd${part().slice(0, 2).padStart(2, '0')}:${part()}:${part()}:${part()}::1`;
 }

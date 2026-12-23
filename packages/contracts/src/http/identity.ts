@@ -77,6 +77,7 @@
 //   POST   /api/admin/users/:id/operator               toggleRequestSchema -> AdminUserDto
 //   POST   /api/admin/users/:id/delete                 confirmUserDeletionSchema -> {ok} (irreversible)
 //   POST   /api/admin/users/:id/password-reset         -> CreatedPasswordReset
+//   GET    /api/admin/activity                         activityQuerySchema -> PlatformActivityDto
 //   GET    /api/admin/audit                            adminAuditQuerySchema, page of AuditEntryDto
 //   GET    /api/admin/access-requests                  accessRequestsQuerySchema, page of AccessRequestDto
 //   POST   /api/admin/access-requests/:id/handle       -> AccessRequestDto
@@ -103,7 +104,8 @@
 //   409 ALREADY_MEMBER, INVITATION_OPEN, INVITATION_CLOSED, ACCOUNT_EXISTS, LAST_ADMIN,
 //       LAST_OPERATOR, API_KEY_NOT_ACTIVE, CUSTOMER_ALREADY_ONBOARDED, NOT_A_RESELLER,
 //       RESELLER_NESTING, RESELLER_HAS_CUSTOMERS, ALREADY_LINKED, USER_NOT_ACTIVE,
-//       DELETION_NOT_REQUESTED, CREDIT_REMAINING, WORKSPACE_DELETED, CONCURRENT_CHANGE (try again)
+//       DELETION_NOT_REQUESTED, CREDIT_REMAINING, CREDIT_CHANGED,
+//       WORKSPACE_DELETED, CONCURRENT_CHANGE (try again)
 //   410 LINK_EXPIRED (download link)
 //   429 TOO_MANY_ATTEMPTS (details.retryAfterSeconds)
 //   503 SERVICE_UNAVAILABLE
@@ -490,12 +492,20 @@ export type DeleteAccountRequest = z.infer<typeof deleteAccountRequestSchema>;
 /** The exact workspace name, typed by the person. */
 export const requestWorkspaceDeletionSchema = z.object({ confirmName: z.string().max(200) });
 export type RequestWorkspaceDeletion = z.infer<typeof requestWorkspaceDeletionSchema>;
+/** Credit in a workspace wallet, USD. */
+const walletCreditSchema = z.object({
+  available: nonNegativeMoneyStringSchema,
+  reserved: nonNegativeMoneyStringSchema,
+});
 /**
  * `acknowledgeCredit: true` is the operator's explicit decision to delete a workspace that still has
  * credit. Without it such a deletion answers 409 CREDIT_REMAINING with details {available, reserved}.
+ * `expectedCredit`: the amounts the operator was shown (`credit` of the request). When they changed
+ * since, the answer is 409 CREDIT_CHANGED with the current amounts and nothing is deleted.
  */
 export const confirmWorkspaceDeletionSchema = requestWorkspaceDeletionSchema.extend({
   acknowledgeCredit: z.boolean().default(false),
+  expectedCredit: walletCreditSchema.optional(),
 });
 export type ConfirmWorkspaceDeletion = z.infer<typeof confirmWorkspaceDeletionSchema>;
 /** The exact email of the user, typed by the operator. */
@@ -512,9 +522,7 @@ export const workspaceDeletionDtoSchema = z.object({
   /** When it was withdrawn or carried out. */
   closedAt: isoDateTime.nullable(),
   /** Credit in the wallet right now, USD. Null unless the request is open. */
-  credit: z
-    .object({ available: nonNegativeMoneyStringSchema, reserved: nonNegativeMoneyStringSchema })
-    .nullable(),
+  credit: walletCreditSchema.nullable(),
 });
 export type WorkspaceDeletionDto = z.infer<typeof workspaceDeletionDtoSchema>;
 
@@ -522,6 +530,31 @@ export const deletionRequestsQuerySchema = pageQuerySchema.extend({
   status: z.enum(['REQUESTED', 'CANCELLED', 'COMPLETED']).optional(),
 });
 export type DeletionRequestsQuery = z.infer<typeof deletionRequestsQuerySchema>;
+
+// ---------- Activity ----------
+/** Default: the last 30 days. */
+export const activityQuerySchema = z
+  .object({ from: isoDateTime.optional(), to: isoDateTime.optional() })
+  .refine((q) => !q.from || !q.to || Date.parse(q.from) < Date.parse(q.to), {
+    path: ['from'],
+    message: 'must be before `to`',
+  });
+export type ActivityQuery = z.infer<typeof activityQuerySchema>;
+
+/**
+ * Active = made at least one accepted request in [from, to): a signed-in request counts for the
+ * user and the active workspace, an API key request for its workspace and the key's owner, if any.
+ * Resolution: half an hour.
+ */
+export const platformActivityDtoSchema = z.object({
+  from: isoDateTime,
+  to: isoDateTime,
+  activeWorkspaces: z.number().int().nonnegative(),
+  activeUsers: z.number().int().nonnegative(),
+  /** Oldest record; an earlier part of the range is unknown, not inactive. Null: nothing recorded. */
+  recordedSince: isoDateTime.nullable(),
+});
+export type PlatformActivityDto = z.infer<typeof platformActivityDtoSchema>;
 
 // ---------- Access requests ----------
 /** "Request access" form of the landing page. Creates no account. */

@@ -44,34 +44,54 @@ const ACCOUNT = [
 
 /** Every member of the active workspace, not only admins. */
 const MEMBER = [
+  'DELETE /api/studio/assistants/:id',
   'DELETE /api/studio/attachments/:id',
   'DELETE /api/studio/conversations/:id',
+  'DELETE /api/studio/documents/:id',
+  'DELETE /api/studio/media/jobs/:id',
   'GET /api/billing/budgets/me',
-  'GET /api/billing/overview', // members: own spend and the shared balance
+  'GET /api/billing/overview', // members: own spend, no balance
+  'GET /api/billing/reports/credit-allocations', // members: own budget, no wallet
+  'GET /api/billing/reports/subscriptions', // members: own seat
+  'GET /api/billing/reports/usage', // members: own usage
   'GET /api/billing/usage', // members: own requests only
-  'GET /api/billing/wallet',
   'GET /api/limits',
   'GET /api/models',
   'GET /api/notifications',
   'GET /api/notifications/unread-count',
+  'GET /api/studio/assistants',
   'GET /api/studio/context',
   'GET /api/studio/conversations',
   'GET /api/studio/conversations/:id',
+  'GET /api/studio/documents',
+  'GET /api/studio/documents/:id/download',
+  'GET /api/studio/media/jobs',
+  'GET /api/studio/media/jobs/:id/files/:index',
+  'GET /api/studio/media/models',
   'GET /api/subscriptions/allowance',
   'GET /api/subscriptions/plans',
   'GET /api/workspaces/current',
   'PATCH /api/studio/conversations/:id',
+  'PATCH /api/studio/documents/:id',
   'POST /api/notifications/:id/read',
   'POST /api/notifications/read-all',
+  'POST /api/studio/assistants',
   'POST /api/studio/compare/estimate',
   'POST /api/studio/compare/run',
   'POST /api/studio/conversations',
   'POST /api/studio/conversations/:id/attachments',
   'POST /api/studio/conversations/:id/messages',
   'POST /api/studio/conversations/:id/regenerate',
+  'POST /api/studio/documents',
+  'POST /api/studio/documents/:id/retry',
+  'POST /api/studio/media/estimate',
+  'POST /api/studio/media/jobs',
+  'POST /api/studio/media/jobs/:id/cancel',
+  'POST /api/studio/media/transcriptions',
   'POST /api/studio/playground/estimate',
   'POST /api/studio/playground/run',
   'POST /api/studio/temporary/messages',
+  'PUT /api/studio/assistants/:id',
 ];
 
 describe('route authorization', () => {

@@ -6,6 +6,7 @@ import { ACCESS_PORT, AUDIT_PORT, DIRECTORY_PORT, NOTIFICATION_PORT } from '@mux
 import { PrincipalResolver } from '../../common/auth/principal-resolver.ts';
 import { AccountController } from './account/account.controller.ts';
 import { AccountService } from './account/account.service.ts';
+import { ActivityService } from './activity/activity.service.ts';
 import { AdminIdentityController } from './admin/admin.controller.ts';
 import { AdminService } from './admin/admin.service.ts';
 import { ApiKeyController } from './api-keys/api-key.controller.ts';
@@ -64,6 +65,7 @@ import { WorkspaceService } from './workspaces/workspace.service.ts';
   providers: [
     PasswordService,
     AttemptLimiter,
+    ActivityService,
     SessionCookies,
     OneTimeLinks,
     SessionService,

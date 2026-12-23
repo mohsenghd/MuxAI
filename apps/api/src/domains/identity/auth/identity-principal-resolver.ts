@@ -9,6 +9,7 @@ import { PrincipalResolver } from '../../../common/auth/principal-resolver.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { assertCsrfToken, assertTrustedOrigin, isStateChanging } from '../../../common/security/csrf.ts';
 import { ENV } from '../../../common/tokens.ts';
+import { ActivityService } from '../activity/activity.service.ts';
 import { ApiKeyVerifier } from '../api-keys/api-key-verifier.ts';
 import { SessionService } from './session.service.ts';
 
@@ -17,6 +18,7 @@ export class IdentityPrincipalResolver extends PrincipalResolver {
   constructor(
     private readonly sessions: SessionService,
     private readonly apiKeys: ApiKeyVerifier,
+    private readonly activity: ActivityService,
     private readonly prisma: PrismaService,
     @Inject(ENV) private readonly env: Env,
   ) {
@@ -40,7 +42,7 @@ export class IdentityPrincipalResolver extends PrincipalResolver {
         })
       : null;
     const active = membership?.status === 'ACTIVE' && membership.workspace.status === 'ACTIVE' ? membership : null;
-    return {
+    const principal: SessionPrincipal = {
       kind: 'session',
       userId: session.userId,
       sessionId: session.id,
@@ -49,11 +51,15 @@ export class IdentityPrincipalResolver extends PrincipalResolver {
       isPlatformOperator: session.user.isPlatformOperator,
       workspaceIsReseller: active?.workspace.isReseller ?? false,
     };
+    this.activity.record(principal);
+    return principal;
   }
 
   async resolveApiKey(request: FastifyRequest): Promise<ApiKeyPrincipal | null> {
     const presented = extractApiKey(request);
-    return presented ? this.apiKeys.verify(presented) : null;
+    const principal = presented ? await this.apiKeys.verify(presented) : null;
+    if (principal) this.activity.record({ workspaceId: principal.workspaceId, userId: principal.ownerUserId });
+    return principal;
   }
 }
 

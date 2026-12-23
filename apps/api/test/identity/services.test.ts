@@ -3,18 +3,20 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { text } from 'node:stream/consumers';
 import { Readable } from 'node:stream';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   AUDIT_PORT,
   DIRECTORY_PORT,
   NOTIFICATION_PORT,
   type AuditPort,
+  type CreatedApiKeyDto,
   type DirectoryPort,
   type NotificationPort,
   type Principal,
 } from '@muxai/contracts';
 import { LocalStorage, sanitizeFileName } from '../../src/common/storage/local-storage.ts';
-import { createUser, createWorkspaceWith, startTestApp, uniqueEmail, type TestApp } from './helpers.ts';
+import { ApiKeyVerifier } from '../../src/domains/identity/api-keys/api-key-verifier.ts';
+import { createUser, createWorkspaceWith, login, startTestApp, uniqueEmail, type TestApp } from './helpers.ts';
 
 describe('identity services', () => {
   let t: TestApp;
@@ -45,6 +47,42 @@ describe('identity services', () => {
     expect(await directory.listMembers(id)).toMatchObject([{ id: userId, role: 'ADMIN', status: 'ACTIVE' }]);
     expect(await directory.isActiveMember(id, userId)).toBe(true);
     expect(await directory.isActiveMember('nope', userId)).toBe(false);
+  });
+
+  it('knows whether an API key may still be used: active, revoked, expired, elsewhere, unknown', async () => {
+    const owner = await createUser(t);
+    const ws = await createWorkspaceWith(t, owner);
+    const other = await createWorkspaceWith(t, await createUser(t));
+    const admin = await login(t, owner);
+    const KEYS = '/api/workspaces/current/api-keys';
+    const create = async (body: object = {}) => {
+      const res = await admin.request('POST', KEYS, { name: 'k', ...body });
+      expect(res.statusCode, res.body).toBe(201);
+      return res.json<{ data: CreatedApiKeyDto }>().data;
+    };
+    const directory = t.app.get<DirectoryPort>(DIRECTORY_PORT);
+    const lasting = (await create()).apiKey.id;
+    const expiresAt = t.clock.now().getTime() + 3_600_000;
+    const expiring = await create({ expiresAt: new Date(expiresAt).toISOString() });
+    const revoked = (await create()).apiKey.id;
+
+    for (const id of [lasting, expiring.apiKey.id, revoked]) expect(await directory.isApiKeyActive(ws, id)).toBe(true);
+    expect(await directory.isApiKeyActive(other, lasting)).toBe(false);
+    expect(await directory.isApiKeyActive(ws, 'nope')).toBe(false);
+    expect((await admin.request('POST', `${KEYS}/${revoked}/revoke`)).statusCode).toBe(200);
+    expect(await directory.isApiKeyActive(ws, revoked)).toBe(false);
+    try {
+      // To the millisecond as strict as request authentication.
+      const now = vi.spyOn(t.clock, 'now');
+      for (const [at, active] of [[expiresAt - 1, true], [expiresAt, false]] as const) {
+        now.mockReturnValue(new Date(at));
+        expect(await directory.isApiKeyActive(ws, expiring.apiKey.id)).toBe(active);
+        expect((await t.app.get(ApiKeyVerifier).verify(expiring.secret)) !== null).toBe(active);
+      }
+      expect(await directory.isApiKeyActive(ws, lasting)).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('keeps resellers to one level, in the service and in the database', async () => {

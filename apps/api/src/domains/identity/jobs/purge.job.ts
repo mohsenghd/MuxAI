@@ -19,6 +19,8 @@ export const RETENTION_MS = {
   devMail: 7 * DAY,
   /** How long deletions are announced again to the other domains. */
   repeatDeletion: 7 * DAY,
+  /** Two years of activity figures. */
+  activity: 731 * DAY,
 } as const;
 
 export interface PurgeResult {
@@ -26,6 +28,7 @@ export interface PurgeResult {
   resetTokens: number;
   invitationTokens: number;
   devMails: number;
+  activitySlots: number;
   repeatedDeletions: number;
 }
 
@@ -66,6 +69,7 @@ export class IdentityPurgeJob implements OnModuleInit {
       WHERE token_hash NOT LIKE 'purged:%'
         AND (accepted_at < ${invitation} OR revoked_at < ${invitation} OR expires_at < ${invitation})`;
     const devMails = await db.devMail.deleteMany({ where: { createdAt: { lt: before(RETENTION_MS.devMail) } } });
+    const activity = await db.activitySlot.deleteMany({ where: { slot: { lt: before(RETENTION_MS.activity) } } });
     const repeatedDeletions = await this.deletion.repeatPurges(before(RETENTION_MS.repeatDeletion));
 
     const result: PurgeResult = {
@@ -73,6 +77,7 @@ export class IdentityPurgeJob implements OnModuleInit {
       resetTokens: resetTokens.count,
       invitationTokens,
       devMails: devMails.count,
+      activitySlots: activity.count,
       repeatedDeletions,
     };
     if (Object.values(result).some((n) => n > 0)) this.logger.log(JSON.stringify({ msg: 'purged', ...result }));

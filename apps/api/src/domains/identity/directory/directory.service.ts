@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { CLOCK, type Clock } from '@muxai/contracts';
 import type { DirectoryPort, MemberSummary, NanoUsd, UserSummary, WorkspaceSummary } from '@muxai/contracts';
 import type { Workspace } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
@@ -17,7 +18,10 @@ function toWorkspaceSummary(row: Workspace): WorkspaceSummary {
 
 @Injectable()
 export class DirectoryService implements DirectoryPort {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(CLOCK) private readonly clock: Clock,
+  ) {}
 
   async getWorkspace(workspaceId: string): Promise<WorkspaceSummary | null> {
     const row = await this.prisma.client.workspace.findUnique({ where: { id: workspaceId } });
@@ -75,6 +79,20 @@ export class DirectoryService implements DirectoryPort {
       select: { id: true, name: true },
     });
     return new Map(rows.map((row) => [row.id, row.name]));
+  }
+
+  /** Status and expiry of the key only; suspended workspaces and owners are not considered. */
+  async isApiKeyActive(workspaceId: string, apiKeyId: string): Promise<boolean> {
+    const count = await this.prisma.client.apiKey.count({
+      where: {
+        workspaceId,
+        id: apiKeyId,
+        status: 'ACTIVE',
+        // Same boundary as request authentication: at `expiresAt` the key is expired.
+        OR: [{ expiresAt: null }, { expiresAt: { gt: this.clock.now() } }],
+      },
+    });
+    return count > 0;
   }
 
   /** Throws for an unknown key: "no such key" must never read as "no cap". */
