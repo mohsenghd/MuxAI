@@ -33,6 +33,8 @@
 // 0.2.2  RouteCost.providerId (optional; filled by the gateway).
 // 0.2.3  AGREEMENT_CLAUSES 'routing_strategy'; IncidentInput.modelId; sourcesFor({ accountIds });
 //        SupplyDirectoryPort.pools / SupplyPoolSummary.
+// 0.2.4  wallet.low_balance.thresholdPercent is any configured percent; supply.margin_breach
+//        severity; event billing.exchange_rate_expiring (H5).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

@@ -158,7 +158,7 @@ export interface StoragePort {
 export type DomainEvent =
   | { type: 'payment.approved'; workspaceId: string; paymentId: string }
   | { type: 'payment.rejected'; workspaceId: string; paymentId: string }
-  | { type: 'wallet.low_balance'; workspaceId: string; thresholdPercent: 70 | 90 | 100 }
+  | { type: 'wallet.low_balance'; workspaceId: string; thresholdPercent: number }
   | { type: 'subscription.activated'; workspaceId: string; subscriptionId: string }
   | { type: 'subscription.expired'; workspaceId: string; subscriptionId: string }
   | { type: 'apikey.revoked'; workspaceId: string; apiKeyId: string }
@@ -215,6 +215,16 @@ export type DomainEvent =
       accountId: string;
       modelId: string;
       costRateId: string;
+      /** WARNING = inside the configured warning margin, still routed. Absent = BREACH. */
+      severity?: 'BREACH' | 'WARNING';
+      occurredAt: string;
+    }
+  /** For platform operators: the Toman exchange rate is about to expire or has expired. */
+  | {
+      type: 'billing.exchange_rate_expiring';
+      /** `null` = the rate was never dated. */
+      expiresAt: string | null;
+      expired: boolean;
       occurredAt: string;
     };
 
