@@ -2,6 +2,14 @@
 
 Owned by ASTRA. Only record what was actually executed. Quote real command output for failures.
 
+**Phase 2 (Supply Orchestrator and commercial hardening, 2026-12-23/24):** the evidence is in
+[`docs/SUPPLY_QA_REPORT.md`](docs/SUPPLY_QA_REPORT.md) — regression baseline, gates S-G1 to S-G5,
+Tests 1–16, release-candidate gates, defect log, changes to existing tests, ASTRA's personal
+review — and the status of every hardening item and feature is in
+[`docs/COMMERCIAL_READINESS.md`](docs/COMMERCIAL_READINESS.md). Everything below is the Phase 1
+report, unchanged: Tests A–L were not weakened, and Phase 2's Test 16 re-ran the Phase 1 suites
+(api 729 → 1786 passed, browser suite 59 passed / 3 skipped / 0 failed on a fresh database).
+
 Status vocabulary (SPEC §25): Verified locally · Verified with live integration ·
 Implemented but unverified · Blocked · Deferred.
 

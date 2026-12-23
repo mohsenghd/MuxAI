@@ -20,7 +20,7 @@ subscription supplier serves (a local test fixture, not a real provider). `start
 demo mode and the seed registers its accounts. Give it a port of your own before starting the stack,
 for example `$env:SYNTHETIC_SUPPLIER_URL = 'http://127.0.0.1:4145'` (and another API port). The run
 then also requires: no capacity reservation left held, a reservation behind every successful request,
-and zero differences in the procurement reconciliation and the capacity invariants.
+and zero differences in all four reconciliations.
 
 ```powershell
 $env:PERF_SUPPLY = '1'
@@ -29,4 +29,20 @@ node tests/perf/run.mjs
 
 `PERF_LEVELS` (default `5,20,50`), `PERF_DURATION_SECONDS` (20) and `PERF_WORKSPACES` (30) change the
 run. Exit code 1 means a request failed, a wallet or the ledger did not add up, or credit stayed held.
+### Pool sizes
+
+`pool.mjs <n>` gives the shared synthetic pool of a running developer stack exactly n identical
+accounts: account 1 of the demo data and n-1 copies, set up through the operator API. Use a fresh
+database for each size, and remove that instance's `.local\demo-credentials-perf.txt` and
+`.local\perf-perf.json`, which belong to the previous one.
+
+```powershell
+node tests/perf/pool.mjs 1          # then: run.mjs
+node tests/perf/pool.mjs 10         # on a new stack
+```
+
+The recorded runs used `PERF_DURATION_SECONDS=60`, `MUXAI_AGENT=perfatlas`, database
+`muxai_test_atlas_perf`, ports 4142, 3122 and 4141 (synthetic supplier). Exit code 1 of the one-account
+run is the four refusals at 50 clients.
+
 Results of the last recorded run: [docs/performance.md](../../docs/performance.md).

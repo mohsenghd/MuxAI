@@ -87,7 +87,7 @@ They run in the worker (`apps/api/src/worker.ts`) through `JobRegistry` (pg-boss
 
 | Job | Every | Does |
 |---|---|---|
-| `supply.capacity-sweep` | `SUPPLY_SWEEP_INTERVAL_SECONDS` (60) | releases or reconciles expired reservations |
+| `supply.capacity-sweep` | `SUPPLY_SWEEP_INTERVAL_SECONDS` (60) | releases or reconciles expired reservations; while any waits for an operator, operators are told once a UTC day (`holds.capacity_waiting`) |
 | `supply.quota-sync` | 60 s | asks suppliers that document it for their usage report |
 | `supply.health-probe` | 60 s | non-billable connection checks |
 | `supply.inventory.identity` | 1 h and at worker start | fingerprints supplier keys that have none; warns about duplicate accounts |

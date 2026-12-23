@@ -586,6 +586,25 @@ The console API under `/api` (signed-in session, not the API-key endpoints above
 | `CONCURRENT_CHANGE` | it collided with another change at the same moment | repeat the request |
 | `SUPPLY_EXPENSES_BUSY` | operators only: the account's book is busy, usually because a month is being closed; an expense, reversal, purchase, renewal or cost rate was not recorded | try again after `details.retryAfterSeconds` |
 
+Guarded actions of the console (operator approvals and the like, API keys, reseller transfers,
+subscriptions, giving administrator rights over a workspace) can also answer:
+
+| HTTP | Code | Meaning | What to do |
+|---|---|---|---|
+| 403 | `SECOND_FACTOR_STEP_UP` | the user has a second factor and no code was entered in the last 15 minutes | enter a code, repeat the action |
+| 403 | `SECOND_FACTOR_ENROLMENT_REQUIRED` | a platform operator without a second factor, where operators must have one | turn on two-step sign-in, repeat the action |
+
+[Which actions](operations.md#second-factor). Among them, by route:
+
+| Who | Route | Asks |
+|---|---|---|
+| Operator | `POST /api/admin/workspaces/:id/admin-invitation`, `.../:id/link-reseller`, `.../:id/reactivate` | always |
+| Reseller | `POST /api/reseller/customers/:id/admin-invitation` | always |
+| Workspace admin | `POST /api/workspaces/current/invitations`, `PATCH /api/workspaces/current/members/:userId` | when the body names a role other than `MEMBER` |
+| Workspace admin | `POST /api/workspaces/current/invitations/:id/resend`, `POST /api/workspaces/current/members/:userId/reactivate` | always |
+
+"Asks" applies to users with a second factor, and to operators who must have one.
+
 ### 3.7 Rate limits
 
 Administrators set request and token limits per workspace, member, key and model, over sliding windows of

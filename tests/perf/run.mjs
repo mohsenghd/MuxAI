@@ -256,7 +256,8 @@ for (const clients of levels) {
       [since],
     );
     const { held } = await one(
-      `SELECT count(*)::int AS held FROM supply_capacity_reservations WHERE state = 'HELD'`,
+      `SELECT count(*)::int AS held FROM supply_capacity_reservations
+        WHERE state IN ('HELD','RECONCILE')`,
     );
     capacity = { served: served.rows, held };
   }
@@ -287,7 +288,7 @@ for (const clients of levels) {
   if (capacity) {
     const reservations = capacity.served.reduce((a, r) => a + r.requests, 0);
     console.table(capacity.served);
-    console.log(`capacity reservations ${reservations}, still HELD ${capacity.held}`);
+    console.log(`capacity reservations ${reservations}, still HELD or RECONCILE ${capacity.held}`);
     // Every successful gateway request must have gone through a capacity reservation.
     if (capacity.held !== 0 || reservations < gatewayOk) failed = true;
   }

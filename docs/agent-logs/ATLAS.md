@@ -288,3 +288,25 @@ not yet run), renewal procedure and its three notifications, SUPPLY_EXPENSES_BUS
 in service reasons, System Health figure. API reference: the two 409 codes of /api. SUPPLY_ARCHITECTURE:
 System Health wording. compose comment (job list, ANALYZE); ci.yml: prisma validate step, timeout 30 to
 60 min, max_connections note. Nothing executed apart from a text-editing script; no tests.
+
+## ATLAS report — Phase B, soak (interim)
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). `node tests/chaos/soak.mjs --supply --minutes 30 --clients 5 --name atlas --skip-build`
+PASS: 25,880 requests, 0 refused, 0 failed, p50 86 ms, p95 150 ms, 0 open holds on both sides, probes 8/8, four
+reconciliations 0. API RSS 312 to 648 MiB (peak sample 717), worker 270 to 155. No warn/error log lines.
+Performance runs wait for ASTRA's go.
+
+## ATLAS report — Phase B, performance, audit, README
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). Six runs through supply routing (`.local/atlas-runs/perf.ps1 -Pool 1`, then
+`-Pool 10 -SkipBuild`: fresh muxai_test_atlas_perf, start.ps1 4142/3122, supplier 4141, tests/perf/pool.mjs,
+run.mjs with PERF_SUPPLY=1 PERF_DURATION_SECONDS=60, stop.ps1), build of cd9d8a1. 1 account: 39.2 / 39.8 /
+39.8 req/s at 5/20/50 clients, errors 0 / 0 / 4 (503, concurrency 32). 10 accounts: 36.4 / 38.9 / 37.8 req/s,
+0 errors. Reconciliations 0 after each. docs/performance.md and tests/perf/README.md rewritten for Phase 2.
+Audit commands re-run, unchanged.
+
+## ATLAS report — documentation for D33 and the waiting-hold count
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). Docs only, nothing run: the eight newly guarded actions
+(operations.md table and "not asked" text, api-reference.md routes), recovery step 2, and what the
+customer-side daily notification counts (operations.md "Held requests").

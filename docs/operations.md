@@ -43,6 +43,20 @@ Everything written after the backup point is lost, **including payments approved
 operator must enter them again from the bank records.** API keys revoked and members removed since
 then are active again, so repeat those changes too.
 
+> **Supply comes back as it was at the backup.** An agreement suspended since then is approved again,
+> enforcement holds placed since then are gone, counted quota usage is set back and the capacity
+> reservations of that moment return. The audit log of the lost period is gone too, so keep a note
+> outside the system of suspensions and supplier enforcement decisions.
+>
+> Before customers can reach the API:
+>
+> 1. Keep supply routing off: disable routing on the accounts, or close the pools (start the API where
+>    customers cannot reach it yet).
+> 2. Re-apply every suspension and enforcement hold made since the backup.
+> 3. Compare quota usage with each supplier: refresh quota where the supplier reports usage; otherwise
+>    wait for the window to reset, or lower the allowance for the current window.
+> 4. Only then enable routing.
+
 1. Stop everything: `powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1 -Services`.
 2. Move the live `.data\postgres`, `storage\` and `.env` aside. Do not delete them until the restored
    system has been checked.
@@ -69,7 +83,7 @@ transaction may last at most 300 s
 
 Load the data while the application is stopped, run `ANALYZE`, then start the application.
 
-Embedded PostgreSQL (it ships no `psql`), from the repository root; the address is read from `.env`:
+Embedded PostgreSQL (it ships no `psql`), from the repository root; the address is read from `.env` (a `DATABASE_URL` already set in the shell wins):
 
 ```powershell
 pnpm services:start
@@ -83,7 +97,7 @@ the password file):
 psql -h <host> -p <port> -U <user> -d <database> -c "ANALYZE"
 ```
 
-Neither command has been run for this guide yet.
+The embedded command was run on 2026-12-23 (the address set in the shell to a test database, Windows PowerShell 5.1): all 104 tables showed as analyzed afterwards. The `psql` command has not been run: the machine has no `psql`.
 
 ### What was exercised
 
@@ -210,27 +224,46 @@ this rehearsal (see [Lost second factor](#lost-second-factor)).
 
 A user can turn on a time-based one-time code (TOTP) under their account. Turning it on ends their
 other sessions and shows ten recovery codes once. Signing in then needs a code, and the actions below
-need a code entered in the last 15 minutes. This applies only to users who turned it on; an account
-without a second factor is not asked. **Operators should turn it on.**
+need a code entered in the last 15 minutes. An account without a second factor is not asked, except a
+platform operator where operators must have one.
+
+**`OPERATOR_SECOND_FACTOR`** is `required` or `optional`. Empty means required when `MUXAI_MODE=live`
+and optional in demo mode. When required, an operator without a second factor is refused on the actions
+below with `403 SECOND_FACTOR_ENROLMENT_REQUIRED`, also as the admin of a workspace. Signing in and
+turning the factor on stay open, and so do the actions that only stop things, such as switching routing
+off or stopping an account. Such an operator cannot turn their own factor off
+(`409 SECOND_FACTOR_MANDATORY`); another operator can still reset it, after which they enrol again.
+Where it is optional, **operators should turn it on.**
 
 | Who | Actions that ask for a fresh code |
 |---|---|
 | Operator: access | granting operator rights, resetting another user's second factor, issuing a password reset link |
+| Operator: workspaces | inviting an administrator into a workspace, linking a workspace to a reseller, reactivating a workspace |
 | Operator: supply | approving an agreement; setting or linking a supplier credential (which includes taking over an archived account's key); recording a term or renewal; a CSV import that writes (the dry run does not ask); enabling routing and moving an account to ACTIVE (both also in bulk); recording or reversing an expense; publishing a cost rate |
 | Operator: limits | creating, editing or archiving a quota definition; confirming a supplier figure by hand; resolving a capacity reservation; lifting an enforcement hold |
 | Operator: providers | setting or removing provider credentials; changing a provider's address; recording provider credit purchases and confirmed balances; publishing route costs |
 | Operator: money | approving or refunding a payment; grants, adjustments, reversals and usage refunds; resolving a held request or unknown usage under reconciliation |
 | Operator: terms of sale | billing settings (everything except alert thresholds, seller details and the hold lifetime: bank account, exchange rate, tax, default margin); publishing or withdrawing prices, margins and volume discounts; creating or changing a subscription plan, or putting one on sale |
 | Any member with API keys | creating or rotating an API key |
-| Workspace admin | reseller credit transfers; buying or renewing a subscription |
+| Workspace admin | reseller credit transfers; buying or renewing a subscription; inviting somebody with a role other than member; changing a member's role to anything but member; resending an invitation; reactivating a member |
+| Reseller | inviting an administrator for a customer workspace |
 
-Not asked, because these only stop or limit things: rejecting a payment, taking a plan off sale,
-placing a hold, suspending an account, disabling routing and removing an account's credential.
+Giving a person administrator rights over a workspace, or handing a workspace to another party, is a
+guarded action. What the user sees: with a second factor and no recent code, the confirmation dialog
+asks for one (`403 SECOND_FACTOR_STEP_UP`); an operator without a factor, where operators must have
+one, is told to turn on two-step sign-in (`403 SECOND_FACTOR_ENROLMENT_REQUIRED`).
+
+Not asked, because these only stop or limit things, or give no administrator rights: rejecting a
+payment, taking a plan off sale, placing a hold, suspending an account, a workspace or a member,
+disabling routing, removing an account's credential, inviting or changing somebody to member, removing
+a member, revoking an invitation or a key, unlinking a reseller, creating a workspace and switching the
+reseller flag.
 
 ### Lost second factor
 
 1. Device lost, recovery codes kept: enter a recovery code where a code is asked for (each works
-   once), then disable and enrol again.
+   once), then disable and enrol again. An operator who must have a factor cannot disable it: ask
+   another operator to reset it (step 2), then enrol again.
 2. Both lost: **another** operator resets it (`POST /api/admin/users/<id>/second-factor/reset`, or
    from the user list in the operator console). That operator needs a fresh code if they have one. The user's sessions end and
    they sign in with the password alone, then enrol again. Verify who is asking before doing this.
@@ -252,7 +285,9 @@ placing a hold, suspending an account, disabling routing and removing an account
 
    Without `--additional` the command refuses while an active operator exists, also one who cannot
    sign in. It never changes an existing account, so use a new address.
-2. Sign in as the temporary operator. It has no second factor, so no code is asked for.
+2. Sign in as the temporary operator. It has no second factor, so no code is asked for. Where
+   operators must have one, turn on two-step sign-in for it now: resetting is one of the guarded
+   actions, as are inviting an administrator and reactivating a workspace.
 3. Reset the locked operator's second factor (step 2 above). If the password is lost too, issue a
    password reset link for that account from the same list.
 4. The first operator signs in with the password alone, enrols again and stores the new recovery
@@ -261,7 +296,7 @@ placing a hold, suspending an account, disabling routing and removing an account
 
 The audit log records `operator.created` (source `cli`, `additional: true`) and
 `second_factor.reset`. Run on this machine against a private database (the `node` form, with the
-password piped in; the hidden prompt was not tried by hand): enrol, password-only sign-in refused,
+password piped in; the hidden prompt was not tried by hand), before `OPERATOR_SECOND_FACTOR` existed: enrol, password-only sign-in refused,
 command refused without `--additional`, temporary operator created, factor reset, password-only
 sign-in accepted, temporary operator's rights removed.
 
@@ -334,6 +369,9 @@ they apply to the synthetic one only (see [SUPPLIER_INTEGRATION.md](SUPPLIER_INT
 | Review profitability | **Economics**: per account and summary, with unused capacity shown apart; margin breaches and the procurement plan (advice only, nothing is bought) |
 | After a supplier refusal | **Incidents**: read it, settle the matter with the supplier, then lift the hold with a reason. Resolving the incident alone lifts nothing |
 
+A capacity reservation in `RECONCILE` waits for an operator too; how operators are told is under
+[Held requests](#held-requests).
+
 A renewal records what an operator has paid. MuxAI never buys or renews at a supplier. A CSV import or
 another bulk load of many rows should be followed by
 [`ANALYZE`](#after-a-restore-upgrade-or-bulk-load-run-analyze) if a month close is due.
@@ -401,11 +439,14 @@ node tests/chaos/kill-api-before-dispatch.mjs      # killed between capacity res
 node tests/chaos/kill-worker.mjs                   # worker killed with work due (also --supply)
 node tests/chaos/restart-data.mjs                  # PostgreSQL and Garnet restarted under load
 node tests/chaos/h10-rehearsal.mjs                 # backup, restore and both key rotations
-node tests/chaos/soak.mjs --minutes 30             # soak
+node tests/chaos/soak.mjs --minutes 30 --supply    # soak through supply routing
 ```
 
 `restart-data.mjs` restarts PostgreSQL and the Redis-compatible server: it starts its own two on ports
-4143 and 4144 and never touches the shared ones. The 30-minute soak has not been run yet.
+4143 and 4144 and never touches the shared ones. The 30-minute soak ran on 2026-12-23 through supply routing to the synthetic supplier (5 clients):
+25,880 requests, none refused or failed, p95 150 ms, no open holds, all four reconciliations 0, no warning
+or error in the logs. Memory of the API went from 312 to 648 MiB (highest sample 717), of the worker from
+270 to 155 MiB. One run of 30 minutes does not show how memory behaves over days.
 
 ## Held requests
 
@@ -421,6 +462,15 @@ Each request is marked as dispatched just before every call to a model, on every
 without the mark has provably sent nothing. Every minute the worker looks at expired holds: without the
 mark the credit is returned (reason `UNDISPATCHED`), with it the hold is parked for an operator. That
 sweep is the only automatic release. So keep the worker running.
+
+While anything waits for a decision, every active operator gets one notification per side and UTC day.
+`holds.customer_waiting` counts everything on the two reconciliation lists: parked holds, and usage
+whose hold is closed but whose charge or supplier cost is still open (for example usage that arrived
+after its hold was released, or a hold released without stating the supplier cost). Such a request
+stays counted until the usage is decided. `holds.capacity_waiting` counts capacity reservations in
+`RECONCILE`. The date in a notification is that of the oldest one. The sweep jobs publish them, so the
+worker must be running for holds to be parked and for anyone to be told. Name a person who looks at
+them daily.
 
 The operator sees held requests under **Financial Reports** and, for each, either **settles** it with
 the usage from the provider's console or **releases** it. Both need a reason, can state the supplier
@@ -440,7 +490,8 @@ Use a new, empty database: a database that has held demo data keeps it.
    builds, skips the demo data and starts the API, worker and web app. Without the script:
    `pnpm services:start`, `pnpm db:migrate`, `pnpm build`, then start the three processes.
 3. Create the first operator: `pnpm operator:create --email <address>`.
-4. Sign in with it. Under **Providers**, add a provider and **Set credentials**.
+4. Sign in with it and **turn on two-step sign-in** first (in live mode operators must have it, see
+   [Second factor](#second-factor)). Then, under **Providers**, add a provider and **Set credentials**.
 5. Under **Models & Pricing**, add a model and a route to that provider, then publish a customer
    price. Review **Platform settings**.
 
@@ -551,6 +602,9 @@ Nothing has been deployed. Before putting this in front of real users:
 
 - [ ] Set `MUXAI_MODE=live` and `NODE_ENV=production`; start from an empty database, never from demo data.
 - [ ] Create the first operator: `pnpm operator:create --email <address>` (see above).
+- [ ] Keep `OPERATOR_SECOND_FACTOR` empty or `required`; each operator signs in and turns on two-step
+      sign-in before approving anything.
+- [ ] Name a person who looks at waiting holds and capacity reservations daily.
 - [ ] Generate new `API_KEY_PEPPER`, `CREDENTIALS_ENCRYPTION_KEY` and database password. The API
       refuses weak or placeholder values in production.
 - [ ] Serve web and API over HTTPS behind a reverse proxy; do not expose PostgreSQL or Redis.
@@ -563,6 +617,9 @@ Nothing has been deployed. Before putting this in front of real users:
 - [ ] Set the real seller and payee details, exchange rate and tax under **Platform settings**.
 - [ ] Test each provider with a real key and a spending limit in the vendor's console.
 - [ ] Set up backups and rehearse a restore.
+- [ ] Keep supply routing off after a restore until the steps in **Restore** are done.
+- [ ] Re-apply every agreement suspension and enforcement hold made since the backup (keep an off-system note of them).
+- [ ] Compare quota usage with each supplier; only then enable routing.
 - [ ] Build and run the Docker setup (never run yet), and run CI (never run yet).
 - [ ] Load test on the target hardware.
 - [ ] Get a security review and legal and tax review.

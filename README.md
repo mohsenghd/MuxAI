@@ -118,6 +118,8 @@ already paid for, only under an approved agreement and within the supplier's lim
 
 **No real supplier is integrated.** In demo mode a synthetic supplier (a local test fixture) is
 started and seeded so the screens and routing can be tried; live mode starts with nothing.
+`start.ps1` starts it on http://127.0.0.1:4500 (or the next free port, which it prints); by itself it
+is `node tests/fixtures/synthetic-supplier/src/cli.ts --port 4500`.
 
 - [Architecture](docs/SUPPLY_ARCHITECTURE.md), [routing](docs/ROUTING_ENGINE.md),
   [quotas](docs/QUOTA_MANAGEMENT.md), [accounting](docs/SUBSCRIPTION_ACCOUNTING.md)
@@ -127,7 +129,8 @@ started and seeded so the screens and routing can be tried; live mode starts wit
 ## Second factor
 
 Any user can turn on a time-based one-time code with recovery codes. With it on, signing in and
-sensitive operator actions ask for a code. API keys are not affected. A lost second factor:
+sensitive operator actions ask for a code. API keys are not affected. In live mode platform operators
+must turn it on before those actions (`OPERATOR_SECOND_FACTOR`). A lost second factor:
 [docs/operations.md](docs/operations.md#second-factor).
 
 ## Configuring a real provider
@@ -160,7 +163,9 @@ Set a spending limit in the vendor's own console first. These steps were not run
 | [docs/SUPPLY_ARCHITECTURE.md](docs/SUPPLY_ARCHITECTURE.md) | Supply Orchestrator: design and monitoring |
 | [docs/SUPPLIER_INTEGRATION.md](docs/SUPPLIER_INTEGRATION.md) | Onboarding checklist and adapter guide |
 | [docs/security](docs/security) | Dependency audit, licences, bill of materials, supplier-credential notes |
-| [docs/performance.md](docs/performance.md) | Load test and its results |
+| [docs/performance.md](docs/performance.md) | Load tests through supply routing and of Phase 1, soak |
+| [docs/COMMERCIAL_READINESS.md](docs/COMMERCIAL_READINESS.md) | What is verified, blocked, and required before commercial activation |
+| [docs/SUPPLY_QA_REPORT.md](docs/SUPPLY_QA_REPORT.md) | Supply Orchestrator test results and defect log |
 | [docs/gateway-library-evaluation.md](docs/gateway-library-evaluation.md) | Why no gateway library is embedded |
 
 ## Developing
@@ -218,5 +223,5 @@ A second, separate stack (own ports, database, logs and credentials file) is sta
 - Batches have no discount.
 - Alert thresholds (default 70, 90, 100 %) are platform-wide settings, not per workspace.
 - Gemini clients must set the API version to `v1beta`.
-- An operator who loses the second-factor device and the recovery codes needs another operator, or
-  someone with shell access to the server ([procedure](docs/operations.md#recovery-when-there-is-no-other-operator)).
+- An operator who loses the second-factor device and the recovery codes (where operators must have a
+  factor: the device alone) needs another operator, or someone with shell access to the server ([procedure](docs/operations.md#recovery-when-there-is-no-other-operator)).

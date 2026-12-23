@@ -32,8 +32,8 @@ A cost rate is the account's **planning rate**: landed term cost divided by the 
 units (allowance x target utilization), rounded up, in the dimension the quota is counted in. It
 feeds eligibility, ranking and estimates; it is never booked as an expense. For credits, inference
 and custom units the operator states the rate. A new version replaces the whole rate card; requests
-already served keep their version. A refund or new fee does not change a published rate: publish a
-new one.
+already served keep their version. A refund or new fee does not change a published rate, also one
+published for a later term: publish a new one for that term.
 
 **A rate version belongs to a term.** At any moment the latest publication for the term that covers that
 moment is in force. Within a term, what an operator published last wins over the automatic version.

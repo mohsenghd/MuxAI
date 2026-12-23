@@ -14,7 +14,7 @@ only. The data services must be running (`pnpm services:start`).
 | `node tests/chaos/restart-data.mjs`                | (c) its own PostgreSQL and Garnet (ports 4143, 4144) restarted under load | 2 min              |
 | `node tests/chaos/h10-rehearsal.mjs`               | H10: backup, restore and both key rotations, on its own data services     | 2 min              |
 | `node tests/chaos/kill-api-idempotency.mjs`        | API killed, then the same `Idempotency-Key` repeated                      | 12 min             |
-| `node tests/chaos/soak.mjs --minutes 30`           | soak (H11); `--clients 5`                                                 | the minutes plus 1 |
+| `node tests/chaos/soak.mjs --minutes 30`           | soak (H11); `--supply`, `--clients 5`                                     | the minutes plus 1 |
 
 Options: `--name chaos`, `--api-port 4148`, `--synthetic-port 4145`, `--skip-build`, `--push` (schema
 with `prisma db push`; needed only while the supply tables have no migration).
@@ -38,7 +38,8 @@ after another (`--skip-build` after the first). Times are from runs on the build
 - Before a release, and when backup, keys, idempotency or recovery change: `h10-rehearsal`,
   `kill-api-idempotency`. The latter is slow because `gateway.close-interrupted` only closes a request
   older than a margin of ten minutes that is fixed in the product code.
-- Before a release, on a machine with nothing else running: the soak (never run yet).
+- Before a release, on a machine with nothing else running: the soak with `--supply` (last run
+  2026-12-23, 30 minutes: 25,880 requests, 0 errors, all probes passed).
 
 ## Holds after a crash
 
