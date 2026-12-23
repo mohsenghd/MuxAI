@@ -80,7 +80,11 @@ export function supplyRejection(
   }
 
   const { pool } = view;
-  const routable = (ROUTABLE_ACCOUNT_STATES as readonly string[]).includes(view.accountState);
+  // QUOTA_EXHAUSTED follows the capacity engine's block and lags behind its end; the engine itself
+  // decides, before anything is sent.
+  const routable =
+    view.accountState === 'QUOTA_EXHAUSTED' ||
+    (ROUTABLE_ACCOUNT_STATES as readonly string[]).includes(view.accountState);
   if (
     // The provider's type decides how it is routed; an account of another type is a set-up error.
     view.supplyType !== source?.supplyType ||

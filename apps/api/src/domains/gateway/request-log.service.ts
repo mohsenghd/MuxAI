@@ -129,8 +129,10 @@ export class RequestLogService implements GatewayDispatchPort {
   }
 
   /**
-   * Must complete before the first upstream call: `dispatchedAt` NULL proves none was made. Fails
-   * when the request was given up meanwhile (`claimUndispatched`), so it cannot start afterwards.
+   * Must complete right before every upstream call: `dispatchedAt` NULL proves none was made. Fails
+   * when the request was given up meanwhile (`claimUndispatched`, `closeInterrupted`): a process
+   * that was only suspended sends nothing more once it wakes up. Each of the three is one statement
+   * on this row, so exactly one of them wins; the deadline counts from the latest attempt.
    */
   async dispatching(requestId: string, reservationId: string): Promise<void> {
     const { count } = await this.prisma.client.gatewayRequest.updateMany({

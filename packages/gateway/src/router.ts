@@ -27,7 +27,13 @@ import type { RouteLease, RouteOutcome, RouteStateStore } from './route-state.ts
 import { withoutSecrets } from './secrets.ts';
 import { supplyRejection } from './supply/eligibility.ts';
 import type { AttachedSupply, SupplyCriteria, SupplyRejection } from './supply/eligibility.ts';
-import { admitSource, RefusedScopes, settleCapacity, SHORTAGES } from './supply/execution.ts';
+import {
+  admitSource,
+  RefusedScopes,
+  refusedUsage,
+  settleCapacity,
+  SHORTAGES,
+} from './supply/execution.ts';
 import type { CapacitySource, SupplyExecution } from './supply/execution.ts';
 import { classifyAttemptFailure } from './supply/supply-adapter.ts';
 
@@ -237,7 +243,7 @@ export const DEFAULT_RETRY_POLICY: RetryPolicy = {
  * `paused`: breaker open or supplier asked to wait. `busy`: concurrency limit of the route.
  * `scope_refused`: the supplier has refused this request within the same scope.
  */
-export type SkipReason = 'paused' | 'busy' | 'scope_refused';
+export type SkipReason = 'paused' | 'busy' | 'scope_refused' | 'capacity';
 
 export interface ExecuteOptions {
   /** Eligible routes in the order they should be tried. */
@@ -249,6 +255,11 @@ export interface ExecuteOptions {
   state?: RouteStateStore;
   /** Without it capacity-type sources are skipped: nothing is dispatched without a reservation. */
   supply?: SupplyExecution;
+  /**
+   * Awaited right before each call of an adapter, after every other admission step. When it
+   * rejects, nothing is sent any more and `events` rejects with the same error.
+   */
+  beforeDispatch?: () => Promise<void>;
   /** A route was passed over during the request, without an attempt. */
   onSkipped?: (route: RouteCandidate, reason: SkipReason) => void;
   /** Operator diagnostics; receives the sanitized `UpstreamError.detail` and the cause. */
@@ -398,7 +409,12 @@ async function* run(
       };
       const admitted = await state.acquire(lease);
       if (admitted !== 'admitted') {
-        options.onSkipped?.(route, admitted === 'paused' ? 'paused' : 'busy');
+        const { supply: facts } = route;
+        const exhausted =
+          facts !== 'unavailable' && facts?.view?.accountState === 'QUOTA_EXHAUSTED';
+        // The pause that came with an exhausted quota: name the quota, as the engine would.
+        const paused = exhausted ? 'capacity' : 'paused';
+        options.onSkipped?.(route, admitted === 'paused' ? paused : 'busy');
         continue;
       }
       if (signal?.aborted) {
@@ -437,6 +453,27 @@ async function* run(
           continue;
         }
         ({ reservationId, credentials } = admission);
+      }
+      if (options.beforeDispatch) {
+        let refusal: { error: unknown } | null = null;
+        try {
+          await options.beforeDispatch();
+        } catch (error) {
+          refusal = { error };
+        }
+        if (refusal || signal?.aborted) {
+          await state.release(lease, { kind: 'neutral' });
+          if (reservationId !== null && supply) {
+            await settleCapacity(route, supply, {
+              reservationId,
+              reachedProvider: false,
+              definitiveError: false,
+              usage: null,
+            });
+          }
+          if (refusal) throw refusal.error;
+          return;
+        }
       }
 
       const startedAt = performance.now();
@@ -563,17 +600,24 @@ async function* run(
               ? classifyAttemptFailure(adapter, failure)
               : null;
           if (failureClass) attempt.failureClass = failureClass;
+          const definitiveError = !contentStarted && isDefinitive(failure);
+          // What the customer received is counted once: capacity, billing and the stored attempt
+          // take the same figure. Without an answer or a refusal, the use stays unknown.
+          if (finish !== null || (contentStarted && !failureClass))
+            attempt.usage ??= supply.countedUsage();
           await settleCapacity(route, supply, {
             reservationId,
             reachedProvider: attempt.reachedProvider,
-            definitiveError: !contentStarted && isDefinitive(failure),
-            usage: attempt.usage ?? (finish === null ? null : supply.countedUsage()),
+            definitiveError,
+            usage: attempt.usage,
             ...(failureClass ? { failure: failureClass } : {}),
             // A signal about parallel requests is not one about a quota window.
             ...(failureClass === 'QUOTA_EXHAUSTED' && failure?.quotaSignal
               ? { quotaSignal: failure.quotaSignal }
               : {}),
           });
+          if (definitiveError && attempt.reachedProvider)
+            attempt.usage ??= refusedUsage(supply.estimate);
           if (failureClass) {
             refused.record(route, failureClass, failure);
             await reportFailure(route, failureClass, failure, reservationId);

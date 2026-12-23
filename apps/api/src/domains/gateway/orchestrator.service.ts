@@ -375,6 +375,10 @@ export class OrchestratorService {
         outcome = 'failed';
         usage = emptyUsage('unknown');
       }
+      // The supplier broke off an answer that was partly delivered: the attempt on its account
+      // says what the customer pays for.
+      const served = attempts.at(-1);
+      if (outcome !== 'failed' && served?.capacityReservationId) served.usage ??= usage;
       const notes = new Map(
         attempts.map((attempt) => [
           attempt,
@@ -449,12 +453,12 @@ export class OrchestratorService {
             onRefused: passedOver,
           })
         : null;
-      await this.requests.dispatching(requestId, authorization.reservationId);
       const execution = plan.execute({
         routes,
         adapters: this.adapters,
         requestId,
         state: this.state,
+        beforeDispatch: () => this.requests.dispatching(requestId, authorization.reservationId),
         ...(supply ? { supply } : {}),
         ...(signal ? { signal } : {}),
         onSkipped: passedOver,

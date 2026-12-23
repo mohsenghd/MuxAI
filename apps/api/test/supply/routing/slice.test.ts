@@ -1,29 +1,37 @@
 // The vertical slice with nothing replaced: the operator's HTTP calls set up the supply, a customer
 // streams through it, and the real inventory, capacity, economics and billing domains agree.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { Client } from 'pg';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { SUPPLY_CAPACITY_PORT } from '@muxai/contracts';
 import type {
   RoutingDecisionDto,
   RoutingPreviewDto,
   SessionPrincipal,
   SupplyAccountDto,
+  SupplyAccountEconomicsDto,
   SupplyCapacityPort,
   SupplySourceHealthDto,
+  SupplyUsageDto,
 } from '@muxai/contracts';
 import { SYNTHETIC_MODELS } from '@muxai/gateway';
 import {
   startSyntheticSupplier,
   syntheticControl,
+  type AccountSpec,
   type SyntheticSupplier,
 } from '../../../../../tests/fixtures/synthetic-supplier/src/index.ts';
 import { ReconciliationService } from '../../../src/domains/billing/ledger/reconciliation.service.ts';
+import { ReservationsService } from '../../../src/domains/billing/charging/reservations.service.ts';
 import { PaymentsService } from '../../../src/domains/billing/payments/payments.service.ts';
 import { PricingService } from '../../../src/domains/billing/pricing/pricing.service.ts';
+import { InterruptedRequestsJob } from '../../../src/domains/gateway/jobs/interrupted-requests.job.ts';
+import { RequestLogService } from '../../../src/domains/gateway/request-log.service.ts';
 import { SyntheticCatalogService } from '../../../src/domains/gateway/synthetic-catalog.service.ts';
 import { ApiKeyService } from '../../../src/domains/identity/api-keys/api-key.service.ts';
+import { CapacityReservationsService } from '../../../src/domains/supply/capacity/capacity-reservations.service.ts';
 // Points DATABASE_URL at the private test database.
-import { sseFrames } from '../../gateway/harness.ts';
+import { sseFrames, waitFor } from '../../gateway/harness.ts';
 import {
   createUser,
   createWorkspaceWith,
@@ -34,6 +42,8 @@ import {
 } from '../../identity/helpers.ts';
 
 const DAY = 86_400_000;
+/** For one served request on supply capacity, every domain included. Lower it with every saving. */
+const QUERY_BUDGET = 122;
 const TOKEN = 'routing-slice-control-token';
 const [LARGE] = SYNTHETIC_MODELS;
 const MODEL = LARGE!.id;
@@ -87,6 +97,34 @@ afterAll(async () => {
   await t.app.close();
   await supplier.close();
 });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  t.clock.reset();
+  await control().faults({});
+});
+
+/** A new account that alone serves this workspace. */
+async function onlySupply(
+  atSupplier: Partial<AccountSpec> = {},
+): Promise<{ account: string; agreementId: string; poolId: string }> {
+  const active = await t.db.supplyAccount.findMany({
+    where: { providerId, state: { in: ['ACTIVE', 'QUOTA_EXHAUSTED'] } },
+  });
+  for (const { id } of active)
+    await ok('POST', `/accounts/${id}/transition`, { to: 'SUSPENDED', reason: 'not this test' });
+  const { id: supplierId } = await ok('POST', '/suppliers', {
+    name: `Slice ${randomUUID()}`,
+    billingCurrency: 'USD',
+  });
+  const { id: poolId } = await ok('POST', '/pools', {
+    name: `Slice ${randomUUID()}`,
+    authorizedWorkspaceIds: [workspaceId],
+  });
+  const agreementId = await newAgreement(supplierId, true);
+  const account = await newAccount(agreementId, poolId, atSupplier);
+  await activate(account);
+  return { account, agreementId, poolId };
+}
 
 const chat = (extra: object = {}, headers: Record<string, string> = {}) =>
   t.app.inject({
@@ -122,7 +160,11 @@ async function newAgreement(supplierId: string, approve: boolean): Promise<strin
   return id;
 }
 
-async function newAccount(agreementId: string, poolId: string): Promise<string> {
+async function newAccount(
+  agreementId: string,
+  poolId: string,
+  atSupplier: Partial<AccountSpec> = {},
+): Promise<string> {
   const { id } = await ok<SupplyAccountDto>('POST', '/accounts', {
     displayName: `Slice ${randomUUID()}`,
     agreementId,
@@ -130,7 +172,7 @@ async function newAccount(agreementId: string, poolId: string): Promise<string> 
     supplyType: 'SUBSCRIPTION_CAPACITY',
   });
   const [created] = await control().accounts({
-    accounts: [{ id: id.replaceAll(/[^a-z0-9]/gi, '') }],
+    accounts: [{ ...atSupplier, id: id.replaceAll(/[^a-z0-9]/gi, '') }],
   });
   await ok('PUT', `/accounts/${id}/credential`, {
     credential: { kind: 'API_KEY', fields: { apiKey: created!.apiKey } },
@@ -377,4 +419,373 @@ it('serves 20 duplicates of one Idempotency-Key once: one charge, one hold, one 
   });
   expect(await t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT).invariants()).toEqual([]);
   expect(await t.app.get(ReconciliationService).findDifferences()).toEqual([]);
+});
+
+it('keeps one usage figure for a request whose supplier reported none', async () => {
+  let account = '';
+  let consumed = 0;
+  const serveFrom = async (atSupplier: Partial<AccountSpec>) => {
+    ({ account } = await onlySupply(atSupplier));
+    consumed = 0;
+  };
+  /** The attempt, the usage record and the engine's event of one request. */
+  const tokensOf = async (requestId: string) => {
+    const [attempt] = await t.db.gatewayAttempt.findMany({
+      where: { requestId, supplyAccountId: account },
+      orderBy: { sequence: 'asc' },
+    });
+    const [billed] = await t.db.usageAttempt.findMany({
+      where: { usageRecord: { requestId }, supplyAccountId: account },
+      orderBy: { position: 'asc' },
+    });
+    const usage = attempt?.usage as { inputTokens: number; outputTokens: number; source: string };
+    expect(billed?.usage).toEqual(usage);
+    const event = await t.db.supplyUsageEvent.findFirstOrThrow({
+      where: { reservationId: attempt!.capacityReservationId!, kind: 'USAGE' },
+    });
+    expect(event).toMatchObject({
+      usageSource: 'ESTIMATED',
+      upperBound: false,
+      inputTokens: BigInt(usage.inputTokens),
+      outputTokens: BigInt(usage.outputTokens),
+    });
+    expect(usage.source).toBe('estimated');
+    consumed += usage.inputTokens + usage.outputTokens;
+    return { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens };
+  };
+  const expectBothReports = async () => {
+    const { rows } = await ok<SupplyUsageDto>('GET', `/usage?groupBy=account&from=${at(-1)}`);
+    const engine = rows.find((row) => row.key === account);
+    expect(engine).toMatchObject({ usageSource: 'ESTIMATED', unknownUsageAttempts: '0' });
+    expect(Number(engine!.inputTokens) + Number(engine!.outputTokens)).toBe(consumed);
+    const { actual } = await ok<SupplyAccountEconomicsDto>('GET', `/accounts/${account}/economics`);
+    expect(actual).toMatchObject({
+      usageSource: 'ESTIMATED',
+      unknownUsageAttempts: 0,
+      consumedTokens: String(consumed),
+    });
+  };
+
+  // An answer without usage, and a stream that ends without the usage frame.
+  await serveFrom({ estimatedOnly: true });
+  for (const stream of [false, true]) {
+    const res = await chat({ stream });
+    expect(res.statusCode, res.body).toBe(200);
+    const requestId = String(res.headers['x-request-id']);
+    const tokens = await tokensOf(requestId);
+    expect(tokens.outputTokens).toBeGreaterThan(0);
+    expect(await t.db.gatewayRequest.findUniqueOrThrow({ where: { id: requestId } })).toMatchObject(
+      { ...tokens, usageSource: 'estimated' },
+    );
+    const record = await t.db.usageRecord.findFirstOrThrow({ where: { requestId } });
+    expect(record).toMatchObject({
+      inputTokens: BigInt(tokens.inputTokens),
+      outputTokens: BigInt(tokens.outputTokens),
+      usageSource: 'ESTIMATED',
+    });
+  }
+  await expectBothReports();
+
+  // Refused by the supplier: the request and the reserved input, and the customer pays nothing.
+  await serveFrom({});
+  await control().faults({ errorRate: 1 });
+  try {
+    const failed = await chat();
+    expect(failed.statusCode).toBeGreaterThanOrEqual(500);
+    const requestId = String(failed.headers['x-request-id']);
+    const attempts = await t.db.gatewayAttempt.findMany({ where: { requestId } });
+    const tokens = await tokensOf(requestId);
+    expect(tokens.inputTokens).toBeGreaterThan(0);
+    expect(tokens.outputTokens).toBe(0);
+    consumed = tokens.inputTokens * attempts.length;
+    expect(await t.db.reservation.findUniqueOrThrow({ where: { requestId } })).toMatchObject({
+      charged: 0n,
+    });
+  } finally {
+    await control().faults({});
+  }
+  await expectBothReports();
+  expect(await t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT).invariants()).toEqual([]);
+  expect(await t.app.get(ReconciliationService).findDifferences()).toEqual([]);
+});
+
+it('asks an exhausted account again right after its reset, and not before', async () => {
+  const { account } = await onlySupply();
+  await control().faults({ rateLimit: { scope: 'account', resetSeconds: 4 }, times: 1 });
+  const resetAt = Date.now() + 4_000;
+  expect((await chat()).statusCode).toBe(503);
+  const state = async () => (await ok<SupplyAccountDto>('GET', `/accounts/${account}`)).state;
+  expect(await state()).toBe('QUOTA_EXHAUSTED');
+
+  const contacts = async () =>
+    (await control().state()).accounts.reduce(
+      (sum, a) => sum + a.accepted + a.rejectedQuota + a.rejectedConcurrency,
+      0,
+    );
+  const before = await contacts();
+  const refused = await chat();
+  expect(refused.json()).toMatchObject({ error: { code: 'no_eligible_route' } });
+  expect(await contacts()).toBe(before);
+  const { candidates } = await ok<RoutingDecisionDto>(
+    'GET',
+    `/routing/decisions/${String(refused.headers['x-request-id'])}`,
+  );
+  expect(candidates.find(({ accountId }) => accountId === account)).toMatchObject({
+    skipped: 'capacity',
+  });
+
+  // No sweep has run: the account still shows the state, and the engine lets the request pass.
+  await new Promise((resolve) => setTimeout(resolve, resetAt + 1_000 - Date.now()));
+  expect(await state()).toBe('QUOTA_EXHAUSTED');
+  expect((await chat()).statusCode).toBe(200);
+});
+
+/** Holds the process at one call, as a suspended one would be, until `resume`. */
+function stall<T extends object>(
+  target: T,
+  step: keyof T & string,
+  when: 'before' | 'after',
+  passes = 0,
+) {
+  const real = (target[step] as (...args: unknown[]) => Promise<unknown>).bind(target);
+  let resume = () => {};
+  const held = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  let reached = false;
+  let calls = 0;
+  const wait = () => {
+    reached = true;
+    return held;
+  };
+  const spy = vi.spyOn(target as Record<string, (...args: unknown[]) => unknown>, step);
+  spy.mockImplementation(async (...args) => {
+    calls += 1;
+    const here = calls === passes + 1;
+    if (here && when === 'before') await wait();
+    const result = await real(...args);
+    if (here && when === 'after') await wait();
+    return result;
+  });
+  return { reached: () => reached, resume, restore: () => spy.mockRestore() };
+}
+
+/** Everything that cleans up after a process that has been silent for hours. */
+async function cleanUp(): Promise<void> {
+  t.clock.advance(3 * 3_600_000);
+  for (let i = 0; i < 2; i += 1) {
+    await t.app.get(CapacityReservationsService).sweepExpired();
+    await t.app.get(ReservationsService).sweepExpired();
+    await t.app.get(InterruptedRequestsJob).run();
+  }
+  t.clock.reset();
+}
+const engine = () => t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT);
+const acceptedBySupplier = async () =>
+  (await control().state()).accounts.reduce((sum, a) => sum + a.accepted, 0);
+const openRequest = () =>
+  t.db.gatewayRequest.findFirstOrThrow({
+    where: { workspaceId, status: 'PENDING' },
+    orderBy: { createdAt: 'desc' },
+  });
+const recordOf = async (requestId: string) => ({
+  request: await t.db.gatewayRequest.findUniqueOrThrow({ where: { id: requestId } }),
+  hold: await t.db.reservation.findUniqueOrThrow({ where: { requestId } }),
+  capacity: (
+    await t.db.supplyCapacityReservation.findMany({
+      where: { requestId },
+      orderBy: { attempt: 'asc' },
+    })
+  ).map(({ state, stateReason }) => [state, stateReason]),
+});
+async function expectBooksInOrder(): Promise<void> {
+  expect(await engine().invariants()).toEqual([]);
+  expect(await t.app.get(ReconciliationService).findDifferences()).toEqual([]);
+}
+const RELEASED = { status: 'RELEASED', charged: 0n };
+
+it('marks the capacity, then the request, then sends', async () => {
+  await onlySupply();
+  const before = await acceptedBySupplier();
+  const capacityMark = stall(engine(), 'markDispatched', 'after');
+  const ownMark = stall(t.app.get(RequestLogService), 'dispatching', 'after');
+  const answer = chat();
+  await waitFor(capacityMark.reached);
+  const { id } = await openRequest();
+  const marks = async () => [
+    (await t.db.supplyCapacityReservation.findFirstOrThrow({ where: { requestId: id } }))
+      .dispatchedAt !== null,
+    (await t.db.gatewayRequest.findUniqueOrThrow({ where: { id } })).dispatchedAt !== null,
+    (await acceptedBySupplier()) > before,
+  ];
+  expect(await marks()).toEqual([true, false, false]);
+  capacityMark.resume();
+  await waitFor(ownMark.reached);
+  expect(await marks()).toEqual([true, true, false]);
+  ownMark.resume();
+  expect((await answer).statusCode).toBe(200);
+  expect(await marks()).toEqual([true, true, true]);
+  capacityMark.restore();
+  ownMark.restore();
+});
+
+it.each([
+  ['before its capacity hold', 'reserve', 'before', []],
+  ['before the capacity mark', 'markDispatched', 'before', ['RELEASED']],
+  // The engine cannot know that nothing was sent, and stays on the safe side.
+  ['between the two marks', 'markDispatched', 'after', ['RECONCILE']],
+] as const)(
+  'a process that stops %s has sent nothing, and never will',
+  async (_name, step, when, capacity) => {
+    await onlySupply();
+    const before = await acceptedBySupplier();
+    const at = stall(engine(), step, when);
+    const headers = { 'idempotency-key': randomUUID() };
+    const first = chat({}, headers);
+    await waitFor(at.reached);
+    const { id } = await openRequest();
+    await cleanUp();
+    const left = await recordOf(id);
+    expect(left.request).toMatchObject({ status: 'FAILED', errorCode: 'abandoned' });
+    expect(left.hold).toMatchObject({ ...RELEASED, statusReason: 'UNDISPATCHED' });
+    expect(left.capacity.map(([state]) => state)).toEqual(capacity);
+
+    // It was only suspended. The customer's hold is gone, so nothing may be sent any more.
+    at.resume();
+    expect((await first).statusCode).toBeGreaterThanOrEqual(500);
+    at.restore();
+    expect(await acceptedBySupplier()).toBe(before);
+    const after = await recordOf(id);
+    expect(after.request).toMatchObject({ status: 'FAILED', settlement: 'RELEASED' });
+    expect(after.hold).toMatchObject(RELEASED);
+    // Nothing was done and nothing is held, so the key may be used again.
+    expect((await chat({}, headers)).statusCode).toBe(200);
+    await expectBooksInOrder();
+  },
+);
+
+it('a request claimed as undispatched stops before the call and frees its capacity', async () => {
+  await onlySupply();
+  const before = await acceptedBySupplier();
+  const log = t.app.get(RequestLogService);
+  const at = stall(log, 'dispatching', 'before');
+  const answer = chat();
+  await waitFor(at.reached);
+  const { id } = await openRequest();
+  expect([...(await log.claimUndispatched([id]))]).toEqual([id]);
+  at.resume();
+  expect((await answer).statusCode).toBeGreaterThanOrEqual(500);
+  at.restore();
+  expect(await acceptedBySupplier()).toBe(before);
+  const after = await recordOf(id);
+  expect(after.hold).toMatchObject(RELEASED);
+  expect(after.capacity).toEqual([['RELEASED', 'NOT_REACHED']]);
+  await expectBooksInOrder();
+});
+
+it('a process that stops after both marks keeps the hold, and may still finish', async () => {
+  await onlySupply();
+  const at = stall(t.app.get(RequestLogService), 'dispatching', 'after');
+  const headers = { 'idempotency-key': randomUUID() };
+  const first = chat({}, headers);
+  await waitFor(at.reached);
+  const { id } = await openRequest();
+  await cleanUp();
+  const left = await recordOf(id);
+  expect(left.request).toMatchObject({ status: 'INTERRUPTED', settlement: 'UNKNOWN' });
+  expect(left.hold.status).toBe('RECONCILE');
+  expect(left.capacity.map(([state]) => state)).toEqual(['RECONCILE']);
+  expect((await chat({}, headers)).statusCode).toBe(409);
+
+  at.resume();
+  expect((await first).statusCode).toBe(200);
+  at.restore();
+  const after = await recordOf(id);
+  expect(after.request).toMatchObject({ status: 'COMPLETED', settlement: 'SETTLED' });
+  expect(after.hold.status).toBe('SETTLED');
+  await expectBooksInOrder();
+});
+
+it('a process that stops between two attempts does not make the second one', async () => {
+  const { agreementId, poolId } = await onlySupply();
+  await activate(await newAccount(agreementId, poolId));
+  const before = await acceptedBySupplier();
+  await control().faults({ serverError: 500, times: 1 });
+  const at = stall(engine(), 'reserve', 'before', 1);
+  const first = chat();
+  await waitFor(at.reached);
+  const { id } = await openRequest();
+  await cleanUp();
+  expect((await recordOf(id)).request.status).toBe('INTERRUPTED');
+  at.resume();
+  expect((await first).statusCode).toBeGreaterThanOrEqual(500);
+  at.restore();
+  expect(await acceptedBySupplier()).toBe(before);
+  expect(await t.db.gatewayAttempt.count({ where: { requestId: id } })).toBe(1);
+  await expectBooksInOrder();
+});
+
+it('tries a pool policy with the first model the pool serves, and names it', async () => {
+  const { account, poolId } = await onlySupply();
+  const { id } = await ok('POST', '/routing/policies', {
+    scope: 'POOL',
+    scopeId: poolId,
+    strategy: 'PRIORITY',
+  });
+  const preview = (extra: object = {}) =>
+    operator.request('POST', `/api/admin/supply/routing/policies/${id}/preview`, {
+      workspaceId,
+      ...extra,
+    });
+  const modelOf = async (extra?: object) => {
+    const res = await preview(extra);
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json<{ data: RoutingPreviewDto }>().data.modelId;
+  };
+  const ids = SYNTHETIC_MODELS.map((model) => model.id).sort();
+  expect(await modelOf()).toBe(ids[0]);
+  expect(await modelOf({ modelId: ids[1] })).toBe(ids[1]);
+  const change = await operator.request('PATCH', `/api/admin/supply/accounts/${account}`, {
+    supportedModelIds: [ids[1]],
+  });
+  expect(change.statusCode, change.body).toBe(200);
+  expect(await modelOf()).toBe(ids[1]);
+
+  await ok('POST', `/accounts/${account}/routing`, { enabled: false });
+  const none = await preview();
+  expect(none.statusCode).toBe(409);
+  expect(none.json()).toMatchObject({
+    error: {
+      code: 'SUPPLY_ACTION_REFUSED',
+      details: { action: 'preview', reason: { code: 'POOL_SERVES_NO_MODEL' } },
+    },
+  });
+});
+
+it('keeps the number of queries of a request within its budget, whatever the pool size', async () => {
+  const { agreementId, poolId } = await onlySupply();
+  let count = 0;
+  const query = Client.prototype.query;
+  const spy = vi.spyOn(Client.prototype, 'query').mockImplementation(function (
+    this: Client,
+    ...args: unknown[]
+  ) {
+    count += 1;
+    return Reflect.apply(query, this, args) as never;
+  });
+  const queriesOfOne = async () => {
+    expect((await chat()).statusCode).toBe(200); // warm: sessions, prices, the model
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    count = 0;
+    expect((await chat()).statusCode).toBe(200);
+    return count;
+  };
+  const one = await queriesOfOne();
+  spy.mockClear();
+  for (let i = 0; i < 3; i += 1) await activate(await newAccount(agreementId, poolId));
+  const four = await queriesOfOne();
+  if (process.env.QUERY_BUDGET_PRINT) process.stdout.write(`queries: ${one} and ${four}\n`);
+  expect(one).toBeLessThanOrEqual(QUERY_BUDGET);
+  // Accounts are read, rated and checked together, not one by one.
+  expect(four).toBeLessThanOrEqual(one + 2);
 });

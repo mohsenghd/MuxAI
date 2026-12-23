@@ -195,6 +195,52 @@ describe('refusals before anything is sent', () => {
     expect(s.capacity.reserves).toEqual([]);
   });
 
+  it.each([
+    [
+      'the agreement is suspended',
+      () => void s.directory.agreements.set('agr_1', agreement({ status: 'SUSPENDED' })),
+    ],
+    ['the pool is paused', () => void (s.directory.views[0]!.pool.poolStatus = 'PAUSED')],
+  ])('dispatches nothing once %s, with every cache warm', async (_name, change) => {
+    for (const between of [false, true]) {
+      s.directory.views = [];
+      await s.members({ a: {} });
+      s.directory.agreements.set('agr_1', agreement());
+      expect((await chat()).statusCode).toBe(200);
+      const accepted = async () => (await s.control.state()).accounts[0]?.accepted;
+      const before = await accepted();
+      const reserves = s.capacity.reserves.length;
+      const { agreement: read } = s.directory.port;
+      // Nobody announces the change: it is made before the request, or after its selection, when
+      // the check before the attempt begins.
+      if (between)
+        s.directory.port.agreement = async (id) => {
+          change();
+          return read!(id);
+        };
+      else change();
+      try {
+        expect(errorOf(await chat())).toMatchObject({ code: 'no_eligible_route' });
+      } finally {
+        s.directory.port.agreement = read!;
+      }
+      expect(await accepted()).toBe(before);
+      expect(s.capacity.reserves).toHaveLength(reserves);
+    }
+  });
+
+  it('asks once for the rates of all usable accounts, again for every request', async () => {
+    await s.members({ a: {}, b: {}, c: { accountState: 'SUSPENDED' } });
+    s.cost.asked = [];
+    expect((await chat()).statusCode).toBe(200);
+    s.cost.costs = null;
+    await expect(chat()).resolves.toMatchObject({ statusCode: 503 });
+    expect(s.cost.asked.map((ids) => [...ids].sort())).toEqual([
+      ['a', 'b'],
+      ['a', 'b'],
+    ]);
+  });
+
   it('releases the customer hold when every source is full', async () => {
     await s.members({ a: {}, b: {} });
     s.capacity.refuse.set('a', 'capacity').set('b', 'concurrency');

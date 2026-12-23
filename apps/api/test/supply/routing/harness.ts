@@ -271,12 +271,21 @@ export class FakeCost {
   };
   /** Per account; the others cost `costs`. */
   own = new Map<string, bigint>();
+  /** The accounts of every question for rates. */
+  asked: (readonly string[])[] = [];
   readonly port: Partial<SupplyCostPort> = {
-    effectiveUnitCosts: async (accountId) => {
-      const rate = this.own.get(accountId);
-      if (rate === undefined || !this.costs) return this.costs;
-      const unitCosts = { input: rate, cachedInput: rate, cacheWrite: rate, output: rate };
-      return { ...this.costs, unitCosts };
+    effectiveUnitCostsOf: async (accountIds) => {
+      this.asked.push(accountIds);
+      if (!this.costs) return new Map();
+      const { costs } = this;
+      return new Map(
+        accountIds.map((id) => {
+          const rate = this.own.get(id);
+          if (rate === undefined) return [id, costs];
+          const unitCosts = { input: rate, cachedInput: rate, cacheWrite: rate, output: rate };
+          return [id, { ...costs, unitCosts }];
+        }),
+      );
     },
   };
 }

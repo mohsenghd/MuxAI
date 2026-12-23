@@ -66,7 +66,9 @@ describe('supply eligibility', () => {
     ['DEGRADED', 'account_state'],
     ['READY', 'account_state'],
     ['PENDING_VERIFICATION', 'account_state'],
-    ['QUOTA_EXHAUSTED', 'account_state'],
+    ['QUOTA_EXHAUSTED', 'ok'], // the capacity engine decides
+    ['AWAITING_RESET', 'account_state'],
+    ['EXPIRED', 'account_state'],
     ['SUSPENDED', 'account_state'],
     ['ARCHIVED', 'account_state'],
   ] as const)('account state %s', (accountState, expected) => {

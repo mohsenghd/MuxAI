@@ -35,6 +35,7 @@ import type {
   UpdateRoutingPolicy,
 } from '@muxai/contracts';
 import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { DecisionsService } from './decisions.service.ts';
 import { IncidentsService } from './incidents.service.ts';
@@ -63,7 +64,7 @@ export class SupplyRoutingController {
   @Post('routing/policies')
   async createPolicy(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createRoutingPolicySchema)) input: CreateRoutingPolicy,
+    @Body(new OperatorTextPipe(createRoutingPolicySchema)) input: CreateRoutingPolicy,
   ): Promise<ApiData<RoutingPolicyDto>> {
     return { data: await this.policies.create(asSession(principal), input) };
   }
@@ -77,7 +78,7 @@ export class SupplyRoutingController {
   async updatePolicy(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateRoutingPolicySchema)) input: UpdateRoutingPolicy,
+    @Body(new OperatorTextPipe(updateRoutingPolicySchema)) input: UpdateRoutingPolicy,
   ): Promise<ApiData<RoutingPolicyDto>> {
     return { data: await this.policies.update(asSession(principal), id, input) };
   }
@@ -86,7 +87,7 @@ export class SupplyRoutingController {
   @HttpCode(200)
   async preview(
     @Param('id') id: string,
-    @Body(new ZodPipe(previewRoutingPolicySchema)) input: PreviewRoutingPolicy,
+    @Body(new OperatorTextPipe(previewRoutingPolicySchema)) input: PreviewRoutingPolicy,
   ): Promise<ApiData<RoutingPreviewDto>> {
     return { data: await this.simulator.preview(id, input) };
   }
@@ -112,7 +113,7 @@ export class SupplyRoutingController {
   @Post('routing/simulate')
   @HttpCode(200)
   async simulate(
-    @Body(new ZodPipe(simulateRoutingSchema)) input: SimulateRouting,
+    @Body(new OperatorTextPipe(simulateRoutingSchema)) input: SimulateRouting,
   ): Promise<ApiData<RoutingPlanDto>> {
     return { data: await this.simulator.simulate(input) };
   }
@@ -162,7 +163,7 @@ export class SupplyRoutingController {
   async resolve(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(resolveSupplyIncidentSchema)) { resolution }: ResolveSupplyIncident,
+    @Body(new OperatorTextPipe(resolveSupplyIncidentSchema)) { resolution }: ResolveSupplyIncident,
   ): Promise<ApiData<SupplyIncidentDto>> {
     return { data: await this.incidents.resolve(asSession(principal), id, resolution) };
   }

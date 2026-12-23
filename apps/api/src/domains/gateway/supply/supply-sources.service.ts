@@ -78,30 +78,28 @@ export class SupplySourcesService {
     const mode = profile?.dedicatedMode ?? (this.ports.directory ? 'DEDICATED_ONLY' : null);
     if (mode === 'DEDICATED_ONLY') criteria.dedicatedOnly = true;
     const blocked = await this.blocked(found?.sources ?? [], model.id);
-    const routes = await Promise.all(
+    const candidates = await Promise.all(
       model.routes.map(async (route) => {
         if (attached.includes(route)) return [await this.withAgreement(route, profile)];
         if (!found || !capacityRoutes.includes(route)) return [route];
         const views = found.sources.filter((view) => view.providerId === route.providerId);
         // Without any account the route stays as it is, so that the refusal can be logged.
         if (views.length === 0) return [route];
-        return Promise.all(
-          views.map((view) => {
-            const blockedBy = blocked.get(view.accountId);
-            const facts: SupplyFacts = {
-              workspace: found.workspace,
-              agreement: view.agreement,
-              view,
-              strategy: policies.pool(view.pool.poolId).strategy,
-              ...(blockedBy ? { blockedBy } : {}),
-            };
-            return this.candidate(route, view, facts, criteria);
-          }),
-        );
+        return views.map((view) => {
+          const blockedBy = blocked.get(view.accountId);
+          const facts: SupplyFacts = {
+            workspace: found.workspace,
+            agreement: view.agreement,
+            view,
+            strategy: policies.pool(view.pool.poolId).strategy,
+            ...(blockedBy ? { blockedBy } : {}),
+          };
+          return candidateOn(route, view, facts);
+        });
       }),
     );
     return {
-      routes: routes.flat(),
+      routes: await this.withCosts(candidates.flat(), criteria),
       criteria,
       policies,
       dedicatedFirst: profile?.dedicatedMode === 'DEDICATED_WITH_SHARED_FALLBACK',
@@ -206,54 +204,71 @@ export class SupplySourcesService {
     };
   }
 
-  private async candidate(
-    route: CatalogRoute,
-    view: SupplySourceView,
-    facts: SupplyFacts,
+  /** One read for all accounts, for this request only: a published rate decides the next one. */
+  private async withCosts(
+    routes: CatalogRoute[],
     criteria: SupplyCriteria,
-  ): Promise<CatalogRoute> {
-    const candidate: CatalogRoute = {
-      ...route,
-      // Fetched for the one source that is used, right before the call.
-      credentials: {},
-      // A missing credential is one of the reasons of the eligibility check.
-      configured: true,
-      source: {
-        routeId: route.routeId,
-        providerId: route.providerId,
-        accountId: view.accountId,
-        poolId: view.pool.poolId,
-        agreementId: view.agreement.id,
-        supplyType: route.source?.supplyType ?? view.supplyType,
-        costBasis: 'FIXED_CAPACITY',
-      },
-      supply: facts,
-      landedUnitCosts: null,
-      costVersionId: null,
-      planningUnitCosts: null,
-      costRateId: null,
-    };
+  ): Promise<CatalogRoute[]> {
     // Costs are read only for sources that may be used at all.
-    if (supplyRejection(candidate.source, candidate.supply, criteria)) return candidate;
-    const costs = await this.costsOf(view.accountId, criteria);
-    if (!costs) return candidate;
-    return {
-      ...candidate,
-      landedUnitCosts: costs.incrementalUnitCosts,
-      planningUnitCosts: costs.unitCosts,
-      costRateId: costs.costRateId,
-    };
+    const accountOf = (route: CatalogRoute): string | null =>
+      route.source?.accountId && !supplyRejection(route.source, route.supply, criteria)
+        ? route.source.accountId
+        : null;
+    const accountIds = [...new Set(routes.flatMap((route) => accountOf(route) ?? []))];
+    const costs = await this.costsOf(accountIds, criteria);
+    return routes.map((route) => {
+      const cost = costs.get(accountOf(route) ?? '');
+      if (!cost) return route;
+      return {
+        ...route,
+        landedUnitCosts: cost.incrementalUnitCosts,
+        planningUnitCosts: cost.unitCosts,
+        costRateId: cost.costRateId,
+      };
+    });
   }
 
+  /** Without a rate a source is not used, so a failed read refuses all of them. */
   private async costsOf(
-    accountId: string,
+    accountIds: readonly string[],
     { modelId, at }: SupplyCriteria,
-  ): Promise<EffectiveUnitCosts | null> {
+  ): Promise<ReadonlyMap<string, EffectiveUnitCosts>> {
+    const { cost } = this.ports;
+    if (!cost || accountIds.length === 0) return new Map();
     try {
-      return (await this.ports.cost?.effectiveUnitCosts(accountId, modelId, at)) ?? null;
+      return await cost.effectiveUnitCostsOf(accountIds, modelId, at);
     } catch (error) {
-      this.logger.error(`account=${accountId} cost rate not readable: ${describeError(error)}`);
-      return null;
+      this.logger.error(`model=${modelId} cost rates not readable: ${describeError(error)}`);
+      return new Map();
     }
   }
+}
+
+/** The route on one account, its costs still unknown. */
+function candidateOn(
+  route: CatalogRoute,
+  view: SupplySourceView,
+  facts: SupplyFacts,
+): CatalogRoute {
+  return {
+    ...route,
+    // Fetched for the one source that is used, right before the call.
+    credentials: {},
+    // A missing credential is one of the reasons of the eligibility check.
+    configured: true,
+    source: {
+      routeId: route.routeId,
+      providerId: route.providerId,
+      accountId: view.accountId,
+      poolId: view.pool.poolId,
+      agreementId: view.agreement.id,
+      supplyType: route.source?.supplyType ?? view.supplyType,
+      costBasis: 'FIXED_CAPACITY',
+    },
+    supply: facts,
+    landedUnitCosts: null,
+    costVersionId: null,
+    planningUnitCosts: null,
+    costRateId: null,
+  };
 }

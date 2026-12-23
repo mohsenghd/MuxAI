@@ -74,11 +74,16 @@ export interface ListedModel extends ModelDescriptor {
   createdAt: Date;
 }
 
-type RouteRow = ProviderRoute & { provider: GatewayProvider; costVersions: RouteCostVersion[] };
+type RouteRow = ProviderRoute & { provider: GatewayProvider };
+type ModelRow = AiModel & { routes: RouteRow[] };
+
+const MAX_REMEMBERED = 1_000;
 
 @Injectable()
 export class CatalogService implements RouteCostPort {
   private readonly logger = new Logger('Catalog');
+  /** Rows by model, with the stamp they were loaded under. Used only while the stamp is the same. */
+  private readonly remembered = new Map<string, { stamp: string; row: Promise<ModelRow | null> }>();
 
   constructor(
     @Inject(ENV) private readonly env: Env,
@@ -94,22 +99,10 @@ export class CatalogService implements RouteCostPort {
   /** `null` when the model is unknown, disabled, or a demo model in LIVE mode. */
   async findModel(modelId: string): Promise<CatalogModel | null> {
     await this.demoCatalog.ensure();
-    const model = await this.prisma.client.aiModel.findFirst({
-      where: { id: modelId, enabled: true, ...this.modeFilter() },
-      include: {
-        routes: {
-          include: {
-            provider: true,
-            costVersions: {
-              where: { effectiveFrom: { lte: this.clock.now() } },
-              orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
-              take: 1,
-            },
-          },
-        },
-      },
-    });
+    const model = await this.currentModel(modelId);
     if (!model) return null;
+    const costs = await this.currentCosts(model.routes);
+    // Built for each request from the stored rows: keys are not kept in the clear between requests.
     const capabilities = capabilitiesSchema.parse(model.capabilities);
     return {
       id: model.id,
@@ -119,9 +112,63 @@ export class CatalogService implements RouteCostPort {
       maxOutputTokens: model.maxOutputTokens,
       media: mediaOf(model),
       routes: model.routes.map((route) =>
-        toCandidate(route, model, capabilities, this.credentialsOf(route.provider)),
+        toCandidate(
+          route,
+          costs.get(route.id),
+          model,
+          capabilities,
+          this.credentialsOf(route.provider),
+        ),
       ),
     };
+  }
+
+  /**
+   * The rows as they are now. One query asks the database for the row versions of the model, its
+   * routes and their providers; the rows are read again when any of them differs, whoever wrote it.
+   */
+  private async currentModel(modelId: string): Promise<ModelRow | null> {
+    // xmin and ctid change with every write of a row, also one that no program of ours made.
+    const [found] = await this.prisma.client.$queryRaw<{ stamp: string }[]>`
+      SELECT concat_ws(',', m.xmin, m.ctid, (
+               SELECT string_agg(concat_ws(':', r.id, r.xmin, r.ctid, p.xmin, p.ctid), ',' ORDER BY r.id)
+                 FROM provider_routes r JOIN gateway_providers p ON p.id = r.provider_id
+                WHERE r.model_id = m.id)) AS stamp
+        FROM ai_models m WHERE m.id = ${modelId}`;
+    if (!found) return null;
+    const { stamp } = found;
+    const known = this.remembered.get(modelId);
+    if (known?.stamp === stamp) return known.row;
+    // Read after the stamp: an edit in between is loaded now and seen as a difference next time.
+    const row = this.readModel(modelId);
+    if (this.remembered.size >= MAX_REMEMBERED) this.remembered.clear();
+    this.remembered.set(modelId, { stamp, row });
+    row.catch(() => {
+      if (this.remembered.get(modelId)?.row === row) this.remembered.delete(modelId);
+    });
+    return row;
+  }
+
+  private readModel(modelId: string): Promise<ModelRow | null> {
+    return this.prisma.client.aiModel.findFirst({
+      where: { id: modelId, enabled: true, ...this.modeFilter() },
+      include: { routes: { include: { provider: true } } },
+    });
+  }
+
+  /** The version in force of each metered route; fixed-price capacity has a rate per account. */
+  private async currentCosts(routes: RouteRow[]): Promise<ReadonlyMap<string, RouteCostVersion>> {
+    const metered = routes.filter(({ provider }) => !isCapacityProvider(provider));
+    if (metered.length === 0) return new Map();
+    const versions = await this.prisma.client.routeCostVersion.findMany({
+      where: {
+        routeId: { in: metered.map(({ id }) => id) },
+        effectiveFrom: { lte: this.clock.now() },
+      },
+      distinct: ['routeId'],
+      orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
+    });
+    return new Map(versions.map((version) => [version.routeId, version]));
   }
 
   /**
@@ -162,6 +209,28 @@ export class CatalogService implements RouteCostPort {
       media: mediaOf(model),
       createdAt: model.createdAt,
     }));
+  }
+
+  /** Models that fixed-price capacity may serve, by ID, with the providers of their routes. */
+  async capacityModels(): Promise<{ modelId: string; providerIds: string[] }[]> {
+    const supplyType = { in: SUPPLY_TYPES.filter((type) => isCapacitySupplyType(type)) };
+    const models = await this.prisma.client.aiModel.findMany({
+      where: { enabled: true, ...this.modeFilter() },
+      orderBy: { id: 'asc' },
+      select: {
+        id: true,
+        routes: {
+          where: { enabled: true, provider: { enabled: true, supplyType } },
+          select: { providerId: true },
+        },
+      },
+    });
+    return models
+      .filter(({ routes }) => routes.length > 0)
+      .map(({ id, routes }) => ({
+        modelId: id,
+        providerIds: [...new Set(routes.map(({ providerId }) => providerId))],
+      }));
   }
 
   /** For billing's minimum price check. Unhealthy routes count: they come back. */
@@ -241,6 +310,7 @@ function sourceOf(route: RouteRow): SupplySourceRef | undefined {
 
 function toCandidate(
   route: RouteRow,
+  cost: RouteCostVersion | undefined,
   model: AiModel,
   modelCapabilities: ModelCapabilities,
   credentials: Record<string, string> | null,
@@ -253,7 +323,6 @@ function toCandidate(
   }
   const kind = providerKindSchema.safeParse(route.provider.kind);
   const source = sourceOf(route);
-  const cost = isCapacityProvider(route.provider) ? undefined : route.costVersions[0];
   const options = effectiveOptions(
     route.provider.kind,
     objectSchema.parse(route.provider.options),

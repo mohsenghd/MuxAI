@@ -267,3 +267,20 @@ Known limitations: no reasoning capability in the model record; the usage list d
   parallel clients, p50 of the read: 20 / 43 / 79 / 321 ms with 1 / 5 / 10 / 20 accounts. Cost rates add 2 queries per account
   for every strategy.
 - Tests: gateway 405; API `test/gateway` 153, `test/supply/routing` 123, `test/limits` 22, supply-log-redaction 7 passed.
+
+## NOVA report — Query cost of one request, one usage figure, dispatch mark per attempt, D1, D3, D4, preview default
+
+- Dispatch mark: `RequestLogService.dispatching` runs before EVERY adapter call (router option `beforeDispatch`), after the
+  capacity mark, only while the request is PENDING. `gateway_requests.dispatched_at` NULL proves "nothing sent" on capacity,
+  metered and mixed plans. A suspended process that wakes up after its request was given up sends nothing. Billing's sweep
+  (`claimUndispatched`, reason UNDISPATCHED) is the only automatic release path.
+- Cached across requests: catalog rows only, checked by one `xmin`/`ctid` stamp query per request, no TTL. TTL caches broke
+  Test 11 and the Phase 1 media test: do not bring them back. Costs, status, holds, quota and capacity are read fresh.
+- Queries per served capacity request: 126 -> 122 (1 account), 144.4 -> 122.3 (10 accounts). Bound of 122 in `slice.test.ts`.
+- P2-5: capacity, billing and the stored attempt take one figure. Open: a stream cut by the supplier after content (capacity
+  books the whole hold, the customer the delivered count).
+- D1: a throwing `reserve` skips the source. D3: `OperatorTextPipe` on gateway and routing bodies. D4: second factor on provider
+  keys, purchases, balances, route costs and a provider's address.
+- Preview of a pool draft without a model takes the first model the pool serves, else 409 `POOL_SERVES_NO_MODEL`.
+- Tests: gateway 409; API `test/gateway` 159, `test/supply/routing` 138, `test/limits` 22 passed. The whole api suite has not been
+  run by NOVA: the slot was requested, not yet given.

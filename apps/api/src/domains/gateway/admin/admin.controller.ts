@@ -11,6 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import {
+  AppError,
   confirmBalanceSchema,
   createCreditPurchaseSchema,
   createModelSchema,
@@ -55,7 +56,12 @@ import type {
   UpdateProvider,
   UpdateRoute,
 } from '@muxai/contracts';
-import { CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import {
+  CurrentPrincipal,
+  RequireOperator,
+  RequireSecondFactor,
+} from '../../../common/auth/decorators.ts';
+import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { PROVIDER_KIND_LIST } from '../provider-kinds.ts';
 import { RoutingSettingsService } from '../routing-settings.service.ts';
@@ -63,6 +69,32 @@ import { CatalogAdminService } from './catalog-admin.service.ts';
 import { MonitoringService } from './monitoring.service.ts';
 import { ProviderHealthService } from './provider-health.service.ts';
 import { ProvidersService } from './providers.service.ts';
+
+/** An address is never stored with a secret in it either; its refusal has a name of its own. */
+class ProviderPipe<T> extends OperatorTextPipe<T> {
+  override transform(value: unknown): T {
+    try {
+      return super.transform(value);
+    } catch (error) {
+      if (
+        error instanceof AppError &&
+        error.code === 'SECRET_NOT_ALLOWED' &&
+        error.details?.field === 'baseUrl'
+      ) {
+        throw AppError.badRequest(
+          'DESTINATION_NOT_ALLOWED',
+          'This address cannot be used as a provider.',
+          { reason: 'upstream URL must not contain credentials' },
+        );
+      }
+      throw error;
+    }
+  }
+}
+
+/** Another origin drops the stored key and decides where the next one is sent. */
+const movesProvider = (body: unknown): boolean =>
+  (body as { baseUrl?: unknown } | undefined)?.baseUrl !== undefined;
 
 /** Suppliers. No response carries a credential. */
 @RequireOperator()
@@ -86,7 +118,7 @@ export class ProvidersController {
   @Post('providers')
   async create(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createProviderSchema)) input: CreateProvider,
+    @Body(new ProviderPipe(createProviderSchema)) input: CreateProvider,
   ): Promise<ApiData<ProviderDto>> {
     return { data: await this.providers.create(principal, input) };
   }
@@ -97,15 +129,17 @@ export class ProvidersController {
   }
 
   @Patch('providers/:id')
+  @RequireSecondFactor(movesProvider)
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateProviderSchema)) input: UpdateProvider,
+    @Body(new ProviderPipe(updateProviderSchema)) input: UpdateProvider,
   ): Promise<ApiData<ProviderDto>> {
     return { data: await this.providers.update(principal, id, input) };
   }
 
   @Put('providers/:id/credentials')
+  @RequireSecondFactor()
   async setCredentials(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
@@ -115,6 +149,7 @@ export class ProvidersController {
   }
 
   @Delete('providers/:id/credentials')
+  @RequireSecondFactor()
   async removeCredentials(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
@@ -145,19 +180,21 @@ export class ProvidersController {
   }
 
   @Post('providers/:id/credit-purchases')
+  @RequireSecondFactor()
   async addPurchase(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(createCreditPurchaseSchema)) input: CreateCreditPurchase,
+    @Body(new OperatorTextPipe(createCreditPurchaseSchema)) input: CreateCreditPurchase,
   ): Promise<ApiData<ProviderDto>> {
     return { data: await this.providers.addPurchase(principal, id, input) };
   }
 
   @Post('providers/:id/confirmed-balances')
+  @RequireSecondFactor()
   async confirmBalance(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(confirmBalanceSchema)) input: ConfirmBalance,
+    @Body(new OperatorTextPipe(confirmBalanceSchema)) input: ConfirmBalance,
   ): Promise<ApiData<ProviderDto>> {
     return { data: await this.providers.confirmBalance(principal, id, input) };
   }
@@ -180,7 +217,7 @@ export class CatalogAdminController {
   @Post('models')
   async createModel(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createModelSchema)) input: CreateModel,
+    @Body(new OperatorTextPipe(createModelSchema)) input: CreateModel,
   ): Promise<ApiData<AdminModelDto>> {
     return { data: await this.catalog.createModel(principal, input) };
   }
@@ -189,7 +226,7 @@ export class CatalogAdminController {
   async updateModel(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateModelSchema)) input: UpdateModel,
+    @Body(new OperatorTextPipe(updateModelSchema)) input: UpdateModel,
   ): Promise<ApiData<AdminModelDto>> {
     return { data: await this.catalog.updateModel(principal, id, input) };
   }
@@ -197,7 +234,7 @@ export class CatalogAdminController {
   @Post('routes')
   async createRoute(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createRouteSchema)) input: CreateRoute,
+    @Body(new OperatorTextPipe(createRouteSchema)) input: CreateRoute,
   ): Promise<ApiData<AdminRouteDto>> {
     return { data: await this.catalog.createRoute(principal, input) };
   }
@@ -206,7 +243,7 @@ export class CatalogAdminController {
   async updateRoute(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateRouteSchema)) input: UpdateRoute,
+    @Body(new OperatorTextPipe(updateRouteSchema)) input: UpdateRoute,
   ): Promise<ApiData<AdminRouteDto>> {
     return { data: await this.catalog.updateRoute(principal, id, input) };
   }
@@ -217,10 +254,11 @@ export class CatalogAdminController {
   }
 
   @Post('routes/:id/costs')
+  @RequireSecondFactor()
   async addCost(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(createRouteCostSchema)) input: CreateRouteCost,
+    @Body(new OperatorTextPipe(createRouteCostSchema)) input: CreateRouteCost,
   ): Promise<ApiData<RouteCostDto>> {
     return { data: await this.catalog.addCost(principal, id, input) };
   }
@@ -233,7 +271,7 @@ export class CatalogAdminController {
   @Put('routing')
   async setRouting(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(routingSettingsSchema)) input: RoutingSettingsDto,
+    @Body(new OperatorTextPipe(routingSettingsSchema)) input: RoutingSettingsDto,
   ): Promise<ApiData<RoutingSettingsDto>> {
     return { data: await this.routing.set(principal, input) };
   }

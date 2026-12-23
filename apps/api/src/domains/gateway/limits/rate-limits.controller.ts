@@ -19,6 +19,7 @@ import {
   RequireAdmin,
   RequireOperator,
 } from '../../../common/auth/decorators.ts';
+import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { CatalogService } from '../catalog.service.ts';
 import { RateLimitRulesService } from './rate-limit-rules.service.ts';
@@ -56,7 +57,7 @@ export class WorkspaceRateLimitsController {
   @Post()
   async create(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createRateLimitRuleSchema)) input: CreateRateLimitRule,
+    @Body(new OperatorTextPipe(createRateLimitRuleSchema)) input: CreateRateLimitRule,
   ): Promise<ApiData<RateLimitRuleDto>> {
     const { workspaceId } = principal;
     return { data: await this.rules.create(principal, { workspaceId }, workspaceId, input) };
@@ -66,7 +67,7 @@ export class WorkspaceRateLimitsController {
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateRateLimitRuleSchema)) input: UpdateRateLimitRule,
+    @Body(new OperatorTextPipe(updateRateLimitRuleSchema)) input: UpdateRateLimitRule,
   ): Promise<ApiData<RateLimitRuleDto>> {
     return {
       data: await this.rules.update(principal, { workspaceId: principal.workspaceId }, id, input),
@@ -98,7 +99,7 @@ export class AdminRateLimitsController {
   @Post()
   async create(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(adminCreateRateLimitRuleSchema)) input: AdminCreateRateLimitRule,
+    @Body(new OperatorTextPipe(adminCreateRateLimitRuleSchema)) input: AdminCreateRateLimitRule,
   ): Promise<ApiData<RateLimitRuleDto>> {
     const { workspaceId, ...rule } = input;
     return { data: await this.rules.create(principal, 'operator', workspaceId, rule) };
@@ -108,7 +109,7 @@ export class AdminRateLimitsController {
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateRateLimitRuleSchema)) input: UpdateRateLimitRule,
+    @Body(new OperatorTextPipe(updateRateLimitRuleSchema)) input: UpdateRateLimitRule,
   ): Promise<ApiData<RateLimitRuleDto>> {
     return { data: await this.rules.update(principal, 'operator', id, input) };
   }

@@ -186,8 +186,9 @@ describe('attempts on capacity sources', () => {
         yield { type: 'finish', reason: 'stop' };
       },
     ]);
-    await bench.run([source('a')]);
+    const { attempts } = await bench.run([source('a')]);
     expect(bench.settles[0]?.usage).toEqual(counted);
+    expect(attempts[0]?.usage).toEqual(counted);
   });
 
   it('goes to the next source on a refusal, without a penalty or an attempt', async () => {
@@ -230,6 +231,12 @@ describe('attempts on capacity sources', () => {
       ['a', 'error', 'TEMPORARY_UPSTREAM'],
       ['b', 'success', null],
     ]);
+    // What the engine books for an answered error: the request and the reserved input.
+    expect(attempts[0]?.usage).toEqual({
+      ...emptyUsage('estimated'),
+      inputTokens: 10,
+      requests: 1,
+    });
     expect(bench.reserves.map((r) => r.attempt)).toEqual([0, 1]);
     expect(bench.settles[0]).toMatchObject({
       reachedProvider: true,
@@ -270,7 +277,12 @@ describe('attempts on capacity sources', () => {
       },
     ]);
     const { attempts } = await bench.run([source('a', {}, { firstContentTimeoutMs: 30 })]);
-    expect(attempts[0]).toMatchObject({ result: 'timeout', failureClass: 'NETWORK_TIMEOUT' });
+    // Unknown, so that billing keeps the customer's hold until someone knows.
+    expect(attempts[0]).toMatchObject({
+      result: 'timeout',
+      failureClass: 'NETWORK_TIMEOUT',
+      usage: null,
+    });
     expect(bench.settles).toMatchObject([
       { reachedProvider: true, definitiveError: false, usage: null },
     ]);
@@ -300,7 +312,7 @@ describe('attempts on capacity sources', () => {
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 20);
     await aborted.run([source('a')], controller.signal);
-    expect(aborted.settles).toMatchObject([{ reachedProvider: true, usage: null }]);
+    expect(aborted.settles).toMatchObject([{ reachedProvider: true, usage: counted }]);
     expect(aborted.failures).toEqual([]);
 
     const abandoned = new Bench();
@@ -309,7 +321,7 @@ describe('attempts on capacity sources', () => {
       if (event.type === 'text_delta') break;
     }
     abandoned.expectBalanced();
-    expect(abandoned.settles).toHaveLength(1);
+    expect(abandoned.settles).toMatchObject([{ usage: counted }]);
   });
 
   it('gives capacity back when the caller leaves between reservation and dispatch', async () => {
@@ -371,7 +383,9 @@ describe('attempts on capacity sources', () => {
     const { events, attempts } = await bench.run([...accounts, route('metered')]);
     expect(textOf(events)).toBe('Hi');
     expect(bench.accounts()).toEqual(['metered']);
-    expect(attempts.filter((a) => a.reachedProvider)).toHaveLength(1);
+    // No attempt without a reservation; the refusals are what an operator sees.
+    expect(attempts).toHaveLength(1);
+    expect(bench.refusals).toEqual(accounts.map(() => 'capacity'));
   });
 
   it('uses no capacity source without an engine or without an account', async () => {
@@ -505,4 +519,45 @@ it('a broken report of a failure does not break the request', async () => {
   };
   const run = bench.start([source('a'), route('metered')], undefined, supply);
   expect(textOf(await drain(run.events))).toBe('Hi');
+});
+
+it('asks before every call, metered or not, and sends nothing after a refusal', async () => {
+  const bench = new Bench();
+  bench.scripts.set('a', [fail(null, { failover: true })]);
+  bench.scripts.set('metered', [fail(null, { failover: true })]);
+  const seen: string[][] = [];
+  const execution = executeChat({
+    routes: [source('a'), route('metered'), source('b')],
+    adapters: new Map<ProviderKind, ProviderAdapter>([['demo', bench.adapter]]),
+    request: request(),
+    requestId: 'req',
+    retry: { backoffMs: 1 },
+    state: bench.state,
+    supply: bench.execution(),
+    beforeDispatch: async () => {
+      seen.push(bench.accounts());
+      if (seen.length === 3) throw new Error('given up');
+    },
+  });
+  await expect(drain(execution.events)).rejects.toThrow('given up');
+  expect(seen).toEqual([[], ['a'], ['a', 'metered']]);
+  expect(bench.accounts()).toEqual(['a', 'metered']);
+  expect(execution.attempts).toHaveLength(2);
+  bench.expectBalanced();
+  expect(bench.settles.at(-1)).toMatchObject({ reachedProvider: false, usage: null });
+});
+
+it('records no attempt when the caller leaves while it asks', async () => {
+  const bench = new Bench();
+  const caller = new AbortController();
+  const execution = executeChat({
+    routes: [route('metered')],
+    adapters: new Map<ProviderKind, ProviderAdapter>([['demo', bench.adapter]]),
+    request: request(),
+    requestId: 'req',
+    signal: caller.signal,
+    beforeDispatch: async () => caller.abort(),
+  });
+  expect(await drain(execution.events)).toEqual([]);
+  expect([execution.attempts, bench.accounts()]).toEqual([[], []]);
 });

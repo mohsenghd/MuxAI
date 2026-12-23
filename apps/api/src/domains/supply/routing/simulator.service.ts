@@ -2,8 +2,9 @@
 // nothing: the capacity engine is asked with `dryRun`, and the cursors are only read.
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { AppError, DIRECTORY_PORT } from '@muxai/contracts';
+import { AppError, CLOCK, DIRECTORY_PORT } from '@muxai/contracts';
 import type {
+  Clock,
   DirectoryPort,
   PreviewRoutingPolicy,
   RouteRefusalReason,
@@ -27,6 +28,7 @@ import { SupplyPlannerService } from '../../gateway/supply/supply-planner.servic
 import { SupplyPorts } from '../../gateway/supply/supply-ports.service.ts';
 import { SupplySourcesService } from '../../gateway/supply/supply-sources.service.ts';
 import { PoliciesService } from './policies.service.ts';
+import { refused } from './support.ts';
 
 const PREDICTED_REQUESTS = 100;
 
@@ -42,17 +44,19 @@ export class SimulatorService {
     private readonly policies: PoliciesService,
     private readonly ports: SupplyPorts,
     @Inject(DIRECTORY_PORT) private readonly workspaces: DirectoryPort,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   async preview(id: string, input: PreviewRoutingPolicy): Promise<RoutingPreviewDto> {
     const draft = await this.policies.find(id);
-    const modelId = input.modelId ?? (draft.scope === 'MODEL' ? draft.scopeId : null);
-    if (modelId === null || (draft.scope === 'MODEL' && modelId !== draft.scopeId)) {
+    const modelId =
+      input.modelId ??
+      (draft.scope === 'MODEL' ? draft.scopeId : await this.firstModelOf(draft.scopeId, input));
+    if (modelId === null) throw refused('preview', { code: 'POOL_SERVES_NO_MODEL' });
+    if (draft.scope === 'MODEL' && modelId !== draft.scopeId) {
       throw AppError.badRequest(
         'VALIDATION_ERROR',
-        draft.scope === 'POOL'
-          ? 'modelId: name a model that the pool serves.'
-          : 'modelId: a model policy can only be tried with its own model.',
+        'modelId: a model policy can only be tried with its own model.',
       );
     }
     const request = { ...input, modelId };
@@ -61,7 +65,28 @@ export class SimulatorService {
       this.simulate(request, await this.active.with(draft)),
       this.policies.activationProblem(draft),
     ]);
-    return { current, proposed, blockedBy };
+    return { modelId, current, proposed, blockedBy };
+  }
+
+  /** The lowest ID among the models that an account of the pool with routing enabled serves. */
+  private async firstModelOf(
+    poolId: string,
+    { workspaceId, surface }: PreviewRoutingPolicy,
+  ): Promise<string | null> {
+    const { directory } = this.ports;
+    if (!directory) return null;
+    for (const { modelId, providerIds } of await this.catalog.capacityModels()) {
+      const at = this.clock.now();
+      const input = { providerIds, modelId, workspaceId, surface, at };
+      // The directory leaves out accounts and pools that do not offer the model.
+      const { sources } = await directory.sourcesFor(input);
+      const serves = sources.some(
+        ({ pool, routingEnabled }) =>
+          pool.poolId === poolId && pool.memberEnabled && routingEnabled,
+      );
+      if (serves) return modelId;
+    }
+    return null;
   }
 
   async simulate(input: SimulateRouting, book?: PolicyBook): Promise<RoutingPlanDto> {

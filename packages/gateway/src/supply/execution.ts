@@ -9,7 +9,7 @@ import type {
   SupplyFailureClass,
   SupplySourceRef,
 } from '@muxai/contracts';
-import { NO_FAILOVER_WITHIN_SCOPE } from '@muxai/contracts';
+import { emptyUsage, NO_FAILOVER_WITHIN_SCOPE } from '@muxai/contracts';
 import type { UpstreamError } from '../errors.ts';
 import type { RouteCandidate } from '../router.ts';
 import type { SupplyRejection } from './eligibility.ts';
@@ -21,7 +21,7 @@ export interface SupplyExecution {
   modelId: string;
   workspaceId: string;
   estimate: CapacityEstimate;
-  /** The gateway's own count, for a completed answer without a usage report. */
+  /** The gateway's own count of what was delivered, for an answer without a usage report. */
   countedUsage(): NormalizedUsage;
   /** Repeats the eligibility check right before an attempt. A rejection counts as refused. */
   recheck?(route: RouteCandidate): Promise<SupplyRejection | null>;
@@ -54,7 +54,7 @@ export type Admission =
   /** Refused; no reservation exists and the attempt number is still free. */
   | { kind: 'refused' }
   /** Nothing was sent, but the attempt number is used up. */
-  | { kind: 'failed'; reservationId: string | null; failureClass: SupplyFailureClass }
+  | { kind: 'failed'; reservationId: string; failureClass: SupplyFailureClass }
   | { kind: 'aborted' };
 
 /** Never rejects. On every result but `admitted` no capacity stays held. */
@@ -64,8 +64,8 @@ export async function admitSource(
   supply: SupplyExecution,
   attempt: { requestId: string; sequence: number; signal: AbortSignal | undefined },
 ): Promise<Admission> {
-  let reservationId: string | null = null;
-  let failureClass: SupplyFailureClass = 'CAPACITY_UNAVAILABLE';
+  let reservationId: string;
+  let failureClass: SupplyFailureClass = 'INVALID_CONFIGURATION';
   try {
     const rejection = await supply.recheck?.(route);
     if (rejection) {
@@ -92,7 +92,14 @@ export async function admitSource(
       return { kind: 'refused' };
     }
     reservationId = reserved.reservationId;
-    failureClass = 'INVALID_CONFIGURATION';
+  } catch (error) {
+    // Without a reservation there is no attempt. Should one have been stored after all, it was
+    // never marked as dispatched, and the engine's sweeper releases it.
+    supply.onError?.(route, 'reserve capacity', error);
+    supply.onRefused?.(route, 'capacity');
+    return { kind: 'refused' };
+  }
+  try {
     const credentials = await supply.credentialsOf(source.accountId);
     if (attempt.signal?.aborted) {
       await releaseCapacity(route, supply, reservationId, 'the caller left before dispatch');
@@ -114,11 +121,19 @@ export async function admitSource(
   } catch (error) {
     supply.onError?.(route, 'admit the attempt', error, reservationId);
   }
-  if (reservationId !== null) {
-    await releaseCapacity(route, supply, reservationId, 'nothing was dispatched');
-  }
+  await releaseCapacity(route, supply, reservationId, 'nothing was dispatched');
   return { kind: 'failed', reservationId, failureClass };
 }
+
+/**
+ * What the capacity engine books for a request that the supplier answered with an error: the
+ * request and its input as it was reserved.
+ */
+export const refusedUsage = ({ inputTokens }: CapacityEstimate): NormalizedUsage => ({
+  ...emptyUsage('estimated'),
+  inputTokens,
+  requests: 1,
+});
 
 /** Both calls are idempotent in the engine, so a transient failure is repeated. */
 const RETRY_DELAYS_MS = [100, 400];

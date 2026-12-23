@@ -3,9 +3,11 @@ import { inspect } from 'node:util';
 import type { FastifyReply } from 'fastify';
 import { BillingError, GATEWAY_CLIENT } from '@muxai/contracts';
 import type { CanonicalStreamEvent, GatewayClient } from '@muxai/contracts';
-import { DEMO_MODELS } from '@muxai/gateway';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DEMO_MODELS, type AdapterRegistry } from '@muxai/gateway';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startMockUpstream } from '../../../../packages/gateway/test/mock-upstream.ts';
+import { ADAPTERS } from '../../src/domains/gateway/adapters.provider.ts';
+import { RequestLogService } from '../../src/domains/gateway/request-log.service.ts';
 import { sendOpenAiError } from '../../src/domains/gateway/dialect-errors.ts';
 import {
   API_KEY,
@@ -280,6 +282,33 @@ describe('failures', () => {
         { reachedProvider: false },
       ],
     });
+  });
+
+  it.each([
+    ['its first attempt', 0, 'FAILED'],
+    ['its retry', 1, 'INTERRUPTED'],
+  ])('sends nothing more when it was given up before %s', async (_name, attempts, givenUp) => {
+    const log = h.app.get(RequestLogService);
+    const real = log.dispatching.bind(log);
+    const states: string[] = [];
+    const spy = vi.spyOn(log, 'dispatching').mockImplementation(async (id, reservationId) => {
+      // As long suspended as it takes for the request to be closed.
+      if (spy.mock.calls.length === attempts + 1) {
+        const closed = await log.closeInterrupted(new Date(Date.now() + 60_000));
+        states.push(...closed.filter((request) => request.id === id).map(({ status }) => status));
+      }
+      return real(id, reservationId);
+    });
+    const demo = h.app.get<AdapterRegistry>(ADAPTERS).get('demo')!;
+    const calls = vi.spyOn(demo, 'chat');
+    const res = await h.chat(say('[[demo:connection_error]]'));
+    expect(res.statusCode).toBe(500);
+    expect(states).toEqual([givenUp]);
+    expect(calls).toHaveBeenCalledTimes(attempts);
+    expect(h.billing.released).toHaveLength(1);
+    expect(h.billing.settled).toHaveLength(0);
+    spy.mockRestore();
+    calls.mockRestore();
   });
 
   it('releases when the margin guard leaves no route', async () => {

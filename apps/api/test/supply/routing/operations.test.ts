@@ -393,7 +393,8 @@ describe('simulator and preview', () => {
       proposed: { routable: false },
       blockedBy: { code: 'STRATEGY_NOT_PERMITTED' },
     });
-    expect((await call('POST', path, { workspaceId: 'ws_1' })).statusCode).toBe(400);
+    // Without a model: one that the pool serves.
+    expect(await ok('POST', path, { workspaceId: 'ws_1' })).toMatchObject({ modelId: MODEL });
   });
 
   it('knows no unknown workspace or model', async () => {
@@ -588,6 +589,34 @@ describe('health', () => {
       inFlight: 0,
     });
   });
+});
+
+it('refuses a key pasted into a text of an operator, in every route that stores one', async () => {
+  const secret = 'syn_somebody_0123456789abcdef0123456789abcdef';
+  const purchase = { amount: '10', purchasedAt: new Date().toISOString() };
+  for (const [method, path, body, field] of [
+    [
+      'POST',
+      '/supply/routing/policies',
+      { scope: 'POOL', scopeId: 'p', strategy: 'PRIORITY', note: secret },
+      'note',
+    ],
+    ['POST', '/supply/incidents/none/resolve', { resolution: `password: ${secret}` }, 'resolution'],
+    ['POST', '/providers/none/credit-purchases', { ...purchase, note: secret }, 'note'],
+    ['PATCH', '/providers/none', { name: secret }, 'name'],
+  ] as const) {
+    const res = await s.h.app.inject({
+      method,
+      url: `/api/admin${path}`,
+      headers: { cookie: 'session=operator' },
+      payload: body,
+    });
+    expect(res.statusCode, `${path}: ${res.payload}`).toBe(400);
+    expect(res.json(), path).toMatchObject({
+      error: { code: 'SECRET_NOT_ALLOWED', details: { field } },
+    });
+    expect(res.payload).not.toContain(secret);
+  }
 });
 
 describe('what a stopped process leaves behind', () => {
