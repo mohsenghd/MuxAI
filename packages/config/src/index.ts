@@ -63,6 +63,8 @@ export const envSchema = z
     SYNTHETIC_SUPPLIER_CONTROL_TOKEN: z.string().min(16).default('synthetic-control-local-only'),
     /** How often the supplier-capacity sweeper looks for expired holds. */
     SUPPLY_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3600).default(60),
+    /** Routing decisions older than this are removed, unless an unresolved incident names them. */
+    ROUTING_DECISION_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
   })
   .superRefine((env, ctx) => {
     if (env.MAIL_DRIVER !== 'smtp') return;

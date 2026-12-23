@@ -803,6 +803,27 @@ export interface SupplyHealthPort {
   openIncident(input: IncidentInput): Promise<string>;
 }
 
+export interface SourceReliability {
+  attempts: number;
+  failures: number;
+  /** `null` = no traffic in the range. */
+  errorRateBps: number | null;
+  averageLatencyMs: number | null;
+  lastSuccessAt: string | null;
+  lastFailureClass: SupplyFailureClass | null;
+  openIncidents: number;
+}
+
+/** Measured reliability of supply accounts, read by procurement planning (routing, NOVA). */
+export interface SupplyReliabilityPort {
+  /** By account ID; an account without an entry was never attempted. */
+  reliability(input: {
+    accountIds: readonly string[];
+    from: Date;
+    to: Date;
+  }): Promise<Map<string, SourceReliability>>;
+}
+
 /** Lets inventory verify an account and refresh its quota without knowing adapters. */
 export interface SupplyConnectionPort {
   /** Supplier-supported, non-billable check. A success proves connectivity, not authorization. */
@@ -831,5 +852,6 @@ export const CREDENTIAL_VAULT_PORT = Symbol.for('muxai.gateway.CredentialVault')
 export const SUPPLY_DIRECTORY_PORT = Symbol.for('muxai.SupplyDirectoryPort');
 export const SUPPLY_CAPACITY_PORT = Symbol.for('muxai.SupplyCapacityPort');
 export const SUPPLY_COST_PORT = Symbol.for('muxai.SupplyCostPort');
+export const SUPPLY_RELIABILITY_PORT = Symbol.for('muxai.supply.ReliabilityPort');
 export const SUPPLY_HEALTH_PORT = Symbol.for('muxai.SupplyHealthPort');
 export const SUPPLY_CONNECTION_PORT = Symbol.for('muxai.SupplyConnectionPort');

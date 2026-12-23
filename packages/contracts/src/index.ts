@@ -35,6 +35,7 @@
 //        SupplyDirectoryPort.pools / SupplyPoolSummary.
 // 0.2.4  wallet.low_balance.thresholdPercent is any configured percent; supply.margin_breach
 //        severity; event billing.exchange_rate_expiring (H5).
+// 0.2.5  SupplyReliabilityPort / SourceReliability (token SUPPLY_RELIABILITY_PORT).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
