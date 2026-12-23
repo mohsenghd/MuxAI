@@ -4,17 +4,25 @@
 import type { INestApplicationContext } from '@nestjs/common';
 import type { Env } from '@muxai/config';
 import type { Principal, SessionPrincipal, WorkspaceRole } from '@muxai/contracts';
+import { describeError } from '../../../common/logging/redact.ts';
 import { ENV } from '../../../common/tokens.ts';
 import { billingAdapter } from './billing.adapter.ts';
 import { CredentialStore } from './credentials.ts';
 import {
   API_KEY_NAME,
+  BUDGETS,
+  DEMO_PAYEE,
+  DEMO_PLAN,
+  DEMO_SELLER,
+  EMBEDDINGS,
   KEYED_WORKSPACES,
   OPERATOR,
   PAYMENTS,
   ROLES,
+  SUBSCRIPTION,
   TAX_BPS,
   TRAFFIC,
+  TRANSFER,
   WORKSPACES,
 } from './data.ts';
 import { gatewayAdapter } from './gateway.adapter.ts';
@@ -189,15 +197,140 @@ const traffic: Step = {
               prompt: `${PROMPTS[index % PROMPTS.length]} [[demo:tokens=${120 + (index % 5) * 50}]]`,
               surface: index % 4 === 0 ? 'studio_playground' : 'studio_chat',
             });
-        if (result === 'completed') report.requests.completed += 1;
-        else if (result === 'refused') report.requests.refused += 1;
-        else report.requests.skipped += 1;
+        count(report, result);
       }
     }
   },
 };
 
-const STEPS: readonly Step[] = [people, pricing, payments, apiKeys, traffic];
+function count(report: SeedReport, result: 'completed' | 'refused' | 'already-used'): void {
+  if (result === 'completed') report.requests.completed += 1;
+  else if (result === 'refused') report.requests.refused += 1;
+  else report.requests.skipped += 1;
+}
+
+// Before the subscription, so its invoice already names a seller and a payee.
+const invoiceDetails: Step = {
+  name: 'invoice seller and payee',
+  async run({ billing, operator }) {
+    await billing.setInitialParties(operator(), DEMO_SELLER, DEMO_PAYEE);
+  },
+};
+
+const subscription: Step = {
+  name: 'subscription and seats',
+  async run({ billing, gateway, operator, member, report }) {
+    const { workspaceId, bankReference } = SUBSCRIPTION;
+    const admin = member(workspaceId, 'admin');
+    const seated = member(workspaceId, 'member');
+    const plan = await billing.ensurePlan(operator(), DEMO_PLAN);
+    const find = async () => (await billing.listSubscriptions(admin)).find((s) => s.plan.id === plan.id);
+
+    let current = await find();
+    if (!current) {
+      if (!plan.active) return; // archived by an operator
+      await billing.checkout(admin, plan.id);
+      current = await find();
+    }
+    if (current?.status === 'PENDING_PAYMENT' && current.openPaymentId) {
+      const openId = current.openPaymentId;
+      let payment = (await billing.listPayments(admin)).find((p) => p.id === openId);
+      if (payment?.status === 'REQUESTED') {
+        payment = await billing.submitPayment(admin, payment.id, bankReference);
+      }
+      if (payment?.status === 'SUBMITTED') await billing.approvePayment(operator(), payment.id);
+      current = await find();
+    }
+    if (current?.status !== 'ACTIVE') return;
+
+    // Only into a subscription nobody has arranged yet.
+    const [first] = current.seats;
+    if (first && current.seats.every((seat) => !seat.user)) {
+      current = await billing.assignSeat(admin, current.id, first.id, seated.userId);
+    }
+    if (!current.seats.some((seat) => seat.user?.id === seated.userId)) return;
+
+    const used = await billing.usedRequestIds(admin);
+    for (let index = 0; index < SUBSCRIPTION.requests; index += 1) {
+      const requestId = `demo-seed-sub-${index + 1}`;
+      count(
+        report,
+        used.has(requestId)
+          ? 'already-used'
+          : await gateway.chat({
+              principal: seated,
+              requestId,
+              modelId: gateway.chatModelIds[0] as string,
+              prompt: `${PROMPTS[index % PROMPTS.length]} [[demo:tokens=200]]`,
+              surface: 'studio_chat',
+              funding: 'subscription',
+            }),
+      );
+    }
+  },
+};
+
+const budgets: Step = {
+  name: 'budgets and spending limits',
+  async run({ billing, identity, store, member }) {
+    const { workspaceId } = BUDGETS;
+    const admin = member(workspaceId, 'admin');
+    const { userId } = member(workspaceId, 'member');
+    const current = await billing.listBudgets(admin);
+    // Each cap only while there is none, so a changed cap stays as the admin set it.
+    if (!current.workspace) {
+      await billing.setMonthlyBudget(admin, { scope: 'WORKSPACE' }, BUDGETS.workspaceMonthlyUsd);
+    }
+    if (!current.members.some((budget) => budget.scopeId === userId)) {
+      await billing.setMonthlyBudget(admin, { scope: 'MEMBER', userId }, BUDGETS.memberMonthlyUsd);
+    }
+    const apiKeyId = store.data.apiKeys[workspaceId]?.apiKeyId;
+    const key = (await identity.listApiKeys(workspaceId)).find((k) => k.id === apiKeyId);
+    if (key?.status === 'ACTIVE' && key.spendingLimit === null) {
+      await identity.setApiKeySpendingLimit(admin, key.id, BUDGETS.apiKeyLimitUsd);
+    }
+  },
+};
+
+const resellerTransfer: Step = {
+  name: 'reseller credit transfer',
+  async run({ billing, member }) {
+    const admin = member(TRANSFER.resellerId, 'admin');
+    const done = (await billing.listTransfers(admin)).some((t) => t.customerWorkspaceId === TRANSFER.customerId);
+    if (done) return;
+    await billing.transfer(admin, {
+      customerWorkspaceId: TRANSFER.customerId,
+      amount: TRANSFER.amountUsd,
+      note: TRANSFER.note,
+      idempotencyKey: TRANSFER.idempotencyKey,
+    });
+  },
+};
+
+const embeddings: Step = {
+  name: 'embedding requests',
+  async run({ billing, gateway, member, report }) {
+    const admin = member(EMBEDDINGS.workspaceId, 'admin');
+    const used = await billing.usedRequestIds(admin);
+    for (const [index, text] of EMBEDDINGS.inputs.entries()) {
+      const requestId = `demo-seed-embed-${index + 1}`;
+      count(report, used.has(requestId) ? 'already-used' : await gateway.embed({ principal: admin, requestId, text }));
+    }
+  },
+};
+
+const STEPS: readonly Step[] = [
+  people,
+  pricing,
+  payments,
+  apiKeys,
+  traffic,
+  invoiceDetails,
+  subscription,
+  budgets,
+  resellerTransfer,
+  embeddings,
+];
 
 export async function runSeed(app: INestApplicationContext, options: SeedOptions): Promise<SeedReport> {
   const env = app.get<Env>(ENV, { strict: false });
@@ -230,9 +363,7 @@ export async function runSeed(app: INestApplicationContext, options: SeedOptions
     try {
       await step.run(context);
     } catch (error) {
-      throw new Error(`demo seed step "${step.name}" failed: ${error instanceof Error ? error.message : typeof error}`, {
-        cause: error,
-      });
+      throw new Error(`demo seed step "${step.name}" failed: ${describeError(error)}`, { cause: error });
     }
   }
 

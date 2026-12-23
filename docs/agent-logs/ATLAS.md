@@ -38,3 +38,30 @@ Known limitations:
 - No subscriptions, plans, budgets or reseller credit transfer yet (reseller customer has zero balance).
 - No backdating: all history carries the seed run time.
 - start.ps1 cannot seed a fresh database until the second migration exists (schema is ahead of `init`).
+
+## ATLAS report - Wave 1 phase 2 (items 3-4 and log redaction)
+
+Work completed:
+- verify.ps1: real "migrations applied" (prisma migrate status) and "ledger reconciliation" (apps/api/src/reconcile.ts) checks.
+- Test A spec `tests/e2e/specs/startup/startup.spec.ts` (Playwright project "startup").
+- worker, seed and reconcile use the redacting PinoNestLogger (`domains/ops/process-logger.ts`), with a captured-output test.
+
+Tests executed (ports 4140/3120, own database muxai_test_atlas):
+- start/verify/stop twice: verify 11 passed, 0 failed, 0 skipped both times; Playwright 14/14 on the second run.
+- `vitest run test/ops`: 20/20.
+- The database was built with `db push` and `init` marked applied (the schema is ahead of the only migration).
+
+Open: seed backlog, docs (item 5), request-ID string match in seed/gateway.adapter.ts.
+Update: after migration `wave2` landed, start/verify/Test A/stop were repeated on a database built from migrations only: 11 passed, 0 failed, 0 skipped; startup spec 6/6. The `db push` workaround is no longer needed.
+
+## ATLAS report - seed backlog (plans, seats, budgets, transfer, parties, embeddings)
+
+Work completed: five appended seed steps (invoice seller/payee, plan + subscription + seat with 3
+subscription-funded requests, workspace/member/API-key caps, reseller transfer of 5 USD, 4 embedding
+requests), all through domain services. Credentials file is now per developer stack
+(`demo-credentials-<MUXAI_AGENT>.txt`), because seeding another database replaced the main file's keys.
+Tests: `REDIS_KEY_PREFIX=atlas: pnpm --filter @muxai/api exec vitest run test/ops` 23 passed (3 files);
+ESLint clean on my paths; e2e typecheck clean; start.ps1 0 parse errors. muxai_dev was seeded with the
+new steps by ASTRA's own start (observed read-only). My startup Playwright spec was not re-run.
+Incident: my upgrade run on muxai_test_atlas overwrote the API keys in `.local/demo-credentials.txt`
+from about 04:29:43 to 04:30; restored from a copy taken before the run.

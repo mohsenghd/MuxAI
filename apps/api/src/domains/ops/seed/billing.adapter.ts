@@ -1,11 +1,22 @@
 // Every call the seed makes into the billing domain. Money moves only through these services.
 import type { INestApplicationContext } from '@nestjs/common';
-import type { PaymentDto, SessionPrincipal, UnitPrices } from '@muxai/contracts';
+import {
+  parseNanoUsd,
+  type CreateTransferRequest,
+  type PaymentDto,
+  type PlanInput,
+  type SessionPrincipal,
+  type UnitPrices,
+} from '@muxai/contracts';
+import { BudgetsService } from '../../billing/budgets/budgets.service.ts';
 import { ReconciliationService } from '../../billing/ledger/reconciliation.service.ts';
 import { PaymentsService } from '../../billing/payments/payments.service.ts';
 import { PricingService } from '../../billing/pricing/pricing.service.ts';
 import { WalletReportsService } from '../../billing/reports/wallet-reports.service.ts';
-import { BillingSettingsService } from '../../billing/settings.service.ts';
+import { ResellerCreditService } from '../../billing/reseller/reseller-credit.service.ts';
+import { BillingSettingsService, type BillingSettingsPatch } from '../../billing/settings.service.ts';
+import { PlansService } from '../../billing/subscriptions/plans.service.ts';
+import { SubscriptionsService } from '../../billing/subscriptions/subscriptions.service.ts';
 
 export function billingAdapter(app: INestApplicationContext) {
   const settings = app.get(BillingSettingsService, { strict: false });
@@ -13,6 +24,11 @@ export function billingAdapter(app: INestApplicationContext) {
   const payments = app.get(PaymentsService, { strict: false });
   const reports = app.get(WalletReportsService, { strict: false });
   const reconciliation = app.get(ReconciliationService, { strict: false });
+
+  const plans = app.get(PlansService, { strict: false });
+  const subscriptions = app.get(SubscriptionsService, { strict: false });
+  const budgets = app.get(BudgetsService, { strict: false });
+  const reseller = app.get(ResellerCreditService, { strict: false });
 
   async function allPages<T>(load: (cursor: string | undefined) => Promise<{ data: T[]; nextCursor: string | null }>) {
     const rows: T[] = [];
@@ -52,6 +68,43 @@ export function billingAdapter(app: INestApplicationContext) {
       return new Set(rows.map((row) => row.requestId));
     },
     wallet: (principal: SessionPrincipal) => reports.wallet(principal),
+
+    /** Only the groups nobody has filled in, so operator edits survive restarts. */
+    async setInitialParties(
+      operator: SessionPrincipal,
+      seller: BillingSettingsPatch,
+      payee: BillingSettingsPatch,
+    ): Promise<void> {
+      const current = await settings.get();
+      const empty = (group: BillingSettingsPatch) =>
+        (Object.keys(group) as (keyof BillingSettingsPatch)[]).every((key) => current[key] === null);
+      const patch = { ...(empty(seller) ? seller : {}), ...(empty(payee) ? payee : {}) };
+      if (Object.keys(patch).length > 0) await settings.update(operator, patch);
+    },
+
+    async ensurePlan(operator: SessionPrincipal, input: PlanInput) {
+      const existing = (await plans.listForOperator()).find((plan) => plan.name === input.name);
+      return existing ?? plans.create(operator, input);
+    },
+    listSubscriptions: (principal: SessionPrincipal) => subscriptions.list(principal),
+    async checkout(principal: SessionPrincipal, planId: string): Promise<void> {
+      await subscriptions.checkout(principal, { planId, interval: 'MONTHLY' });
+    },
+    assignSeat: (principal: SessionPrincipal, id: string, seatId: string, userId: string) =>
+      subscriptions.assignSeat(principal, id, seatId, userId),
+
+    listBudgets: (principal: SessionPrincipal) => budgets.list(principal),
+    async setMonthlyBudget(
+      principal: SessionPrincipal,
+      target: { scope: 'WORKSPACE' } | { scope: 'MEMBER'; userId: string },
+      limitUsd: string,
+    ): Promise<void> {
+      await budgets.set(principal, target, { limit: parseNanoUsd(limitUsd), period: 'MONTHLY' });
+    },
+
+    listTransfers: async (principal: SessionPrincipal) =>
+      allPages((cursor) => reseller.listTransfers(principal, { limit: 100, ...(cursor ? { cursor } : {}) })),
+    transfer: (principal: SessionPrincipal, input: CreateTransferRequest) => reseller.transfer(principal, input),
     reconcile: () => reconciliation.findDifferences(),
   };
 }

@@ -31,10 +31,15 @@ export default defineConfig<Options>({
     screenshot: 'on',
     trace: 'retain-on-failure',
   },
-  projects: (['desktop', 'mobile'] as const).flatMap((size) =>
-    (['fa', 'en'] as const).map((uiLocale) => ({
-      name: `${size}-${uiLocale}`,
-      use: { ...viewports[size], uiLocale, locale: uiLocale === 'fa' ? 'fa-IR' : 'en-US' },
-    })),
-  ),
+  projects: [
+    // API-level acceptance checks: once, not per viewport and language.
+    { name: 'startup', testMatch: 'startup/**/*.spec.ts' },
+    ...(['desktop', 'mobile'] as const).flatMap((size) =>
+      (['fa', 'en'] as const).map((uiLocale) => ({
+        name: `${size}-${uiLocale}`,
+        testIgnore: 'startup/**',
+        use: { ...viewports[size], uiLocale, locale: uiLocale === 'fa' ? 'fa-IR' : 'en-US' },
+      })),
+    ),
+  ],
 });

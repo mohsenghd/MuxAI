@@ -28,7 +28,9 @@ function Show-Urls($State) {
     Write-Host "  API:        http://localhost:$($State.apiPort)"
     Write-Host "  Readiness:  http://localhost:$($State.apiPort)/health/ready"
     Write-Host "  Logs:       $($Script:LogDir)"
-    $credentials = Join-Path $Script:Root '.local\demo-credentials.txt'
+    $suffix = ''
+    if ($env:MUXAI_AGENT) { $suffix = "-$($env:MUXAI_AGENT)" }
+    $credentials = Join-Path $Script:Root ".local\demo-credentials$suffix.txt"
     if (Test-Path -LiteralPath $credentials) { Write-Host "  Demo sign-in credentials: $credentials" }
     else { Write-Host "  Demo sign-in credentials: not generated yet (demo seed not available)" }
     Write-Host "  Stop with:  powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1"
@@ -217,7 +219,7 @@ try {
 
     Write-Step 'Starting API, worker and web'
     $env:NO_COLOR = '1' # plain text in the log files
-    $state = [pscustomobject]@{ apiPort = $api; webPort = $web; dataServices = $mode }
+    $state = [pscustomobject]@{ apiPort = $api; webPort = $web; dataServices = $mode; apiDist = $apiDist }
     Set-Content -LiteralPath $Script:StateFile -Value ($state | ConvertTo-Json) -Encoding ASCII
 
     $apiProcess = Start-Background 'api' $apiDir @('--enable-source-maps', (Join-Path $apiDir "$apiDist\main.js")) $node

@@ -75,7 +75,7 @@ afterAll(async () => {
 
 describe('demo seed', () => {
   it('runs real gateway requests and leaves the ledger reconciled', () => {
-    expect(first.requests).toEqual({ completed: 48, refused: 0, skipped: 0 });
+    expect(first.requests).toEqual({ completed: 55, refused: 0, skipped: 0 });
     expect(first.warnings).toEqual([]);
     expect(first.reconciliationDifferences).toBe(0);
   });
@@ -87,8 +87,10 @@ describe('demo seed', () => {
     expect(available(first, 'ws_demo_low')).toBeGreaterThan(0n);
     expect(available(first, 'ws_demo_low')).toBeLessThan(USD / 20n);
     expect(available(first, 'ws_demo_empty')).toBe(0n);
-    expect(available(first, 'ws_demo_client')).toBe(0n);
-    expect(available(first, 'ws_demo_reseller')).toBeGreaterThan(29n * USD);
+    // 30 USD bought by the reseller, 5 of it passed on to its customer.
+    expect(available(first, 'ws_demo_client')).toBe(5n * USD);
+    expect(available(first, 'ws_demo_reseller')).toBeGreaterThan(24n * USD);
+    expect(available(first, 'ws_demo_reseller')).toBeLessThan(25n * USD);
   });
 
   it('funds wallets only through approved payments, with one pending and one rejected', async () => {
@@ -102,6 +104,7 @@ describe('demo seed', () => {
       ['DEMOFUNDED0002', 'APPROVED'],
       ['DEMOLOW0001', 'APPROVED'],
       ['DEMORESELLER0001', 'APPROVED'],
+      ['DEMOSUB0001', 'APPROVED'],
     ]);
     expect(payments.find((p) => p.reference === 'DEMOFUNDED0001')?.credit).toBe(String(10n * USD));
     expect(payments.every((p) => p.tax_bps === 1000)).toBe(true);
@@ -144,11 +147,51 @@ describe('demo seed', () => {
     expect(Object.keys(file.apiKeys).sort()).toEqual(['ws_demo_funded', 'ws_demo_low', 'ws_demo_reseller']);
   });
 
+  it('gives the seated member an active subscription that pays for their requests', async () => {
+    const [seat] = await query<{ status: string; email: string; consumed: string; reserved: string }>(
+      `SELECT s.status::text, u.email, m.consumed::text, m.reserved::text
+         FROM subscription_seats t
+         JOIN subscriptions s ON s.id = t.subscription_id
+         JOIN users u ON u.id = t.user_id
+         JOIN allowance_meters m ON m.seat_id = t.id`,
+    );
+    expect(seat).toMatchObject({ status: 'ACTIVE', email: 'member@funded.demo.muxai.test', reserved: '0' });
+    expect(BigInt(seat?.consumed ?? '0')).toBeGreaterThan(0n);
+    expect(BigInt(seat?.consumed ?? '0')).toBeLessThan(2n * USD);
+  });
+
+  it('sets the caps and the invoice parties', async () => {
+    const budgets = await query<{ scope: string; limit: string | null }>(
+      `SELECT scope::text, limit_amount::text AS limit FROM budgets
+        WHERE workspace_id = 'ws_demo_funded' AND scope::text <> 'API_KEY' ORDER BY 1`,
+    );
+    expect(Object.fromEntries(budgets.map((b) => [b.scope, b.limit]))).toEqual({
+      MEMBER: String(3n * USD),
+      WORKSPACE: String(10n * USD),
+    });
+    const keyLimits = await query<{ workspace_id: string; limit: string }>(
+      `SELECT workspace_id, spending_limit_nano::text AS limit FROM api_keys WHERE spending_limit_nano IS NOT NULL`,
+    );
+    expect(keyLimits).toEqual([{ workspace_id: 'ws_demo_funded', limit: String(2n * USD) }]);
+    const [settings] = await query<{ seller: string; iban: string }>(
+      'SELECT seller_legal_name AS seller, payee_iban AS iban FROM billing_settings',
+    );
+    expect(settings?.seller).toContain('DEMO');
+    expect(settings?.iban).toBe('IR220000000000000000000001');
+  });
+
+  it('records embedding usage', async () => {
+    const rows = await query<{ status: string }>(
+      `SELECT status::text FROM gateway_requests WHERE id LIKE 'demo-seed-embed-%'`,
+    );
+    expect(rows.map((r) => r.status)).toEqual(Array(4).fill('COMPLETED'));
+  });
+
   it('changes nothing when run again', async () => {
     const before = await snapshot();
     const fileBefore = readFileSync(credentialsFile, 'utf8');
     const second = await runSeed(app, { credentialsFile });
-    expect(second.requests).toEqual({ completed: 0, refused: 0, skipped: 48 });
+    expect(second.requests).toEqual({ completed: 0, refused: 0, skipped: 55 });
     expect(second.workspaces).toEqual(first.workspaces);
     expect(second.reconciliationDifferences).toBe(0);
     expect(await snapshot()).toEqual(before);

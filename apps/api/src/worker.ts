@@ -5,6 +5,8 @@ import { existsSync, rmSync } from 'node:fs';
 import { NestFactory } from '@nestjs/core';
 import { loadEnv } from '@muxai/config';
 import { AppModule } from './app.module.ts';
+import { describeError } from './common/logging/redact.ts';
+import { createProcessLogger } from './domains/ops/process-logger.ts';
 
 const log = (msg: string, extra: Record<string, unknown> = {}): void => {
   console.warn(JSON.stringify({ time: new Date().toISOString(), proc: 'worker', msg, ...extra }));
@@ -12,8 +14,8 @@ const log = (msg: string, extra: Record<string, unknown> = {}): void => {
 
 async function bootstrap(): Promise<void> {
   process.env.MUXAI_PROCESS_ROLE = 'worker';
-  loadEnv();
-  const app = await NestFactory.createApplicationContext(AppModule);
+  const env = loadEnv();
+  const app = await NestFactory.createApplicationContext(AppModule, { logger: createProcessLogger(env.LOG_LEVEL) });
 
   let stopping = false;
   const shutdown = (reason: string): void => {
@@ -52,6 +54,6 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: unknown) => {
-  console.error(error);
+  console.error(describeError(error));
   process.exit(1);
 });

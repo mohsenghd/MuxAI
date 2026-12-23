@@ -24,6 +24,7 @@ function Add-Check([bool]$Ok, [string]$Name, [string]$Detail) {
 $environment = Get-EnvironmentSnapshot
 try {
     Import-DotEnv
+    $state = $null
     if (Test-Path -LiteralPath $Script:StateFile) {
         $state = Get-Content -LiteralPath $Script:StateFile -Raw | ConvertFrom-Json
         if ($ApiPort -eq 0) { $ApiPort = $state.apiPort }
@@ -63,20 +64,34 @@ try {
 
     Write-Step 'Database migrations'
     if ((Get-MigrationCount) -eq 0) {
-        Add-Result 'SKIP' 'migration status' 'no migrations exist yet'
+        Add-Result 'FAIL' 'migrations applied' 'the repository contains no migrations'
     } else {
         $databaseDir = Join-Path $Script:Root 'packages\database'
         try {
+            # Exit code of "prisma migrate status" against the configured database.
             Invoke-Native 'node' @((Join-Path $databaseDir 'node_modules\prisma\build\index.js'), 'migrate', 'status') $databaseDir
-            Add-Result 'PASS' 'migration status' 'up to date'
+            Add-Result 'PASS' 'migrations applied' ''
         } catch {
-            Add-Result 'FAIL' 'migration status' 'pending or diverged (see output above)'
+            Add-Result 'FAIL' 'migrations applied' 'pending or diverged (see output above)'
         }
     }
 
     Write-Step 'Ledger reconciliation'
-    # Wired in phase 2 to the reconciliation query owned by the billing domain.
-    Add-Result 'SKIP' 'ledger reconciliation' 'not available yet'
+    $apiDir = Join-Path $Script:Root 'apps\api'
+    $apiDist = 'dist'
+    if ($env:MUXAI_AGENT) { $apiDist = "dist-$($env:MUXAI_AGENT)" }
+    if ($state -and $state.PSObject.Properties['apiDist']) { $apiDist = $state.apiDist }
+    $reconcile = Join-Path $apiDir "$apiDist\reconcile.js"
+    if (-not (Test-Path -LiteralPath $reconcile)) {
+        Add-Result 'SKIP' 'ledger reconciliation' "not run: $reconcile is missing (run start.ps1 to build)"
+    } else {
+        try {
+            Invoke-Native 'node' @('--enable-source-maps', $reconcile) $apiDir
+            Add-Result 'PASS' 'ledger reconciliation' 'no differences'
+        } catch {
+            Add-Result 'FAIL' 'ledger reconciliation' 'differences found or the check could not run (see output above)'
+        }
+    }
 
     Write-Host ''
     Write-Host "Result: $($Script:Passed) passed, $($Script:Failed) failed, $($Script:Skipped) skipped"

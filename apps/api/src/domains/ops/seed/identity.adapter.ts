@@ -39,6 +39,9 @@ export function identityAdapter(app: INestApplicationContext) {
       const created = await keys.create(principal.workspaceId, principal, { name });
       return { apiKeyId: created.apiKey.id, secret: created.secret };
     },
+    async setApiKeySpendingLimit(principal: SessionPrincipal, apiKeyId: string, limit: string): Promise<void> {
+      await keys.update(principal.workspaceId, principal, apiKeyId, { spendingLimit: limit });
+    },
     revokeApiKey: (principal: SessionPrincipal, apiKeyId: string) =>
       keys.revoke(principal.workspaceId, principal, apiKeyId),
   };

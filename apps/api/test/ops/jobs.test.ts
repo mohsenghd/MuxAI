@@ -1,7 +1,7 @@
 // Integration tests against real PostgreSQL. Run with a private database:
 //   node packages/database/scripts/test-db.mjs atlas --push
 //   DATABASE_URL=<printed url> REDIS_KEY_PREFIX=atlas: pnpm --filter @muxai/api exec vitest run test/ops
-import { Global, Module } from '@nestjs/common';
+import { Global, Logger, Module } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { loadEnv, type Env } from '@muxai/config';
 import { JOB_REGISTRY, type JobEnvelope } from '@muxai/contracts';
@@ -13,6 +13,7 @@ import {
   jobRegistryProvider,
   queueName,
 } from '../../src/common/jobs/index.ts';
+import { createProcessLogger } from '../../src/domains/ops/process-logger.ts';
 import { ENV, PROCESS_ROLE, type ProcessRole } from '../../src/common/tokens.ts';
 
 const SCHEMA = 'pgboss_atlas_test';
@@ -125,6 +126,34 @@ describe('pg-boss JobRegistry', () => {
     expect(text).toContain('t.retry');
     expect(text).toContain('ws_retry');
     expect(text).not.toContain('SECRET-PAYLOAD');
+  });
+
+  it('writes job failures through the redacting process logger, without the payload', async () => {
+    const lines: string[] = [];
+    let calls = 0;
+    const registry = await boot('worker', (r) =>
+      r.register<{ prompt: string }>('t.redact', async (job) => {
+        calls += 1;
+        // Errors often quote their input, so neither payload nor message may be logged.
+        throw new Error(`cannot process ${job.payload.prompt}`);
+      }),
+    );
+    // The logger worker.ts installs; set after boot because the testing module replaces it.
+    const logger = createProcessLogger('info', { write: (line: string) => void lines.push(line) });
+    Logger.overrideLogger(logger);
+    try {
+      await registry.enqueue('t.redact', { workspaceId: 'ws_redact', payload: { prompt: 'PAYLOAD-MARKER' } }, { attempts: 1 });
+      await waitFor(() => expect(lines.join('')).toContain('t.redact'));
+      logger.error('upstream said: Authorization Bearer abcdef0123456789');
+    } finally {
+      Logger.overrideLogger(false);
+    }
+    const output = lines.join('');
+    expect(calls).toBe(1);
+    expect(output).toContain('ws_redact');
+    expect(output).not.toContain('PAYLOAD-MARKER');
+    expect(output).not.toContain('abcdef0123456789');
+    expect(JSON.parse(lines[0] as string)).toMatchObject({ context: 'Jobs' });
   });
 
   it('gives up after the configured attempts without blocking the queue', async () => {

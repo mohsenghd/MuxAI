@@ -1,6 +1,6 @@
 // Synthetic demo data. Every name says "demo"; e-mail addresses use the reserved .test domain.
 // IDs and bank references are the natural keys that make the seed repeatable.
-import type { WorkspaceRole } from '@muxai/contracts';
+import type { PlanInput, WorkspaceRole } from '@muxai/contracts';
 
 export interface DemoPerson {
   email: string;
@@ -83,3 +83,74 @@ export const TRAFFIC: readonly DemoTraffic[] = [
   { workspaceId: 'ws_demo_low', requests: 12 },
   { workspaceId: 'ws_demo_reseller', requests: 6 },
 ];
+
+// --------------------------------------------------------------- invoice parties
+
+/** Printed on demo invoices. Every value says it is not real. */
+export const DEMO_SELLER = {
+  sellerLegalName: 'DEMO SELLER (sample data, not a real company)',
+  sellerAddress: 'DEMO address, not a real location',
+  sellerTaxId: 'DEMO-TAX-ID',
+} as const;
+
+export const DEMO_PAYEE = {
+  payeeBankName: 'DEMO BANK (not a real bank)',
+  payeeAccountHolder: 'DEMO ACCOUNT (do not send money)',
+  payeeAccountNumber: '0000000000',
+  /** Passes the IBAN checksum; belongs to no one. */
+  payeeIban: 'IR220000000000000000000001',
+} as const;
+
+// --------------------------------------------------------------- subscription
+
+export const DEMO_PLAN = {
+  name: 'Demo - Team plan',
+  description: 'Demo data: three seats with a monthly included allowance per seat.',
+  monthlyPrice: '5.000000000',
+  annualPrice: '50.000000000',
+  seatCount: 3,
+  allowancePerSeat: '2.000000000',
+  allowedModels: null,
+  rateLimits: [],
+  tools: [],
+  renewalRule: 'MANUAL',
+  apiCreditGrant: '0.000000000',
+} satisfies PlanInput;
+
+export const SUBSCRIPTION = {
+  workspaceId: 'ws_demo_funded',
+  bankReference: 'DEMOSUB0001',
+  /** Requests the seated member makes against the included allowance. */
+  requests: 3,
+} as const;
+
+// --------------------------------------------------------------- budgets
+
+export const BUDGETS = {
+  workspaceId: 'ws_demo_funded',
+  workspaceMonthlyUsd: '10.000000000',
+  memberMonthlyUsd: '3.000000000',
+  apiKeyLimitUsd: '2.000000000',
+} as const;
+
+// --------------------------------------------------------------- reseller
+
+export const TRANSFER = {
+  resellerId: 'ws_demo_reseller',
+  customerId: 'ws_demo_client',
+  amountUsd: '5.000000000',
+  idempotencyKey: 'demo-seed-transfer-0001',
+  note: 'Demo credit transfer',
+} as const;
+
+// --------------------------------------------------------------- embeddings
+
+export const EMBEDDINGS = {
+  workspaceId: 'ws_demo_funded',
+  inputs: [
+    'Demo document: how to request an invoice.',
+    'Demo document: refund rules for unused credit.',
+    'Demo document: how to rotate an API key.',
+    'Demo document: monthly allowance and reset date.',
+  ],
+} as const;
