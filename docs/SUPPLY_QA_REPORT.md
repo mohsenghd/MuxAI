@@ -115,8 +115,17 @@ Tests 13, 16: below as they are run.
 
 ## 5. Release-candidate gates (S07)
 
-Upgrade · Idempotency (H1) · Upstream pinning (H2) · Chaos · Performance · Leak check · Mode.
-Filled in as each is run.
+| Gate | ASTRA’s evidence | Result |
+|---|---|---|
+| Upgrade | Both migrations on clones of the frozen Phase 1 database (11:15Z, 11:39Z): every wallet, 162 ledger legs and their sum, all 55 Phase 1 tables identical row by row; reconciliations on the upgraded clone 0/0/0/0 (13:08Z); in-place upgrade of `muxai_dev` by `start.ps1` (14:13Z) and verify 16/16. No migration was added since | Passed; to be repeated at final acceptance |
+| Idempotency (H1) | Real stack, 16:04Z, `node .local/p2-accept.mjs h1`: the same key twice in a row — second answer 409 `idempotency_request_completed` with the original request ID and its charge, supplier called once, one usage record; the same key 12 times at once — 1 × 200, 11 × 409 `idempotency_request_in_progress`, supplier called once, one charge; the same key with another body — 422 `idempotency_key_reused`; nothing held | Passed |
+| Upstream pinning (H2) | NOVA’s rebinding test inside the gateway package run (413 passed, 15:40Z); code read 10:24Z (`connection.ts`: address checked at lookup time on every connection, no redirects). No own check over the network | Passed by the automated test |
+| Chaos | ATLAS, own instances — pending hand-back; ASTRA re-runs the scripts | Pending |
+| Performance | ATLAS Phase B — pending. Observed in ASTRA’s own checks on this machine: 1,000 sequential requests in 62 s; 1,000 from 20 clients in 28 s (about 36 requests a second), no error | Pending |
+| Leak check | Real stack, 16:04Z, `node .local/p2-accept.mjs leak` as the workspace admin and with its API key: unary and streamed answers, `/api/models`, `/v1/models`, billing usage, overview, transactions, holds, usage report and its CSV export in all four groupings, the usage export (1.06 MB) and transaction export (3.9 MB), notifications, workspace audit, Studio conversations: no account, pool, supplier or agreement identifier, no supplier key, no supply field name. `/api/admin/supply/accounts` as a workspace admin: 403 | Passed |
+| Mode | Automated in `test/ops` (live mode on an empty database); ASTRA’s own boot in live mode: at final acceptance | Pending |
+
+Browser pass by ASTRA, 15:58–16:03Z, operator, 1440 wide: Supply overview in en and fa (in service 0, “Not in service: 272” with the seven reasons next to the account figures, the capacity and the days of cover — every test account was suspended by the acceptance script at that moment); planning-rate form in en (empty submit marks both fields and sends nothing; a valid submit answers 201 and the warning goes) and its page in fa; Subscriptions table in en and fa (fits, “Out of date” and “≈” on the stale account, synthetic accounts labelled demo); CSV import through the dialog: dry run “5 would be created”, import “5 created”, the five rows in the table. Console: no error apart from the 401 of the session check before sign-in.
 
 ## 6. Defect log (Phase 2)
 
