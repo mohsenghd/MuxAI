@@ -416,6 +416,11 @@ export interface CapacityScopes {
   accountMaxConcurrency: number | null;
   /** By quota group ID. */
   groupMaxConcurrency: Record<string, number | null>;
+  /**
+   * By pool ID, for every pool the account is a member of. The engine applies the limit of the
+   * pool named by the reservation's source, counted over all members of that pool.
+   */
+  poolMaxConcurrency: Record<string, number | null>;
   termEndsAt: string | null;
 }
 
@@ -474,6 +479,8 @@ export interface SupplyDirectoryPort {
   workspaceProfile(workspaceId: string): Promise<SupplyWorkspaceProfile>;
   /** Scope chain and concurrency limits the capacity engine applies to an account. */
   capacityScopes(accountId: string): Promise<CapacityScopes | null>;
+  /** Lets a limit be defined on a quota group before any account belongs to it. */
+  quotaGroupExists(quotaGroupId: string): Promise<boolean>;
   /** `accountIds` omitted = every account, archived ones included. */
   accountSummaries(accountIds?: readonly string[]): Promise<SupplyAccountSummary[]>;
   /**

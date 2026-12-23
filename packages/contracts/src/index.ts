@@ -28,6 +28,8 @@
 //        http/supply.ts (operator DTOs, one section per owner); ProviderKind 'synthetic_subscription';
 //        RouteAttempt gains optional supplyAccountId, costBasis, planningUnitCosts, costRateId,
 //        capacityReservationId, failureClass; DomainEvent gains the supply.* events.
+// 0.2.1  CapacityScopes.poolMaxConcurrency (pool concurrency is enforced by the capacity engine),
+//        SupplyDirectoryPort.quotaGroupExists.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
