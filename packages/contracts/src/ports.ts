@@ -194,7 +194,13 @@ export type DomainEvent =
       resetsAt: string | null;
       occurredAt: string;
     }
-  | { type: 'supply.expiring'; accountId: string; termId: string; daysLeft: number; expiresAt: string }
+  | {
+      type: 'supply.expiring';
+      accountId: string;
+      termId: string;
+      daysLeft: number;
+      expiresAt: string;
+    }
   | { type: 'supply.expired'; accountId: string; termId: string; expiredAt: string }
   | {
       type: 'supply.incident_opened';
