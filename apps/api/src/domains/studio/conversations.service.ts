@@ -49,6 +49,7 @@ export class ConversationsService {
 
   async create(principal: SessionPrincipal, input: CreateConversation): Promise<ConversationDto> {
     const assistant = input.assistantId ? await this.assistants.require(principal, input.assistantId) : null;
+    if (assistant) await this.assistants.requirePlan(principal, assistant.tools);
     const model = assistant?.model ?? input.model;
     await this.models.require(principal, model);
     const row = await this.prisma.client.studioConversation.create({

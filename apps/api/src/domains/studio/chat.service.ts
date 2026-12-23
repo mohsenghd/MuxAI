@@ -64,6 +64,7 @@ export class ChatService {
         })
       : [];
     if (files.length !== new Set(ids).size) throw AppError.notFound('Attachment not found');
+    if (assistant) await this.assistants.requirePlan(principal, assistant.tools);
     for (const file of files) assertUsable(file, model);
     const history = await this.history(conversationId);
 
@@ -139,6 +140,7 @@ export class ChatService {
     }
     const assistant = await this.assistantOf(principal, conversation.assistantId);
     const model = await this.models.require(principal, assistant?.model ?? input.model ?? conversation.model);
+    if (assistant) await this.assistants.requirePlan(principal, assistant.tools);
     for (const file of question.attachments) assertUsable(file, model);
 
     await this.exclusive(async () => {

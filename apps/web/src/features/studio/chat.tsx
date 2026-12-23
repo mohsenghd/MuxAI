@@ -82,7 +82,11 @@ export function Chat({
     // An answer still being written (another tab, or just stopped) is polled until it is final.
     refetchInterval: (query) => (query.state.data?.messages.some((m) => m.status === 'STREAMING') ? 1_000 : false),
   });
-  const assistants = useQuery({ queryKey: ['ws', workspaceId, 'studio', 'assistants'], queryFn: studioApi.assistants });
+  const assistants = useQuery({
+    queryKey: ['ws', workspaceId, 'studio', 'assistants'],
+    queryFn: studioApi.assistants,
+    enabled: context.tools.includes('assistants'),
+  });
   const conversation = temporary ? undefined : detail.data;
   const assistantId = temporary ? null : selected ? (conversation?.assistantId ?? null) : chosenAssistant;
   const assistant = assistants.data?.find((a) => a.id === assistantId);

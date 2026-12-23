@@ -9,13 +9,15 @@ import type {
   JobEnvelope,
   JobRegistry,
   MediaFile,
+  MediaOperationName,
   StoragePort,
 } from '@muxai/contracts';
 import type { Prisma, StudioMediaJob } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../common/tokens.ts';
 import { failureCode, jobPrincipal } from '../job-principal.ts';
-import { MEDIA_JOB, type MediaParams, type StoredMedia } from '../media.service.ts';
+import { StudioModelsService } from '../models.service.ts';
+import { MEDIA_JOB, MEDIA_TOOL, type MediaParams, type StoredMedia } from '../media.service.ts';
 import { newRequestId } from '../stream-run.ts';
 
 const CANCEL_POLL_MS = 300;
@@ -34,6 +36,7 @@ export class StudioMediaJobRunner implements OnModuleInit {
     @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
     @Inject(PROCESS_ROLE) private readonly role: ProcessRole,
     @Inject(CLOCK) private readonly clock: Clock,
+    private readonly models: StudioModelsService,
   ) {}
 
   onModuleInit(): void {
@@ -74,6 +77,8 @@ export class StudioMediaJobRunner implements OnModuleInit {
       const job = await db.studioMediaJob.findFirstOrThrow({ where });
       const principal = await jobPrincipal(this.directory, workspaceId, job.userId);
       if (!principal) return void (await fail('OWNER_NOT_ACTIVE'));
+      // The plan may have changed since the job was queued.
+      await this.models.requireTool(principal, MEDIA_TOOL[job.operation as MediaOperationName]);
 
       const result = await this.gateway.media(await this.request(job), principal, {
         funding: 'subscription',

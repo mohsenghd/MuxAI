@@ -45,13 +45,16 @@ export function MediaStudio({
   workspaceId,
   context,
   operation,
+  locked = false,
 }: {
   workspaceId: string;
   context: StudioContextDto;
   operation: MediaOperationName;
+  locked?: boolean;
 }) {
   const t = useTranslations('studio.media');
   const models = useQuery({ queryKey: ['ws', workspaceId, 'studio', 'media-models'], queryFn: studioApi.mediaModels });
+  if (locked) return <Jobs workspaceId={workspaceId} operation={operation} />;
   return (
     <QueryState query={models}>
       {(all) => {

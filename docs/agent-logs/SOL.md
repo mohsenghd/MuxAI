@@ -206,3 +206,15 @@ Code: W = apps/web/src/features/studio/, A = apps/api/src/domains/studio/. Tests
 | LIVE with no provider: by code, demo models are hidden, so "No model is available"; media unavailable; indexing fails with "No embedding model is available to you" | P: never run or tested in LIVE | W chat.tsx, knowledge.tsx | none | N |
 
 Also: apps/web/src and messages were edited by others after my browser runs, so Y/R describe the build I ran. tests/e2e/specs/workflows/studio.spec.ts (ATLAS, Test K) exists; I did not run it.
+
+## SOL report — hardening round: plan tools and test gaps (2026-12-23)
+- Plan tools enforced on the server (403 `TOOL_NOT_IN_PLAN` {tool}; 402 `NO_ACTIVE_SUBSCRIPTION` without a seat).
+  Rule: look the named resource up first (404), then seat/tool. Needed only to create or run (upload, retry,
+  create/edit assistant, send/regenerate with assistant, media estimate/create/edit/transcribe, both jobs).
+  Listing, reading, downloading, sharing, cancelling and deleting own data need neither.
+- UI: a locked tab shows the reason and keeps existing items listed; no create controls.
+- New tests: plan-tools.test.ts, gaps.test.ts, web markdown and plan-feature tests.
+- `vitest run test/isolation test/studio`: 120 passed, 1 skipped. web vitest 42 passed. web build passes.
+- Browser (en, fa): locked Video and Assistants tabs, allowed Knowledge tab.
+- Open: image attachment browser check waits for NOVA's vision demo model. TabsList shows a stray vertical
+  scroll control in Studio (packages/ui, LUNA).

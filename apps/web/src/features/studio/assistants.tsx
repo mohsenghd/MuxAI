@@ -36,9 +36,11 @@ export function Assistants({
   workspaceId,
   context,
   onChat,
+  locked = false,
 }: {
   workspaceId: string;
   context: StudioContextDto;
+  locked?: boolean;
   onChat: (assistantId: string) => void;
 }) {
   const t = useTranslations('studio.assistants');
@@ -65,10 +67,12 @@ export function Assistants({
         title={t('title')}
         description={t('description')}
         actions={
-          <Button size="sm" disabled={context.models.length === 0} onClick={() => setEditing('new')}>
-            <Plus aria-hidden="true" />
-            {t('create')}
-          </Button>
+          locked ? undefined : (
+            <Button size="sm" disabled={context.models.length === 0} onClick={() => setEditing('new')}>
+              <Plus aria-hidden="true" />
+              {t('create')}
+            </Button>
+          )
         }
       />
       <CardBody>
@@ -101,15 +105,19 @@ export function Assistants({
                         )}
                       </p>
                     </div>
-                    <Button variant="secondary" size="sm" onClick={() => onChat(a.id)}>
-                      <MessageSquare aria-hidden="true" />
-                      {t('chat')}
-                    </Button>
+                    {!locked && (
+                      <Button variant="secondary" size="sm" onClick={() => onChat(a.id)}>
+                        <MessageSquare aria-hidden="true" />
+                        {t('chat')}
+                      </Button>
+                    )}
                     {a.canManage && (
                       <>
-                        <Button variant="ghost" size="icon" className="size-8" aria-label={t('edit', { name: a.name })} onClick={() => setEditing(a)}>
-                          <Pencil aria-hidden="true" />
-                        </Button>
+                        {!locked && (
+                          <Button variant="ghost" size="icon" className="size-8" aria-label={t('edit', { name: a.name })} onClick={() => setEditing(a)}>
+                            <Pencil aria-hidden="true" />
+                          </Button>
+                        )}
                         <Button variant="ghost" size="icon" className="size-8" aria-label={t('delete', { name: a.name })} onClick={() => setDeleting(a)}>
                           <Trash2 aria-hidden="true" />
                         </Button>
@@ -178,7 +186,12 @@ function AssistantForm({
   const [tools, setTools] = useState<AssistantTool[]>(assistant?.tools ?? []);
   const [documentIds, setDocumentIds] = useState<string[]>(assistant?.documents.map((d) => d.id) ?? []);
   const [shared, setShared] = useState(assistant?.visibility === 'WORKSPACE');
-  const documents = useQuery({ queryKey: ['ws', workspaceId, 'studio', 'documents'], queryFn: studioApi.documents });
+  const hasKnowledge = context.tools.includes('knowledge');
+  const documents = useQuery({
+    queryKey: ['ws', workspaceId, 'studio', 'documents'],
+    queryFn: studioApi.documents,
+    enabled: hasKnowledge,
+  });
   const canUseTools = context.models.find((m) => m.id === model)?.capabilities.tools ?? false;
 
   const parsed = assistantInputSchema.safeParse({
@@ -236,7 +249,9 @@ function AssistantForm({
       <fieldset className="grid gap-1">
         <legend className="text-sm font-medium">{t('tools')}</legend>
         {canUseTools ? (
-          (['knowledge_search', 'calculator'] as const).map((tool) => (
+          (['knowledge_search', 'calculator'] as const)
+            .filter((tool) => tool !== 'knowledge_search' || hasKnowledge)
+            .map((tool) => (
             <label key={tool} className="flex items-center gap-2 text-sm">
               <Checkbox checked={tools.includes(tool)} onChange={(e) => setTools(toggle(tools, tool, e.target.checked))} />
               {t(tool)}

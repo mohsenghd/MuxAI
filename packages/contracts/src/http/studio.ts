@@ -46,6 +46,7 @@
 //   `details.billingCode`, `details.resetAt`, `details.retryAfterSeconds` where they apply).
 //   Stop: the client aborts the request; the server keeps what was generated as PARTIAL.
 import { z } from 'zod';
+import type { PlanTool } from '../billing.ts';
 import { positiveUsdAmountInputSchema } from '../money.ts';
 import type { ModelDto } from './gateway.ts';
 import type { MuxaiMode } from './common.ts';
@@ -388,6 +389,8 @@ export interface StudioContextDto {
   models: StudioModelDto[];
   allowance: StudioAllowanceDto | null;
   /** Why `allowance` is null. */
+  /** Plan features the seat may use (PLAN_TOOLS); empty without a seat. */
+  tools: PlanTool[];
   allowanceUnavailable: 'NO_ACTIVE_SUBSCRIPTION' | 'ALLOWANCE_UNAVAILABLE' | null;
 }
 

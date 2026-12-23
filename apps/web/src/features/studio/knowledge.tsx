@@ -25,7 +25,7 @@ import { toFailure, useStudioError } from './errors.ts';
 
 const TONE = { PENDING: 'neutral', PROCESSING: 'neutral', READY: 'success', NEEDS_OCR: 'warning', FAILED: 'danger' } as const;
 
-export function Knowledge({ workspaceId }: { workspaceId: string }) {
+export function Knowledge({ workspaceId, locked = false }: { workspaceId: string; locked?: boolean }) {
   const t = useTranslations('studio.knowledge');
   const errors = useTranslations('studio.errors');
   const common = useTranslations('common');
@@ -78,17 +78,19 @@ export function Knowledge({ workspaceId }: { workspaceId: string }) {
     <Card>
       <CardHeader title={t('title')} description={t('description')} />
       <CardBody className="grid min-w-0 gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <input ref={input} type="file" multiple hidden accept=".pdf,.txt,.md" onChange={(e) => upload(e.target.files)} />
-          <Button loading={act.isPending} onClick={() => input.current?.click()}>
-            <Upload aria-hidden="true" />
-            {t('upload')}
-          </Button>
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={shared} onChange={(e) => setShared(e.target.checked)} />
-            {t('shareOnUpload')}
-          </label>
-        </div>
+        {!locked && (
+          <div className="flex flex-wrap items-center gap-3">
+            <input ref={input} type="file" multiple hidden accept=".pdf,.txt,.md" onChange={(e) => upload(e.target.files)} />
+            <Button loading={act.isPending} onClick={() => input.current?.click()}>
+              <Upload aria-hidden="true" />
+              {t('upload')}
+            </Button>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={shared} onChange={(e) => setShared(e.target.checked)} />
+              {t('shareOnUpload')}
+            </label>
+          </div>
+        )}
         <QueryState query={documents}>
           {(rows) =>
             rows.length === 0 ? (
@@ -130,7 +132,7 @@ export function Knowledge({ workspaceId }: { workspaceId: string }) {
                     {d.errorCode && (
                       <p className="flex flex-wrap items-center gap-2 text-sm text-danger">
                         {reason(d.errorCode)}
-                        {d.status === 'FAILED' && d.canManage && (
+                        {d.status === 'FAILED' && d.canManage && !locked && (
                           <Button variant="secondary" size="sm" onClick={() => act.mutate(() => studioApi.retryDocument(d.id))}>
                             {t('retry')}
                           </Button>

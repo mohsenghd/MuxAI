@@ -9,6 +9,7 @@ import { RequireWorkspace } from '@/components/require';
 import { studioApi } from './api.ts';
 import { Assistants } from './assistants.tsx';
 import { Chat } from './chat.tsx';
+import { PlanFeature } from './feature.tsx';
 import { Knowledge } from './knowledge.tsx';
 import { MediaStudio } from './media.tsx';
 import { Compare } from './compare.tsx';
@@ -49,27 +50,44 @@ function Studio({ workspaceId }: { workspaceId: string }) {
                 <Compare workspaceId={workspaceId} context={data} />
               </TabsContent>
               <TabsContent value="assistants">
-                <Assistants
-                  workspaceId={workspaceId}
-                  context={data}
-                  onChat={(assistantId) => {
-                    setStart({ assistantId, at: Date.now() });
-                    setTab('chat');
-                  }}
-                />
+                <PlanFeature tool="assistants" context={data}>
+                  {(locked) => (
+                    <Assistants
+                      workspaceId={workspaceId}
+                      context={data}
+                      locked={locked}
+                      onChat={(assistantId) => {
+                        setStart({ assistantId, at: Date.now() });
+                        setTab('chat');
+                      }}
+                    />
+                  )}
+                </PlanFeature>
               </TabsContent>
               <TabsContent value="knowledge">
-                <Knowledge workspaceId={workspaceId} />
+                <PlanFeature tool="knowledge" context={data}>
+                  {(locked) => <Knowledge workspaceId={workspaceId} locked={locked} />}
+                </PlanFeature>
               </TabsContent>
               <TabsContent value="image">
-                <MediaStudio workspaceId={workspaceId} context={data} operation="image" />
+                <PlanFeature tool="image" context={data}>
+                  {(locked) => <MediaStudio workspaceId={workspaceId} context={data} operation="image" locked={locked} />}
+                </PlanFeature>
               </TabsContent>
               <TabsContent value="audio" className="grid gap-4">
-                <MediaStudio workspaceId={workspaceId} context={data} operation="speech" />
-                <MediaStudio workspaceId={workspaceId} context={data} operation="transcription" />
+                <PlanFeature tool="audio" context={data}>
+                  {(locked) => (
+                    <>
+                      <MediaStudio workspaceId={workspaceId} context={data} operation="speech" locked={locked} />
+                      <MediaStudio workspaceId={workspaceId} context={data} operation="transcription" locked={locked} />
+                    </>
+                  )}
+                </PlanFeature>
               </TabsContent>
               <TabsContent value="video">
-                <MediaStudio workspaceId={workspaceId} context={data} operation="video" />
+                <PlanFeature tool="video" context={data}>
+                  {(locked) => <MediaStudio workspaceId={workspaceId} context={data} operation="video" locked={locked} />}
+                </PlanFeature>
               </TabsContent>
             </Tabs>
           </div>

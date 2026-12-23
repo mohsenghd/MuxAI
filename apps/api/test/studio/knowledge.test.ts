@@ -140,6 +140,7 @@ describe('knowledge base', () => {
 
     // A colleague does not see or retrieve a private document.
     const carol = await member(alice.workspaceId);
+    await billing.subscribe(principalOf(alice.userId, alice.workspaceId), carol.userId);
     expect(await carol.data<DocumentDto[]>('GET', '/documents')).toEqual([]);
     expect((await carol.call('GET', `/documents/${a.id}/download`)).statusCode).toBe(404);
   });
@@ -180,7 +181,18 @@ describe('knowledge base', () => {
 
   it('says why a document was not indexed without a subscription', async () => {
     const owner = await member();
-    expect(await owner.index('a.md', 'Some text')).toMatchObject({ status: 'FAILED', errorCode: 'NO_ACTIVE_SUBSCRIPTION' });
+    await owner.subscribe();
+    const res = await owner.upload('a.md', 'Some text');
+    const { id } = res.json<{ data: DocumentDto }>().data;
+    // The seat is taken away while the file waits to be indexed.
+    await billing.unassign(principalOf(owner.userId, owner.workspaceId), owner.userId);
+    await t.app
+      .get(StudioIngestJob, { strict: false })
+      .run({ workspaceId: owner.workspaceId, payload: { documentId: id, userId: owner.userId } });
+    expect(await t.db.studioDocument.findFirstOrThrow({ where: { id } })).toMatchObject({
+      status: 'FAILED',
+      errorCode: 'NO_ACTIVE_SUBSCRIPTION',
+    });
   });
 
   it('removes a deleted workspace completely', async () => {

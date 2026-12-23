@@ -5,6 +5,7 @@ import { DIRECTORY_PORT, JOB_REGISTRY, STORAGE_PORT } from '@muxai/contracts';
 import type { DirectoryPort, JobEnvelope, JobRegistry, StoragePort } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../common/tokens.ts';
+import { StudioModelsService } from '../models.service.ts';
 import { chunkPages } from '../chunking.ts';
 import { INGEST_JOB, type IngestPayload } from '../documents.service.ts';
 import { detectFile } from '../file-type.ts';
@@ -26,6 +27,7 @@ export class StudioIngestJob implements OnModuleInit {
     @Inject(DIRECTORY_PORT) private readonly directory: DirectoryPort,
     @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
     @Inject(PROCESS_ROLE) private readonly role: ProcessRole,
+    private readonly models: StudioModelsService,
   ) {}
 
   onModuleInit(): void {
@@ -50,6 +52,8 @@ export class StudioIngestJob implements OnModuleInit {
       const document = await db.studioDocument.findFirstOrThrow({ where });
       const principal = await jobPrincipal(this.directory, workspaceId, payload.userId);
       if (!principal) return await fail('FAILED', 'OWNER_NOT_ACTIVE');
+      // The plan may have changed since the upload.
+      await this.models.requireTool(principal, 'knowledge');
 
       const stream = await this.storage.getForWorkspace(
         { workspaceId, area: 'documents', objectId: document.objectId },

@@ -2,7 +2,7 @@
 // seat. Shared by the integration test and the manual browser server.
 import { randomUUID } from 'node:crypto';
 import type { INestApplicationContext, Type } from '@nestjs/common';
-import type { PlanInput, SessionPrincipal } from '@muxai/contracts';
+import { PLAN_TOOLS, type PlanInput, type SessionPrincipal } from '@muxai/contracts';
 import { DEMO_MODELS } from '@muxai/gateway';
 import { PaymentsService } from '../../src/domains/billing/payments/payments.service.ts';
 import { PricingService } from '../../src/domains/billing/pricing/pricing.service.ts';
@@ -34,6 +34,8 @@ export interface Billing {
   fundWallet(admin: SessionPrincipal, amountToman: string): Promise<void>;
   /** Buys a plan and gives its first seat to `userId`. */
   subscribe(admin: SessionPrincipal, userId: string, plan?: Partial<PlanInput>): Promise<void>;
+  /** Takes away every seat `userId` holds in the admin's workspace. */
+  unassign(admin: SessionPrincipal, userId: string): Promise<void>;
 }
 
 export async function setUpBilling(app: INestApplicationContext): Promise<Billing> {
@@ -74,7 +76,7 @@ export async function setUpBilling(app: INestApplicationContext): Promise<Billin
         allowancePerSeat: '5.000000000',
         allowedModels: null,
         rateLimits: [],
-        tools: [],
+        tools: [...PLAN_TOOLS],
         renewalRule: 'MANUAL',
         apiCreditGrant: '0.000000000',
         ...over,
@@ -84,6 +86,14 @@ export async function setUpBilling(app: INestApplicationContext): Promise<Billin
       await approve(admin, checkout.payment.id);
       const subscription = await subscriptions.get(admin, checkout.subscriptionId);
       await subscriptions.assignSeat(admin, subscription.id, subscription.seats[0]!.id, userId);
+    },
+    async unassign(admin, userId) {
+      const subscriptions = get(SubscriptionsService);
+      for (const subscription of await subscriptions.list(admin)) {
+        for (const seat of subscription.seats) {
+          if (seat.user?.id === userId) await subscriptions.unassignSeat(admin, subscription.id, seat.id);
+        }
+      }
     },
   };
 }

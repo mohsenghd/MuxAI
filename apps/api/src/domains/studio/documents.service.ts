@@ -8,6 +8,7 @@ import { PrismaService } from '../../common/prisma.service.ts';
 import { sanitizeFileName } from '../../common/storage/local-storage.ts';
 import { mayManage, readableBy } from './access.ts';
 import { detectFile } from './file-type.ts';
+import { StudioModelsService } from './models.service.ts';
 
 export const INGEST_JOB = 'studio.ingest';
 /** A document still "processing" after this belongs to a worker that died. */
@@ -26,6 +27,7 @@ export class DocumentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly links: DownloadLinks,
+    private readonly models: StudioModelsService,
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
   ) {}
@@ -45,6 +47,7 @@ export class DocumentsService {
     body: Buffer,
     visibility: Visibility,
   ): Promise<DocumentDto> {
+    await this.models.requireTool(principal, 'knowledge');
     const name = sanitizeFileName(fileName);
     if (body.length === 0) throw AppError.badRequest('EMPTY_FILE', 'The file is empty');
     const file = detectFile(name, body);
@@ -83,6 +86,7 @@ export class DocumentsService {
   /** Indexing again is billed again, so only a document that is not indexed can be retried. */
   async retry(principal: SessionPrincipal, id: string): Promise<DocumentDto> {
     const row = await this.manageable(principal, id);
+    await this.models.requireTool(principal, 'knowledge');
     const { count } = await this.prisma.client.studioDocument.updateMany({
       where: {
         id,

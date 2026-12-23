@@ -86,18 +86,28 @@ export class AssistantsService {
     }
   }
 
+  /** What using an assistant takes from the plan. */
+  async requirePlan(principal: SessionPrincipal, tools: string[]): Promise<void> {
+    await this.models.requireTool(
+      principal,
+      'assistants',
+      ...(tools.includes('knowledge_search') ? (['knowledge'] as const) : []),
+    );
+  }
+
   /** The model and every attached document must be usable by the author. */
   private async check(principal: SessionPrincipal, input: AssistantInput): Promise<string[]> {
-    const model = await this.models.require(principal, input.model);
-    if (input.tools.length && !model.capabilities.tools) {
-      throw AppError.badRequest('MODEL_LACKS_TOOLS', 'The selected model cannot use tools');
-    }
     const ids = input.tools.includes('knowledge_search') ? [...new Set(input.documentIds)] : [];
     if (ids.length) {
       const found = await this.prisma.client.studioDocument.count({
         where: { id: { in: ids }, ...readableBy(principal) },
       });
       if (found !== ids.length) throw AppError.notFound('Document not found');
+    }
+    await this.requirePlan(principal, input.tools);
+    const model = await this.models.require(principal, input.model);
+    if (input.tools.length && !model.capabilities.tools) {
+      throw AppError.badRequest('MODEL_LACKS_TOOLS', 'The selected model cannot use tools');
     }
     return ids;
   }

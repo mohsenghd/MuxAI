@@ -36,6 +36,8 @@ import { StudioModelsService } from './models.service.ts';
 import { wavSeconds } from './wav.ts';
 
 export const MEDIA_JOB = 'studio.media';
+/** The plan feature each media operation belongs to. */
+export const MEDIA_TOOL = { image: 'image', speech: 'audio', transcription: 'audio', video: 'video' } as const;
 const MAX_LISTED = 30;
 /** A queued job no worker has taken for this long will not be taken. */
 export const STALE_QUEUED_MS = 15 * 60_000;
@@ -73,17 +75,20 @@ export class MediaService {
 
   /** Models with a media adapter that the member's plan allows. None means: not available. */
   async available(principal: SessionPrincipal): Promise<MediaModelDto[]> {
-    const [all, allowed] = await Promise.all([
+    const [all, allowed, tools] = await Promise.all([
       this.gateway.listModels(principal),
       this.models.planModels(principal),
+      this.models.tools(principal),
     ]);
-    return all.flatMap((model) =>
-      model.media && (!allowed || allowed.includes(model.id))
+    return all.flatMap((model) => {
+      // Only the operations whose feature the plan includes.
+      const operations = model.media?.operations.filter((op) => tools?.includes(MEDIA_TOOL[op])) ?? [];
+      return model.media && operations.length && (!allowed || allowed.includes(model.id))
         ? [
             {
               id: model.id,
               displayName: model.displayName,
-              operations: model.media.operations,
+              operations,
               sizes: model.media.sizes ?? [],
               voices: model.media.voices ?? [],
               maxCount: model.media.maxCount ?? 1,
@@ -92,17 +97,17 @@ export class MediaService {
               demo: model.demo,
             },
           ]
-        : [],
-    );
+        : [];
+    });
   }
 
-  estimate(principal: SessionPrincipal, input: MediaRequestInput): Promise<NanoUsd> {
+  async estimate(principal: SessionPrincipal, input: MediaRequestInput): Promise<NanoUsd> {
+    await this.models.requireTool(principal, MEDIA_TOOL[input.type]);
     return this.gateway.estimateMedia(toRequest(input), principal, 'subscription');
   }
 
   async create(principal: SessionPrincipal, input: MediaRequestInput): Promise<MediaJobDto> {
-    await this.requireSubscription(principal);
-    // Refuses an unsupported size, voice or model now, not later in the job.
+    // Refuses a missing feature, or an unsupported size, voice or model now, not later in the job.
     await this.estimate(principal, input);
     const params: MediaParams =
       input.type === 'image'
@@ -127,7 +132,7 @@ export class MediaService {
     fileName: string,
     body: Buffer,
   ): Promise<MediaJobDto> {
-    await this.requireSubscription(principal);
+    await this.models.requireTool(principal, 'image');
     if (body.length > MAX_EDIT_IMAGE_BYTES) {
       throw new AppError(413, 'FILE_TOO_LARGE', 'The file exceeds the size limit', { limitBytes: MAX_EDIT_IMAGE_BYTES });
     }
@@ -169,7 +174,7 @@ export class MediaService {
     fileName: string,
     body: Buffer,
   ): Promise<MediaJobDto> {
-    await this.requireSubscription(principal);
+    await this.models.requireTool(principal, 'audio');
     if (body.length > MAX_AUDIO_BYTES) {
       throw new AppError(413, 'FILE_TOO_LARGE', 'The file exceeds the size limit', { limitBytes: MAX_AUDIO_BYTES });
     }
@@ -271,13 +276,6 @@ export class MediaService {
     const row = await this.prisma.client.studioMediaJob.findFirst({ where: { id, ...own(principal) } });
     if (!row) throw AppError.notFound();
     return row;
-  }
-
-  private async requireSubscription(principal: SessionPrincipal): Promise<void> {
-    const { allowanceUnavailable } = await this.models.context(principal);
-    if (allowanceUnavailable) {
-      throw new AppError(402, allowanceUnavailable, 'An active subscription seat is required');
-    }
   }
 
   private async queue(
