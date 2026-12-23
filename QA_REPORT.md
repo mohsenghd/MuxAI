@@ -297,7 +297,7 @@ Findings:
 
 Read: `apps/api/src/create-operator.ts`, `domains/identity/provisioning/create-operator-cli.ts`, the `createOperator` method (table lock, duplicate e-mail and second-operator refusals, audit entry in the same transaction). Run by ASTRA on a fresh `muxai_test_astra`: scaffold + identity + isolation 213 passed, 0 failed (13 new); api and contracts typecheck and eslint clean. By hand with a separately compiled copy: created (exit 0), same e-mail again (exit 1, "it was not changed"), 5-character password (exit 1), `--password` argument (exit 1, value not repeated). Not exercised: the hidden prompt in a real Windows console (simulated terminal only). Root script `pnpm operator:create` added by ASTRA. Commit 714d6a7.
 
-### Wave 4 checks by ASTRA on the integration stack (2026-12-23 02:20–02:40Z, ≈H2:35–H2:55)
+### Wave 4 checks by ASTRA on the integration stack (2026-12-23 02:20–02:31Z, ≈H2:35–H2:45)
 
 API examples (`tests/examples`, key of ws_demo_funded, API :4000): `chat.sh`, `chat.ps1`, `chat.py`, `fetch.mjs`
 and `openai-sdk.mjs` (official OpenAI Node SDK) all ran: models, chat, streamed chat, embeddings (256
