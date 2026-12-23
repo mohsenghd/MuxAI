@@ -83,6 +83,8 @@ export class AdminIdentityController {
     return { data: await this.admin.setWorkspaceStatus(asSession(principal), id, 'SUSPENDED') };
   }
 
+  /** Gives the people of the workspace the access to its money back. */
+  @RequireSecondFactor()
   @Post('workspaces/:id/reactivate')
   @HttpCode(200)
   async reactivate(
@@ -102,6 +104,8 @@ export class AdminIdentityController {
     return { data: await this.admin.setReseller(asSession(principal), id, body.enabled) };
   }
 
+  /** Hands the workspace over: its prices, and the first admin while it has no member. */
+  @RequireSecondFactor()
   @Post('workspaces/:id/link-reseller')
   @HttpCode(200)
   async linkReseller(
@@ -121,6 +125,7 @@ export class AdminIdentityController {
     return { data: await this.admin.unlinkReseller(asSession(principal), id) };
   }
 
+  @RequireSecondFactor()
   @Post('workspaces/:id/admin-invitation')
   async inviteAdmin(
     @CurrentPrincipal() principal: Principal,

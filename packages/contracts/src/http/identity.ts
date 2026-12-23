@@ -121,7 +121,9 @@
 //   - Sensitive operator actions (approve a supply agreement, store or link a supply credential, enable
 //     routing also in bulk, record a term or a renewal, import
 //     accounts except as a dry run, approve a payment, grant operator rights, issue a password reset, reset a
-//     second factor) need a proof not older than 15 minutes in this session; signing in counts. Without
+//     second factor, link a workspace to a reseller, reactivate a workspace) and everything that gives somebody admin rights over
+//     a workspace (operator and reseller: every admin-invitation; workspace admin: an invitation or a
+//     role change to ADMIN, resending any invitation, reactivating any member) need a proof not older than 15 minutes in this session; signing in counts. Without
 //     it: 403 SECOND_FACTOR_STEP_UP. Ask for a code, POST /api/me/second-factor/verify, repeat the action.
 //   - OPERATOR_SECOND_FACTOR=required (the default in live mode; optional in demo mode): a platform
 //     operator without a second factor gets 403 SECOND_FACTOR_ENROLMENT_REQUIRED on every action that

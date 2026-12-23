@@ -250,10 +250,12 @@ export type DomainEvent =
       occurredAt: string;
     }
   /**
-   * For platform operators: holds that only an operator can resolve are waiting. `customer` =
-   * customer credit of requests whose outcome is unknown (reservation state RECONCILE), `capacity` =
-   * supplier capacity reservations in RECONCILE. Published by the sweeper of each side on every run
-   * while any are waiting; the consumer announces it once a day (UTC) per side.
+   * For platform operators: something only an operator can resolve is waiting. `customer` =
+   * everything on the operator's two reconciliation lists: customer holds of requests whose outcome
+   * is unknown (reservation state RECONCILE), and usage whose hold is closed but whose charge or
+   * supplier cost is still open. `capacity` = supplier capacity reservations in RECONCILE.
+   * Published by the sweeper of each side on every run while any are waiting; the consumer
+   * announces it once a day (UTC) per side.
    */
   | {
       type: 'holds.waiting_for_operator';
@@ -261,7 +263,8 @@ export type DomainEvent =
       count: number;
       /**
        * When the oldest of them was parked. For a customer hold parked by the sweep it is the
-       * hold's expiry, up to a sweep interval (or the worker's downtime) before the parking.
+       * hold's expiry, up to a sweep interval (or the worker's downtime) before the parking. For
+       * usage that waits without a hold it is when the usage was recorded.
        */
       oldestSince: string;
       occurredAt: string;

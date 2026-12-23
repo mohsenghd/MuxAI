@@ -18,6 +18,7 @@ import { afterCursor, NEWEST_FIRST, toPage } from '../database.ts';
 import type { PostedTransaction } from '../ledger/ledger.service.ts';
 import { ReconciliationService } from '../ledger/reconciliation.service.ts';
 import { WalletReportsService } from '../reports/wallet-reports.service.ts';
+import { WAITING_HOLDS, WAITING_USAGE } from '../waiting.ts';
 
 const FUNDING = { WALLET: 'wallet', SUBSCRIPTION: 'subscription' } as const;
 
@@ -93,7 +94,7 @@ export class AdminBillingService {
 
   async holds(query: PageQuery) {
     const rows = await this.prisma.client.reservation.findMany({
-      where: { status: 'RECONCILE', ...afterCursor(query.cursor) },
+      where: { ...WAITING_HOLDS, ...afterCursor(query.cursor) },
       include: { usageRecord: { select: { id: true } } },
       orderBy: NEWEST_FIRST,
       take: query.limit + 1,
@@ -116,11 +117,7 @@ export class AdminBillingService {
   /** Closed requests with an open question. Parked holds are listed separately. */
   async pendingUsage(query: PageQuery) {
     const rows = await this.prisma.client.usageRecord.findMany({
-      where: {
-        reconciliation: 'PENDING',
-        reservation: { status: { not: 'RECONCILE' } },
-        ...afterCursor(query.cursor),
-      },
+      where: { ...WAITING_USAGE, ...afterCursor(query.cursor) },
       orderBy: NEWEST_FIRST,
       take: query.limit + 1,
     });

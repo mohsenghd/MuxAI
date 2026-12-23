@@ -19,12 +19,18 @@ import {
   type UpdateWorkspaceRequest,
   type WorkspaceDto,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireAdmin } from '../../../common/auth/decorators.ts';
+import { asSession, CurrentPrincipal, RequireAdmin, RequireSecondFactor } from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { AuditQueryService } from '../audit/audit-query.service.ts';
 import { InvitationService } from '../invitations/invitation.service.ts';
 import { MemberService } from './member.service.ts';
 import { WorkspaceService } from './workspace.service.ts';
+
+/** An admin can create keys that spend the wallet. Anything but no role or a plain MEMBER counts. */
+const grantsAdmin = (body: unknown): boolean => {
+  const role = (body as { role?: unknown } | null | undefined)?.role;
+  return role !== undefined && role !== 'MEMBER';
+};
 
 /** Readable by every active member. */
 @Controller('api/workspaces/current')
@@ -60,6 +66,7 @@ export class WorkspaceAdminController {
     return { data: await this.members.list(principal.workspaceId) };
   }
 
+  @RequireSecondFactor(grantsAdmin)
   @Patch('members/:userId')
   async updateMember(
     @CurrentPrincipal() principal: Principal,
@@ -75,6 +82,8 @@ export class WorkspaceAdminController {
     return { data: await this.members.setStatus(principal.workspaceId, asSession(principal), userId, 'SUSPENDED') };
   }
 
+  /** The member may be an admin; the request does not say. */
+  @RequireSecondFactor()
   @Post('members/:userId/reactivate')
   @HttpCode(200)
   async reactivate(
@@ -101,6 +110,7 @@ export class WorkspaceAdminController {
     return this.invitations.list(principal.workspaceId, query);
   }
 
+  @RequireSecondFactor(grantsAdmin)
   @Post('invitations')
   async invite(
     @CurrentPrincipal() principal: Principal,
@@ -109,6 +119,8 @@ export class WorkspaceAdminController {
     return { data: await this.invitations.create(principal.workspaceId, asSession(principal), body) };
   }
 
+  /** Answers with a new link, which may be an admin's; the request does not say. */
+  @RequireSecondFactor()
   @Post('invitations/:id/resend')
   @HttpCode(200)
   async resend(@CurrentPrincipal() principal: Principal, @Param('id') id: string): Promise<ApiData<CreatedInvitation>> {

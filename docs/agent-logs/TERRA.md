@@ -537,3 +537,6 @@ Reconciliation: zero differences. No schema change, no dependency.
 - The time of parking is not stored. `oldestSince` is the earlier of the hold's expiry and its usage record: exact for an
   unknown outcome, for a hold parked by the sweep the expiry (up to one run early, more after a worker outage).
 - Tests written, NOT run (machine reserved): `billing/alerts/waiting-holds.test.ts`. Typecheck and eslint clean.
+- D35: the announcement counts what the two reconciliation lists show, holds and usage without a hold, by the same
+  conditions (`billing/waiting.ts`), in one snapshot. A hold released without a supplier cost moves to the usage list and
+  still counts. The first version was run by ASTRA (commit 1f0c060); this change is typechecked and linted, NOT run.

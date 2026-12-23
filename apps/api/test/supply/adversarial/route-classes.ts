@@ -4,7 +4,10 @@
 import { listRoutes, type Route } from '../../isolation/route-map.ts';
 import type { TestApp } from '../../identity/helpers.ts';
 
-/** These need a recent proof of the second factor. */
+/**
+ * These need a recent proof of the second factor. `credential` is also whatever gives somebody admin
+ * rights over a workspace or hands it to another party: they can make a key that spends its wallet.
+ */
 export const SENSITIVE = [
   'money',
   'price',
@@ -29,6 +32,8 @@ const ADMIN = '/api/admin';
 const SUPPLY = '/api/admin/supply';
 const WORKSPACE = '/api/workspaces/current';
 
+const ADMIN_ROLES = [{ role: 'ADMIN' }, { role: 'admin' }, { role: ['MEMBER'] }, { role: null }];
+
 const CLASSES: Record<string, Entry> = {
   // ---------- Operator: people and workspaces ----------
   [`POST ${ADMIN}/access-requests/:id/handle`]: 'other',
@@ -37,10 +42,10 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${ADMIN}/users/:id/password-reset`]: 'credential',
   [`POST ${ADMIN}/users/:id/second-factor/reset`]: 'credential',
   [`POST ${ADMIN}/workspaces`]: 'other',
-  [`POST ${ADMIN}/workspaces/:id/admin-invitation`]: 'other',
+  [`POST ${ADMIN}/workspaces/:id/admin-invitation`]: 'credential',
   [`POST ${ADMIN}/workspaces/:id/delete`]: 'other',
-  [`POST ${ADMIN}/workspaces/:id/link-reseller`]: 'other',
-  [`POST ${ADMIN}/workspaces/:id/reactivate`]: 'other',
+  [`POST ${ADMIN}/workspaces/:id/link-reseller`]: 'credential',
+  [`POST ${ADMIN}/workspaces/:id/reactivate`]: 'credential',
   [`POST ${ADMIN}/workspaces/:id/reseller`]: 'other',
   [`POST ${ADMIN}/workspaces/:id/suspend`]: 'protective',
   [`POST ${ADMIN}/workspaces/:id/unlink-reseller`]: 'other',
@@ -155,7 +160,7 @@ const CLASSES: Record<string, Entry> = {
   // ---------- Workspace admins and resellers ----------
   'POST /api/reseller/credit/transfers': 'money',
   'POST /api/reseller/customers': 'other',
-  'POST /api/reseller/customers/:id/admin-invitation': 'other',
+  'POST /api/reseller/customers/:id/admin-invitation': 'credential',
   // Checkout and renewal issue a payment request that an operator approves; the wallet is not debited.
   'POST /api/subscriptions': 'money',
   'POST /api/subscriptions/:id/renew': 'money',
@@ -181,13 +186,14 @@ const CLASSES: Record<string, Entry> = {
   [`PATCH ${WORKSPACE}`]: 'other',
   [`POST ${WORKSPACE}/deletion`]: 'other',
   [`DELETE ${WORKSPACE}/deletion`]: 'other',
-  [`POST ${WORKSPACE}/invitations`]: 'other',
-  [`POST ${WORKSPACE}/invitations/:id/resend`]: 'other',
+  // Only what does not say exactly MEMBER.
+  [`POST ${WORKSPACE}/invitations`]: ['credential', ...ADMIN_ROLES],
+  [`POST ${WORKSPACE}/invitations/:id/resend`]: 'credential',
   [`POST ${WORKSPACE}/invitations/:id/revoke`]: 'protective',
-  [`PATCH ${WORKSPACE}/members/:userId`]: 'other',
+  [`PATCH ${WORKSPACE}/members/:userId`]: ['credential', ...ADMIN_ROLES],
   [`DELETE ${WORKSPACE}/members/:userId`]: 'protective',
   [`POST ${WORKSPACE}/members/:userId/suspend`]: 'protective',
-  [`POST ${WORKSPACE}/members/:userId/reactivate`]: 'other',
+  [`POST ${WORKSPACE}/members/:userId/reactivate`]: 'credential',
 };
 
 export interface ClassifiedRoute extends Route {

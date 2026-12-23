@@ -1,4 +1,4 @@
-// Credit that stays held until an operator decides is announced by every run of the sweep.
+// Requests that wait for a decision of an operator are announced by every run of the sweep.
 import { Logger } from '@nestjs/common';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { emptyUsage } from '@muxai/contracts';
@@ -9,12 +9,14 @@ import { BILLING_JOBS } from '../../../src/domains/billing/jobs/billing-jobs.ts'
 import {
   attempt,
   authorizeInput,
+  call,
   cents,
   expectReconciled,
   fund,
   id,
   operator,
   pricedModel,
+  providerUsage,
   startHarness,
   type Harness,
 } from '../harness.ts';
@@ -24,12 +26,28 @@ let h: Harness;
 let modelId: string;
 let ws: string;
 const sweep = () => h.runJob(BILLING_JOBS.sweepReservations);
-const release = (reservationId: string) =>
+/** Without a supplier cost the usage of the request would go on waiting for one. */
+const release = (reservationId: string, supplierCost: bigint | null = 1n) =>
   h.app.get(ReservationsService).resolveHold(operator, reservationId, {
     action: 'release',
-    supplierCost: null,
+    supplierCost,
     reason: 'provider console',
   });
+const decideUsage = (usageRecordId: string) =>
+  h.app.get(ReservationsService).resolveUsage(operator, usageRecordId, {
+    supplierCost: 1n,
+    collectUncharged: false,
+    reason: 'provider console',
+  });
+/** What the operator sees on the two reconciliation lists. */
+const listed = async () => {
+  const [holds, usage] = await Promise.all(
+    ['holds', 'usage'].map((list) =>
+      call<unknown[]>(h, operator, 'GET', `/api/admin/billing/reconciliation/${list}?limit=100`),
+    ),
+  );
+  return [holds!.data.length, usage!.data.length];
+};
 const announced = () => h.fakes.events.filter((e) => e.type === 'holds.waiting_for_operator');
 
 beforeAll(async () => {
@@ -38,7 +56,7 @@ beforeAll(async () => {
   ws = id('ws');
   await fund(h, ws, 10_000);
 });
-// The event counts the whole platform, and other files leave holds behind.
+// The event counts the whole platform, and other files leave holds and open usage behind.
 beforeEach(async () => {
   await sweep();
   const left = await h.prisma.reservation.findMany({
@@ -46,6 +64,11 @@ beforeEach(async () => {
     select: { id: true },
   });
   for (const hold of left) await release(hold.id);
+  const open = await h.prisma.usageRecord.findMany({
+    where: { reconciliation: 'PENDING' },
+    select: { id: true },
+  });
+  for (const record of open) await decideUsage(record.id);
   h.fakes.events.length = 0;
 });
 afterEach(() => {
@@ -106,6 +129,45 @@ it('announces the holds that wait on every run, until an operator has resolved t
   expect(announced()).toEqual([]);
 });
 
+it('counts usage without a hold as well, exactly as the reconciliation lists do', async () => {
+  // The answer arrived after the hold was given back: only an operator can charge it.
+  const late = await authorize();
+  await h.billing.release(late, 'given up');
+  const usage = providerUsage({ outputTokens: cents(100) });
+  await h.billing.settle({
+    reservationId: late,
+    usage,
+    outcome: 'completed',
+    attempts: [attempt({ usage })],
+  });
+  const recordOf = (reservationId: string) =>
+    h.prisma.usageRecord.findUniqueOrThrow({ where: { reservationId } });
+  const { id: lateUsage, createdAt } = await recordOf(late);
+  const parked = await silent();
+  const next = async () => {
+    h.fakes.events.length = 0;
+    await sweep();
+    return announced().map((e) => ('count' in e ? [e.count, e.oldestSince] : []));
+  };
+
+  expect(await listed()).toEqual([1, 1]);
+  expect(await next()).toEqual([[2, createdAt.toISOString()]]);
+
+  // Released without a supplier cost, the request moves to the other list and still waits, once.
+  await release(parked, null);
+  expect(await listed()).toEqual([0, 2]);
+  expect(await next()).toEqual([[2, createdAt.toISOString()]]);
+
+  await decideUsage(lateUsage);
+  const moved = await recordOf(parked);
+  expect(await listed()).toEqual([0, 1]);
+  expect(await next()).toEqual([[1, moved.createdAt.toISOString()]]);
+
+  await decideUsage(moved.id);
+  expect(await listed()).toEqual([0, 0]);
+  expect(await next()).toEqual([]);
+});
+
 it('says nothing while no hold waits, also when requests are under way', async () => {
   const open = await authorize();
   await sweep();
@@ -121,7 +183,8 @@ it.each(['the count', 'the publication'])('sweeps all the same when %s fails', a
     throw failure;
   });
   // Only this service sees the broken database: the sweep has its own statements.
-  if (what === 'the count') Object.assign(alert, { prisma: { client: { $queryRaw: fail } } });
+  if (what === 'the count')
+    Object.assign(alert, { prisma: { client: { reservation: { aggregate: fail } } } });
   else vi.spyOn(h.fakes.bus, 'publish').mockImplementation(fail);
   const reservationId = await abandoned(new Date(Date.now() - HOUR));
   try {

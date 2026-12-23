@@ -414,3 +414,10 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - `holds.waiting_for_operator` -> kinds `holds.customer_waiting`, `holds.capacity_waiting` (`count`, `oldestSince`), once per operator, side and UTC day.
 - Three existing tests issue a password reset as an operator without a factor in live mode, where the default is now "required": by ASTRA's decision they run with `OPERATOR_SECOND_FACTOR: 'optional'`, every assertion unchanged.
 - No test was run when this was handed back (the machine was busy with the soak).
+
+## ORION report — D33, D34: a second person as the way around the second factor
+
+- Guarded since D33, with `RequireSecondFactor`: operator `POST workspaces/:id/admin-invitation`, `workspaces/:id/link-reseller` and `workspaces/:id/reactivate` (suspending stays open); reseller `POST customers/:id/admin-invitation`; workspace admin `POST invitations` and `PATCH members/:userId` with any role but a plain MEMBER, and always `POST invitations/:id/resend` and `POST members/:userId/reactivate`, whose request does not say whether it is about an admin. Inviting or changing to MEMBER, suspending, removing, revoking and unlinking stay open.
+- `link-reseller`: the reseller can invite the first admin while the customer has no member, also when it already has credit, and its price list applies to the customer from then on.
+- D34: `isProven` is false without a factor when the factor is mandatory for this user, so a reset between the two questions of the guard ends in `SECOND_FACTOR_STEP_UP`.
+- A new route that gives admin rights or hands over a workspace needs the decorator. Tests: `test/identity/admin-rights-second-factor.test.ts`. Not run when handed back.

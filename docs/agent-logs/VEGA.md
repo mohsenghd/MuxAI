@@ -258,3 +258,27 @@
   `holds.waiting_for_operator` (side `capacity`) while reservations are in RECONCILE, also when the sweep itself failed. A failure of
   the count or the publication is a warning only. "Since" is `closed_at`, set when the sweeper parks a reservation.
 - `test/supply/capacity/waiting-for-operator.test.ts`: 4 cases, NOT YET RUN (machine reserved). No existing test changed.
+
+## VEGA report — attacks on the enrolment rule for operators and on the daily notice (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- Written, NOT RUN (machine reserved; ASTRA's go is awaited). Everything below comes from reading the code. Typecheck, ESLint and Prettier
+  clean on the three files.
+- `operator-enrolment.test.ts` (new), `waiting-holds.test.ts` (new); `second-factor.ts`: `unguarded` also as a function that takes the session
+  and the refusal expected. Existing assertions unchanged.
+- D33 (ORION, HIGH, by reading): `POST /api/admin/workspaces/:id/admin-invitation` asks for no factor. An operator without one
+  invites an address of his own as admin of a customer; that person has no factor and creates a key on the customer's wallet. My own
+  `route-classes.ts` had called this route `other`. An admin's `POST invitations` with role ADMIN is the same way around for step-up.
+- D34 (ORION, LOW, by reading): the guard asks `mustEnrol` and then `isProven`; a factor reset in between counts as proven.
+- D35 (TERRA, LOW, decision): usage records waiting for a decision without a hold are not announced.
+- Accepted limit written down as a test: a hold parked after the notice of the day is announced the next UTC day.
+
+## VEGA report — `waiting-holds` follows the decided rule for D35 (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- Decision by ASTRA: the customer side counts everything on the operator's two reconciliation lists, parked holds and usage without a
+  hold whose charge or supplier cost is open; such usage waits since it was recorded.
+- Changed by that decision, not weakened: the case on count and oldest date compares with both lists and states a supplier cost where the
+  count has to fall (before: the holds list only, released without a cost). The D35 case now asserts the exact count and date too.
+- New: a request released without a supplier cost stays counted, once, until its usage is decided. A hold that never got a usage
+  record is gone when it is released, also without a cost.
+- `beforeEach` also decides open usage. NOT RUN; typecheck, ESLint, Prettier clean.
+- `route-classes.ts`: the eight routes ORION guarded for D33 are class `credential` now (two of them by role). NOT RUN.

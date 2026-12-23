@@ -10,7 +10,7 @@ import {
   type Principal,
   type ResellerCustomerDto,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireReseller } from '../../../common/auth/decorators.ts';
+import { asSession, CurrentPrincipal, RequireReseller, RequireSecondFactor } from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { ResellerService } from './reseller.service.ts';
 
@@ -32,6 +32,7 @@ export class ResellerCustomerController {
     return { data: await this.resellers.createCustomer(asSession(principal), body) };
   }
 
+  @RequireSecondFactor()
   @Post(':id/admin-invitation')
   async invite(
     @CurrentPrincipal() principal: Principal,

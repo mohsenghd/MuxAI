@@ -71,10 +71,13 @@ export class SecondFactorService {
     return this.isMandatory(principal) && !(await this.status(principal)).enabled;
   }
 
-  /** True without a second factor. */
+  /**
+   * Without a second factor true only for a user who needs none: it may have been reset since the
+   * guard asked `mustEnrol`.
+   */
   async isProven(principal: SessionPrincipal): Promise<boolean> {
     const { enabled, provenUntil } = await this.status(principal);
-    return !enabled || provenUntil !== null;
+    return enabled ? provenUntil !== null : !this.isMandatory(principal);
   }
 
   /**

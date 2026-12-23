@@ -86,24 +86,34 @@ export class FactoredOperator {
   }
 
   /** Sensitive routes of the surfaces named that answer without asking for the proof. */
-  async unguarded(surfaces: string[]): Promise<string[]> {
-    const open: string[] = [];
-    for (const route of privilegedRoutes(this.t)) {
-      if (!surfaces.includes(route.access)) continue;
-      if (!(SENSITIVE as readonly unknown[]).includes(route.class)) continue;
-      for (const body of route.bodies) {
-        const res = await this.session.request(
-          route.method as 'POST',
-          route.path.replaceAll(/:\w+/g, 'nothing'),
-          body,
-        );
-        const refused = res.statusCode === 403 && res.body.includes('"SECOND_FACTOR_STEP_UP"');
-        const what = `${route.name} ${JSON.stringify(body)} (${route.class})`;
-        if (!refused) open.push(`${what}: ${res.statusCode}`);
-      }
-    }
-    return open;
+  unguarded(surfaces: string[]): Promise<string[]> {
+    return unguarded(this.t, this.session, surfaces, 'SECOND_FACTOR_STEP_UP');
   }
+}
+
+/** Sensitive routes of the surfaces named that do not refuse this session with `code`. */
+export async function unguarded(
+  t: TestApp,
+  session: SessionClient,
+  surfaces: string[],
+  code: string,
+): Promise<string[]> {
+  const open: string[] = [];
+  for (const route of privilegedRoutes(t)) {
+    if (!surfaces.includes(route.access)) continue;
+    if (!(SENSITIVE as readonly unknown[]).includes(route.class)) continue;
+    for (const body of route.bodies) {
+      const res = await session.request(
+        route.method as 'POST',
+        route.path.replaceAll(/:\w+/g, 'nothing'),
+        body,
+      );
+      const refused = res.statusCode === 403 && res.body.includes(`"${code}"`);
+      const what = `${route.name} ${JSON.stringify(body)} (${route.class})`;
+      if (!refused) open.push(`${what}: ${res.statusCode}`);
+    }
+  }
+  return open;
 }
 
 /** Content of every table but the session itself and the record of who was active when. */
