@@ -235,29 +235,38 @@ off or stopping an account. Such an operator cannot turn their own factor off
 (`409 SECOND_FACTOR_MANDATORY`); another operator can still reset it, after which they enrol again.
 Where it is optional, **operators should turn it on.**
 
+**What is guarded.** An action asks for the code when it moves or grants money or credit, sets a price or
+margin, exposes or changes a credential or key, puts supplier capacity into service, gives a person
+rights over a workspace or operator rights, hands a workspace to another party, or starts again
+something that was stopped for protection. It stays open when it only stops, takes away or reads, or
+reaches none of these.
+
 | Who | Actions that ask for a fresh code |
 |---|---|
 | Operator: access | granting operator rights, resetting another user's second factor, issuing a password reset link |
 | Operator: workspaces | inviting an administrator into a workspace, linking a workspace to a reseller, reactivating a workspace |
-| Operator: supply | approving an agreement; setting or linking a supplier credential (which includes taking over an archived account's key); recording a term or renewal; a CSV import that writes (the dry run does not ask); enabling routing and moving an account to ACTIVE (both also in bulk); recording or reversing an expense; publishing a cost rate |
+| Operator: supply | approving an agreement; setting or linking a supplier credential (which includes taking over an archived account's key); recording a term or renewal; a CSV import that writes (the dry run does not ask); enabling routing and moving an account to ACTIVE (both also in bulk); adding accounts to a pool in bulk, or adding or changing a pool member other than to disable it; giving a pool a status other than paused or archived; changing which workspaces a pool serves, its dedicated workspace or allowing shared overflow; changing an account's dedicated workspace; setting a workspace's supply profile; activating a routing policy; resolving an incident; recording or reversing an expense; publishing a cost rate |
 | Operator: limits | creating, editing or archiving a quota definition; confirming a supplier figure by hand; resolving a capacity reservation; lifting an enforcement hold |
-| Operator: providers | setting or removing provider credentials; changing a provider's address; recording provider credit purchases and confirmed balances; publishing route costs |
+| Operator: providers | switching a provider, model or route on; changing a provider's address, supply type, supply agreement or options, or a route's options; setting or removing provider credentials; recording provider credit purchases and confirmed balances; publishing route costs |
 | Operator: money | approving or refunding a payment; grants, adjustments, reversals and usage refunds; resolving a held request or unknown usage under reconciliation |
 | Operator: terms of sale | billing settings (everything except alert thresholds, seller details and the hold lifetime: bank account, exchange rate, tax, default margin); publishing or withdrawing prices, margins and volume discounts; creating or changing a subscription plan, or putting one on sale |
-| Any member with API keys | creating or rotating an API key |
-| Workspace admin | reseller credit transfers; buying or renewing a subscription; inviting somebody with a role other than member; changing a member's role to anything but member; resending an invitation; reactivating a member |
+| Workspace admin | creating or rotating an API key, or changing anything of it but its name; reseller credit transfers; buying or renewing a subscription; inviting somebody with a role other than member; changing a member's role to anything but member; resending an invitation; reactivating a member |
 | Reseller | inviting an administrator for a customer workspace |
 
-Giving a person administrator rights over a workspace, or handing a workspace to another party, is a
-guarded action. What the user sees: with a second factor and no recent code, the confirmation dialog
+What the user sees: with a second factor and no recent code, the confirmation dialog
 asks for one (`403 SECOND_FACTOR_STEP_UP`); an operator without a factor, where operators must have
-one, is told to turn on two-step sign-in (`403 SECOND_FACTOR_ENROLMENT_REQUIRED`).
+one, is told to turn on two-step sign-in (`403 SECOND_FACTOR_ENROLMENT_REQUIRED`). The console's edit forms
+send only what changed, so a rename or a stop does not ask.
 
-Not asked, because these only stop or limit things, or give no administrator rights: rejecting a
-payment, taking a plan off sale, placing a hold, suspending an account, a workspace or a member,
-disabling routing, removing an account's credential, inviting or changing somebody to member, removing
-a member, revoking an invitation or a key, unlinking a reseller, creating a workspace and switching the
-reseller flag.
+Not asked: rejecting a payment, taking a plan off sale, placing a hold, suspending an account, a
+workspace or a member, switching a provider, model or route off, disabling routing, pausing or
+archiving a pool, disabling or removing a pool member, removing an account's credential, acknowledging
+an incident, inviting or changing somebody to member, removing a member, revoking an invitation or a
+key, renaming a key, unlinking a reseller, creating a workspace and switching the reseller flag.
+
+Also open, by decision: deleting a workspace or a user (it needs the admin's request, the typed name and
+the acknowledgement); raising rate limits and budgets; concurrency limits and quota groups of accounts
+and routes; creating providers, models and routes (they are always created switched off) and drafts.
 
 ### Lost second factor
 
@@ -491,9 +500,11 @@ Use a new, empty database: a database that has held demo data keeps it.
    `pnpm services:start`, `pnpm db:migrate`, `pnpm build`, then start the three processes.
 3. Create the first operator: `pnpm operator:create --email <address>`.
 4. Sign in with it and **turn on two-step sign-in** first (in live mode operators must have it, see
-   [Second factor](#second-factor)). Then, under **Providers**, add a provider and **Set credentials**.
-5. Under **Models & Pricing**, add a model and a route to that provider, then publish a customer
-   price. Review **Platform settings**.
+   [Second factor](#second-factor)): without it the operator cannot switch on a provider, model or route
+   or put an account into a pool. Then, under **Providers**, add a provider, **Set credentials** and
+   switch it on.
+5. Under **Models & Pricing**, add a model and a route to that provider, switch both on (they are
+   created switched off), then publish a customer price. Review **Platform settings**.
 
 Run on the build machine, on a private database: migrations creating a new database, the start
 script in live mode, the command (the `node` form) and a sign-in through the API. Steps 4 and 5 were

@@ -587,7 +587,7 @@ The console API under `/api` (signed-in session, not the API-key endpoints above
 | `SUPPLY_EXPENSES_BUSY` | operators only: the account's book is busy, usually because a month is being closed; an expense, reversal, purchase, renewal or cost rate was not recorded | try again after `details.retryAfterSeconds` |
 
 Guarded actions of the console (operator approvals and the like, API keys, reseller transfers,
-subscriptions, giving administrator rights over a workspace) can also answer:
+subscriptions, rights over a workspace, switching things on, supplier capacity) can also answer:
 
 | HTTP | Code | Meaning | What to do |
 |---|---|---|---|
@@ -602,8 +602,18 @@ subscriptions, giving administrator rights over a workspace) can also answer:
 | Reseller | `POST /api/reseller/customers/:id/admin-invitation` | always |
 | Workspace admin | `POST /api/workspaces/current/invitations`, `PATCH /api/workspaces/current/members/:userId` | when the body names a role other than `MEMBER` |
 | Workspace admin | `POST /api/workspaces/current/invitations/:id/resend`, `POST /api/workspaces/current/members/:userId/reactivate` | always |
+| Workspace admin | `PATCH /api/workspaces/current/api-keys/:id` | with any field other than `name` (`POST .../revoke` never asks) |
+| Operator | `PATCH /api/admin/providers/:id` | `enabled` other than `false`, or `baseUrl`, `supplyType`, `supplyAgreementId` or `options` |
+| Operator | `PATCH /api/admin/models/:id` | `enabled` other than `false` |
+| Operator | `PATCH /api/admin/routes/:id` | `enabled` other than `false`, or `options` |
+| Operator | `PATCH /api/admin/supply/pools/:id` | `status` other than `PAUSED` or `ARCHIVED`, `sharedOverflowAllowed` other than `false`, or `authorizedWorkspaceIds` or `dedicatedWorkspaceId` |
+| Operator | `PUT /api/admin/supply/pools/:id/members/:accountId` | unless `enabled` is `false` |
+| Operator | `POST /api/admin/supply/accounts/bulk` | `add_to_pool`, `enable_routing`, or a transition to `ACTIVE` |
+| Operator | `PATCH /api/admin/supply/accounts/:id` | with `dedicatedWorkspaceId` |
+| Operator | `PUT /api/admin/supply/workspace-profiles/:workspaceId`, `POST /api/admin/supply/routing/policies/:id/activate`, `POST /api/admin/supply/incidents/:id/resolve` | always |
 
-"Asks" applies to users with a second factor, and to operators who must have one.
+"Asks" applies to users with a second factor, and to operators who must have one. In a `PATCH` a field
+that is present counts, also with its old value: send only what changes.
 
 ### 3.7 Rate limits
 

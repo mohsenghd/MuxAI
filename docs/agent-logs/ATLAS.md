@@ -310,3 +310,9 @@ Audit commands re-run, unchanged.
 Model: Sonnet 5.6 (claude-sonnet-5-6). Docs only, nothing run: the eight newly guarded actions
 (operations.md table and "not asked" text, api-reference.md routes), recovery step 2, and what the
 customer-side daily notification counts (operations.md "Held requests").
+
+## ATLAS report — documentation for D36
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). Docs only, nothing run: the guarding rule, the new actions in the
+operations.md table, open-by-decision list, live-mode first-start steps 4 and 5, api-reference.md routes.
+Also corrected: API keys are a workspace admin's, not "any member's".
