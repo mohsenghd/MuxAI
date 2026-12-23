@@ -256,6 +256,22 @@ export interface GatewayDispatchPort {
   claimUndispatched(requestIds: string[]): Promise<Set<string>>;
 }
 
+/** One enabled route of an enabled provider, with what a request on it costs MuxAI now. */
+export interface RouteCost {
+  routeId: string;
+  modelId: string;
+  /** Supplier cost plus procurement fees now in force; `null` = unknown. */
+  landedUnitCosts: UnitPrices | null;
+}
+
+/**
+ * Lets billing check a customer price against supplier cost at publication (token ROUTE_COST_PORT).
+ * Returns the enabled routes of enabled providers for these models; a model without routes is absent.
+ */
+export interface RouteCostPort {
+  activeRouteCosts(modelIds: string[]): Promise<RouteCost[]>;
+}
+
 export type RateLimitScope = 'workspace' | 'member' | 'api_key' | 'model' | 'plan';
 
 export type RateLimitDecision =
