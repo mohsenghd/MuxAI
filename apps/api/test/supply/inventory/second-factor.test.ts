@@ -4,6 +4,7 @@ import type {
   RecoveryCodesDto,
   SecondFactorEnrolmentDto,
   SupplyBulkResultDto,
+  SupplyImportResultDto,
 } from '@muxai/contracts';
 import { PROOF_TTL_MS } from '../../../src/domains/identity/auth/second-factor.service.ts';
 import { totpCode, totpStep } from '../../../src/common/security/totp.ts';
@@ -13,13 +14,19 @@ import {
   approval,
   approved,
   BASE,
+  DAY,
   newAccount,
   newAgreement,
   startInventory,
+  term,
   type Inventory,
 } from './harness.ts';
 
 let i: Inventory;
+const renewal = (from: number, to: number) => ({
+  ...term(i, from * DAY, to * DAY),
+  reference: `INV-${from}`,
+});
 beforeAll(async () => {
   i = await startInventory();
 });
@@ -27,7 +34,7 @@ afterAll(async () => {
   await i.t.app.close();
 });
 
-it('approval, credentials and enabling need it; switching off never does', async () => {
+it('approval, credentials, purchases and enabling need it; switching off never does', async () => {
   const agreement = await approved(i);
   const [account, other, bare] = [
     await activeAccount(i, agreement.id),
@@ -35,6 +42,32 @@ it('approval, credentials and enabling need it; switching off never does', async
     await newAccount(i, agreement.id),
   ];
   await i.ok('POST', `/accounts/${other.id}/routing`, { enabled: true });
+  // Without a factor a purchase needs no proof.
+  await i.ok('POST', `/accounts/${other.id}/renewals`, renewal(29, 59));
+  const importOf = (label: string, dryRun: boolean) => {
+    const { startsAt, endsAt, purchasedAt } = term(i);
+    const columns = {
+      displayName: label,
+      agreementId: agreement.id,
+      providerId: 'provider-x',
+      supplyType: 'SUBSCRIPTION_CAPACITY',
+      supplierAccountReference: label,
+      termStartsAt: startsAt,
+      termEndsAt: endsAt,
+      purchasedAt,
+      currency: 'USD',
+      price: '20',
+    };
+    const csv = `${Object.keys(columns).join()}\n${Object.values(columns).join()}\n`;
+    return ['POST', '/accounts/import', { csv, dryRun }] as const;
+  };
+  const stored = async () => ({
+    accounts: await i.t.db.supplyAccount.count(),
+    terms: await i.t.db.supplyTerm.count(),
+    notes: await i.t.db.auditLogEntry.count({ where: { action: { startsWith: 'supply.' } } }),
+  });
+  const imported = { created: 1, unchanged: 0, failed: 0 };
+  expect(await i.ok<SupplyImportResultDto>(...importOf('before', false))).toMatchObject(imported);
   const waiting = await newAgreement(i);
   await i.ok('POST', `/agreements/${waiting.id}/submit`);
 
@@ -69,10 +102,24 @@ it('approval, credentials and enabling need it; switching off never does', async
       `/accounts/${bare.id}/credential/link`,
       { credentialId: account.credentialId },
     ] as const,
+    ['POST', `/accounts/${bare.id}/terms`, term(i)] as const,
+    ['POST', `/accounts/${other.id}/renewals`, renewal(59, 89)] as const,
     bulk('enable_routing'),
+    importOf('guarded', false),
+    // A body that does not say it is a dry run counts as an import.
+    ['POST', '/accounts/import', { csv: 'x' }] as const,
   ];
+  const before = await stored();
+  const recorded = i.others.expenses.length;
   for (const [method, path, body] of guarded)
     expect((await i.fails(403, method, path, body)).code, path).toBe('SECOND_FACTOR_STEP_UP');
+  expect(i.others.expenses.length).toBe(recorded);
+  expect(await stored()).toEqual(before);
+  expect(await i.ok<SupplyImportResultDto>(...importOf('guarded', true))).toMatchObject({
+    dryRun: true,
+    ...imported,
+  });
+  expect(await stored()).toEqual(before);
 
   await i.ok('POST', `/accounts/${other.id}/routing`, { enabled: false });
   expect((await i.ok<SupplyBulkResultDto>(...bulk('disable_routing'))).rows[0]?.code).toBe(
@@ -84,6 +131,16 @@ it('approval, credentials and enabling need it; switching off never does', async
   await own('verify', code());
   await i.ok(...approve);
   await i.ok('PUT', `/accounts/${bare.id}/credential`, apiKey());
+  await i.ok('POST', `/accounts/${bare.id}/terms`, term(i));
+  await i.ok('POST', `/accounts/${other.id}/renewals`, renewal(59, 89));
+  // The dry run called the fake expense port once, inside the transaction it rolled back.
+  expect(i.others.expenses.length).toBe(recorded + 3);
+  expect(await i.ok<SupplyImportResultDto>(...importOf('guarded', false))).toMatchObject(imported);
+  expect(i.others.expenses.length).toBe(recorded + 4);
+  expect(await stored()).toMatchObject({
+    accounts: before.accounts + 1,
+    terms: before.terms + 3,
+  });
   // The proof was accepted: what refuses now is the suspended agreement.
   expect((await i.fails(409, ...enable)).code).toBe('SUPPLY_ACTION_REFUSED');
 });

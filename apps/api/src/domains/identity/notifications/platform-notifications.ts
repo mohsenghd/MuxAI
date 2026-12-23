@@ -19,7 +19,8 @@ interface ProviderEvent {
 
 /**
  * Tells every active operator about a provider that ran low, failed or recovered, about supplier
- * subscriptions that end soon or have ended, and about an exchange rate that expires. The rows have no workspace; NotificationController shows them only while the user is an operator.
+ * subscriptions that end soon or have ended, about supply that costs
+ * more than its price allows, and about an exchange rate that expires. The rows have no workspace; NotificationController shows them only while the user is an operator.
  */
 @Injectable()
 export class PlatformNotifications implements OnModuleInit {
@@ -48,6 +49,16 @@ export class PlatformNotifications implements OnModuleInit {
         accountName: await this.accountName(accountId),
         expiredAt,
       }),
+    );
+    // Announced per published rate version, which may repeat; a new version is a new episode.
+    this.events.subscribe(
+      'supply.margin_breach',
+      async ({ accountId, modelId, costRateId, severity }) =>
+        this.notifyOperators(
+          severity === 'WARNING' ? 'supply.margin_warning' : 'supply.margin_breach',
+          `${accountId}:${modelId}:${costRateId}`,
+          { accountName: await this.accountName(accountId), modelId },
+        ),
     );
     // Repeated by the billing job until the operator confirms or changes the rate.
     this.events.subscribe('billing.exchange_rate_expiring', ({ expiresAt, expired }) =>

@@ -316,3 +316,18 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - Rehearsed on a clone of the Phase 1 baseline: 55 tables, 833 rows identical on their Phase 1 columns; 162 legs, sum 55226631240; 5 wallets; reconciliation 0; no drift. The baseline has no `billing_alerts` rows; six inserted ones (70/90/100) pass the new CHECK.
 - `muxai_test_orion` (`--push`): inventory 63, isolation + scaffold 53, identity 231 passed, 0 failed.
 - Two runs of `test/identity` cannot overlap: they use fixed ports 4100-4105.
+
+## ORION report — transaction reads, margin notifications, second factor on purchases
+
+- `accounts.service.ts`: `findIn(tx)` reads account, agreement and terms one after the other; an `include` with several relations runs parallel queries on the single connection of a transaction. Measured with a wrapper around `pg` `Client.query` over the inventory, identity and isolation suites: 592 overlapping calls in inventory before, 0 after.
+- `supply.margin_breach` event -> kinds `supply.margin_breach` / `supply.margin_warning` (accountName, modelId), once per operator, kind, account, model and cost rate.
+- `@RequireSecondFactor()` on `POST accounts/:id/terms` and `/renewals`. NOT on `POST accounts/import`, which also records purchases (reported to ASTRA).
+- The migration is still not cut.
+- Second cause of the same warning: Prisma batches `findUnique` calls of one tick; when their argument values differ (for example a time inside `include`) the batch runs in a transaction with parallel relation queries. `AccountsService.find` and `SupplyDirectoryService.capacityScopes` use `findFirst`. Never put a varying value into the `include` of a `findUnique`.
+
+## ORION report — second factor on the CSV import, overlap guard in the inventory tests
+
+- `POST accounts/import` needs a proof unless the body says `dryRun: true`. No other inventory route creates a term or records an expense; no bulk action does.
+- `test/supply/inventory/harness.ts` listens for the `pg` warning and fails the file. It catches three or more overlapping queries, not two, and an intermittent batch only when it happens.
+- The import refuses long random IDs such as `provider-<uuid>` as secrets (existing check); real IDs are cuids and pass.
+- The migration is still not cut.

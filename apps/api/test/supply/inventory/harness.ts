@@ -1,7 +1,7 @@
 // The inventory through its real HTTP routes. The ports of the other supply areas are replaced on
 // the services under test, so these suites depend on nobody else's progress.
 import { randomUUID } from 'node:crypto';
-import { expect } from 'vitest';
+import { afterAll, expect } from 'vitest';
 import {
   usdDecimalToNano,
   type RecordTermExpensesInput,
@@ -23,6 +23,19 @@ import {
   type SessionClient,
   type TestApp,
 } from '../../identity/helpers.ts';
+
+// Every suite that uses this harness fails when three or more queries overlap on one connection,
+// as with an `include` of several relations in a transaction. pg warns once per process, and each
+// test file is a process.
+const overlaps: string[] = [];
+const onWarning = (warning: Error) => {
+  if (warning.message.includes('already executing a query')) overlaps.push(warning.message);
+};
+process.on('warning', onWarning);
+afterAll(() => {
+  process.off('warning', onWarning);
+  expect(overlaps, 'overlapping queries on one database connection').toEqual([]);
+});
 
 export const DAY = 86_400_000;
 export const BASE = '/api/admin/supply';

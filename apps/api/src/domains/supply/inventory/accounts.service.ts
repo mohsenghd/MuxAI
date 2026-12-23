@@ -49,18 +49,23 @@ import {
   type Work,
 } from './support.ts';
 
+const AGREEMENT = { name: true, status: true, capacitySharing: true } as const;
+const currentTerm = (now: Date) =>
+  ({
+    where: { startsAt: { lte: now }, endsAt: { gt: now } },
+    select: { id: true, startsAt: true, endsAt: true },
+  }) as const;
 const include = (now: Date) =>
   ({
     supplier: { select: { name: true } },
-    agreement: { select: { name: true, status: true, capacitySharing: true } },
+    agreement: { select: AGREEMENT },
     plan: { select: { name: true } },
     memberships: { select: { poolId: true }, orderBy: { poolId: 'asc' } },
-    terms: {
-      where: { startsAt: { lte: now }, endsAt: { gt: now } },
-      select: { id: true, startsAt: true, endsAt: true },
-    },
+    terms: currentTerm(now),
   }) as const satisfies Prisma.SupplyAccountInclude;
 type Row = Prisma.SupplyAccountGetPayload<{ include: ReturnType<typeof include> }>;
+/** What the rules decide on; the part of an account that is read inside a transaction. */
+type RuleRow = Omit<Row, 'supplier' | 'plan' | 'memberships'>;
 
 @Injectable()
 export class AccountsService {
@@ -134,7 +139,7 @@ export class AccountsService {
   }
 
   async get(id: string): Promise<SupplyAccountDto> {
-    const row = await this.find(this.work.db, id);
+    const row = await this.find(id);
     return toDto(row, await this.extras([row]));
   }
 
@@ -216,7 +221,7 @@ export class AccountsService {
     input: UpdateSupplyAccount,
   ): Promise<SupplyAccountDto> {
     assertNoSecret(input);
-    const before = await this.find(this.work.db, id);
+    const before = await this.find(id);
     await this.assertReferences(before.supplierId, before.agreementId, input);
     return this.change(principal, id, 'edit', async (work, row) => {
       const { displayName, providerId, ...fields } = input;
@@ -238,7 +243,7 @@ export class AccountsService {
           data: { ...defined({ displayName, providerId }), ...columns(fields) },
         }),
       );
-      const after = await this.find(work.tx, id);
+      const after = await this.findIn(work.tx, id);
       if (after.routingEnabled) {
         const refusal = routingRefusal(factsOf(after));
         // Only what this edit broke; a suspended agreement does not block other edits.
@@ -349,7 +354,7 @@ export class AccountsService {
   }
 
   async events(id: string, page: PageQuery): Promise<ApiPage<SupplyAccountEventDto>> {
-    await this.find(this.work.db, id);
+    await this.find(id);
     const rows = await this.work.db.supplyAccountEvent.findMany({
       where: { accountId: id, ...afterCursor('occurredAt', page.cursor) },
       orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
@@ -377,11 +382,11 @@ export class AccountsService {
     principal: Principal,
     id: string,
     action: string | null,
-    apply: (work: Work, row: Row) => Promise<void>,
+    apply: (work: Work, row: RuleRow) => Promise<void>,
   ): Promise<SupplyAccountDto> {
     await this.work.run(principal, async (work) => {
       await lockAccount(work.tx, id);
-      const row = await this.find(work.tx, id);
+      const row = await this.findIn(work.tx, id);
       if (action !== null) assertAllowed(row, action);
       await apply(work, row);
     });
@@ -389,13 +394,33 @@ export class AccountsService {
   }
 
   private async assertAction(id: string, action: string): Promise<Row> {
-    const row = await this.find(this.work.db, id);
+    const row = await this.find(id);
     assertAllowed(row, action);
     return row;
   }
 
-  private async find(db: Tx, id: string): Promise<Row> {
-    const row = await db.supplyAccount.findUnique({
+  /**
+   * One query after the other: relations of an `include` are loaded in parallel, and a transaction
+   * has a single connection.
+   */
+  private async findIn(tx: Tx, id: string): Promise<RuleRow> {
+    const account = await tx.supplyAccount.findUnique({ where: { id } });
+    if (!account) throw AppError.notFound();
+    const agreement = await tx.supplierAgreement.findUniqueOrThrow({
+      where: { id: account.agreementId },
+      select: AGREEMENT,
+    });
+    const { where, select } = currentTerm(this.work.now());
+    const terms = await tx.supplyTerm.findMany({ where: { accountId: id, ...where }, select });
+    return { ...account, agreement, terms };
+  }
+
+  /**
+   * findFirst on purpose: Prisma batches findUnique calls of one tick, and when their arguments
+   * differ (here the time) it runs the batch in a transaction, with the parallel queries above.
+   */
+  private async find(id: string): Promise<Row> {
+    const row = await this.work.db.supplyAccount.findFirst({
       where: { id },
       include: include(this.work.now()),
     });
@@ -423,13 +448,13 @@ export class AccountsService {
   }
 }
 
-function assertAllowed(row: Row, action: string): void {
+function assertAllowed(row: RuleRow, action: string): void {
   const entry = accountActions(factsOf(row)).find((item) => item.action === action);
   if (!entry) throw new Error(`unknown account action ${action}`);
   if (!entry.allowed) throw refused(action, entry.disabledReason as ReasonCode);
 }
 
-function factsOf(row: Row): AccountFacts {
+function factsOf(row: RuleRow): AccountFacts {
   return {
     state: row.state,
     routingEnabled: row.routingEnabled,

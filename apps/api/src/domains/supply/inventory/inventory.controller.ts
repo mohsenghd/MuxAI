@@ -312,6 +312,8 @@ export class SupplyAccountsController {
     return { data: await this.bulk.run(principal, input) };
   }
 
+  // Creates terms and records what they cost. A dry run stores nothing.
+  @RequireSecondFactor((body) => (body as { dryRun?: unknown } | undefined)?.dryRun !== true)
   @Post('import')
   @HttpCode(200)
   async import(
@@ -411,6 +413,8 @@ export class SupplyAccountsController {
     return { data: await this.terms.list(id) };
   }
 
+  // A term and a renewal record a purchase expense.
+  @RequireSecondFactor()
   @Post(':id/terms')
   async createTerm(
     @CurrentPrincipal() principal: Principal,
@@ -420,6 +424,7 @@ export class SupplyAccountsController {
     return { data: await this.terms.create(principal, id, input) };
   }
 
+  @RequireSecondFactor()
   @Post(':id/renewals')
   async renew(
     @CurrentPrincipal() principal: Principal,

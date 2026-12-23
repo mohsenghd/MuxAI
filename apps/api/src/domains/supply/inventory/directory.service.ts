@@ -132,7 +132,8 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
   }
 
   async capacityScopes(accountId: string): Promise<CapacityScopes | null> {
-    const account = await this.work.db.supplyAccount.findUnique({
+    // Not findUnique: see AccountsService.find.
+    const account = await this.work.db.supplyAccount.findFirst({
       where: { id: accountId },
       include: {
         terms: termAt(this.work.now()),

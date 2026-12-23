@@ -178,6 +178,44 @@ describe('platform notifications', () => {
     expect(await rows()).toEqual([2, 2]);
   });
 
+  it('announces a margin breach and a margin warning once per account, model and cost rate', async () => {
+    const { userId } = await createUser(api, { isPlatformOperator: true });
+    const customer = await createUser(api);
+    const accountId = `account-${randomUUID()}`;
+    const send = async (costRateId: string, severity?: 'BREACH' | 'WARNING', modelId = 'model-a') => {
+      for (const t of [api, watcher, api])
+        bus(t).publish({
+          type: 'supply.margin_breach',
+          accountId,
+          modelId,
+          costRateId,
+          ...(severity ? { severity } : {}),
+          occurredAt: new Date().toISOString(),
+        });
+      await Promise.all([bus(api).drain(), bus(watcher).drain()]);
+    };
+    const kinds = async (id = userId) =>
+      (
+        await api.db.notification.findMany({
+          where: { userId: id, params: { path: ['accountName'], equals: accountId } },
+          orderBy: { createdAt: 'asc' },
+        })
+      ).map((row) => `${row.kind}:${(row.params as { modelId: string }).modelId}`);
+    await send('rate-1', 'WARNING');
+    expect(await kinds()).toEqual(['supply.margin_warning:model-a']);
+    await send('rate-1');
+    await send('rate-1', 'BREACH'); // the same as absent
+    await send('rate-1', undefined, 'model-b');
+    await send('rate-2');
+    expect((await kinds()).sort()).toEqual([
+      'supply.margin_breach:model-a',
+      'supply.margin_breach:model-a',
+      'supply.margin_breach:model-b',
+      'supply.margin_warning:model-a',
+    ]);
+    expect(await kinds(customer.userId)).toEqual([]);
+  });
+
   it('announces an exchange rate once per expiry, before and after it', async () => {
     const start = Date.now() + Math.floor(Math.random() * 1e12);
     const [day, next] = [start, start + 86_400_000].map((ms) => new Date(ms).toISOString()) as [string, string];

@@ -62,7 +62,8 @@
 // Notifications of the signed-in user in the active workspace. An operator also gets their platform
 // notifications (billing.exchange_rate_expiring, billing.exchange_rate_expired; params: expiresAt,
 // absent when the rate was never dated; provider.low_balance, provider.unhealthy, provider.recovered; params: providerName;
-// supply.expiring: accountName, daysLeft, expiresAt; supply.expired: accountName, expiredAt),
+// supply.expiring: accountName, daysLeft, expiresAt; supply.expired: accountName, expiredAt;
+// supply.margin_breach, supply.margin_warning: accountName, modelId),
 // with or without an active workspace. Everybody else without one: 403 NO_ACTIVE_WORKSPACE.
 //   GET    /api/notifications?unread=true              page of NotificationDto
 //   GET    /api/notifications/unread-count             -> { count: number }
@@ -116,7 +117,8 @@
 //     code and send email, password and code again. A wrong or already used code: 401
 //     SECOND_FACTOR_INVALID. `code` is six digits from the app or a recovery code.
 //   - Sensitive operator actions (approve a supply agreement, store or link a supply credential, enable
-//     routing also in bulk, approve a payment, grant operator rights, issue a password reset, reset a
+//     routing also in bulk, record a term or a renewal, import
+//     accounts except as a dry run, approve a payment, grant operator rights, issue a password reset, reset a
 //     second factor) need a proof not older than 15 minutes in this session; signing in counts. Without
 //     it: 403 SECOND_FACTOR_STEP_UP. Ask for a code, POST /api/me/second-factor/verify, repeat the action.
 //   - A code works once. Right after signing in, the user has to wait for the next one (up to 30 s).
