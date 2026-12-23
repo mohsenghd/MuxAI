@@ -32,6 +32,7 @@ import { CustomerReportsController } from './reports/customer-reports.controller
 import { CustomerReportsService } from './reports/customer-reports.service.ts';
 import { FinancialReportService } from './reports/financial-report.service.ts';
 import { FinancialSummaryService } from './reports/financial-summary.service.ts';
+import { HoldsService } from './reports/holds.service.ts';
 import { WalletReportsService } from './reports/wallet-reports.service.ts';
 import { ResellerCreditController } from './reseller/reseller-credit.controller.ts';
 import { ResellerCreditService } from './reseller/reseller-credit.service.ts';
@@ -60,6 +61,7 @@ const services = [
   PaymentsService,
   CorrectionsService,
   ResellerCreditService,
+  HoldsService,
   WalletReportsService,
   CustomerReportsService,
   FinancialSummaryService,

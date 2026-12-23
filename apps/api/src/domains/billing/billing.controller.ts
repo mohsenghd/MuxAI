@@ -16,6 +16,7 @@ import { ZodPipe } from '../../common/http/zod.pipe.ts';
 import { PaymentsService } from './payments/payments.service.ts';
 import { readProofUpload } from './payments/proof-file.ts';
 import { VolumeDiscountsService } from './pricing/volume-discounts.service.ts';
+import { HoldsService } from './reports/holds.service.ts';
 import { WalletReportsService } from './reports/wallet-reports.service.ts';
 
 @Controller('api/billing')
@@ -24,6 +25,7 @@ export class BillingController {
     private readonly reports: WalletReportsService,
     private readonly payments: PaymentsService,
     private readonly discounts: VolumeDiscountsService,
+    private readonly holds: HoldsService,
   ) {}
 
   @RequireAdmin()
@@ -43,6 +45,11 @@ export class BillingController {
     @Query(new ZodPipe(datedPageQuerySchema)) query: DatedPageQuery,
   ) {
     return this.reports.usage(asSession(principal), query);
+  }
+
+  @Get('holds')
+  async listHolds(@CurrentPrincipal() principal: Principal) {
+    return { data: await this.holds.list(asSession(principal)) };
   }
 
   @RequireAdmin()

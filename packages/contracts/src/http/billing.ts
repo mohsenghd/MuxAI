@@ -9,6 +9,7 @@
 // Usage and reports (any member; a MEMBER sees only their own rows)
 //   GET    /api/billing/overview                       -> BillingOverviewDto (wallet-funded usage)
 //   GET    /api/billing/usage?from&to                  page of UsageRecordDto
+//   GET    /api/billing/holds                          -> CreditHoldsDto (held until reviewed)
 //   GET    /api/billing/reports/usage?groupBy=day|member|api_key|model&from&to  -> UsageReportDto
 //   GET    /api/billing/reports/subscriptions?from&to  -> SubscriptionUsageReportDto
 //   GET    /api/billing/reports/credit-allocations?from&to  -> CreditAllocationsDto
@@ -193,10 +194,12 @@ export const ledgerTransactionDtoSchema = z.object({
 export type LedgerTransactionDto = z.infer<typeof ledgerTransactionDtoSchema>;
 
 /**
- * Why credit is still held for a finished request. `outcome_unknown`: the answer was cut off or timed
- * out, and the work may have been done. `usage_unknown`: an answer came without a usable token count.
+ * Why credit is still held for a request that is no longer running. `outcome_unknown`: the answer was
+ * cut off or timed out, and the work may have been done. `usage_unknown`: an answer came without a
+ * usable token count. `interrupted`: the request never reported an end; it has no usage record, so
+ * this reason appears only in CreditHoldsDto.
  */
-export const usageHoldReasonSchema = z.enum(['outcome_unknown', 'usage_unknown']);
+export const usageHoldReasonSchema = z.enum(['outcome_unknown', 'usage_unknown', 'interrupted']);
 export type UsageHoldReason = z.infer<typeof usageHoldReasonSchema>;
 export const usageHoldSchema = z.object({
   /** Still reserved: in the wallet or in the seat's allowance, as `funding` says. */
@@ -230,8 +233,44 @@ export const usageRecordDtoSchema = z.object({
    * null = nothing is held.
    */
   hold: usageHoldSchema.nullable().default(null),
+  /**
+   * An operator decided the charge after the request had ended. Explains a `failed` request with a
+   * charge. `false` with `failed` and a charge: the request used tokens before it failed.
+   */
+  reviewed: z.boolean().default(false),
 });
 export type UsageRecordDto = z.infer<typeof usageRecordDtoSchema>;
+
+/**
+ * Holds that await an operator's review. They are only a part of what is reserved:
+ * - ADMIN: wallet `reserved` = `walletHeld` + the holds of requests still in flight (running, or
+ *   ended without a report and not yet picked up by the worker).
+ * - MEMBER: allowance `reserved` also contains requests in flight, and belongs to the current period
+ *   of the seat. `allowanceHeld` also counts the person's holds from earlier periods and seats.
+ */
+export const creditHoldsDtoSchema = z.object({
+  /** Sum of all wallet-funded holds the caller may see, also of those beyond the list. */
+  walletHeld: nonNegativeMoneyStringSchema,
+  /** The same for holds on seat allowances. */
+  allowanceHeld: nonNegativeMoneyStringSchema,
+  /** Newest first, at most 200. */
+  holds: z.array(
+    z.object({
+      id: z.string(),
+      amount: nonNegativeMoneyStringSchema,
+      funding: z.enum(['wallet', 'subscription']),
+      reason: usageHoldReasonSchema,
+      since: isoDateTime,
+      requestId: z.string(),
+      modelId: z.string(),
+      /** The row of the usage list; null when the request has none (`interrupted`). */
+      usageRecordId: z.string().nullable(),
+    }),
+  ),
+  /** More holds exist than are listed. */
+  truncated: z.boolean(),
+});
+export type CreditHoldsDto = z.infer<typeof creditHoldsDtoSchema>;
 
 export const paymentStatusSchema = z.enum(['REQUESTED', 'SUBMITTED', 'APPROVED', 'REJECTED']);
 export type PaymentStatus = z.infer<typeof paymentStatusSchema>;

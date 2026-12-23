@@ -15,18 +15,13 @@ import {
   type UsageRecordDto,
   type WalletDto,
 } from '@muxai/contracts';
-import {
-  Prisma,
-  type LedgerLeg,
-  type LedgerTransaction,
-  type Reservation,
-  type UsageRecord,
-} from '@muxai/database';
+import { Prisma, type LedgerLeg, type LedgerTransaction } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { afterCursor, NEWEST_FIRST, toPage } from '../database.ts';
 import { accountId } from '../ledger/accounts.ts';
 import { BudgetsService } from '../budgets/budgets.service.ts';
 import { EntitlementService } from '../subscriptions/entitlement.service.ts';
+import { toHold, wasReviewed, WITH_HOLD, type UsageWithHold } from './holds.service.ts';
 import { createdWithin } from './range.ts';
 import { BillingSettingsService } from '../settings.service.ts';
 
@@ -233,26 +228,6 @@ const FUNDING = { WALLET: 'wallet', SUBSCRIPTION: 'subscription' } as const;
 const OUTCOME = { COMPLETED: 'completed', PARTIAL: 'partial', FAILED: 'failed' } as const;
 const SOURCE = { PROVIDER: 'provider', ESTIMATED: 'estimated', UNKNOWN: 'unknown' } as const;
 
-export const WITH_HOLD = {
-  reservation: { select: { status: true, amount: true, createdAt: true } },
-} as const;
-export type UsageWithHold = UsageRecord & {
-  reservation: Pick<Reservation, 'status' | 'amount' | 'createdAt'>;
-};
-
-/** The operator's reasons are internal; the customer gets one of two plain ones. */
-function toHold(row: UsageWithHold): UsageRecordDto['hold'] {
-  const { status, amount, createdAt } = row.reservation;
-  if (status !== 'RECONCILE') return null;
-  return {
-    amount: formatNanoUsd(amount),
-    reason: row.reconciliationReasons.includes('PROVIDER_OUTCOME_UNKNOWN')
-      ? 'outcome_unknown'
-      : 'usage_unknown',
-    since: createdAt.toISOString(),
-  };
-}
-
 export function toUsageDto(row: UsageWithHold): UsageRecordDto {
   return {
     id: row.id,
@@ -273,5 +248,6 @@ export function toUsageDto(row: UsageWithHold): UsageRecordDto {
     discountBps: row.discountBps,
     usageSource: SOURCE[row.usageSource],
     hold: toHold(row),
+    reviewed: wasReviewed(row),
   };
 }

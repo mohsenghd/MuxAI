@@ -187,3 +187,15 @@ Tests: `settlement/held-usage.test.ts`; `test/billing` 219 passed on a migration
 `packages/billing` 47 passed. The export batch test now gives its bulk usage rows real reservations.
 
 Open: an expired hold parked by the sweeper has no usage record, so it is in no usage list.
+
+## TERRA report — customer view of held credit
+
+Work completed:
+- `GET /api/billing/holds` (`CreditHoldsDto`): every hold awaiting review, also those without a usage
+  record (`interrupted`). An admin sees the workspace's, a member those of their own requests. At most
+  200 rows with `truncated`; the totals `walletHeld` and `allowanceHeld` cover all of them.
+- `UsageRecordDto.reviewed`: an operator decided the charge after the request had ended. Also in the CSV.
+- The previous entry's open point is closed.
+
+Tests: `settlement/held-usage.test.ts`; `test/billing` 223 passed on a migrations database;
+`packages/billing` 47 passed. The route net needs `GET /api/billing/holds` in its member list (ORION's file).

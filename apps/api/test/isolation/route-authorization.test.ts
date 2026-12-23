@@ -50,6 +50,7 @@ const MEMBER = [
   'DELETE /api/studio/documents/:id',
   'DELETE /api/studio/media/jobs/:id',
   'GET /api/billing/budgets/me',
+  'GET /api/billing/holds', // members: holds of their own requests
   'GET /api/billing/overview', // members: own spend, no balance
   'GET /api/billing/reports/credit-allocations', // members: own budget, no wallet
   'GET /api/billing/reports/subscriptions', // members: own seat

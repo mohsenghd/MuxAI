@@ -19,12 +19,8 @@ import { NEWEST_FIRST } from '../database.ts';
 import type { PostedTransaction } from '../ledger/ledger.service.ts';
 import { WITH_PLAN, type PaymentRow } from '../payments/payment-issue.ts';
 import { toPaymentDto } from '../payments/payments.service.ts';
-import {
-  toTransactionDto,
-  toUsageDto,
-  WITH_HOLD,
-  type UsageWithHold,
-} from '../reports/wallet-reports.service.ts';
+import { WITH_HOLD, type UsageWithHold } from '../reports/holds.service.ts';
+import { toTransactionDto, toUsageDto } from '../reports/wallet-reports.service.ts';
 import { csvChunks, type Column } from './csv.ts';
 
 /** Ascending trust: each audience also sees the columns of the ones before it. */
@@ -226,6 +222,7 @@ const USAGE: ExportColumn<UsageWithHold>[] = [
   { header: 'charged_usd', value: (r) => usd(r.charged) },
   { header: 'refunded_usd', value: (r) => usd(r.refunded) },
   { header: 'discount_bps', value: (r) => r.discountBps },
+  { header: 'reviewed', from: 'workspace', value: (r) => String(toUsageDto(r).reviewed) },
   { header: 'held_usd', from: 'workspace', value: (r) => toUsageDto(r).hold?.amount ?? null },
   { header: 'held_reason', from: 'workspace', value: (r) => toUsageDto(r).hold?.reason ?? null },
   { header: 'written_off_usd', from: 'operator', value: (r) => usd(r.writtenOff) },
