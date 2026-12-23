@@ -1,0 +1,177 @@
+// The demo seed through the real services on real PostgreSQL. Creates its own fresh database
+// (muxai_test_atlas_seed) so the expected balances are exact and nothing shared is touched.
+//   REDIS_KEY_PREFIX=atlas: pnpm --filter @muxai/api exec vitest run test/ops/seed.test.ts
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { INestApplicationContext } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { findRepoRoot, resetEnvCache } from '@muxai/config';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AppModule } from '../../src/app.module.ts';
+import { PasswordService } from '../../src/domains/identity/auth/password.service.ts';
+import type { DemoCredentials } from '../../src/domains/ops/seed/credentials.ts';
+import { runSeed, type SeedReport } from '../../src/domains/ops/seed/run-seed.ts';
+
+const USD = 1_000_000_000n;
+const root = findRepoRoot();
+const workDir = mkdtempSync(path.join(os.tmpdir(), 'muxai-seed-'));
+const credentialsFile = path.join(workDir, 'demo-credentials.txt');
+const credentials = (): DemoCredentials => JSON.parse(readFileSync(credentialsFile, 'utf8')) as DemoCredentials;
+
+let app: INestApplicationContext;
+let db: pg.Client;
+let first: SeedReport;
+
+function createDatabase(): string {
+  const script = path.join(root, 'packages', 'database', 'scripts', 'test-db.mjs');
+  const result = spawnSync(process.execPath, [script, 'atlas_seed', '--push'], { cwd: root, encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`test database could not be created: ${result.stderr}`);
+  return result.stdout.trim().split('\n').at(-1) as string;
+}
+
+const query = async <T>(sql: string): Promise<T[]> => (await db.query(sql)).rows as T[];
+
+/** Row count of every table plus every balance: what "nothing changed" means. */
+async function snapshot() {
+  const tables = await query<{ name: string }>(
+    `SELECT table_name AS name FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1`,
+  );
+  const counts: Record<string, number> = {};
+  for (const { name } of tables) {
+    const [row] = await query<{ n: number }>(`SELECT count(*)::int AS n FROM "${name}"`);
+    counts[name] = row?.n ?? -1;
+  }
+  const balances = await query('SELECT workspace_id, available::text, reserved::text FROM wallet_balances ORDER BY 1');
+  return { counts, balances };
+}
+
+const available = (report: SeedReport, id: string): bigint => {
+  const value = report.workspaces.find((w) => w.id === id)?.availableUsd;
+  if (value === undefined) throw new Error(`no workspace ${id} in the report`);
+  return BigInt(value.replace('.', ''));
+};
+
+beforeAll(async () => {
+  process.env.DATABASE_URL = createDatabase();
+  process.env.REDIS_KEY_PREFIX = 'atlas:';
+  process.env.MUXAI_MODE = 'demo';
+  resetEnvCache();
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  app = await moduleRef.init();
+  db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  first = await runSeed(app, { credentialsFile });
+}, 240_000);
+
+afterAll(async () => {
+  await db?.end();
+  await app?.close();
+  rmSync(workDir, { recursive: true, force: true });
+});
+
+describe('demo seed', () => {
+  it('runs real gateway requests and leaves the ledger reconciled', () => {
+    expect(first.requests).toEqual({ completed: 48, refused: 0, skipped: 0 });
+    expect(first.warnings).toEqual([]);
+    expect(first.reconciliationDifferences).toBe(0);
+  });
+
+  it('creates the intended balance states', () => {
+    // 15 USD funded, less real usage.
+    expect(available(first, 'ws_demo_funded')).toBeGreaterThan(14n * USD);
+    expect(available(first, 'ws_demo_funded')).toBeLessThan(15n * USD);
+    expect(available(first, 'ws_demo_low')).toBeGreaterThan(0n);
+    expect(available(first, 'ws_demo_low')).toBeLessThan(USD / 20n);
+    expect(available(first, 'ws_demo_empty')).toBe(0n);
+    expect(available(first, 'ws_demo_client')).toBe(0n);
+    expect(available(first, 'ws_demo_reseller')).toBeGreaterThan(29n * USD);
+  });
+
+  it('funds wallets only through approved payments, with one pending and one rejected', async () => {
+    const payments = await query<{ reference: string; status: string; credit: string; tax_bps: number }>(
+      'SELECT bank_reference AS reference, status::text, credit_amount::text AS credit, tax_bps FROM payments ORDER BY 1',
+    );
+    expect(payments.map((p) => [p.reference, p.status])).toEqual([
+      ['DEMOEMPTY0001', 'SUBMITTED'],
+      ['DEMOEMPTY0002', 'REJECTED'],
+      ['DEMOFUNDED0001', 'APPROVED'],
+      ['DEMOFUNDED0002', 'APPROVED'],
+      ['DEMOLOW0001', 'APPROVED'],
+      ['DEMORESELLER0001', 'APPROVED'],
+    ]);
+    expect(payments.find((p) => p.reference === 'DEMOFUNDED0001')?.credit).toBe(String(10n * USD));
+    expect(payments.every((p) => p.tax_bps === 1000)).toBe(true);
+  });
+
+  it('has a zero-sum ledger whose balances match every wallet', async () => {
+    const [sum] = await query<{ total: string }>(
+      `SELECT COALESCE(SUM(amount), 0)::text AS total FROM (
+         SELECT amount FROM ledger_legs UNION ALL SELECT -amount FROM ledger_legs) m`,
+    );
+    expect(sum?.total).toBe('0');
+    const mismatched = await query(
+      `WITH movements AS (
+         SELECT to_account_id AS account_id, amount FROM ledger_legs
+         UNION ALL SELECT from_account_id, -amount FROM ledger_legs),
+       derived AS (
+         SELECT a.workspace_id,
+                COALESCE(SUM(m.amount) FILTER (WHERE a.kind::text = 'WALLET_AVAILABLE'), 0) AS available,
+                COALESCE(SUM(m.amount) FILTER (WHERE a.kind::text = 'WALLET_RESERVED'), 0) AS reserved
+           FROM ledger_accounts a LEFT JOIN movements m ON m.account_id = a.id
+          WHERE a.workspace_id IS NOT NULL GROUP BY a.workspace_id)
+       SELECT * FROM derived d FULL OUTER JOIN wallet_balances w USING (workspace_id)
+        WHERE COALESCE(d.available, 0) <> COALESCE(w.available, 0)
+           OR COALESCE(d.reserved, 0) <> COALESCE(w.reserved, 0)`,
+    );
+    expect(mismatched).toEqual([]);
+  });
+
+  it('stores working passwords and one key per funded workspace', async () => {
+    const file = credentials();
+    const passwords = app.get(PasswordService, { strict: false });
+    const users = await query<{ email: string; password_hash: string }>('SELECT email, password_hash FROM users');
+    expect(users).toHaveLength(11);
+    for (const user of users) {
+      const password = file.users[user.email]?.password;
+      expect(password, user.email).toEqual(expect.any(String));
+      expect(await passwords.verify(user.password_hash, password as string)).toBe(true);
+    }
+    expect(new Set(Object.values(file.users).map((u) => u.password)).size).toBe(11);
+    expect(Object.keys(file.apiKeys).sort()).toEqual(['ws_demo_funded', 'ws_demo_low', 'ws_demo_reseller']);
+  });
+
+  it('changes nothing when run again', async () => {
+    const before = await snapshot();
+    const fileBefore = readFileSync(credentialsFile, 'utf8');
+    const second = await runSeed(app, { credentialsFile });
+    expect(second.requests).toEqual({ completed: 0, refused: 0, skipped: 48 });
+    expect(second.workspaces).toEqual(first.workspaces);
+    expect(second.reconciliationDifferences).toBe(0);
+    expect(await snapshot()).toEqual(before);
+    expect(readFileSync(credentialsFile, 'utf8')).toBe(fileBefore);
+  });
+
+  it('replaces a key whose secret was lost, without touching money', async () => {
+    const before = await snapshot();
+    const file = credentials();
+    const lost = file.apiKeys.ws_demo_low?.apiKeyId;
+    delete file.apiKeys.ws_demo_low;
+    writeFileSync(credentialsFile, JSON.stringify(file));
+    await runSeed(app, { credentialsFile });
+    expect(credentials().apiKeys.ws_demo_low?.apiKeyId).not.toBe(lost);
+    const keys = await query<{ status: string }>(
+      `SELECT status::text FROM api_keys WHERE workspace_id = 'ws_demo_low' ORDER BY status::text`,
+    );
+    expect(keys.map((k) => k.status)).toEqual(['ACTIVE', 'REVOKED']);
+    expect((await snapshot()).balances).toEqual(before.balances);
+  });
+
+  it('refuses to run in live mode', async () => {
+    const live = { get: () => ({ MUXAI_MODE: 'live' }) } as unknown as INestApplicationContext;
+    await expect(runSeed(live, { credentialsFile })).rejects.toThrow(/MUXAI_MODE=demo/);
+  });
+});

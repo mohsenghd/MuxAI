@@ -197,11 +197,6 @@ try {
         Invoke-Native $node @($prisma, 'migrate', 'deploy') $databaseDir
     }
 
-    Write-Step 'Seeding demo data'
-    $seed = Join-Path $databaseDir 'seed\run.mjs'
-    if (Test-Path -LiteralPath $seed) { Invoke-Native $node @($seed) }
-    else { Write-Warning 'Demo seed is not available yet: nothing was seeded.' }
-
     Write-Step 'Building the API and the web app'
     if ($SkipBuild) {
         Write-Host '    skipped (-SkipBuild)'
@@ -214,6 +209,11 @@ try {
         Invoke-Native $node @((Join-Path $webDir 'node_modules\next\dist\bin\next'), 'build') $webDir
         $env:NODE_ENV = $nodeEnv
     }
+
+    Write-Step 'Seeding demo data'
+    $seed = Join-Path $databaseDir 'seed\run.mjs'
+    if ($migrations -eq 0) { Write-Warning 'Demo data was NOT seeded: the schema was not applied.' }
+    else { Invoke-Native $node @($seed) }
 
     Write-Step 'Starting API, worker and web'
     $env:NO_COLOR = '1' # plain text in the log files
