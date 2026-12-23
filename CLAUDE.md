@@ -157,6 +157,9 @@ Append the same summary to `docs/agent-logs/<NAME>.md`. A report is a claim; AST
 - `apps/api` is compiled by SWC (decorators + metadata). There, classes injected through
   constructors must be imported as values, never with `import type`. Inject ports and
   infrastructure with `@Inject(TOKEN)`.
+- Inside a database transaction only its handle (`tx`) may query. A call into another service or
+  port from inside a transaction passes the handle (`{ transaction }`) or moves before/after the
+  transaction: a second pool connection taken inside a transaction can starve the pool.
 - Dependency versions shared across packages come from the `catalog:` in `pnpm-workspace.yaml`.
 - No package-level ESLint config. `no-explicit-any`, `no-console` (except warn/error) and unused
   variables are errors.
