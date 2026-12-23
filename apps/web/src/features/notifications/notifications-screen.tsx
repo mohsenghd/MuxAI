@@ -87,6 +87,11 @@ function List({ workspaceId, operator }: { workspaceId: string; operator: boolea
                             {t('openProviders')}
                           </Link>
                         )}
+                        {operator && n.kind.startsWith('supply.') && (
+                          <Link href="/admin/supply/renewals" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
+                            {t('openRenewals')}
+                          </Link>
+                        )}
                         {!n.readAt && (
                           <Button size="sm" variant="ghost" onClick={() => read.mutate(n.id)}>
                             {t('markRead')}

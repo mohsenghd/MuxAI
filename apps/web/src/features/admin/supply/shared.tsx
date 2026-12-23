@@ -123,5 +123,13 @@ export const useAdminModels = () =>
 export const useWorkspaces = () =>
   useQuery({ queryKey: ['admin', 'supply', 'workspace-options'], queryFn: async () => (await apiPage('/api/admin/workspaces', adminWorkspaceDtoSchema, LIMIT)).data });
 
+/** Supply behind the synthetic (or a demo) connection is always labelled, wherever it is listed. */
+export function SyntheticBadge({ providerId }: { providerId: string }) {
+  const t = useTranslations('supply.common');
+  const provider = useProviders().data?.find((p) => p.id === providerId);
+  if (!provider || (!provider.demo && provider.kind !== 'synthetic_subscription')) return null;
+  return <Badge tone="warning">{t('synthetic')}</Badge>;
+}
+
 export const options = <T,>(rows: T[] | undefined, value: (row: T) => string, label: (row: T) => string) =>
   (rows ?? []).map((row) => ({ value: value(row), label: label(row) }));

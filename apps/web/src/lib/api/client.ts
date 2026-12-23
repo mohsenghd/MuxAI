@@ -24,6 +24,14 @@ export function setCsrfToken(token: string | null): void {
   csrfToken = token;
 }
 
+/** Asks for a second-factor code; resolves true once the session is proven again. */
+type StepUpHandler = () => Promise<boolean>;
+let stepUpHandler: StepUpHandler | null = null;
+let steppingUp: Promise<boolean> | null = null;
+export function setStepUpHandler(handler: StepUpHandler | null): void {
+  stepUpHandler = handler;
+}
+
 const validate = process.env.NODE_ENV !== 'production';
 
 interface RequestOptions {
@@ -34,7 +42,7 @@ interface RequestOptions {
   csrf?: boolean;
 }
 
-async function send(path: string, options: RequestOptions, retried = false): Promise<unknown> {
+async function send(path: string, options: RequestOptions, retried = false, proven = false): Promise<unknown> {
   const { method = 'GET', body, signal, csrf = method !== 'GET' } = options;
   const headers: Record<string, string> = { accept: 'application/json' };
   // A FormData body (file upload) sets its own multipart content type.
@@ -72,7 +80,14 @@ async function send(path: string, options: RequestOptions, retried = false): Pro
       // The server rejected the request before doing anything, so repeating is safe.
       if (code === 'CSRF_INVALID' && csrf && !retried) {
         csrfToken = null;
-        return send(path, options, true);
+        return send(path, options, true, proven);
+      }
+      // A sensitive action needs a fresh second-factor code. The server refused before doing
+      // anything, so the same request (same body, same idempotency key) is repeated once.
+      if (code === 'SECOND_FACTOR_STEP_UP' && !proven && stepUpHandler) {
+        // Requests refused at the same moment share one dialog.
+        steppingUp ??= stepUpHandler().finally(() => (steppingUp = null));
+        if (await steppingUp) return send(path, options, retried, true);
       }
       throw new ApiError(response.status, code, message, details);
     }

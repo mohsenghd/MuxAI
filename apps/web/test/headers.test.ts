@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { contentSecurityPolicy } from '../security-headers.ts';
 import nextConfig from '../next.config.ts';
 import { API_URL } from '../src/lib/api/url.ts';
 
@@ -17,9 +18,15 @@ describe('security headers', () => {
     expect(csp.get('object-src')).toEqual(["'none'"]);
     expect(csp.get('base-uri')).toEqual(["'self'"]);
     expect(csp.get('form-action')).toEqual(["'self'"]);
-    expect(csp.get('script-src')).toEqual(["'self'", "'unsafe-inline'"]);
+    // Stricter than before: no inline script without a page's nonce.
+    expect(csp.get('script-src')).toEqual(["'self'"]);
     const api = new URL(API_URL).origin;
     for (const directive of ['connect-src', 'img-src', 'media-src']) expect(csp.get(directive)).toContain(api);
     expect(headers['Content-Security-Policy']).not.toContain('*');
+  });
+
+  it('lets a page run only scripts that carry its nonce', () => {
+    const script = contentSecurityPolicy('abc', false).split('; ').find((d) => d.startsWith('script-src '));
+    expect(script).toBe("script-src 'self' 'nonce-abc' 'strict-dynamic'");
   });
 });

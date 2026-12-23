@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { themeScript } from '@muxai/ui';
+import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { hasLocale, NextIntlClientProvider } from 'next-intl';
 import { getMessages, getTranslations, setRequestLocale } from 'next-intl/server';
@@ -7,10 +8,6 @@ import type { ReactNode } from 'react';
 import { Providers } from '@/components/providers';
 import { routing } from '@/i18n/routing';
 import '../globals.css';
-
-export function generateStaticParams() {
-  return routing.locales.map((locale) => ({ locale }));
-}
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
   const { locale } = await params;
@@ -29,6 +26,8 @@ export default async function LocaleLayout({
   const { locale } = await params;
   if (!hasLocale(routing.locales, locale)) notFound();
   setRequestLocale(locale);
+  // Reading a request header makes every page render per request, which a fresh nonce needs.
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   const messages = await getMessages();
   const dir = locale === 'fa' ? 'rtl' : 'ltr';
 
@@ -36,7 +35,7 @@ export default async function LocaleLayout({
     // The theme class is set by the script below before React takes over.
     <html lang={locale} dir={dir} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body>
         <NextIntlClientProvider locale={locale} messages={messages}>

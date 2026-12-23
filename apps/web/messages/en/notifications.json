@@ -37,6 +37,10 @@
       "low_balance": "The balance at provider {providerName} is below its warning threshold.",
       "unhealthy": "Provider {providerName} is not responding and was taken out of routing.",
       "recovered": "Provider {providerName} is healthy again."
+    },
+    "supply": {
+      "expiring": "Supplier subscription {accountName} ends in {daysLeft} days ({expiresAt}).",
+      "expired": "Supplier subscription {accountName} ended on {expiredAt}."
     }
   },
   "noCredit": {
@@ -47,5 +51,6 @@
   },
   "operatorSubtitle": "Events of the platform and of your workspace",
   "operatorEmptyBody": "Provider alerts and the alerts of your workspace appear here.",
-  "openProviders": "Open providers"
+  "openProviders": "Open providers",
+  "openRenewals": "Open renewals"
 }

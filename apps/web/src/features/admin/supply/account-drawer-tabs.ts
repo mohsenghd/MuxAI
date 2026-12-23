@@ -12,9 +12,5 @@ export interface AccountDrawerTab {
   Content: ComponentType<{ account: SupplyAccountDto }>;
 }
 
-/**
- * Tabs contributed by the analytics owner (features/admin/supply-analytics), shown after
- * "Overview". Replace the empty list with an import of that list:
- *   export { accountDrawerTabs as analyticsTabs } from '../supply-analytics/account-drawer-tabs.ts';
- */
-export const analyticsTabs: readonly AccountDrawerTab[] = [];
+/** Tabs contributed by the analytics owner, shown after "Overview". */
+export { accountDrawerTabs as analyticsTabs } from '../supply-analytics/account-drawer-tabs.ts';

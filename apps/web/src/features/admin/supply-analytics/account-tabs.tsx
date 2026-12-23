@@ -20,8 +20,9 @@ import { ApiError, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { BASE, seg } from '../supply/shared.tsx';
 import { AccountEconomics } from './account-economics.tsx';
-import { KEY, useSummary, useSyntheticAccounts } from './data.ts';
-import { Amount, RangePicker, SourceMark, SyntheticNotice, Unavailable, Unknown, useRange } from './marks.tsx';
+import { KEY, useSyntheticAccounts } from './data.ts';
+import { Amount, RangePicker, SourceMark, SyntheticNotice, Unavailable, Unknown, UnknownAttempts, useRange } from './marks.tsx';
+import { useUsage } from './usage-report.tsx';
 import { QuotaWindows } from './usage-screen.tsx';
 
 export function UsageLabel() {
@@ -41,7 +42,7 @@ export function UsageTab({ account }: TabProps) {
   const locale = useUiLocale();
   const synthetic = useSyntheticAccounts();
   const range = useRange('today');
-  const summary = useSummary('account', range.interval);
+  const summary = useUsage('account', range.interval);
   return (
     <div className="grid gap-4">
       <SyntheticNotice show={synthetic.has(account.id)} />
@@ -52,11 +53,18 @@ export function UsageTab({ account }: TabProps) {
       {range.interval && (
         <QueryState query={summary}>
           {({ rows }) => {
-            const row = rows.find((r) => r.line === 'GROUP' && r.key === account.id);
-            return (
-              <p className="text-sm">
-                {row ? <Ltr className="font-semibold">{formatInteger(row.consumedTokens, locale)}</Ltr> : t('noActivity')}
-              </p>
+            const row = rows.find((r) => r.key === account.id);
+            const count = (value: string) => <Ltr className="font-semibold">{formatInteger(value, locale)}</Ltr>;
+            return row ? (
+              <div className="grid justify-items-start gap-1 text-sm">
+                <span>{t('requests')} {count(row.requests)}</span>
+                <span>{t('inputTokens')} {count(row.inputTokens)}</span>
+                <span>{t('outputTokens')} {count(row.outputTokens)}</span>
+                <SourceMark source={row.usageSource} confidence={row.confidence} />
+                <UnknownAttempts count={row.unknownUsageAttempts} />
+              </div>
+            ) : (
+              <p className="text-sm">{t('noActivity')}</p>
             );
           }}
         </QueryState>

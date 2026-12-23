@@ -6,10 +6,14 @@ export type WindowBucket = (typeof WINDOW_BUCKETS)[number];
 
 const DAY = 86_400_000;
 
-/** By the length of the window: up to two days is short, up to ten is weekly, longer is monthly. */
-export function bucketOf(window: Pick<QuotaWindowDto, 'windowStart' | 'windowEnd'>, now = Date.now()): WindowBucket {
+/**
+ * By the size of the window: up to two days is short, up to ten is weekly, longer is monthly.
+ * The defined size or calendar unit decides; without either, the period now running does.
+ */
+export function bucketOf(window: Pick<QuotaWindowDto, 'windowStart' | 'windowEnd' | 'windowSeconds' | 'calendarUnit'>, now = Date.now()): WindowBucket {
+  if (window.calendarUnit) return window.calendarUnit === 'DAY' ? 'short' : window.calendarUnit === 'WEEK' ? 'weekly' : 'monthly';
   const end = window.windowEnd ? Date.parse(window.windowEnd) : now;
-  const length = end - Date.parse(window.windowStart);
+  const length = window.windowSeconds !== null ? window.windowSeconds * 1000 : end - Date.parse(window.windowStart);
   return length <= 2 * DAY ? 'short' : length <= 10 * DAY ? 'weekly' : 'monthly';
 }
 

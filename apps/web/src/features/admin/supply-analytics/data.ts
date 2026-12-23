@@ -5,11 +5,14 @@ import {
   supplyAccountEconomicsSchema,
   supplyAccountSchema,
   supplyEconomicsSummarySchema,
+  supplyPoolSchema,
+  supplyQuotaGroupSchema,
   type SupplyAccountDto,
 } from '@muxai/contracts';
 import { useQuery } from '@tanstack/react-query';
+import { z } from 'zod';
 import { apiData, apiPage } from '@/lib/api/client';
-import { BASE, seg, useProviders } from '../supply/shared.tsx';
+import { BASE, seg, useAgreements, useProviders } from '../supply/shared.tsx';
 import type { Interval } from './ranges.ts';
 
 export const KEY = ['admin', 'supply', 'analytics'] as const;
@@ -27,6 +30,20 @@ export function useSummary(groupBy: SummaryGroup, interval: Interval | null) {
     enabled: interval !== null,
     retry: false,
   });
+}
+
+export const usePools = () =>
+  useQuery({ queryKey: [...KEY, 'pools'], queryFn: async () => (await apiPage(`${BASE}/pools`, supplyPoolSchema, { limit: 100 })).data });
+export const useQuotaGroups = () =>
+  useQuery({ queryKey: [...KEY, 'groups'], queryFn: () => apiData(`${BASE}/quota-groups`, z.array(supplyQuotaGroupSchema)) });
+
+/** Names of the pools, groups or agreements a usage row refers to by ID. */
+export function useUsageNames(groupBy: string): ReadonlyMap<string, string> {
+  const pools = usePools();
+  const groups = useQuotaGroups();
+  const agreements = useAgreements();
+  const rows = groupBy === 'pool' ? pools.data : groupBy === 'group' ? groups.data : groupBy === 'agreement' ? agreements.data : undefined;
+  return new Map(rows?.map((r) => [r.id, r.name]));
 }
 
 export const quotaQuery = (accountId: string) => ({

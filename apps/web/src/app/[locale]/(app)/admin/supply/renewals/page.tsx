@@ -1,5 +1,5 @@
-import { PendingScreen } from '@/features/admin/supply/pending-screen';
+import { RenewalsScreen } from '@/features/admin/supply/renewals-screen';
 
 export default function Page() {
-  return <PendingScreen page="renewals" />;
+  return <RenewalsScreen />;
 }

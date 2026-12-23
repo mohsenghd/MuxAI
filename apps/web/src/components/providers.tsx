@@ -6,6 +6,7 @@ import { Direction } from 'radix-ui';
 import { useState, type ReactNode } from 'react';
 import { ApiError } from '@/lib/api/client';
 import { ME_KEY } from '@/lib/api/queries';
+import { StepUpDialog } from './step-up-dialog.tsx';
 
 export function Providers({ dir, children }: { dir: 'rtl' | 'ltr'; children: ReactNode }) {
   const [client] = useState(() => {
@@ -33,6 +34,7 @@ export function Providers({ dir, children }: { dir: 'rtl' | 'ltr'; children: Rea
       <Direction.Provider dir={dir}>
         <TooltipProvider delayDuration={200}>
           {children}
+          <StepUpDialog />
           <Toaster dir={dir} />
         </TooltipProvider>
       </Direction.Provider>

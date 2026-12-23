@@ -8,7 +8,7 @@ import {
   type FinancialReportDto,
   type ReportGroup,
 } from '@muxai/contracts';
-import { buttonVariants, Card, CardBody, CardHeader, EmptyState, Field, formatDateTime, formatDay, formatInteger, formatUsd, Ltr, moneyToNano, Select } from '@muxai/ui';
+import { buttonVariants, Card, CardBody, CardHeader, EmptyState, Field, formatDateTime, formatDay, formatInteger, formatPercent, formatUsd, Ltr, moneyToNano, Select } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { ChartColumn, Download } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -23,6 +23,7 @@ import { useUiLocale } from '@/lib/locale';
 import { SpendChart } from '../overview/spend-chart.tsx';
 import { Margin, PendingCost } from './margin.tsx';
 import { useAdminModels } from './models-routes.tsx';
+import { ProfitBasis } from './supply-analytics/marks.tsx';
 
 const BASE = '/api/admin/billing';
 
@@ -48,6 +49,47 @@ function Bars({ rows }: { rows: { key: string; label: string; amount: string }[]
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The fixed price of capacity, taken off once for the whole range. */
+function FixedCapacity({ supply }: { supply: NonNullable<FinancialReportDto['supply']> }) {
+  const t = useTranslations('admin.report.supply');
+  const locale = useUiLocale();
+  const usd = (value: string) => <bdi>{formatUsd(value, locale, { precision: 'cost' })}</bdi>;
+  return (
+    <Card>
+      <CardHeader title={t('title')} description={t('hint')} />
+      <CardBody className="grid gap-3">
+        <ProfitBasis basis={supply.requestProfitBasis} />
+        <Stats
+          items={[
+            [t('fixedCost'), usd(supply.fixedCapacityCost)],
+            [t('invoicedFees'), usd(supply.invoicedUsageFees)],
+            [t('profitAfter'), usd(supply.grossProfitAfterFixedCapacity)],
+            [
+              t('marginAfter'),
+              supply.grossMarginAfterFixedCapacityBps === null ? (
+                <span key="m" className="text-sm font-normal text-fg-muted">{t('noMargin')}</span>
+              ) : (
+                formatPercent(supply.grossMarginAfterFixedCapacityBps, locale)
+              ),
+            ],
+          ]}
+        />
+      </CardBody>
+      <QueryTable
+        query={{ data: supply.accounts, error: null, refetch: () => undefined }}
+        label={t('title')}
+        empty={t('empty')}
+        rowKey={(a) => a.accountId ?? 'agreement'}
+        columns={[
+          { header: t('account'), cell: (a) => <bdi>{a.accountId === null ? t('agreementCost') : (a.accountName ?? a.accountId)}</bdi> },
+          { header: t('fixedCost'), cell: (a) => usd(a.fixedCapacityCost) },
+          { header: t('invoicedFees'), cell: (a) => usd(a.invoicedUsageFees) },
+        ]}
+      />
+    </Card>
   );
 }
 
@@ -83,7 +125,13 @@ function Result({ report }: { report: FinancialReportDto }) {
         items={[
           [metrics('netServiceRevenue'), usd(totals.netServiceRevenue)],
           [metrics('supplierCost'), usd(totals.supplierCost)],
-          [metrics('grossProfit'), usd(totals.grossProfit)],
+          [
+            metrics('grossProfit'),
+            <span key="p">
+              {usd(totals.grossProfit)}
+              {totals.grossProfitBasis === 'BEFORE_FIXED_CAPACITY_COST' && <ProfitBasis basis={totals.grossProfitBasis} pending={totals.pendingCostRecords} />}
+            </span>,
+          ],
           [metrics('grossMargin'), <Margin key="m" bps={totals.grossMarginBps} pending={totals.pendingCostRecords} />],
           [t('requests'), n(volume.requests)],
           [t('activeWorkspaces'), n(volume.activeWorkspaces)],
@@ -97,6 +145,7 @@ function Result({ report }: { report: FinancialReportDto }) {
           {t('unallocated')} {usd(report.unallocatedSubscriptionRevenue)}
         </p>
       )}
+      {report.supply && <FixedCapacity supply={report.supply} />}
       {!hasAmounts ? (
         <Card>
           <EmptyState icon={ChartColumn} title={t('noData')} description={t('noDataBody')} />

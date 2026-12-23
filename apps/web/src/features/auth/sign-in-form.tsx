@@ -2,10 +2,10 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { loginRequestSchema, type LoginRequest } from '@muxai/contracts';
-import { Badge, Button, Card, Field, Input, Logo } from '@muxai/ui';
+import { Badge, Button, Card, Field, Input, Logo, normalizeDigits } from '@muxai/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { LanguageSwitcher } from '@/components/language-switcher';
 import { Link, useRouter } from '@/i18n/navigation';
@@ -35,6 +35,12 @@ export function SignInForm() {
     },
   });
 
+  // Asked for only after the password was accepted and the account has a second factor.
+  const [needsCode, setNeedsCode] = useState(false);
+  const [code, setCode] = useState('');
+  const loginCode = login.error instanceof ApiError ? login.error.code : null;
+  if (!needsCode && loginCode === 'SECOND_FACTOR_REQUIRED') setNeedsCode(true);
+
   // Covers both a fresh login and a visitor who already has a session.
   const user = me.data;
   useEffect(() => {
@@ -43,11 +49,13 @@ export function SignInForm() {
   }, [user, router]);
 
   const { errors } = form.formState;
-  const failure = login.error
-    ? login.error instanceof ApiError && login.error.code === 'INVALID_CREDENTIALS'
-      ? t('invalidCredentials')
-      : message(login.error)
-    : null;
+  // Being asked for the code is the next step, not a failure.
+  const failure =
+    login.error && loginCode !== 'SECOND_FACTOR_REQUIRED'
+      ? loginCode === 'INVALID_CREDENTIALS'
+        ? t('invalidCredentials')
+        : message(login.error)
+      : null;
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -73,7 +81,7 @@ export function SignInForm() {
           <form
             className="grid grid-cols-1 gap-4"
             noValidate
-            onSubmit={form.handleSubmit((values) => login.mutate(values))}
+            onSubmit={form.handleSubmit((values) => login.mutate(needsCode ? { ...values, code: normalizeDigits(code).trim() } : values))}
           >
             <Field id="email" label={t('email')} error={errors.email && t('emailInvalid')}>
               <Input
@@ -97,6 +105,11 @@ export function SignInForm() {
                 {...form.register('password')}
               />
             </Field>
+            {needsCode && (
+              <Field id="code" label={t('code')} hint={t('codeHint')}>
+                <Input id="code" dir="ltr" inputMode="text" autoComplete="one-time-code" autoFocus value={code} onChange={(e) => setCode(e.target.value)} />
+              </Field>
+            )}
             {failure && (
               <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-danger">
                 {failure}

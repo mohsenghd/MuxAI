@@ -1,7 +1,7 @@
 'use client';
 
-import type { UsageConfidence, UsageSource } from '@muxai/contracts';
-import { Badge, Button, cn, formatDateTime, formatPercent, formatUsd, Input, Ltr, type UiLocale } from '@muxai/ui';
+import type { GrossProfitBasis, SupplyProfitBasis, UsageConfidence, UsageSource } from '@muxai/contracts';
+import { Badge, Button, cn, formatDateTime, formatInteger, formatPercent, formatUsd, Input, Ltr, type UiLocale } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
 import { useUiLocale } from '@/lib/locale';
@@ -70,15 +70,24 @@ export function SyntheticNotice({ show }: { show: boolean }) {
   return <p className="rounded-md border border-dashed border-border-strong px-3 py-2 text-sm">{t('syntheticNotice')}</p>;
 }
 
-/** States what a supply profit has deducted. */
-export function ProfitBasis({ pending = 0 }: { pending?: number }) {
+export type ProfitBasisValue = SupplyProfitBasis | GrossProfitBasis | 'CONTRIBUTION_BEFORE_FIXED_CAPACITY_COST';
+
+/** States what a profit has deducted, as the server says. */
+export function ProfitBasis({ basis, pending = 0 }: { basis: ProfitBasisValue; pending?: number }) {
   const t = useTranslations('supply-analytics.common');
   return (
     <span className="block text-xs text-fg-muted" data-testid="profit-basis">
-      {t('basisFull')}
+      {t(`basis.${basis}`)}
       {pending > 0 && <span className="block">{t('upperBound')}</span>}
     </span>
   );
+}
+
+/** Attempts whose usage nobody counted, next to the figure they affect. */
+export function UnknownAttempts({ count }: { count: number | string }) {
+  const t = useTranslations('supply-analytics.common');
+  const locale = useUiLocale();
+  return <span className="block text-xs text-fg-muted">{t('unknownAttempts', { count: formatInteger(count, locale) })}</span>;
 }
 
 /** Forecasts and planning figures sit apart from results, in a dashed box with a label. */

@@ -99,3 +99,16 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
   fa/en at 1440 and 375, no horizontal page overflow. Forms and actions not exercised in the browser.
 - Next: Wave 2 routing/incidents/renewals/overview/bulk; run everything against the real API at S-G2.
 - `next dev` with `NEXT_DIST_DIR` rewrites `next-env.d.ts`; restore it after a run.
+
+## 2026-12-23 — Phase 2 Wave 2 (Claude Sonnet 5.6, claude-sonnet-5-6)
+
+- Built: Supply overview, Renewals, bulk actions, CSV import (dry run first) and export, quota groups, workspace
+  supply profiles, credential link/unlink, routing policies and preview, read-only simulator, routing activity tab
+  (SOL's charts), incidents and enforcement holds, expiry notifications, SOL's drawer tabs re-exported.
+- Followed contract changes: `currentTerm.currentLandedCost`, plan `supplierName`, `windowSeconds`/`calendarUnit`,
+  overview profit basis and usage certainty, nullable `openHoldIds`.
+- Checks (13:30 local): typecheck clean, eslint clean, `next build` passed. Web tests 61 passed, 3 failed: all in
+  SOL's `test/supply-analytics.test.tsx`, whose fixtures lack the newly required contract fields.
+- Browser: Edge against a throwaway mock only (not the real API), fa/en at 1440 and 375.
+- Open: verify forms against the real API at S-G2; per-row quota calls remain (`quota-summaries` returns only the
+  tightest window, the table shows three); Wave 3 is H3 screens, H8 CSP nonces and accessibility pass.

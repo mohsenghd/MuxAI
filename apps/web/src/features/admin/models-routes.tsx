@@ -8,6 +8,11 @@ import {
   modelKindSchema,
   createRouteCostSchema,
   createRouteSchema,
+  CAPACITY_SUPPLY_TYPES,
+  formatNanoUsd,
+  SUPPLY_ADMIN_BASE,
+  supplyAccountSchema,
+  supplyCostRateSchema,
   modelCapabilitiesDtoSchema,
   providerDtoSchema,
   routeCostDtoSchema,
@@ -28,7 +33,7 @@ import { DataTable } from '@/components/data-table';
 import { QueryState } from '@/components/page';
 import { Status } from '@/components/status';
 import { ViewDialog } from '@/components/view-dialog';
-import { apiData } from '@/lib/api/client';
+import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 
 export function useAdminModels() {
@@ -215,6 +220,52 @@ function CostHistory({ routeId }: { routeId: string }) {
   );
 }
 
+/**
+ * A capacity route has no per-request cost: the capacity was bought for a fixed price. What the
+ * accounts behind it plan with is shown as a range, and called what it is.
+ */
+function CapacityCost({ route }: { route: AdminRouteDto }) {
+  const t = useTranslations('admin.models');
+  const locale = useUiLocale();
+  const rates = useQuery({
+    queryKey: ['admin', 'supply', 'planning-rates', route.modelId, route.providerId],
+    queryFn: async () => {
+      const [accounts, page] = await Promise.all([
+        apiPage(`${SUPPLY_ADMIN_BASE}/accounts`, supplyAccountSchema, { limit: 100 }),
+        apiPage(`${SUPPLY_ADMIN_BASE}/cost-rates`, supplyCostRateSchema, { current: 'true', modelId: route.modelId, limit: 100 }),
+      ]);
+      // Per account of this provider: the model's own row, otherwise the account's default row.
+      return accounts.data
+        .filter((a) => a.providerId === route.providerId)
+        .flatMap((a) => {
+          const own = page.data.filter((r) => r.accountId === a.id);
+          const rate = own.find((r) => r.modelId === route.modelId) ?? own.find((r) => r.modelId === null);
+          return rate ? [rate] : [];
+        });
+    },
+  });
+  const range = (key: 'input' | 'output') => {
+    const values = (rates.data ?? []).map((r) => moneyToNano(r.unitCosts[key]) + moneyToNano(r.incrementalUnitCosts[key]));
+    const low = values.reduce((a, b) => (b < a ? b : a));
+    const high = values.reduce((a, b) => (b > a ? b : a));
+    const usd = (value: bigint) => formatUsd(formatNanoUsd(value), locale, { precision: 'cost' });
+    return low === high ? usd(low) : `${usd(low)} – ${usd(high)}`;
+  };
+  return (
+    <span className="grid gap-0.5" data-testid="capacity-cost">
+      <span>{t('fixedCapacity')}</span>
+      {rates.data && rates.data.length > 0 ? (
+        <span className="text-xs text-fg-muted">
+          {t('planningRange', { input: range('input'), output: range('output') })}
+          <span className="block">{t('planningFigure')}</span>
+        </span>
+      ) : (
+        <span className="text-xs text-fg-muted">{rates.isPending ? '…' : t('noPlanningRate')}</span>
+      )}
+    </span>
+  );
+}
+
 function RouteActions({ route }: { route: AdminRouteDto }) {
   const t = useTranslations('admin.models');
   const priceFields = usePriceFields();
@@ -380,7 +431,11 @@ export function ModelsAndRoutes() {
                     { header: t('priority'), cell: (r) => formatInteger(r.priority, locale) },
                     {
                       header: t('landedCost'),
-                      cell: (r) => (r.currentCost ? <PriceLines prices={r.currentCost.landedCosts} /> : t('noCost')),
+                      cell: (r) => {
+                        if (r.currentCost) return <PriceLines prices={r.currentCost.landedCosts} />;
+                        const supplyType = providers.data?.find((p) => p.id === r.providerId)?.supplyType;
+                        return (CAPACITY_SUPPLY_TYPES as readonly string[]).includes(supplyType ?? '') ? <CapacityCost route={r} /> : t('noCost');
+                      },
                     },
                   ]}
                   actions={(r) => <RouteActions route={r} />}

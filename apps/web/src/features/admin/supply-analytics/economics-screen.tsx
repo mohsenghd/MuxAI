@@ -13,8 +13,7 @@ import { useUiLocale } from '@/lib/locale';
 import { BASE, useAdminModels, useValueLabel } from '../supply/shared.tsx';
 import { AccountEconomics } from './account-economics.tsx';
 import { KEY, SUMMARY_GROUPS, useAccounts, useSummary, useSyntheticAccounts, type SummaryGroup } from './data.ts';
-import { perMillionTokens } from './figures.ts';
-import { Amount, EstimateBox, Percent, ProfitBasis, RangePicker, SourceMark, Stat, Stats, SyntheticBadge, SyntheticNotice, Unknown, useRange } from './marks.tsx';
+import { Amount, EstimateBox, Percent, ProfitBasis, RangePicker, SourceMark, Stat, Stats, SyntheticBadge, SyntheticNotice, Unknown, UnknownAttempts, useRange } from './marks.tsx';
 
 function Totals() {
   const t = useTranslations('supply-analytics.economics');
@@ -47,27 +46,30 @@ function Totals() {
                 <div className="grid gap-4">
                   <Stats>
                     <Stat label={t('procurementPaid')}><Amount value={totals.procurementPaid} /></Stat>
+                    <Stat label={t('purchaseCost')}><Amount value={totals.purchaseCost} /></Stat>
+                    <Stat label={t('landedCost')}><Amount value={totals.landedCost} /></Stat>
                     <Stat label={t('recognized')}><Amount value={totals.recognizedExpense} /></Stat>
                     <Stat label={t('incremental')}><Amount value={totals.incrementalExpense} /></Stat>
                     <Stat label={t('revenue')}><Amount value={totals.attributedNetRevenue} /></Stat>
                     <Stat label={t('grossProfit')}>
                       <Amount value={totals.grossProfit} />
-                      <ProfitBasis pending={totals.pendingCostRecords} />
+                      <ProfitBasis basis={totals.grossProfitBasis} pending={totals.pendingCostRecords} />
                     </Stat>
                     <Stat label={t('grossMargin')}>{margin}</Stat>
-                    <Stat label={t('costPerMillion')}>
-                      <Amount value={perMillionTokens(totals.recognizedExpense, totals.consumedTokens)} reason={t('whyNoTokens')} />
-                      <span className="block text-xs font-normal text-fg-muted">{t('derived')}</span>
+                    <Stat label={t('costPerMillion')}><Amount value={totals.costPerMillionTokens} reason={t('whyNoTokens')} /></Stat>
+                    <Stat label={t('revenuePerMillion')}><Amount value={totals.revenuePerMillionTokens} reason={t('whyNoTokens')} /></Stat>
+                    <Stat label={t('tokens')}>
+                      {formatInteger(totals.consumedTokens, locale)}
+                      <span className="block font-normal">
+                        <SourceMark source={totals.usageSource} confidence={totals.confidence} />
+                        <UnknownAttempts count={totals.unknownUsageAttempts} />
+                      </span>
                     </Stat>
-                    <Stat label={t('revenuePerMillion')}>
-                      <Amount value={perMillionTokens(totals.attributedNetRevenue, totals.consumedTokens)} reason={t('whyNoTokens')} />
-                      <span className="block text-xs font-normal text-fg-muted">{t('derived')}</span>
-                    </Stat>
-                    <Stat label={t('tokens')}>{formatInteger(totals.consumedTokens, locale)}</Stat>
                     <Stat label={t('pending')}>{formatInteger(totals.pendingCostRecords, locale)}</Stat>
                     <Stat label={t('promo')}><Amount value={totals.promoUsage} /></Stat>
                     <Stat label={t('subscriptionValue')}><Amount value={totals.subscriptionUsageValue} /></Stat>
                   </Stats>
+                  <p className="text-xs text-fg-muted">{t('costScope')}</p>
                   <DataTable<SupplyEconomicsRowDto>
                     label={t('breakdown')}
                     rows={rows}
@@ -92,7 +94,7 @@ function Totals() {
                         cell: (r) => (
                           <span>
                             <Amount value={r.grossProfit} />
-                            <ProfitBasis pending={r.pendingCostRecords} />
+                            <ProfitBasis basis={r.grossProfitBasis} pending={r.pendingCostRecords} />
                           </span>
                         ),
                       },
@@ -100,7 +102,18 @@ function Totals() {
                         header: t('grossMargin'),
                         cell: (r) => <Percent bps={r.grossMarginBps} reason={r.pendingCostRecords > 0 ? t('whyPending') : t('whyNoRevenue')} />,
                       },
-                      { header: t('tokens'), cell: (r) => <Ltr>{formatInteger(r.consumedTokens, locale)}</Ltr> },
+                      {
+                        header: t('tokens'),
+                        cell: (r) => (
+                          <span className="grid justify-items-start gap-1">
+                            <Ltr>{formatInteger(r.consumedTokens, locale)}</Ltr>
+                            <SourceMark source={r.usageSource} confidence={r.confidence} />
+                            <UnknownAttempts count={r.unknownUsageAttempts} />
+                          </span>
+                        ),
+                      },
+                      { header: t('costPerMillion'), cell: (r) => <Amount value={r.costPerMillionTokens} reason={t('whyNoTokens')} /> },
+                      { header: t('revenuePerMillion'), cell: (r) => <Amount value={r.revenuePerMillionTokens} reason={t('whyNoTokens')} /> },
                       { header: t('pending'), cell: (r) => formatInteger(r.pendingCostRecords, locale) },
                     ]}
                   />

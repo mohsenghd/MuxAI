@@ -20,6 +20,13 @@ export function QuotaTable({ windows, owner }: { windows: QuotaWindowDto[]; owne
       {formatInteger(value, locale)}
     </bdi>
   );
+  const size = (w: QuotaWindowDto) => {
+    if (w.calendarUnit) return t(`calendar.${w.calendarUnit}`);
+    if (w.windowSeconds === null) return '';
+    const s = w.windowSeconds;
+    const [unit, length] = s % 86_400 === 0 ? (['day', s / 86_400] as const) : s % 3600 === 0 ? (['hour', s / 3600] as const) : s % 60 === 0 ? (['minute', s / 60] as const) : (['second', s] as const);
+    return new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US', { style: 'unit', unit, unitDisplay: 'long' }).format(length);
+  };
   return (
     <DataTable<QuotaWindowDto>
       label={t('title')}
@@ -34,7 +41,7 @@ export function QuotaTable({ windows, owner }: { windows: QuotaWindowDto[]; owne
           header: t('window'),
           cell: (w) => (
             <span>
-              {`${label(w.unit)} · ${t(`kinds.${w.windowKind}`)}`}
+              {[label(w.unit), t(`kinds.${w.windowKind}`), size(w)].filter(Boolean).join(' · ')}
               {w.label && <bdi className="block text-xs text-fg-muted">{w.label}</bdi>}
             </span>
           ),

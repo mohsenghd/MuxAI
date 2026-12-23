@@ -191,6 +191,16 @@ function Users() {
                 submit={() => apiData(`/api/admin/users/${u.id}/password-reset`, createdPasswordResetSchema, { method: 'POST' })}
                 result={(r) => <LinkResult testId="reset-link" value={r.resetUrl} email={u.email} warning={t('resetWarning')} />}
               />
+              {u.id !== me.data?.user.id && u.secondFactorEnabled && (
+                <ConfirmButton
+                  testId="second-factor-reset"
+                  label={t('resetFactor')}
+                  title={t('resetFactor')}
+                  description={t('resetFactorBody', { email: u.email })}
+                  success={t('saved')}
+                  action={() => apiData(`/api/admin/users/${u.id}/second-factor/reset`, adminUserDtoSchema, { method: 'POST' })}
+                />
+              )}
               {u.id !== me.data?.user.id && (
                 <ConfirmButton
                   label={u.isPlatformOperator ? t('removeOperator') : t('makeOperator')}

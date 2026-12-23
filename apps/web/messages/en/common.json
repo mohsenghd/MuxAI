@@ -73,7 +73,16 @@
     "time": "Time",
     "action": "Action",
     "actor": "Actor",
-    "target": "Target"
+    "target": "Target",
+    "actions": {
+      "second_factor_enrolment_started": "Two-step sign-in setup started",
+      "second_factor_enabled": "Two-step sign-in turned on",
+      "second_factor_disabled": "Two-step sign-in turned off",
+      "second_factor_reset": "Two-step sign-in reset by an operator",
+      "second_factor_verified": "Second factor confirmed",
+      "second_factor_recovery_codes_replaced": "Recovery codes replaced",
+      "second_factor_recovery_code_used": "Recovery code used"
+    }
   },
   "limits": {
     "title": "Request and token limits",
@@ -156,5 +165,12 @@
     "image": "Image studio",
     "audio": "Audio studio",
     "video": "Video studio"
+  },
+  "stepUp": {
+    "title": "Confirm it is you",
+    "body": "This action needs a fresh code from your authenticator app. It is repeated after the code is accepted.",
+    "code": "Code",
+    "codeHint": "Six digits from the app, or a recovery code.",
+    "confirm": "Confirm and continue"
   }
 }

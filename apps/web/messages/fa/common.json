@@ -73,7 +73,16 @@
     "time": "زمان",
     "action": "رویداد",
     "actor": "انجام‌دهنده",
-    "target": "هدف"
+    "target": "هدف",
+    "actions": {
+      "second_factor_enrolment_started": "آغاز راه‌اندازی ورود دومرحله‌ای",
+      "second_factor_enabled": "روشن شدن ورود دومرحله‌ای",
+      "second_factor_disabled": "خاموش شدن ورود دومرحله‌ای",
+      "second_factor_reset": "بازنشانی ورود دومرحله‌ای به دست اپراتور",
+      "second_factor_verified": "تأیید عامل دوم",
+      "second_factor_recovery_codes_replaced": "جایگزینی کدهای بازیابی",
+      "second_factor_recovery_code_used": "استفاده از کد بازیابی"
+    }
   },
   "limits": {
     "title": "محدودیت‌های درخواست و توکن",
@@ -156,5 +165,12 @@
     "image": "استودیو تصویر",
     "audio": "استودیو صدا",
     "video": "استودیو ویدیو"
+  },
+  "stepUp": {
+    "title": "تأیید هویت",
+    "body": "این کار به کد تازه‌ای از برنامه احراز هویت نیاز دارد. پس از پذیرش کد، دوباره اجرا می‌شود.",
+    "code": "کد",
+    "codeHint": "شش رقم از برنامه، یا یک کد بازیابی.",
+    "confirm": "تأیید و ادامه"
   }
 }

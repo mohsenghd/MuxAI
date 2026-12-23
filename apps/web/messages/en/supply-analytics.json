@@ -4,8 +4,14 @@
     "notAvailable": "Not available yet",
     "synthetic": "Synthetic / demo",
     "syntheticNotice": "Some figures here come from the synthetic demo supplier. They are not real supplier capacity.",
-    "basisFull": "Profit basis: full (fixed subscription cost deducted)",
-    "upperBound": "Upper bound: some usage costs are still pending."
+    "upperBound": "Upper bound: some usage costs are still pending.",
+    "basis": {
+      "FULL": "Profit basis: full (fixed capacity cost and usage fees deducted)",
+      "BEFORE_UNUSED_CAPACITY_COST": "Profit basis: before unused capacity cost (that cost is a row of its own)",
+      "BEFORE_FIXED_CAPACITY_COST": "Profit basis: before fixed capacity cost",
+      "CONTRIBUTION_BEFORE_FIXED_CAPACITY_COST": "Profit basis: request contribution before fixed capacity cost"
+    },
+    "unknownAttempts": "Attempts with unknown usage: {count}"
   },
   "range": {
     "label": "Time range",
@@ -48,18 +54,26 @@
       "agreement": "No agreements yet."
     },
     "truncated": "Only the first 100 accounts are shown.",
-    "tokensTitle": "Processed tokens",
+    "tokensTitle": "Requests and tokens",
     "tokensHint": "Totals for the chosen time range.",
     "total": "Total:",
-    "noActivity": "No tokens are recorded in this range.",
-    "tokensSource": "Source: MuxAI request records. The server gives no per-total confidence, and attempts without a usable usage figure are not included.",
-    "noGroupTotals": "Time-range totals per shared quota group are not provided by the server. Its quota windows are shown below.",
+    "noActivity": "Nothing is recorded in this range.",
+    "tokensSource": "Counted by the capacity engine at the time each attempt was settled. This is not billing.",
     "windowsTitle": "Quota windows now",
     "windowsHint": "Current windows, independent of the time range above. Each unit is separate; units are never added together.",
-    "requestsTitle": "Request counts over time",
-    "requestsBody": "The server has no usage endpoint with request counts yet.",
     "trendTitle": "Usage trend",
-    "trendBody": "The server does not provide a time series yet."
+    "trendBody": "The server gives a time series for all supply only, not for one account.",
+    "requests": "Requests",
+    "inputTokens": "Input tokens (cached included)",
+    "outputTokens": "Output tokens",
+    "rowRequests": "Requests: {count}",
+    "outsidePools": "Outside every pool",
+    "outsideGroups": "Outside every group",
+    "nestedGroups": "An account in nested groups counts in each of them, so rows may add up to more than the total.",
+    "requestsOverTime": "Requests over time",
+    "tokensOverTime": "Tokens over time",
+    "peak": "(peak {value} per step)",
+    "asTable": "Show as a list"
   },
   "quota": {
     "title": "Quota windows",
@@ -93,7 +107,12 @@
     },
     "inFlight": "Requests running now: {count}",
     "unread": "Quota could not be read, so it is unknown: {names}",
-    "undefined": "No quota defined, capacity unknown: {names}"
+    "undefined": "No quota defined, capacity unknown: {names}",
+    "calendar": {
+      "DAY": "daily",
+      "WEEK": "weekly",
+      "MONTH": "monthly"
+    }
   },
   "prices": {
     "input": "Input per 1M tokens",
@@ -129,7 +148,6 @@
     "returnOnCost": "Gross return on cost",
     "costPerMillion": "Cost per 1M tokens",
     "revenuePerMillion": "Revenue per 1M tokens",
-    "derived": "Calculated from the totals shown here",
     "tokens": "Consumed tokens",
     "pending": "Pending cost records",
     "unknownUsage": "Attempts with unknown usage",
@@ -195,7 +213,8 @@
     "rateBasis": "Basis",
     "stated": "Stated by an operator",
     "computed": "Computed from landed cost",
-    "validFrom": "Valid from"
+    "validFrom": "Valid from",
+    "costScope": "Purchase and landed cost are the whole cost of what was in service in this range, not only the part that falls into it, so they do not add up over adjacent ranges. Recognised expense is the part that falls into the range."
   },
   "breaches": {
     "title": "Margin breaches",

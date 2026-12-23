@@ -43,5 +43,6 @@
   "USER": "User",
   "API_KEY": "API key",
   "SYSTEM": "System",
-  "PLATFORM": "Platform staff"
+  "PLATFORM": "Platform staff",
+  "INTERRUPTED": "Interrupted (outcome unknown)"
 }

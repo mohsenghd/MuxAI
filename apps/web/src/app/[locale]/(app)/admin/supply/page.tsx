@@ -1,5 +1,5 @@
-import { PendingScreen } from '@/features/admin/supply/pending-screen';
+import { OverviewScreen } from '@/features/admin/supply/overview-screen';
 
 export default function Page() {
-  return <PendingScreen page="overview" />;
+  return <OverviewScreen />;
 }

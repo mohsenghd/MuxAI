@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // All API answers here are stubs; nothing in this file talks to the real API.
-import { quotaWindowSchema, routingDistributionSchema, supplyAccountEconomicsSchema, type QuotaWindowDto, type SupplyAccountEconomicsDto } from '@muxai/contracts';
+import { quotaWindowSchema, routingDistributionSchema, supplyAccountEconomicsSchema, supplyUsageSchema, type QuotaWindowDto, type SupplyAccountDto, type SupplyAccountEconomicsDto } from '@muxai/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -11,8 +11,11 @@ import supply from '../messages/en/supply.json';
 import analytics from '../messages/en/supply-analytics.json';
 import { AccountFigures } from '../src/features/admin/supply-analytics/account-economics.tsx';
 import { accountDrawerTabs } from '../src/features/admin/supply-analytics/account-drawer-tabs.ts';
-import { perMillionTokens, shareBps } from '../src/features/admin/supply-analytics/figures.ts';
+import { shareBps } from '../src/features/admin/supply-analytics/figures.ts';
 import { RoutingCharts, Distribution } from '../src/features/admin/supply-analytics/routing-charts.tsx';
+import { HistoryTab } from '../src/features/admin/supply-analytics/account-tabs.tsx';
+import { ProfitBasis } from '../src/features/admin/supply-analytics/marks.tsx';
+import { UsageFigures } from '../src/features/admin/supply-analytics/usage-report.tsx';
 import { QuotaTable } from '../src/features/admin/supply-analytics/quota-table.tsx';
 import { intervalOf } from '../src/features/admin/supply-analytics/ranges.ts';
 
@@ -41,6 +44,8 @@ const window = (extra: Partial<QuotaWindowDto> = {}) =>
     scopeId: 'a1',
     unit: 'REQUESTS',
     windowKind: 'FIXED',
+    windowSeconds: 18000,
+    calendarUnit: null,
     modelIds: null,
     label: null,
     allowance: '900000000000000001',
@@ -60,11 +65,7 @@ const window = (extra: Partial<QuotaWindowDto> = {}) =>
   });
 
 describe('figures', () => {
-  it('divides money by tokens in integers, rounding half up, and has no figure without tokens', () => {
-    expect(perMillionTokens('120.000000000', '3000000')).toBe('40.000000000');
-    expect(perMillionTokens('0.000000001', '2000000')).toBe('0.000000001');
-    expect(perMillionTokens('-1.000000000', '3000000')).toBe('-0.333333333');
-    expect(perMillionTokens('5.000000000', '0')).toBeNull();
+  it('scales bar lengths in integers', () => {
     expect(shareBps('5', 10n)).toBe(5000);
     expect(shareBps('0', 0n)).toBe(0);
   });
@@ -125,6 +126,9 @@ const economics = (actual: Partial<SupplyAccountEconomicsDto['actual']> = {}) =>
       promoUsage: '0.000000000',
       subscriptionUsageValue: '0.000000000',
       grossProfit: '110.000000000',
+      grossProfitBasis: 'FULL',
+      usageSource: 'MEASURED',
+      confidence: 'HIGH',
       grossMarginBps: null,
       returnOnCostBps: null,
       pendingCostRecords: 2,
@@ -145,7 +149,7 @@ const economics = (actual: Partial<SupplyAccountEconomicsDto['actual']> = {}) =>
 describe('account economics', () => {
   it('states the profit basis, flags an upper bound and never turns an unknown into zero', () => {
     view(<AccountFigures data={economics()} />);
-    expect(screen.getByTestId('profit-basis').textContent).toContain(analytics.common.basisFull);
+    expect(screen.getByTestId('profit-basis').textContent).toContain(analytics.common.basis.FULL);
     expect(screen.getByTestId('profit-basis').textContent).toContain(analytics.common.upperBound);
     expect(screen.getByText('$110.00')).toBeTruthy();
     const unknown = screen.getAllByTestId('unknown').map((n) => n.textContent);
@@ -208,5 +212,86 @@ describe('routing charts', () => {
     expect(await screen.findByText(analytics.routing.requestsBody)).toBeTruthy();
     expect(screen.getByText(analytics.routing.refusalsBody)).toBeTruthy();
     expect(screen.queryAllByTestId('bar-list')).toHaveLength(0);
+  });
+});
+
+describe('server figures', () => {
+  it("shows the server's cost per million tokens and its usage certainty, deriving nothing", () => {
+    // Deliberately not 120 / 3,000,000 tokens: whatever the server says is what is shown.
+    view(<AccountFigures data={economics({ consumedTokens: '3000000', costPerMillionTokens: '41.500000000', usageSource: 'ESTIMATED', confidence: 'LOW' })} />);
+    expect(screen.getByText('$41.50')).toBeTruthy();
+    expect(screen.getAllByTestId('source-mark')[0]!.getAttribute('data-estimate')).toBe('true');
+  });
+
+  it('labels every profit basis', () => {
+    const values = ['FULL', 'BEFORE_UNUSED_CAPACITY_COST', 'BEFORE_FIXED_CAPACITY_COST', 'CONTRIBUTION_BEFORE_FIXED_CAPACITY_COST'] as const;
+    view(
+      <>
+        {values.map((basis) => (
+          <ProfitBasis key={basis} basis={basis} />
+        ))}
+      </>,
+    );
+    expect(screen.getAllByTestId('profit-basis').map((n) => n.textContent)).toEqual(values.map((v) => analytics.common.basis[v]));
+  });
+
+  it('shows usage totals, rows outside every pool and the time series as reported', () => {
+    const figures = { requests: '2', inputTokens: '10', outputTokens: '5', unknownUsageAttempts: '1', usageSource: 'ESTIMATED', confidence: 'LOW' };
+    view(
+      <UsageFigures
+        groupBy="pool"
+        data={supplyUsageSchema.parse({
+          from: '2026-12-23T09:00:00.000Z',
+          to: '2026-12-23T10:00:00.000Z',
+          stepSeconds: 60,
+          totals: figures,
+          rows: [{ key: null, label: null, ...figures }],
+          series: [{ at: '2026-12-23T09:00:00.000Z', requests: '2', tokens: '15' }],
+        })}
+      />,
+    );
+    expect(screen.getByText(analytics.usage.outsidePools)).toBeTruthy();
+    expect(screen.getAllByTestId('series')).toHaveLength(2);
+    expect(screen.getAllByTestId('source-mark').every((n) => n.getAttribute('data-estimate') === 'true')).toBe(true);
+    expect(screen.getAllByText('Attempts with unknown usage: 1')).toHaveLength(2);
+  });
+});
+
+describe('request history', () => {
+  const account = { id: 'a1' } as SupplyAccountDto;
+  const decision = {
+    id: 'd1',
+    requestId: 'req_history_1',
+    workspaceId: 'w1',
+    modelId: 'synthetic-chat',
+    surface: 'api',
+    outcome: 'FAILED',
+    modelPolicy: { policyId: null, version: null, strategy: 'SUBSCRIPTION_PREFERRED' },
+    poolPolicies: [],
+    candidates: [],
+    omitted: 0,
+    chosen: { routeId: 'r1', accountId: 'a1', poolId: null },
+    attempts: 2,
+    failovers: 1,
+    createdAt: '2026-12-23T09:00:00.000Z',
+  };
+  const notFound = () => new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: 'x' } }), { status: 404 });
+
+  it('lists the routing decisions of this account only', async () => {
+    const asked: string[] = [];
+    view(<HistoryTab account={account} />, async (url) => {
+      if (!url.includes('routing/decisions')) return emptyList(url);
+      asked.push(url);
+      return new Response(JSON.stringify({ data: [decision], nextCursor: null }));
+    });
+    expect((await screen.findAllByText('req_history_1')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(analytics.history.routingOutcomes.FAILED).length).toBeGreaterThan(0);
+    expect(asked.every((url) => url.includes('accountId=a1'))).toBe(true);
+  });
+
+  it('says it is not available when the route does not exist', async () => {
+    view(<HistoryTab account={account} />, async (url) => (url.includes('routing/decisions') ? notFound() : emptyList(url)));
+    expect(await screen.findByText(analytics.history.requestsBody)).toBeTruthy();
+    expect(screen.queryByText('req_history_1')).toBeNull();
   });
 });

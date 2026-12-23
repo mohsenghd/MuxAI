@@ -2,6 +2,7 @@
 
 import {
   supplyAccountEventSchema,
+  linkSupplyCredentialSchema,
   supplyAccountSchema,
   supplyCredentialSchema,
   supplyPoolSchema,
@@ -14,13 +15,16 @@ import { Dialog, DialogContent, formatCalendarDate, formatDateTime, formatUsd, f
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
+import { ActionDialog, text } from '@/components/action-dialog';
+import { ConfirmButton } from '@/components/confirm';
 import { PagedTable, QueryTable } from '@/components/data-table';
 import { QueryState } from '@/components/page';
 import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { AccountActions } from './account-actions.tsx';
 import { analyticsTabs } from './account-drawer-tabs.ts';
-import { BASE, Facts, seg, SupplyStatus, useAdminModels, useValueLabel, useWorkspaces } from './shared.tsx';
+import { AccountQuotaAdmin } from './quota-admin.tsx';
+import { BASE, Facts, Gate, options, seg, SupplyStatus, SyntheticBadge, useAccountOptions, useAdminModels, useValueLabel, useWorkspaces } from './shared.tsx';
 
 function Overview({ account: a }: { account: SupplyAccountDto }) {
   const t = useTranslations('supply.accounts');
@@ -31,6 +35,9 @@ function Overview({ account: a }: { account: SupplyAccountDto }) {
   const names = a.supportedModelIds?.map((id) => models.data?.find((m) => m.id === id)?.displayName ?? id);
   return (
     <div className="grid gap-4">
+      <span>
+        <SyntheticBadge providerId={a.providerId} />
+      </span>
       <Facts
         rows={[
           [t('id'), <Ltr key="id" className="break-all">{a.id}</Ltr>],
@@ -65,6 +72,7 @@ function Connection({ account: a }: { account: SupplyAccountDto }) {
   return (
     <div className="grid gap-4">
       <p className="rounded-md bg-surface-muted px-3 py-2 text-sm">{t('notAuthorization')}</p>
+      <CredentialSharing account={a} />
       <Facts
         rows={[
           [t('lastCheck'), a.lastVerifiedAt ? formatDateTime(a.lastVerifiedAt, locale) : t('never')],
@@ -88,6 +96,56 @@ function Connection({ account: a }: { account: SupplyAccountDto }) {
           )
         }
       </QueryState>
+    </div>
+  );
+}
+
+/** One credential may serve several accounts of the same agreement and connection. */
+function CredentialSharing({ account: a }: { account: SupplyAccountDto }) {
+  const t = useTranslations('supply.connection');
+  const others = useAccountOptions();
+  const url = `${BASE}/accounts/${seg(a.id)}/credential`;
+  const sources = (others.data ?? []).filter(
+    (o) => o.id !== a.id && o.credentialId && o.credentialId !== a.credentialId && o.agreementId === a.agreementId && o.providerId === a.providerId,
+  );
+  const sharedWith = (others.data ?? []).filter((o) => o.id !== a.id && a.credentialId && o.credentialId === a.credentialId);
+  return (
+    <div className="grid gap-2">
+      {sharedWith.length > 0 && (
+        <p>
+          {t('sharedWith')} <bdi>{sharedWith.map((o) => o.displayName).join(', ')}</bdi>
+        </p>
+      )}
+      <Gate actions={a.allowedActions} action="set_credential" label={t('link')}>
+        <div className="flex flex-wrap items-center gap-2">
+          {sources.length > 0 ? (
+            <ActionDialog
+              testId="credential-link"
+              trigger={t('link')}
+              triggerProps={{ size: 'sm', variant: 'secondary' }}
+              title={t('link')}
+              description={t('linkBody')}
+              fields={[{ name: 'credentialId', label: t('linkFrom'), type: 'select', options: options(sources, (o) => o.credentialId!, (o) => o.displayName) }]}
+              initial={{ credentialId: sources[0]!.credentialId! }}
+              toBody={(v) => ({ credentialId: text(v, 'credentialId') })}
+              schema={linkSupplyCredentialSchema}
+              submit={(body) => apiData(`${url}/link`, supplyCredentialSchema, { method: 'POST', body })}
+              submitLabel={t('link')}
+            />
+          ) : (
+            <span className="text-xs text-fg-muted">{t('nothingToLink')}</span>
+          )}
+          {a.credentialId && (
+            <ConfirmButton
+              testId="credential-unlink"
+              label={t('unlink')}
+              title={t('unlink')}
+              description={t('unlinkBody')}
+              action={() => apiData(url, supplyAccountSchema, { method: 'DELETE' })}
+            />
+          )}
+        </div>
+      </Gate>
     </div>
   );
 }
@@ -178,6 +236,7 @@ function Body({ account }: { account: SupplyAccountDto }) {
     { id: 'overview', label: t('overview'), content: <Overview account={account} /> },
     ...analyticsTabs.map(({ id, Label, Content }) => ({ id, label: <Label />, content: <Content account={account} /> })),
     { id: 'connection', label: t('connection'), content: <Connection account={account} /> },
+    { id: 'quota', label: t('quota'), content: <AccountQuotaAdmin account={account} /> },
     { id: 'renewals', label: t('renewals'), content: <Terms account={account} /> },
     { id: 'workspaces', label: t('workspaces'), content: <Workspaces account={account} /> },
     { id: 'events', label: t('events'), content: <Events account={account} /> },

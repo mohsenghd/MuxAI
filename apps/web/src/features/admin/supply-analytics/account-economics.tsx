@@ -87,13 +87,18 @@ export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
         <Stat label={t('revenue')}><Amount value={a.attributedNetRevenue} /></Stat>
         <Stat label={t('grossProfit')}>
           <Amount value={a.grossProfit} />
-          <ProfitBasis pending={pending} />
+          <ProfitBasis basis={a.grossProfitBasis} pending={pending} />
         </Stat>
         <Stat label={t('grossMargin')}><Percent bps={a.grossMarginBps} reason={marginReason} /></Stat>
         <Stat label={t('returnOnCost')}><Percent bps={a.returnOnCostBps} reason={pending > 0 ? t('whyPending') : t('whyNoCost')} /></Stat>
         <Stat label={t('costPerMillion')}><Amount value={a.costPerMillionTokens} reason={t('whyNoTokens')} /></Stat>
         <Stat label={t('revenuePerMillion')}><Amount value={a.revenuePerMillionTokens} reason={t('whyNoTokens')} /></Stat>
-        <Stat label={t('tokens')}>{quantity(a.consumedTokens)}</Stat>
+        <Stat label={t('tokens')}>
+          {quantity(a.consumedTokens)}
+          <span className="block font-normal">
+            <SourceMark source={a.usageSource} confidence={a.confidence} />
+          </span>
+        </Stat>
         <Stat label={t('pending')}>{formatInteger(pending, locale)}</Stat>
         <Stat label={t('unknownUsage')}>{formatInteger(a.unknownUsageAttempts, locale)}</Stat>
         <Stat label={t('promo')}><Amount value={a.promoUsage} /></Stat>
@@ -147,7 +152,7 @@ export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
             <Stat label={t('projectedRevenue')}><Amount value={f.projectedRevenue} /></Stat>
             <Stat label={t('projectedProfit')}>
               <Amount value={f.projectedGrossProfit} />
-              <ProfitBasis />
+              <ProfitBasis basis={f.grossProfitBasis} />
             </Stat>
             <Stat label={t('projectedMargin')}><Percent bps={f.projectedGrossMarginBps} /></Stat>
           </Stats>

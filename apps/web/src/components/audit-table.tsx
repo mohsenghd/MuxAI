@@ -21,7 +21,19 @@ export function AuditTable({ path, queryKey }: { path: string; queryKey: readonl
       empty={t('empty')}
       columns={[
         { header: t('time'), cell: (row) => formatDateTime(row.occurredAt, locale) },
-        { header: t('action'), cell: (row) => <Ltr className="text-xs">{row.action}</Ltr> },
+        {
+          header: t('action'),
+          cell: (row) => {
+            // Message keys cannot hold dots; an action without a label shows its code.
+            const key = `actions.${row.action.replaceAll('.', '_')}`;
+            return (
+              <>
+                {t.has(key) && <span className="block">{t(key)}</span>}
+                <Ltr className="text-xs">{row.action}</Ltr>
+              </>
+            );
+          },
+        },
         { header: t('actor'), cell: (row) => <bdi>{row.actor.name ?? label(row.actor.type)}</bdi> },
         {
           header: t('target'),

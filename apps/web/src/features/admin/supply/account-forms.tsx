@@ -3,6 +3,7 @@
 import {
   CAPACITY_SUPPLY_TYPES,
   createSupplyAccountSchema,
+  createSupplyRenewalSchema,
   createSupplyTermSchema,
   setSupplyCredentialSchema,
   SUPPLY_CREDENTIAL_KINDS,
@@ -49,7 +50,7 @@ export function AccountDialog({ account }: { account?: SupplyAccountDto }) {
       label: t('plan'),
       type: 'select',
       hintFor: (v) => (supplierOf(text(v, 'agreementId')) ? undefined : t('planHint')),
-      options: [none, ...options(plans.data?.filter((p) => !account || p.supplierId === account.supplierId), (p) => p.id, (p) => `${agreements.data?.find((a) => a.supplierId === p.supplierId)?.supplierName ?? ''} ${p.name}`.trim())],
+      options: [none, ...options(plans.data?.filter((p) => !account || p.supplierId === account.supplierId), (p) => p.id, (p) => `${p.supplierName} — ${p.name}`)],
     },
     { name: 'supplierAccountReference', label: t('supplierReference'), ltr: true },
     { name: 'accountEmail', label: t('email'), type: 'email', hint: account?.maskedEmail ? t('emailKeep', { masked: account.maskedEmail }) : t('emailHint') },
@@ -171,11 +172,11 @@ export function CredentialDialog({ account }: { account: SupplyAccountDto }) {
 const AMOUNTS = ['price', 'procurementTax', 'initialVerification', 'repeatedVerification', 'otherCosts'] as const;
 
 /** A purchase or a renewal. It is a financial record that cannot be edited, so it is confirmed. */
-export function TermDialog({ account }: { account: SupplyAccountDto }) {
+export function TermDialog({ accountId, renewal = false }: { accountId: string; renewal?: boolean }) {
   const t = useTranslations('supply.terms');
   const tc = useTranslations('supply.common');
   const fields: FieldDef[] = [
-    { name: 'startsAt', label: t('startsAt'), type: 'datetime-local' },
+    { name: 'startsAt', label: t('startsAt'), type: 'datetime-local', hint: renewal ? t('startsAtOptional') : undefined },
     { name: 'endsAt', label: t('endsAt'), type: 'datetime-local' },
     { name: 'purchasedAt', label: t('purchasedAt'), type: 'datetime-local' },
     { name: 'currency', label: t('currency'), ltr: true },
@@ -190,7 +191,7 @@ export function TermDialog({ account }: { account: SupplyAccountDto }) {
     return {
       confirm: v.confirm === true,
       term: {
-        startsAt: isoOrNull(v, 'startsAt') ?? '',
+        ...(renewal && !text(v, 'startsAt') ? {} : { startsAt: isoOrNull(v, 'startsAt') ?? '' }),
         endsAt: isoOrNull(v, 'endsAt') ?? '',
         purchasedAt: isoOrNull(v, 'purchasedAt') ?? '',
         currency,
@@ -205,15 +206,17 @@ export function TermDialog({ account }: { account: SupplyAccountDto }) {
   return (
     <ActionDialog
       testId="term-form"
-      trigger={t('record')}
+      trigger={renewal ? t('renew') : t('record')}
       triggerProps={{ size: 'sm', variant: 'secondary' }}
-      title={t('record')}
+      title={renewal ? t('renew') : t('record')}
       description={t('immutable')}
       fields={fields}
       initial={{ currency: 'USD' }}
       toBody={toBody}
-      schema={z.object({ confirm: z.literal(true), term: createSupplyTermSchema })}
-      submit={(body: { term: unknown }) => apiData(`${BASE}/accounts/${seg(account.id)}/terms`, supplyTermSchema, { method: 'POST', body: body.term })}
+      schema={z.object({ confirm: z.literal(true), term: renewal ? createSupplyRenewalSchema : createSupplyTermSchema })}
+      submit={(body: { term: unknown }) =>
+        apiData(`${BASE}/accounts/${seg(accountId)}/${renewal ? 'renewals' : 'terms'}`, supplyTermSchema, { method: 'POST', body: body.term })
+      }
       submitLabel={t('record')}
       success={t('recorded')}
     />

@@ -22,6 +22,7 @@ import { RequireOperator } from '@/components/require';
 import { Link } from '@/i18n/navigation';
 import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
+import { WorkspaceProfiles } from './workspace-profiles.tsx';
 import { BASE, Facts, Gate, okSchema, options, orNull, seg, SupplyStatus, useAccountOptions, useAdminModels, useSuppliers, useValueLabel, useWorkspaces } from './shared.tsx';
 
 function PoolDialog({ pool }: { pool?: SupplyPoolDto }) {
@@ -127,6 +128,7 @@ export function PoolsScreen() {
           )}
         />
       </Card>
+      <WorkspaceProfiles />
     </RequireOperator>
   );
 }
@@ -207,7 +209,9 @@ function Pool({ id }: { id: string }) {
               />
             </CardBody>
           </Card>
-          <p className="text-sm text-fg-muted">{t('policyLater')}</p>
+          <Link className="justify-self-start text-sm underline" href="/admin/supply/routing">
+            {t('policyLink')}
+          </Link>
           <Card>
             <CardHeader
               title={t('members')}

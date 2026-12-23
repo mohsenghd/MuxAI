@@ -37,6 +37,10 @@
       "low_balance": "موجودی نزد تأمین‌کنندهٔ {providerName} از حد هشدار پایین‌تر رفته است.",
       "unhealthy": "تأمین‌کنندهٔ {providerName} پاسخ نمی‌دهد و از مسیریابی خارج شد.",
       "recovered": "تأمین‌کنندهٔ {providerName} دوباره سالم است."
+    },
+    "supply": {
+      "expiring": "اشتراک تأمین‌کننده «{accountName}» تا {daysLeft} روز دیگر پایان می‌یابد ({expiresAt}).",
+      "expired": "اشتراک تأمین‌کننده «{accountName}» در {expiredAt} پایان یافت."
     }
   },
   "noCredit": {
@@ -47,5 +51,6 @@
   },
   "operatorSubtitle": "رویدادهای سامانه و فضای کاری شما",
   "operatorEmptyBody": "هشدارهای تأمین‌کنندگان و هشدارهای فضای کاری شما اینجا نمایش داده می‌شود.",
-  "openProviders": "مشاهدهٔ تأمین‌کنندگان"
+  "openProviders": "مشاهدهٔ تأمین‌کنندگان",
+  "openRenewals": "مشاهده تمدیدها"
 }

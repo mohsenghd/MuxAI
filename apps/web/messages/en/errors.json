@@ -103,5 +103,15 @@
   "POOL_CLOSED": "The pool is archived.",
   "POOL_SUPPLIER": "The pool does not accept this supplier.",
   "POOL_WORKSPACE": "The account is dedicated to another workspace.",
-  "supply_port_unavailable": "This function is not available on the server yet."
+  "supply_port_unavailable": "This function is not available on the server yet.",
+  "SECRET_NOT_ALLOWED": "A secret was found where none is allowed.",
+  "REFERENCE_TAKEN": "This supplier account reference is already used.",
+  "NO_PREVIOUS_TERM": "There is no earlier term to renew; record a purchase first.",
+  "SECOND_FACTOR_REQUIRED": "Enter your sign-in code.",
+  "SECOND_FACTOR_INVALID": "The code is wrong or was already used. Wait for the next one.",
+  "SECOND_FACTOR_STEP_UP": "This action needs a fresh sign-in code. Nothing was changed.",
+  "SECOND_FACTOR_ENABLED": "Two-step sign-in is already on.",
+  "SECOND_FACTOR_NOT_ENABLED": "Two-step sign-in is not on.",
+  "SECOND_FACTOR_NOT_STARTED": "The setup expired or was not started. Start again.",
+  "SECOND_FACTOR_OWN": "Use \"Turn off\" in your own settings."
 }

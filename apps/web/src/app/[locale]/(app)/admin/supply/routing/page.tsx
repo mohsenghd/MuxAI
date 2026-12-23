@@ -1,5 +1,5 @@
-import { PendingScreen } from '@/features/admin/supply/pending-screen';
+import { RoutingScreen } from '@/features/admin/supply/routing-screen';
 
 export default function Page() {
-  return <PendingScreen page="routing" />;
+  return <RoutingScreen />;
 }

@@ -92,7 +92,7 @@ export function AccountActions({ account }: { account: SupplyAccountDto }) {
         <CredentialDialog account={account} />
       </Gate>
       <Gate actions={actions} action="add_term" label={tt('record')}>
-        <TermDialog account={account} />
+        <TermDialog accountId={account.id} />
       </Gate>
       <Gate actions={actions} action="verify" label={t('verify')}>
         <ConfirmButton testId="account-verify" danger={false} label={t('verify')} title={t('verify')} description={t('verifyBody')} action={verify} />

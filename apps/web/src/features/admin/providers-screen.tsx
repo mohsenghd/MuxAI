@@ -169,6 +169,7 @@ function Providers() {
               cell: (p) => (
                 <>
                   <span className="font-medium">{p.name}</span>
+                  {p.demo && <Badge tone="warning" className="ms-2">{t('demoBadge')}</Badge>}
                   {kinds.data?.find((k) => k.kind === p.kind)?.verification === 'unverified' && (
                     <span className="block">
                       <Unverified />

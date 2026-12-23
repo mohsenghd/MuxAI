@@ -121,7 +121,9 @@
     "resellerCustomers": "Customers of this reseller",
     "deletions": "Deletion requests",
     "resendInvitation": "Send again",
-    "resendInvitationBody": "A new invitation for {email} replaces the old link."
+    "resendInvitationBody": "A new invitation for {email} replaces the old link.",
+    "resetFactor": "Reset two-step sign-in",
+    "resetFactorBody": "Removes the second factor of {email} and ends their sessions. Confirm the person's identity first."
   },
   "wallet": {
     "title": "Wallet",
@@ -238,7 +240,8 @@
     "region": "Region",
     "project": "Project",
     "location": "Location",
-    "optional": "optional"
+    "optional": "optional",
+    "demoBadge": "Demonstration"
   },
   "models": {
     "title": "Models & Pricing",
@@ -312,7 +315,11 @@
     "maxCount": "Maximum count per request",
     "voices": "Voices",
     "voicesHint": "Voice IDs, comma separated",
-    "maxDuration": "Maximum duration (seconds)"
+    "maxDuration": "Maximum duration (seconds)",
+    "fixedCapacity": "Fixed-price capacity",
+    "planningRange": "Planning rate + fees: input {input}, output {output}",
+    "planningFigure": "Planning figure, not an expense",
+    "noPlanningRate": "No planning rate recorded"
   },
   "prices": {
     "input": "Input, per 1M tokens",
@@ -529,7 +536,8 @@
     "noFailures": "No failures",
     "time": "Time",
     "status": "Status",
-    "errorCode": "Error code"
+    "errorCode": "Error code",
+    "capacityAccounts": "{total} supplier subscriptions, {paused} paused"
   },
   "platform": {
     "title": "Platform settings",
@@ -596,7 +604,19 @@
       "supplierCost": "Supplier cost"
     },
     "rows": "Details",
-    "noRoute": "No route was tried"
+    "noRoute": "No route was tried",
+    "supply": {
+      "title": "Fixed-price supply capacity",
+      "hint": "The profits above are before this cost. It is deducted here once, for the whole range.",
+      "fixedCost": "Fixed capacity cost",
+      "invoicedFees": "Invoiced usage fees",
+      "profitAfter": "Gross profit after fixed capacity",
+      "marginAfter": "Gross margin after fixed capacity",
+      "noMargin": "Not available",
+      "empty": "No fixed cost in this range",
+      "account": "Supplier subscription",
+      "agreementCost": "Recorded for an agreement"
+    }
   },
   "closedWallets": {
     "title": "Wallets of deleted workspaces",

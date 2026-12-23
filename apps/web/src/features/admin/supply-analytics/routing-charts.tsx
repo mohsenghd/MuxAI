@@ -13,7 +13,7 @@ import { BASE, useProviders } from '../supply/shared.tsx';
 import { KEY, useAccounts, useSyntheticAccounts } from './data.ts';
 import { shareBps } from './figures.ts';
 import { BarList, RangePicker, Stat, Stats, SyntheticBadge, SyntheticNotice, Unavailable, Unknown, useRange } from './marks.tsx';
-import { ProcessedTokens } from './usage-screen.tsx';
+import { UsageReport } from './usage-report.tsx';
 
 const WINDOWS = [1, 24, 168, 720] as const;
 
@@ -121,7 +121,7 @@ export function RoutingCharts() {
           <CardHeader title={t('tokensTitle')} description={t('tokensHint')} />
           <CardBody className="grid gap-3">
             <RangePicker state={range} />
-            <ProcessedTokens groupBy="account" range={range} />
+            <UsageReport groupBy="account" interval={range.interval} />
           </CardBody>
         </Card>
       </div>

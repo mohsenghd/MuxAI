@@ -4,24 +4,25 @@ import {
   accountQuotaSchema,
   SUPPLY_ACCOUNT_STATES,
   supplyAccountSchema,
-  supplyTermSchema,
   type SupplyAccountDto,
 } from '@muxai/contracts';
-import { Button, Card, CardBody, formatDate, formatInteger, formatUsd, Input, Ltr, Select } from '@muxai/ui';
+import { Button, Card, CardBody, Checkbox, formatDate, formatInteger, formatUsd, Input, LoadMore, Ltr, Select } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
-import { z } from 'zod';
-import { PagedTable } from '@/components/data-table';
-import { PageHeader } from '@/components/page';
+import { DataTable } from '@/components/data-table';
+import { PageHeader, QueryState } from '@/components/page';
 import { RequireOperator } from '@/components/require';
 import { ApiError, apiData, apiPage } from '@/lib/api/client';
+import { usePagedList } from '@/lib/api/queries';
 import { useUiLocale } from '@/lib/locale';
 import { AccountDetailDrawer } from './account-drawer.tsx';
 import { AccountDialog } from './account-forms.tsx';
+import { BulkActions } from './bulk.tsx';
+import { ExportButton, ImportButton } from './import-export.tsx';
 import { QuotaBar } from './quota-bar.tsx';
 import { tightestByBucket, type WindowBucket } from './quota.ts';
-import { BASE, seg, SupplyStatus, useAdminModels, useSuppliers, useValueLabel } from './shared.tsx';
+import { BASE, seg, SupplyStatus, SyntheticBadge, useAdminModels, useSuppliers, useValueLabel } from './shared.tsx';
 
 function useQuota(id: string) {
   return useQuery({
@@ -54,16 +55,11 @@ function InFlightCell({ account }: { account: SupplyAccountDto }) {
   return <>{query.data ? formatInteger(query.data.inFlight, locale) : '…'}</>;
 }
 
-/** Landed cost of the term that covers today. */
+/** Landed cost of the term that covers today, with every correction so far. */
 function CostCell({ account }: { account: SupplyAccountDto }) {
   const locale = useUiLocale();
-  const query = useQuery({
-    queryKey: ['admin', 'supply', 'terms', account.id],
-    queryFn: () => apiData(`${BASE}/accounts/${seg(account.id)}/terms`, z.array(supplyTermSchema)),
-    enabled: account.currentTerm !== null,
-  });
-  const term = query.data?.find((x) => x.id === account.currentTerm?.id);
-  return term ? <Ltr>{formatUsd(term.currentLandedCost ?? term.landedCost, locale)}</Ltr> : <>—</>;
+  const cost = account.currentTerm?.currentLandedCost;
+  return cost ? <Ltr>{formatUsd(cost, locale)}</Ltr> : <>—</>;
 }
 
 function Accounts() {
@@ -78,15 +74,41 @@ function Accounts() {
   const [state, setState] = useState('');
   const [routing, setRouting] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const tb = useTranslations('supply.bulk');
+  const common = useTranslations('common');
   const filters = {
     search: search.trim() || undefined,
     supplierId: supplierId || undefined,
     state: state || undefined,
     routingEnabled: routing || undefined,
   };
+  const paged = usePagedList(['admin', 'supply', 'accounts', filters], (cursor) =>
+    apiPage(`${BASE}/accounts`, supplyAccountSchema, { cursor, ...filters }),
+  );
+  // Only rows that are on screen can be acted on.
+  const selected = (paged.rows ?? []).filter((a) => picked.has(a.id));
+  const allPicked = !!paged.rows?.length && selected.length === paged.rows.length;
+  const toggle = (id: string, on: boolean) =>
+    setPicked((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   return (
     <>
-      <PageHeader title={t('title')} description={t('subtitle')} actions={<AccountDialog />} />
+      <PageHeader
+        title={t('title')}
+        description={t('subtitle')}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <ImportButton />
+            <ExportButton query={filters} />
+            <AccountDialog />
+          </div>
+        }
+      />
       <Card>
         <CardBody className="grid gap-2 border-b border-border sm:grid-cols-4">
           <Input type="search" aria-label={t('search')} placeholder={t('search')} value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -108,11 +130,20 @@ function Accounts() {
             <option value="false">{tc('disabled')}</option>
           </Select>
         </CardBody>
-        <PagedTable<SupplyAccountDto>
+        <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2">
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox checked={allPicked} onChange={(e) => setPicked(new Set(e.target.checked ? paged.rows?.map((a) => a.id) : []))} />
+            {tb('selectAll')}
+          </label>
+          <BulkActions selected={selected} />
+        </div>
+        <QueryState query={{ data: paged.rows, error: paged.error, refetch: paged.refetch }}>
+          {(rows) => (
+            <>
+        <DataTable<SupplyAccountDto>
           label={t('title')}
           testId="supply-accounts"
-          queryKey={['admin', 'supply', 'accounts', filters]}
-          fetchPage={(cursor) => apiPage(`${BASE}/accounts`, supplyAccountSchema, { cursor, ...filters })}
+          rows={rows}
           empty={t('empty')}
           emptyBody={t('emptyBody')}
           rowKey={(a) => a.id}
@@ -120,9 +151,15 @@ function Accounts() {
             {
               header: t('id'),
               cell: (a) => (
-                <span className="grid">
-                  <bdi className="font-medium">{a.displayName}</bdi>
-                  <Ltr className="text-xs break-all text-fg-muted">{a.id}</Ltr>
+                <span className="flex items-start gap-2">
+                  <Checkbox className="mt-1" aria-label={tb('select', { name: a.displayName })} checked={picked.has(a.id)} onChange={(e) => toggle(a.id, e.target.checked)} />
+                  <span className="grid">
+                    <bdi className="font-medium">{a.displayName}</bdi>
+                    <Ltr className="text-xs break-all text-fg-muted">{a.id}</Ltr>
+                    <span>
+                      <SyntheticBadge providerId={a.providerId} />
+                    </span>
+                  </span>
                 </span>
               ),
             },
@@ -169,6 +206,10 @@ function Accounts() {
             </Button>
           )}
         />
+              <LoadMore hasMore={paged.hasNextPage} loading={paged.isFetchingNextPage} onClick={() => void paged.fetchNextPage()} label={common('loadMore')} />
+            </>
+          )}
+        </QueryState>
       </Card>
       <AccountDetailDrawer accountId={open} onClose={() => setOpen(null)} />
     </>

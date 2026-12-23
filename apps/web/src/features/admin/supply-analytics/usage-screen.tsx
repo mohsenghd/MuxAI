@@ -1,72 +1,20 @@
 'use client';
 
-import { supplyPoolSchema, supplyQuotaGroupSchema, type AccountQuotaDto, type QuotaWindowDto, type SupplyAccountDto } from '@muxai/contracts';
-import { Card, CardBody, CardHeader, formatInteger, Ltr, Select, SkeletonRows } from '@muxai/ui';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { type AccountQuotaDto, type QuotaWindowDto, type SupplyAccountDto } from '@muxai/contracts';
+import { Card, CardBody, CardHeader, formatInteger, Select, SkeletonRows } from '@muxai/ui';
+import { useQueries } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
-import { z } from 'zod';
 import { PageHeader, QueryState } from '@/components/page';
 import { RequireOperator } from '@/components/require';
-import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
-import { BASE, useAgreements } from '../supply/shared.tsx';
-import { KEY, quotaQuery, SUMMARY_GROUPS, useAccounts, useSummary, useSyntheticAccounts, type SummaryGroup } from './data.ts';
-import { shareBps } from './figures.ts';
-import { BarList, RangePicker, SyntheticBadge, SyntheticNotice, Unavailable, useRange } from './marks.tsx';
+import { useAgreements } from '../supply/shared.tsx';
+import { quotaQuery, useAccounts, usePools, useQuotaGroups, useSyntheticAccounts } from './data.ts';
+import { RangePicker, SyntheticBadge, SyntheticNotice, useRange } from './marks.tsx';
 import { QuotaTable } from './quota-table.tsx';
+import { UsageReport, type UsageGroup } from './usage-report.tsx';
 
-type Scope = 'account' | 'pool' | 'group' | 'agreement' | 'supplier' | 'model';
-const SCOPES: Scope[] = ['account', 'pool', 'group', 'agreement', 'supplier', 'model'];
-
-const usePools = () =>
-  useQuery({ queryKey: [...KEY, 'pools'], queryFn: async () => (await apiPage(`${BASE}/pools`, supplyPoolSchema, { limit: 100 })).data });
-const useQuotaGroups = () =>
-  useQuery({ queryKey: [...KEY, 'groups'], queryFn: () => apiData(`${BASE}/quota-groups`, z.array(supplyQuotaGroupSchema)) });
-
-/** Tokens the gateway recorded in the chosen range, per row of the grouping. */
-export function ProcessedTokens({ groupBy, range }: { groupBy: SummaryGroup; range: ReturnType<typeof useRange> }) {
-  const t = useTranslations('supply-analytics.usage');
-  const tl = useTranslations('supply-analytics.lines');
-  const locale = useUiLocale();
-  const synthetic = useSyntheticAccounts();
-  const query = useSummary(groupBy, range.interval);
-  if (!range.interval) return null;
-  return (
-    <QueryState query={query}>
-      {(summary) => {
-        const rows = summary.rows.filter((r) => r.consumedTokens !== '0');
-        const max = rows.reduce((m, r) => (BigInt(r.consumedTokens) > m ? BigInt(r.consumedTokens) : m), 0n);
-        return (
-          <div className="grid gap-3">
-            <p className="text-sm">
-              {t('total')} <Ltr className="font-semibold">{formatInteger(summary.totals.consumedTokens, locale)}</Ltr>
-            </p>
-            {rows.length === 0 ? (
-              <p className="text-fg-muted">{t('noActivity')}</p>
-            ) : (
-              <BarList
-                label={t('tokensTitle')}
-                items={rows.map((r) => ({
-                  key: `${r.line}:${r.key}`,
-                  name: (
-                    <>
-                      <bdi>{r.line === 'GROUP' ? (r.label ?? r.key) : tl(r.line)}</bdi>{' '}
-                      {groupBy === 'account' && r.key && synthetic.has(r.key) && <SyntheticBadge />}
-                    </>
-                  ),
-                  share: shareBps(r.consumedTokens, max),
-                  value: formatInteger(r.consumedTokens, locale),
-                }))}
-              />
-            )}
-            <p className="text-xs text-fg-muted">{t('tokensSource')}</p>
-          </div>
-        );
-      }}
-    </QueryState>
-  );
-}
+const SCOPES: UsageGroup[] = ['account', 'pool', 'group', 'agreement', 'supplier', 'model'];
 
 /** Current quota windows of the chosen accounts. A shared window is listed once. */
 export function QuotaWindows({ accounts }: { accounts: SupplyAccountDto[] }) {
@@ -160,16 +108,15 @@ function Windows({ scope }: { scope: 'account' | 'pool' | 'group' | 'agreement' 
 function Usage() {
   const t = useTranslations('supply-analytics.usage');
   const range = useRange('1h');
-  const [scope, setScope] = useState<Scope>('account');
+  const [scope, setScope] = useState<UsageGroup>('account');
   const synthetic = useSyntheticAccounts();
-  const groupBy = SUMMARY_GROUPS.find((g) => g === scope);
   return (
     <div className="grid gap-4">
       <PageHeader title={t('title')} description={t('subtitle')} />
       <SyntheticNotice show={synthetic.size > 0} />
       <label className="grid max-w-sm gap-1 text-sm">
         {t('viewBy')}
-        <Select value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
+        <Select value={scope} onChange={(e) => setScope(e.target.value as UsageGroup)}>
           {SCOPES.map((s) => (
             <option key={s} value={s}>
               {t(`scopes.${s}`)}
@@ -181,7 +128,7 @@ function Usage() {
         <CardHeader title={t('tokensTitle')} description={t('tokensHint')} />
         <CardBody className="grid gap-3">
           <RangePicker state={range} />
-          {groupBy ? <ProcessedTokens groupBy={groupBy} range={range} /> : <Unavailable title={t('tokensTitle')} body={t('noGroupTotals')} />}
+          <UsageReport groupBy={scope} interval={range.interval} />
         </CardBody>
       </Card>
       {scope !== 'supplier' && scope !== 'model' && (
@@ -192,7 +139,6 @@ function Usage() {
           </CardBody>
         </Card>
       )}
-      <Unavailable title={t('requestsTitle')} body={t('requestsBody')} />
     </div>
   );
 }

@@ -51,5 +51,33 @@
     "requestBody": "Deletion cannot be undone. Remaining credit is not refunded automatically and stays with the operator for a manual decision.",
     "requested": "Deletion requested",
     "confirmName": "Type “{name}” to confirm"
+  },
+  "secondFactor": {
+    "title": "Two-step sign-in",
+    "subtitle": "A code from an authenticator app in addition to your password.",
+    "on": "On",
+    "off": "Off",
+    "since": "Since {date}.",
+    "codesLeft": "Recovery codes left: {count}.",
+    "enable": "Turn on two-step sign-in",
+    "passwordFirst": "Enter your password to start. Nothing changes until you confirm a code.",
+    "password": "Current password",
+    "continue": "Continue",
+    "addToApp": "Add this key to your authenticator app by hand, then confirm with a code.",
+    "secret": "Setup key",
+    "setupAddress": "Setup address (for apps that accept it)",
+    "noQr": "A QR code is not drawn here. The key is shown once; do not share it.",
+    "enterCode": "Enter the code from the app",
+    "code": "Code",
+    "codeHint": "Six digits from the app, or a recovery code.",
+    "confirm": "Confirm",
+    "enabledNow": "Two-step sign-in is on. Your other sessions have ended.",
+    "storeNow": "Store these recovery codes now. They are shown only once and each works once.",
+    "storedThem": "I have stored them",
+    "replaceCodes": "Replace recovery codes",
+    "replaceCodesBody": "The old codes stop working.",
+    "disable": "Turn off two-step sign-in",
+    "disableBody": "Sign-in will need only your password.",
+    "disabled": "Two-step sign-in is off"
   }
 }

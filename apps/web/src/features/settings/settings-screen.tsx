@@ -14,6 +14,7 @@ import { useTranslations } from 'next-intl';
 import { z } from 'zod';
 import { AuditTable } from '@/components/audit-table';
 import { DeletionCard } from './deletion-card.tsx';
+import { SecondFactorCard } from './second-factor-card.tsx';
 import { RateLimits } from '@/components/rate-limits';
 import { ActionDialog, text } from '@/components/action-dialog';
 import { ConfirmButton } from '@/components/confirm';
@@ -206,6 +207,7 @@ export function SettingsScreen() {
             <DeletionCard workspaceId={workspace.workspaceId} />
           </div>
         )}
+        <SecondFactorCard />
         <Sessions />
         <Card>
           <CardHeader title={t('language')} description={t('languageHint')} actions={<LanguageSwitcher />} />

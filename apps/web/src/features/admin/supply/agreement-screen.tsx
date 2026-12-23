@@ -21,6 +21,8 @@ import { RequireOperator } from '@/components/require';
 import { Link } from '@/i18n/navigation';
 import { apiData } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
+import { QuotaDefinitions } from './quota-admin.tsx';
+import { QuotaGroups } from './quota-groups.tsx';
 import { BASE, Facts, Gate, list, localInput, options, orNull, seg, SupplyStatus, useValueLabel, useWorkspaces } from './shared.tsx';
 
 function EditAgreement({ agreement: a }: { agreement: SupplierAgreementDto }) {
@@ -195,6 +197,8 @@ function Agreement({ id }: { id: string }) {
               />
             </CardBody>
           </Card>
+          <QuotaGroups agreementId={a.id} />
+          <QuotaDefinitions scope="AGREEMENT" scopeId={a.id} />
           <Card>
             <CardHeader title={t('approvalRecord')} description={a.approval ? undefined : t('noApprovalInForce')} />
             <CardBody>

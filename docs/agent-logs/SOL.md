@@ -235,3 +235,11 @@ Also: apps/web/src and messages were edited by others after my browser runs, so 
 - Browser (real API, private db, fa/en, 1440/375): usage, economics and a temporary preview of the tabs, no
   overflow or errors. The request-history table and the distribution rendering were written after that run.
 - Open: LUNA mounts the tabs and `RoutingCharts`; VEGA usage endpoint; TERRA summary source/confidence fields.
+
+## SOL report — Phase 2 Wave 2: adapted to contracts 0.2.1+ (2026-12-23)
+- Usage screens use VEGA's `usage` route (totals, rows, time series). Economics uses the server's cost/revenue per
+  million, purchase/landed cost, usage source/confidence/unknown attempts and `grossProfitBasis`. Quota windows show
+  their size from `windowSeconds`/`calendarUnit`.
+- Fixtures completed; the assertions for the removed browser-side per-million function went with the function and are
+  replaced by a test that the server's figure is shown. Request-history tests added.
+- web vitest 69 passed, typecheck and eslint clean. Not yet seen in a browser (waits for ASTRA's signal and the seed).

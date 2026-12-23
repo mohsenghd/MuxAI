@@ -138,6 +138,9 @@ function Health() {
                       <>
                         <Ltr className="break-all">{r.modelId}</Ltr>
                         <span className="block text-xs text-fg-muted">{r.provider}</span>
+                        {r.accounts && (
+                          <span className="block text-xs text-fg-muted">{t('capacityAccounts', { total: n(r.accounts.total), paused: n(r.accounts.paused) })}</span>
+                        )}
                       </>
                     ),
                   },

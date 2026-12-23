@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { quotaWindowSchema, supplyAccountSchema, type QuotaWindowDto } from '@muxai/contracts';
+import { createRoutingPolicySchema, quotaWindowSchema, routingPlanSchema, supplyAccountSchema, supplyBulkSchema, supplyOverviewSchema, type QuotaWindowDto } from '@muxai/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -7,6 +7,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import common from '../messages/en/common.json';
 import errors from '../messages/en/errors.json';
 import supply from '../messages/en/supply.json';
+import notifications from '../messages/en/notifications.json';
+import { bulkBody } from '../src/features/admin/supply/bulk.tsx';
+import { OverviewView } from '../src/features/admin/supply/overview-screen.tsx';
+import { RowResults } from '../src/features/admin/supply/row-results.tsx';
+import { PlanView } from '../src/features/admin/supply/plan-view.tsx';
+import { policyConfig } from '../src/features/admin/supply/routing-screen.tsx';
+import { useNotificationText } from '../src/features/notifications/notification-text.ts';
 import { QuotaCell } from '../src/features/admin/supply/accounts-screen.tsx';
 import { QuotaBar } from '../src/features/admin/supply/quota-bar.tsx';
 import { bucketOf, tightestByBucket, usedBps } from '../src/features/admin/supply/quota.ts';
@@ -20,7 +27,7 @@ afterEach(() => {
 const view = (children: React.ReactNode) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <NextIntlClientProvider locale="en" messages={{ common, errors, supply }} timeZone="UTC">
+      <NextIntlClientProvider locale="en" messages={{ common, errors, supply, notifications }} timeZone="UTC">
         {children}
       </NextIntlClientProvider>
     </QueryClientProvider>,
@@ -33,6 +40,8 @@ const window = (extra: Partial<QuotaWindowDto> = {}) =>
     scopeId: 'a1',
     unit: 'REQUESTS',
     windowKind: 'FIXED',
+    windowSeconds: null,
+    calendarUnit: null,
     modelIds: null,
     label: null,
     allowance: '1000',
@@ -52,6 +61,12 @@ const window = (extra: Partial<QuotaWindowDto> = {}) =>
   });
 
 describe('quota windows', () => {
+  it('buckets a window by its defined size or calendar unit before the period now running', () => {
+    // A rolling week that began minutes ago is still weekly; a calendar month of any length is monthly.
+    expect(bucketOf(window({ windowSeconds: 7 * 86_400 }))).toBe('weekly');
+    expect(bucketOf(window({ windowKind: 'CALENDAR', calendarUnit: 'MONTH' }))).toBe('monthly');
+  });
+
   it('sorts windows into short, weekly and monthly and keeps the fullest of each', () => {
     const weekly = window({ definitionId: 'w', windowEnd: '2026-12-30T00:00:00.000Z' });
     const monthly = window({ definitionId: 'm', windowEnd: '2027-01-23T00:00:00.000Z' });
@@ -120,5 +135,99 @@ describe('server-driven actions', () => {
       </Gate>,
     );
     expect(container.textContent).toBe('');
+  });
+});
+
+describe('wave 2', () => {
+  it('builds each bulk request so that the contract accepts it', () => {
+    const form = { poolId: 'p1', weight: '۲', priority: '5', to: 'MAINTENANCE', reason: 'planned work', warningDays: '7, 1' };
+    for (const action of ['enable_routing', 'disable_routing', 'add_to_pool', 'remove_from_pool', 'transition', 'archive', 'set_warning_days']) {
+      expect(supplyBulkSchema.safeParse(bulkBody({ ...form, action }, ['a1', 'a2'])).success, action).toBe(true);
+    }
+    expect(bulkBody({ action: 'set_warning_days', warningDays: '' }, ['a1'])).toMatchObject({ warningDays: null });
+  });
+
+  it('names each refused row and translates its code', () => {
+    view(<RowResults rows={[{ row: 1, ok: false, code: 'SECRET_NOT_ALLOWED', field: 'notes' }]} />);
+    const text = screen.getByTestId('row-results').textContent;
+    expect(text).toContain(supply.rowCodes.SECRET_NOT_ALLOWED);
+    expect(text).toContain('notes');
+  });
+
+  it('says a margin and unknown capacity are not available instead of showing zero', () => {
+    const money = '0.000000000';
+    const data = supplyOverviewSchema.parse({
+      asOf: '2026-12-23T10:00:00.000Z',
+      accounts: { active: 0, expiring: 0, degraded: 0, degradedAccountIds: [] },
+      capacity: null,
+      month: {
+        from: '2026-12-01T00:00:00.000Z',
+        procurementPaid: money,
+        recognizedExpense: money,
+        incrementalExpense: money,
+        attributedNetRevenue: money,
+        promoUsage: money,
+        subscriptionUsageValue: money,
+        grossProfit: money,
+        grossMarginBps: null,
+        pendingCostRecords: 0,
+        consumedTokens: '0',
+        grossProfitBasis: 'BEFORE_UNUSED_CAPACITY_COST',
+        usageSource: 'ESTIMATED',
+        confidence: 'LOW',
+        unknownUsageAttempts: 0,
+        costPerMillionTokens: null,
+        revenuePerMillionTokens: null,
+      },
+      forecast: { basis: 'TRAILING_DAILY_AVERAGE', capacityReserve: [] },
+    });
+    view(<OverviewView data={data} />);
+    expect(screen.getByText(supply.overview.noMargin)).toBeTruthy();
+    expect(screen.getByText(supply.overview.capacityUnknown)).toBeTruthy();
+    expect(screen.getByText(supply.overview.beforeUnused)).toBeTruthy();
+  });
+
+  it('words the supplier expiry notification', () => {
+    function Text() {
+      const text = useNotificationText();
+      return <p>{text({ kind: 'supply.expiring', params: { accountName: 'Plan 1', daysLeft: 3, expiresAt: '2026-12-26T00:00:00.000Z' } })}</p>;
+    }
+    view(<Text />);
+    expect(screen.getByText(/Supplier subscription Plan 1 ends in 3 days/)).toBeTruthy();
+  });
+});
+
+describe('routing', () => {
+  it('sends only the settings the chosen strategy uses', () => {
+    const form = { weight_capacity: '30', weight_cost: '25', weight_reliability: '20', weight_latency: '15', weight_expiry: '10', tolerance: '5', allowFallback: true, minMarginBps: '', maxLatencyMs: '۵۰۰۰' };
+    expect(policyConfig({ ...form, strategy: 'ROUND_ROBIN' })).toEqual({ constraints: { maxLatencyMs: 5000 } });
+    const composite = createRoutingPolicySchema.safeParse({ scope: 'POOL', scopeId: 'p1', strategy: 'SMART_COMPOSITE', config: policyConfig({ ...form, strategy: 'SMART_COMPOSITE' }) });
+    expect(composite.success).toBe(true);
+    const hybrid = createRoutingPolicySchema.safeParse({ scope: 'MODEL', scopeId: 'm1', strategy: 'API_PREFERRED', config: policyConfig({ ...form, strategy: 'API_PREFERRED' }) });
+    expect(hybrid.success).toBe(true);
+  });
+
+  it('shows each refused candidate with its reason and agreement clause', () => {
+    const plan = routingPlanSchema.parse({
+      modelPolicy: { policyId: null, version: null, strategy: 'SUBSCRIPTION_PREFERRED' },
+      poolPolicies: [],
+      candidates: [
+        {
+          routeId: 'r1', providerId: 'pr1', accountId: 'a1', poolId: 'p1', supplyType: 'SUBSCRIPTION_CAPACITY',
+          eligible: false, reason: 'agreement_scope', clause: 'api_distribution', rank: null, score: null, skipped: null,
+          providerName: 'Synthetic connection', accountName: 'Plan 1', utilizationBps: null, remainingRequests: null, inFlight: 0,
+          latencyMs: null, recentAttempts: 0, recentFailures: 0, termEndsAt: null, synthetic: true,
+        },
+      ],
+      distribution: [],
+      marginGuard: 'unknown',
+      routable: false,
+    });
+    view(<PlanView plan={plan} />);
+    const text = screen.getByTestId('routing-plan').textContent;
+    expect(text).toContain(supply.plan.notRoutable);
+    expect(text).toContain('agreement clause: API distribution');
+    expect(text).toContain(supply.plan.synthetic);
+    expect(text).toContain(supply.plan.marginUnknown);
   });
 });
