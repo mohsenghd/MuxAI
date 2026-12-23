@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import {
   adminTransactionsQuerySchema,
   createAdjustmentRequestSchema,
@@ -35,7 +35,11 @@ import { ReservationsService, type Resolved } from '../charging/reservations.ser
 import { CorrectionsService } from '../corrections/corrections.service.ts';
 import { CreditService } from '../ledger/credit.service.ts';
 import { WalletClosingService } from '../ledger/wallet-closing.service.ts';
-import { FinancialReportService } from '../reports/financial-report.service.ts';
+import type { FastifyReply } from 'fastify';
+import { sendFile } from '../../../common/downloads/send-file.ts';
+import { ExportsService } from '../exports/exports.service.ts';
+import { datesOf } from '../reports/range.ts';
+import { FINANCIAL_COLUMNS, FinancialReportService } from '../reports/financial-report.service.ts';
 import { FinancialSummaryService } from '../reports/financial-summary.service.ts';
 import {
   BillingSettingsService,
@@ -54,6 +58,7 @@ export class AdminBillingController {
     private readonly reservations: ReservationsService,
     private readonly summary: FinancialSummaryService,
     private readonly report: FinancialReportService,
+    private readonly exports: ExportsService,
     private readonly closing: WalletClosingService,
     private readonly settings: BillingSettingsService,
   ) {}
@@ -162,14 +167,27 @@ export class AdminBillingController {
 
   @Get('report')
   async getReport(@Query(new ZodPipe(financialReportQuerySchema)) query: FinancialReportQuery) {
-    return {
-      data: await this.report.report({
-        groupBy: query.groupBy,
-        from: query.from ? new Date(query.from) : undefined,
-        to: query.to ? new Date(query.to) : undefined,
-        workspaceId: query.workspaceId,
-      }),
-    };
+    return { data: await this.report.report({ ...query, ...datesOf(query) }) };
+  }
+
+  @Get('report/export')
+  async exportReport(
+    @CurrentPrincipal() principal: Principal,
+    @Query(new ZodPipe(financialReportQuerySchema)) query: FinancialReportQuery,
+    @Res() reply: FastifyReply,
+  ) {
+    const report = await this.report.report({ ...query, ...datesOf(query) });
+    const workspaceId = query.workspaceId ?? null;
+    void sendFile(
+      reply,
+      await this.exports.ofReport(
+        asSession(principal),
+        `financial-by-${query.groupBy}`,
+        report,
+        FINANCIAL_COLUMNS,
+        workspaceId,
+      ),
+    );
   }
 
   @Get('reconciliation')

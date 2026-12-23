@@ -151,3 +151,25 @@ Decisions:
 
 Open: no provider for `ROUTE_COST_PORT` yet, so publication only logs that the minimum price was not
 checked (the router still enforces it per request). No customer report by member or API key.
+
+## TERRA report — closeWallet, least privilege, customer reports
+
+Work completed:
+- `BillingPort.closeWallet` closes the wallet and writes its audit entry in the caller's transaction.
+- `GET /api/billing/wallet` is admin-only. The overview has `wallet: null` for a MEMBER and adds the
+  caller's own `budget` and `allowance`. A workspace cap no longer reveals its figures when it refuses.
+- Reports under `/api/billing/reports`: usage by day, member, key and model; subscription usage;
+  credit allocations (wallet statement from the ledger, member budgets). Members get their own rows.
+- Date filters on the usage, transaction and payment lists. CSV for both usage reports and for the
+  operator's financial report.
+- Financial report: tokens per row, volume totals with active workspaces, liabilities per workspace.
+- Route cost port imported from contracts.
+
+- Amount input: every amount a person types accepts one to nine fraction digits and is normalised to
+  nine; a tenth digit, a sign or an exponent is refused. A malformed discount tier now answers 400
+  (it was 500). Tests: `pricing/amount-input.test.ts`.
+
+Tests: `test/billing` 210 passed on a database built from the migrations, reconciliation zero.
+Note for test authors: a volume discount left active raises the minimum public price of every model.
+Revenue over the service period and no double count: `reports/customer-reports.test.ts`,
+"is earned over the service period, and included usage adds cost but no revenue".

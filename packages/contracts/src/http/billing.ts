@@ -1,20 +1,26 @@
 // HTTP DTOs of the billing domain. File owner: TERRA (extend freely; ASTRA reviews).
 // Responses are { data } unless marked "page" (?cursor&limit -> { data, nextCursor }).
-// Money is a USD string with nine fraction digits; TOMAN amounts are whole-number strings.
+// Money is a USD string with nine fraction digits (requests may use fewer);
+// TOMAN amounts are whole-number strings.
 // Every POST with an `idempotencyKey` may be repeated safely: same key + same content returns the
 // original result, same key + different content is 409 IDEMPOTENCY_KEY_REUSED. The UI should
 // create one key (crypto.randomUUID()) per opened dialog, not per click.
 //
-// Wallet and usage (any member; MEMBER sees only their own usage)
-//   GET    /api/billing/wallet                         -> WalletDto
+// Usage and reports (any member; a MEMBER sees only their own rows)
 //   GET    /api/billing/overview                       -> BillingOverviewDto (wallet-funded usage)
-//   GET    /api/billing/usage                          page of UsageRecordDto
+//   GET    /api/billing/usage?from&to                  page of UsageRecordDto
+//   GET    /api/billing/reports/usage?groupBy=day|member|api_key|model&from&to  -> UsageReportDto
+//   GET    /api/billing/reports/subscriptions?from&to  -> SubscriptionUsageReportDto
+//   GET    /api/billing/reports/credit-allocations?from&to  -> CreditAllocationsDto
 // Workspace ADMIN
-//   GET    /api/billing/transactions                   page of LedgerTransactionDto
+//   GET    /api/billing/reports/usage/export           CSV download, same query as the report
+//   GET    /api/billing/reports/subscriptions/export   CSV download
+//   GET    /api/billing/wallet                         -> WalletDto
+//   GET    /api/billing/transactions?from&to           page of LedgerTransactionDto
 //   GET    /api/billing/volume-discount                -> WorkspaceVolumeDiscountDto
 //   GET    /api/billing/exports/:kind?from&to          CSV download, kind = transactions|usage|payments
 //   GET    /api/billing/lots                           -> CreditLotDto[] (credit left, by kind and expiry)
-//   GET    /api/billing/payments                       page of PaymentDto (a reseller's purchase history too)
+//   GET    /api/billing/payments?from&to               page of PaymentDto (a reseller's purchase history too)
 //   POST   /api/billing/payments                       createPaymentRequestSchema -> PaymentDetailsDto
 //   GET    /api/billing/payments/:id                   -> PaymentDetailsDto (adds seller and payee: where to pay)
 //   GET    /api/billing/payments/:id/invoice           -> InvoiceDto (printable pro forma)
@@ -96,6 +102,7 @@
 //   GET    /api/admin/billing/summary?from&to&workspaceId -> FinancialSummaryDto
 //   GET    /api/admin/billing/closed-wallets            -> ClosedWalletDto[] (credit of deleted workspaces)
 //   GET    /api/admin/billing/report?groupBy&from&to&workspaceId -> FinancialReportDto (up to 366 days)
+//   GET    /api/admin/billing/report/export            CSV download, same query as the report
 //   GET    /api/admin/billing/exports/:kind?workspaceId&from&to  CSV download
 //
 // Operator: reconciliation
@@ -122,9 +129,11 @@ import { z } from 'zod';
 import { isoDateTime, pageQuerySchema } from './common.ts';
 import { RATE_LIMIT_WINDOWS } from '../billing.ts';
 import {
-  parseNanoUsd,
+  formatNanoUsd,
   moneyStringSchema,
   nonNegativeMoneyStringSchema,
+  parseNanoUsd,
+  usdDecimalToNano,
   wholeAmountStringSchema,
 } from '../money.ts';
 
@@ -136,21 +145,13 @@ export const walletDtoSchema = z.object({
 });
 export type WalletDto = z.infer<typeof walletDtoSchema>;
 
-export const billingOverviewDtoSchema = z.object({
-  wallet: walletDtoSchema,
-  /** Metered charges in the last 30 days. */
-  spend30d: nonNegativeMoneyStringSchema,
-  requests30d: z.number().int().nonnegative(),
-  /** One point per UTC day, oldest first. */
-  dailySpend: z.array(
-    z.object({
-      date: z.string(),
-      amount: nonNegativeMoneyStringSchema,
-      requests: z.number().int(),
-    }),
-  ),
-});
-export type BillingOverviewDto = z.infer<typeof billingOverviewDtoSchema>;
+const dailySpendSchema = z.array(
+  z.object({
+    date: z.string(),
+    amount: nonNegativeMoneyStringSchema,
+    requests: z.number().int(),
+  }),
+);
 
 export const ledgerTransactionTypeSchema = z.enum([
   'PAYMENT',
@@ -323,14 +324,22 @@ export const idempotencyKeySchema = z
   .regex(/^[A-Za-z0-9_-]{8,64}$/, 'must be 8 to 64 letters, digits, "-" or "_"');
 /** Upper bound of one operator or reseller amount: $10,000,000. */
 export const MAX_AMOUNT_NANO = 10_000_000_000_000_000n;
-const toNano = (value: string): bigint => BigInt(value.replace('.', ''));
-const isMoney = (value: string): boolean => /^\d{1,12}\.\d{9}$/.test(value);
-const boundedMoneySchema = nonNegativeMoneyStringSchema.refine(
-  (v) => isMoney(v) && toNano(v) <= MAX_AMOUNT_NANO,
-  'amount is out of range',
-);
-const positiveMoneySchema = boundedMoneySchema.refine(
-  (v) => isMoney(v) && toNano(v) > 0n,
+/**
+ * Money typed by a person: "2", "2.5" and "2.500000000" are the same amount. At most nine fraction
+ * digits (never rounded), no sign, no exponent. The parsed value has the nine digits of the wire form.
+ */
+const amountInputSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,12}(\.\d{1,9})?$/, {
+    error: 'must be a USD amount with at most 9 fraction digits',
+    // Checks on the surrounding object must not see an amount that is not one.
+    abort: true,
+  })
+  .transform((value) => formatNanoUsd(usdDecimalToNano(value)))
+  .refine((value) => parseNanoUsd(value) <= MAX_AMOUNT_NANO, 'amount is out of range');
+const positiveAmountInputSchema = amountInputSchema.refine(
+  (value) => parseNanoUsd(value) > 0n,
   'amount must be positive',
 );
 const reasonSchema = z.string().trim().min(1).max(500);
@@ -408,7 +417,7 @@ export const budgetsDtoSchema = z.object({
 export type BudgetsDto = z.infer<typeof budgetsDtoSchema>;
 export const setBudgetRequestSchema = z.object({
   /** Zero blocks all spending. */
-  limit: boundedMoneySchema,
+  limit: amountInputSchema,
   period: budgetPeriodSchema,
 });
 export type SetBudgetRequest = z.infer<typeof setBudgetRequestSchema>;
@@ -428,21 +437,27 @@ const planFields = {
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(500),
   /** `null` = not sold for this interval. */
-  monthlyPrice: positiveMoneySchema.nullable(),
-  annualPrice: positiveMoneySchema.nullable(),
+  monthlyPrice: nonNegativeMoneyStringSchema.nullable(),
+  annualPrice: nonNegativeMoneyStringSchema.nullable(),
   seatCount: z.number().int().min(1).max(1000),
   /** Included usage per seat and monthly usage period, at the workspace's customer prices. */
-  allowancePerSeat: positiveMoneySchema,
+  allowancePerSeat: nonNegativeMoneyStringSchema,
   /** `null` = every model. */
   allowedModels: z.array(z.string().min(1).max(200)).min(1).max(200).nullable(),
   rateLimits: z.array(planRateLimitSchema).max(6),
   tools: z.array(z.string().min(1).max(60)).max(50),
   renewalRule: renewalRuleSchema,
   /** Explicit API credit added to the wallet per paid term, expiring with the term. Zero = none. */
-  apiCreditGrant: boundedMoneySchema,
+  apiCreditGrant: nonNegativeMoneyStringSchema,
 };
 export const planInputSchema = z
-  .object(planFields)
+  .object({
+    ...planFields,
+    monthlyPrice: positiveAmountInputSchema.nullable(),
+    annualPrice: positiveAmountInputSchema.nullable(),
+    allowancePerSeat: positiveAmountInputSchema,
+    apiCreditGrant: amountInputSchema,
+  })
   .refine((p) => p.monthlyPrice !== null || p.annualPrice !== null, {
     message: 'a plan needs a monthly or an annual price',
     path: ['monthlyPrice'],
@@ -555,6 +570,132 @@ export const subscriptionAllowanceDtoSchema = z.object({
 });
 export type SubscriptionAllowanceDto = z.infer<typeof subscriptionAllowanceDtoSchema>;
 
+// ====================================================================== overview
+export const billingOverviewDtoSchema = z.object({
+  /** Admins only; null for a MEMBER. */
+  wallet: walletDtoSchema.nullable(),
+  /** Metered charges in the last 30 days: of the workspace, or the MEMBER's own. */
+  spend30d: nonNegativeMoneyStringSchema,
+  requests30d: z.number().int().nonnegative(),
+  /** One point per UTC day, oldest first. */
+  dailySpend: dailySpendSchema,
+  /** The caller's own budget; null = none set. */
+  budget: budgetDtoSchema.nullable(),
+  /** The caller's own seat; null = no active seat. */
+  allowance: subscriptionAllowanceDtoSchema.nullable(),
+});
+export type BillingOverviewDto = z.infer<typeof billingOverviewDtoSchema>;
+
+// ====================================================================== customer reports
+const reportRange = {
+  /** Inclusive; default: 30 days before `to`. */
+  from: isoDateTime.optional(),
+  /** Exclusive; default: now. */
+  to: isoDateTime.optional(),
+};
+const rangeOrdered = (q: { from?: string | undefined; to?: string | undefined }) =>
+  !q.from || !q.to || q.from < q.to;
+const rangeMessage = { message: 'from must precede to', path: ['from'] };
+
+export const reportRangeQuerySchema = z.object(reportRange).refine(rangeOrdered, rangeMessage);
+export type ReportRangeQuery = z.infer<typeof reportRangeQuerySchema>;
+export const usageReportGroupSchema = z.enum(['day', 'member', 'api_key', 'model']);
+export type UsageReportGroup = z.infer<typeof usageReportGroupSchema>;
+export const usageReportQuerySchema = z
+  .object({ groupBy: usageReportGroupSchema, ...reportRange })
+  .refine(rangeOrdered, rangeMessage);
+export type UsageReportQuery = z.infer<typeof usageReportQuerySchema>;
+
+const usageTokens = {
+  /** Without cached tokens. */
+  inputTokens: z.number().int(),
+  cachedInputTokens: z.number().int(),
+  cacheWriteTokens: z.number().int(),
+  outputTokens: z.number().int(),
+};
+const usageFigures = {
+  requests: z.number().int(),
+  ...usageTokens,
+  /** Charged to the wallet, before refunds. */
+  walletCharged: nonNegativeMoneyStringSchema,
+  /** Given back since then for this usage. */
+  refunded: nonNegativeMoneyStringSchema,
+  /** Used from subscription allowances. Already paid with the plan: never add it to spend. */
+  allowanceUsed: nonNegativeMoneyStringSchema,
+};
+export const usageReportRowSchema = z.object({
+  /** UTC date, user ID, API key ID or model ID; '' = usage without a user or without a key. */
+  key: z.string(),
+  /** Name of the member or key; otherwise the key. */
+  label: z.string(),
+  ...usageFigures,
+});
+export type UsageReportRow = z.infer<typeof usageReportRowSchema>;
+/** A MEMBER gets rows and totals of their own usage. */
+export const usageReportDtoSchema = z.object({
+  from: isoDateTime,
+  to: isoDateTime,
+  groupBy: usageReportGroupSchema,
+  totals: z.object(usageFigures),
+  rows: z.array(usageReportRowSchema),
+});
+export type UsageReportDto = z.infer<typeof usageReportDtoSchema>;
+
+/** Allowance used by one person on one seat in one usage period. */
+export const subscriptionUsageRowSchema = z.object({
+  subscriptionId: z.string(),
+  planName: z.string(),
+  seatId: z.string(),
+  seatPosition: z.number().int(),
+  periodStart: isoDateTime,
+  periodEnd: isoDateTime,
+  /** Allowance of the seat for that whole period. */
+  limit: nonNegativeMoneyStringSchema,
+  userId: z.string().nullable(),
+  userName: z.string().nullable(),
+  requests: z.number().int(),
+  ...usageTokens,
+  /** Within the requested range. */
+  used: nonNegativeMoneyStringSchema,
+});
+export type SubscriptionUsageRow = z.infer<typeof subscriptionUsageRowSchema>;
+export const subscriptionUsageReportDtoSchema = z.object({
+  from: isoDateTime,
+  to: isoDateTime,
+  totalUsed: nonNegativeMoneyStringSchema,
+  rows: z.array(subscriptionUsageRowSchema),
+});
+export type SubscriptionUsageReportDto = z.infer<typeof subscriptionUsageReportDtoSchema>;
+
+export const creditAllocationsDtoSchema = z.object({
+  from: isoDateTime,
+  to: isoDateTime,
+  /** opening + every movement = closing, holds included. Admins only; null for a MEMBER. */
+  wallet: z
+    .object({
+      opening: nonNegativeMoneyStringSchema,
+      closing: nonNegativeMoneyStringSchema,
+      movements: z.array(
+        z.object({
+          type: ledgerTransactionTypeSchema,
+          /** Signed change of the wallet. */
+          amount: moneyStringSchema,
+          transactions: z.number().int(),
+        }),
+      ),
+    })
+    .nullable(),
+  /** Allocations to members as they are now; a MEMBER sees only their own. */
+  members: z.array(budgetDtoSchema),
+});
+export type CreditAllocationsDto = z.infer<typeof creditAllocationsDtoSchema>;
+
+/** Lists by creation time. */
+export const datedPageQuerySchema = pageQuerySchema
+  .extend({ from: isoDateTime.optional(), to: isoDateTime.optional() })
+  .refine(rangeOrdered, rangeMessage);
+export type DatedPageQuery = z.infer<typeof datedPageQuerySchema>;
+
 // ====================================================================== reseller
 export const resellerCreditDtoSchema = z.object({
   available: nonNegativeMoneyStringSchema,
@@ -583,7 +724,7 @@ export const resellerCustomerUsageDtoSchema = z.object({
   name: z.string(),
   spend30d: nonNegativeMoneyStringSchema,
   requests30d: z.number().int(),
-  dailySpend: billingOverviewDtoSchema.shape.dailySpend,
+  dailySpend: dailySpendSchema,
   byModel: z.array(
     z.object({
       modelId: z.string(),
@@ -595,7 +736,7 @@ export const resellerCustomerUsageDtoSchema = z.object({
 export type ResellerCustomerUsageDto = z.infer<typeof resellerCustomerUsageDtoSchema>;
 export const createTransferRequestSchema = z.object({
   customerWorkspaceId: z.string().min(1),
-  amount: positiveMoneySchema,
+  amount: positiveAmountInputSchema,
   note: z.string().trim().max(200).optional(),
   idempotencyKey: idempotencyKeySchema,
 });
@@ -617,16 +758,26 @@ export const priceScopeSchema = z.enum(['PUBLIC', 'RESELLER', 'WORKSPACE']);
 export type PriceScopeDto = z.infer<typeof priceScopeSchema>;
 /** USD per 1,000,000 tokens, per image, per second and per request. Omitted optional = not sold. */
 export const priceListDtoSchema = z.object({
-  input: boundedMoneySchema,
-  cachedInput: boundedMoneySchema,
-  cacheWrite: boundedMoneySchema,
-  output: boundedMoneySchema,
-  perImage: boundedMoneySchema.optional(),
-  perAudioSecond: boundedMoneySchema.optional(),
-  perVideoSecond: boundedMoneySchema.optional(),
-  perRequest: boundedMoneySchema.optional(),
+  input: nonNegativeMoneyStringSchema,
+  cachedInput: nonNegativeMoneyStringSchema,
+  cacheWrite: nonNegativeMoneyStringSchema,
+  output: nonNegativeMoneyStringSchema,
+  perImage: nonNegativeMoneyStringSchema.optional(),
+  perAudioSecond: nonNegativeMoneyStringSchema.optional(),
+  perVideoSecond: nonNegativeMoneyStringSchema.optional(),
+  perRequest: nonNegativeMoneyStringSchema.optional(),
 });
 export type PriceListDto = z.infer<typeof priceListDtoSchema>;
+const priceListInputSchema = z.object({
+  input: amountInputSchema,
+  cachedInput: amountInputSchema,
+  cacheWrite: amountInputSchema,
+  output: amountInputSchema,
+  perImage: amountInputSchema.optional(),
+  perAudioSecond: amountInputSchema.optional(),
+  perVideoSecond: amountInputSchema.optional(),
+  perRequest: amountInputSchema.optional(),
+});
 const marginBpsSchema = z.number().int().min(0).max(9999);
 export const adminPriceDtoSchema = z.object({
   priceVersionId: z.string(),
@@ -675,7 +826,7 @@ const overrideMessage = { message: 'an override needs a note', path: ['note'] };
 export const publishPriceRequestSchema = z
   .object({
     ...priceTarget,
-    prices: priceListDtoSchema,
+    prices: priceListInputSchema,
     targetMarginBps: marginBpsSchema.nullable().optional(),
     /** Default: immediately. */
     effectiveAt: isoDateTime.optional(),
@@ -697,11 +848,11 @@ export const setModelMarginRequestSchema = z
 export type SetModelMarginRequest = z.infer<typeof setModelMarginRequestSchema>;
 /** Discount on wallet-funded usage by what the workspace has spent in the current UTC month. */
 export const volumeDiscountTierSchema = z.object({
-  minMonthlySpend: boundedMoneySchema,
+  minMonthlySpend: nonNegativeMoneyStringSchema,
   discountBps: z.number().int().min(1).max(9_999),
 });
 const volumeTiersSchema = z
-  .array(volumeDiscountTierSchema)
+  .array(volumeDiscountTierSchema.extend({ minMonthlySpend: amountInputSchema }))
   .max(20)
   .refine(
     (tiers) =>
@@ -853,7 +1004,7 @@ export type AdminTransactionsQuery = z.infer<typeof adminTransactionsQuerySchema
 export const createGrantRequestSchema = z.object({
   workspaceId: z.string().min(1),
   kind: z.enum(['TRIAL', 'PROMO']),
-  amount: positiveMoneySchema,
+  amount: positiveAmountInputSchema,
   /** null = never expires. Must be in the future. */
   expiresAt: isoDateTime.nullable(),
   note: z.string().trim().max(200).optional(),
@@ -863,7 +1014,7 @@ export type CreateGrantRequest = z.infer<typeof createGrantRequestSchema>;
 export const createAdjustmentRequestSchema = z.object({
   workspaceId: z.string().min(1),
   direction: z.enum(['CREDIT', 'DEBIT']),
-  amount: positiveMoneySchema,
+  amount: positiveAmountInputSchema,
   /** Kind of a CREDIT. Only PAID credit can be transferred by a reseller. */
   lotKind: z.enum(['PAID', 'PROMO']).default('PROMO'),
   reason: reasonSchema,
@@ -874,13 +1025,13 @@ export type CreateAdjustmentRequest = z.infer<typeof createAdjustmentRequestSche
 export const createReversalRequestSchema = z.object({
   transactionId: z.string().min(1),
   /** Default: everything still unspent. */
-  amount: positiveMoneySchema.optional(),
+  amount: positiveAmountInputSchema.optional(),
   reason: reasonSchema,
   idempotencyKey: idempotencyKeySchema,
 });
 export type CreateReversalRequest = z.infer<typeof createReversalRequestSchema>;
 export const refundRequestSchema = z.object({
-  amount: positiveMoneySchema,
+  amount: positiveAmountInputSchema,
   reason: reasonSchema,
   idempotencyKey: idempotencyKeySchema,
 });
@@ -953,6 +1104,7 @@ export const financialReportRowSchema = z.object({
   /** Workspace name; otherwise the key. */
   label: z.string(),
   requests: z.number().int(),
+  ...usageTokens,
   /** Paid usage minus refunds of it. */
   usageRevenue: moneyStringSchema,
   /** Recognized straight-line. Always zero when grouped by model or provider. */
@@ -963,6 +1115,10 @@ export const financialReportRowSchema = z.object({
   pendingCostRecords: z.number().int(),
   grossProfit: moneyStringSchema,
   grossMarginBps: z.number().int().nullable(),
+  /** Credit owed at `to`. Only when grouped by workspace, otherwise null. */
+  walletLiability: nonNegativeMoneyStringSchema.nullable(),
+  /** Subscription service still owed at `to`. Only when grouped by workspace, otherwise null. */
+  deferredRevenue: nonNegativeMoneyStringSchema.nullable(),
 });
 export type FinancialReportRow = z.infer<typeof financialReportRowSchema>;
 export const financialReportDtoSchema = z.object({
@@ -971,6 +1127,12 @@ export const financialReportDtoSchema = z.object({
   groupBy: reportGroupSchema,
   /** Rows add up to these totals, with `unallocatedSubscriptionRevenue`. */
   totals: financialSummaryDtoSchema,
+  /** Volume in the range. A workspace is active when it made a request that was settled. */
+  volume: z.object({
+    requests: z.number().int(),
+    ...usageTokens,
+    activeWorkspaces: z.number().int(),
+  }),
   rows: z.array(financialReportRowSchema),
   /** Subscription revenue that belongs to no single model or provider. Zero by day and workspace. */
   unallocatedSubscriptionRevenue: moneyStringSchema,
@@ -1048,12 +1210,12 @@ export const resolveHoldRequestSchema = z.discriminatedUnion('action', [
     action: z.literal('settle'),
     usage: statedUsageSchema,
     /** Total supplier cost; null = still unknown (the usage record stays pending). */
-    supplierCost: boundedMoneySchema.nullable(),
+    supplierCost: amountInputSchema.nullable(),
     reason: reasonSchema,
   }),
   z.object({
     action: z.literal('release'),
-    supplierCost: boundedMoneySchema.nullable(),
+    supplierCost: amountInputSchema.nullable(),
     reason: reasonSchema,
   }),
 ]);
@@ -1076,7 +1238,7 @@ export const reconciliationUsageDtoSchema = z.object({
 export type ReconciliationUsageDto = z.infer<typeof reconciliationUsageDtoSchema>;
 export const resolveUsageRequestSchema = z.object({
   /** Confirmed total supplier cost of the request. */
-  supplierCost: boundedMoneySchema,
+  supplierCost: amountInputSchema,
   /**
    * Usage that was never charged (settled after release): true collects it from the wallet as
    * far as credit allows and writes the rest off; false waives it.

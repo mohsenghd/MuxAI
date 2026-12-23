@@ -305,7 +305,7 @@ describe('access', () => {
 
   it('refuses members everything about workspace money', async () => {
     const member = session(id('ws'), { role: 'MEMBER' });
-    for (const url of ['payments', 'transactions', 'lots', 'budgets']) {
+    for (const url of ['wallet', 'payments', 'transactions', 'lots', 'budgets']) {
       expect((await call(h, member, 'GET', `/api/billing/${url}`)).status, url).toBe(403);
     }
     expect((await call(h, member, 'GET', '/api/subscriptions')).status).toBe(403);

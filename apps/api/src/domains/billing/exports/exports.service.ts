@@ -39,6 +39,7 @@ export interface ExportRange {
 
 export interface CsvFile {
   fileName: string;
+  contentType: string;
   body: Readable;
 }
 
@@ -85,6 +86,38 @@ export class ExportsService {
     return this.build(principal, 'reseller', kind, customerId, range);
   }
 
+  /** A report as a file. The rows were already limited to what the caller may see. */
+  async ofReport<Row>(
+    principal: SessionPrincipal,
+    name: string,
+    report: { from: string; to: string; rows: Row[] },
+    columns: Column<Row>[],
+    workspaceId: string | null = principal.workspaceId,
+  ): Promise<CsvFile> {
+    const { from, to, rows } = report;
+    await this.recordExport(principal, workspaceId, name, { report: true, from, to });
+    async function* once() {
+      yield rows;
+    }
+    return csvFile(name, new Date(to), csvChunks(columns, once()));
+  }
+
+  private recordExport(
+    principal: SessionPrincipal,
+    workspaceId: string | null,
+    targetId: string,
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    return this.audit.record({
+      principal,
+      workspaceId,
+      action: 'billing.exported',
+      targetType: 'export',
+      targetId,
+      metadata,
+    });
+  }
+
   private async build(
     principal: SessionPrincipal,
     audience: Audience,
@@ -94,13 +127,10 @@ export class ExportsService {
   ): Promise<CsvFile> {
     const to = range.to ?? this.clock.now();
     // Money leaves the platform's control here, so the export itself is on record first.
-    await this.audit.record({
-      principal,
-      workspaceId: workspaceId ?? null,
-      action: 'billing.exported',
-      targetType: 'export',
-      targetId: kind,
-      metadata: { audience, from: range.from?.toISOString() ?? null, to: to.toISOString() },
+    await this.recordExport(principal, workspaceId, kind, {
+      audience,
+      from: range.from?.toISOString() ?? null,
+      to: to.toISOString(),
     });
     const visible = <Row>(columns: ExportColumn<Row>[]) =>
       columns.filter((column) => RANK[audience] >= RANK[column.from ?? 'reseller']);
@@ -144,12 +174,15 @@ export class ExportsService {
         ),
       );
     }
-    return {
-      fileName: `muxai-${kind}-${to.toISOString().slice(0, 10)}.csv`,
-      body: Readable.from(chunks, { objectMode: false }),
-    };
+    return csvFile(kind, to, chunks);
   }
 }
+
+const csvFile = (name: string, to: Date, chunks: AsyncGenerator<string>): CsvFile => ({
+  fileName: `muxai-${name}-${to.toISOString().slice(0, 10)}.csv`,
+  contentType: 'text/csv; charset=utf-8',
+  body: Readable.from(chunks, { objectMode: false }),
+});
 
 /** Keyset batches: stable while new rows arrive, and never holds a long transaction. */
 async function* batches<Row extends Position>(

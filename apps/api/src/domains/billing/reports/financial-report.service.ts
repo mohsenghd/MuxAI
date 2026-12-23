@@ -2,7 +2,6 @@
 // usage records, refund transactions and paid terms, and always add up to the summary.
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  AppError,
   CLOCK,
   DIRECTORY_PORT,
   formatNanoUsd,
@@ -16,20 +15,30 @@ import {
 import { grossMarginBps, grossProfit } from '@muxai/billing';
 import { Prisma } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
-import { FinancialSummaryService } from './financial-summary.service.ts';
-
-const DAY_MS = 86_400_000;
-const MAX_DAYS = 366;
+import type { Column } from '../exports/csv.ts';
+import { reportRange } from './range.ts';
+import { readTokens, TOKEN_SUMS, type TokenRow } from './tokens.ts';
+import { FinancialSummaryService, type Recognizer } from './financial-summary.service.ts';
 
 interface Figures {
   requests: number;
+  tokens: TokenTotals;
   usageRevenue: NanoUsd;
   subscriptionRevenue: NanoUsd;
   promoUsage: NanoUsd;
   writtenOff: NanoUsd;
   supplierCost: NanoUsd;
   pending: number;
+  /** Set when grouped by workspace. */
+  owed: { wallet: NanoUsd; deferred: NanoUsd } | null;
 }
+type TokenTotals = ReturnType<typeof readTokens>;
+const NO_TOKENS: TokenTotals = readTokens({
+  input: '0',
+  cachedInput: '0',
+  cacheWrite: '0',
+  output: '0',
+});
 
 /** Requests whose supplier served or last failed them; '' when none was tried. */
 const SERVED_BY = Prisma.sql`COALESCE((
@@ -62,14 +71,7 @@ export class FinancialReportService {
     workspaceId?: string | undefined;
   }): Promise<FinancialReportDto> {
     const { groupBy } = query;
-    const to = query.to ?? new Date(this.clock.now().getTime() + 1);
-    const from = query.from ?? new Date(to.getTime() - 30 * DAY_MS);
-    if (from >= to || to.getTime() - from.getTime() > MAX_DAYS * DAY_MS) {
-      throw AppError.badRequest(
-        'VALIDATION_ERROR',
-        `The range must be 1 to ${String(MAX_DAYS)} days`,
-      );
-    }
+    const { from, to } = reportRange(query, this.clock.now());
     const workspaceIds = query.workspaceId ? [query.workspaceId] : undefined;
     const rows = new Map<string, Figures>();
     const at = (key: string): Figures => {
@@ -77,12 +79,14 @@ export class FinancialReportService {
       if (!row) {
         row = {
           requests: 0,
+          tokens: NO_TOKENS,
           usageRevenue: 0n,
           subscriptionRevenue: 0n,
           promoUsage: 0n,
           writtenOff: 0n,
           supplierCost: 0n,
           pending: 0,
+          owed: groupBy === 'workspace' ? { wallet: 0n, deferred: 0n } : null,
         };
         rows.set(key, row);
       }
@@ -93,7 +97,12 @@ export class FinancialReportService {
     const totals = await this.summary.summarize({ from, to, workspaceIds });
     await this.addUsage(at, groupBy, from, to, workspaceIds);
     if (groupBy === 'provider') await this.addAttemptCosts(at, from, to, workspaceIds);
-    const unallocated = await this.addSubscriptions(at, groupBy, from, to, workspaceIds);
+    const recognizer = await this.summary.recognizer(to, workspaceIds);
+    const unallocated = addSubscriptions(at, groupBy, from, to, recognizer);
+    if (groupBy === 'workspace') {
+      const owed = await this.summary.liabilities(to, workspaceIds, recognizer);
+      for (const [id, amounts] of owed) at(id).owed = amounts;
+    }
 
     const names = new Map<string, string>();
     if (groupBy === 'workspace') {
@@ -113,6 +122,7 @@ export class FinancialReportService {
       to: to.toISOString(),
       groupBy,
       totals,
+      volume: await this.volume(from, to, workspaceIds),
       rows: sorted.map(([key, figures]) => toRow(key, names.get(key) ?? key, figures)),
       unallocatedSubscriptionRevenue: formatNanoUsd(unallocated),
     };
@@ -130,7 +140,7 @@ export class FinancialReportService {
       : Prisma.empty;
     const [usage, refunds] = await Promise.all([
       this.prisma.client.$queryRaw<
-        {
+        (TokenRow & {
           key: string;
           requests: number;
           paid: string;
@@ -138,9 +148,9 @@ export class FinancialReportService {
           writtenOff: string;
           cost: string;
           pending: number;
-        }[]
+        })[]
       >`
-        SELECT ${KEY[groupBy].usage} AS key, COUNT(*)::int AS requests,
+        SELECT ${KEY[groupBy].usage} AS key, COUNT(*)::int AS requests, ${TOKEN_SUMS},
                SUM(u.charged_paid)::text AS paid, SUM(u.charged_promo)::text AS promo,
                COALESCE(SUM(u.written_off) FILTER (WHERE u.funding::text = 'WALLET'), 0)::text AS "writtenOff",
                SUM(COALESCE(u.supplier_cost, u.known_supplier_cost))::text AS cost,
@@ -160,6 +170,7 @@ export class FinancialReportService {
     for (const row of usage) {
       const figures = at(row.key);
       figures.requests += row.requests;
+      figures.tokens = readTokens(row); // one row per key
       figures.usageRevenue += BigInt(row.paid);
       figures.promoUsage += BigInt(row.promo);
       figures.writtenOff += BigInt(row.writtenOff);
@@ -197,30 +208,46 @@ export class FinancialReportService {
     }
   }
 
-  /** Returns the revenue that no row can claim. */
-  private async addSubscriptions(
-    at: (key: string) => Figures,
-    groupBy: ReportGroup,
-    from: Date,
-    to: Date,
-    workspaceIds: string[] | undefined,
-  ): Promise<NanoUsd> {
-    const recognizer = await this.summary.recognizer(to, workspaceIds);
-    if (groupBy === 'day') {
-      for (const [day, start, end] of daysBetween(from, to)) {
-        at(day).subscriptionRevenue += recognizer.between(start, end);
-      }
-      return 0n;
-    }
-    if (groupBy === 'workspace') {
-      for (const workspaceId of recognizer.workspaceIds) {
-        const amount = recognizer.between(from, to, workspaceId);
-        if (amount !== 0n) at(workspaceId).subscriptionRevenue += amount;
-      }
-      return 0n;
-    }
-    return recognizer.between(from, to);
+  private async volume(from: Date, to: Date, workspaceIds: string[] | undefined) {
+    const only = workspaceIds
+      ? Prisma.sql`AND u.workspace_id = ANY(${workspaceIds})`
+      : Prisma.empty;
+    const [row] = await this.prisma.client.$queryRaw<
+      (TokenRow & { requests: number; activeWorkspaces: number })[]
+    >`
+      SELECT COUNT(*)::int AS requests, ${TOKEN_SUMS},
+             COUNT(DISTINCT u.workspace_id)::int AS "activeWorkspaces"
+      FROM usage_records u WHERE u.created_at >= ${from} AND u.created_at < ${to} ${only}`;
+    return {
+      requests: row?.requests ?? 0,
+      ...(row ? readTokens(row) : NO_TOKENS),
+      activeWorkspaces: row?.activeWorkspaces ?? 0,
+    };
   }
+}
+
+/** Returns the revenue that no row can claim. */
+function addSubscriptions(
+  at: (key: string) => Figures,
+  groupBy: ReportGroup,
+  from: Date,
+  to: Date,
+  recognizer: Recognizer,
+): NanoUsd {
+  if (groupBy === 'day') {
+    for (const [day, start, end] of daysBetween(from, to)) {
+      at(day).subscriptionRevenue += recognizer.between(start, end);
+    }
+    return 0n;
+  }
+  if (groupBy === 'workspace') {
+    for (const workspaceId of recognizer.workspaceIds) {
+      const amount = recognizer.between(from, to, workspaceId);
+      if (amount !== 0n) at(workspaceId).subscriptionRevenue += amount;
+    }
+    return 0n;
+  }
+  return recognizer.between(from, to);
 }
 
 /** [UTC date, start, end) pieces that cover the range without gaps. */
@@ -243,6 +270,7 @@ function toRow(key: string, label: string, figures: Figures): FinancialReportRow
     key,
     label,
     requests: figures.requests,
+    ...figures.tokens,
     usageRevenue: formatNanoUsd(figures.usageRevenue),
     subscriptionRevenue: formatNanoUsd(figures.subscriptionRevenue),
     promoUsage: formatNanoUsd(figures.promoUsage),
@@ -251,6 +279,8 @@ function toRow(key: string, label: string, figures: Figures): FinancialReportRow
     pendingCostRecords: figures.pending,
     grossProfit: formatNanoUsd(grossProfit(revenue, figures.supplierCost)),
     grossMarginBps: toMarginNumber(margin),
+    walletLiability: figures.owed && formatNanoUsd(figures.owed.wallet),
+    deferredRevenue: figures.owed && formatNanoUsd(figures.owed.deferred),
   };
 }
 
@@ -260,3 +290,23 @@ function toMarginNumber(margin: bigint | null): number | null {
   const min = -2_147_483_648n;
   return Number(margin < min ? min : margin); // non-money: basis points
 }
+
+export const FINANCIAL_COLUMNS: Column<FinancialReportRow>[] = [
+  { header: 'key', text: true, value: (r) => r.key },
+  { header: 'name', text: true, value: (r) => r.label },
+  { header: 'requests', value: (r) => r.requests },
+  { header: 'input_tokens', value: (r) => r.inputTokens },
+  { header: 'cached_input_tokens', value: (r) => r.cachedInputTokens },
+  { header: 'cache_write_tokens', value: (r) => r.cacheWriteTokens },
+  { header: 'output_tokens', value: (r) => r.outputTokens },
+  { header: 'usage_revenue_usd', value: (r) => r.usageRevenue },
+  { header: 'subscription_revenue_usd', value: (r) => r.subscriptionRevenue },
+  { header: 'promo_usage_usd', value: (r) => r.promoUsage },
+  { header: 'written_off_usd', value: (r) => r.writtenOff },
+  { header: 'supplier_cost_usd', value: (r) => r.supplierCost },
+  { header: 'pending_cost_records', value: (r) => r.pendingCostRecords },
+  { header: 'gross_profit_usd', value: (r) => r.grossProfit },
+  { header: 'gross_margin_bps', value: (r) => r.grossMarginBps },
+  { header: 'wallet_liability_usd', value: (r) => r.walletLiability },
+  { header: 'deferred_revenue_usd', value: (r) => r.deferredRevenue },
+];

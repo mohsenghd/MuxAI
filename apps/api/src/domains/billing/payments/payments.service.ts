@@ -16,6 +16,7 @@ import {
   type AuditPort,
   type Clock,
   type CreatePaymentRequest,
+  type DatedPageQuery,
   type DirectoryPort,
   type DomainEvent,
   type EventBus,
@@ -41,6 +42,7 @@ import {
   toPage,
   type Tx,
 } from '../database.ts';
+import { createdWithin } from '../reports/range.ts';
 import { CreditService } from '../ledger/credit.service.ts';
 import { LedgerService } from '../ledger/ledger.service.ts';
 import {
@@ -142,9 +144,13 @@ export class PaymentsService {
     return this.withParties(await this.find(principal.workspaceId, id));
   }
 
-  async list(principal: SessionPrincipal, query: PageQuery) {
+  async list(principal: SessionPrincipal, query: DatedPageQuery) {
     const rows = await this.prisma.client.payment.findMany({
-      where: { workspaceId: principal.workspaceId, ...afterCursor(query.cursor) },
+      where: {
+        workspaceId: principal.workspaceId,
+        ...createdWithin(query),
+        ...afterCursor(query.cursor),
+      },
       include: WITH_PLAN,
       orderBy: NEWEST_FIRST,
       take: query.limit + 1,

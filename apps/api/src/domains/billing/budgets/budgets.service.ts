@@ -88,8 +88,13 @@ export class BudgetsService {
       const resetAt = resetOf(budget)?.toISOString();
       const details = {
         scope: SCOPE[budget.scope],
-        limit: formatNanoUsd(limit),
-        remaining: formatNanoUsd(remainingOf(limit, budget)),
+        // The figures of the workspace are for its admins; any member can run into this cap.
+        ...(budget.scope === 'WORKSPACE'
+          ? {}
+          : {
+              limit: formatNanoUsd(limit),
+              remaining: formatNanoUsd(remainingOf(limit, budget)),
+            }),
         ...(resetAt ? { resetAt } : {}),
       };
       throw budget.scope === 'API_KEY'

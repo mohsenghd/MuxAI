@@ -13,6 +13,7 @@ import {
   type Principal,
   type SettleInput,
   type Settlement,
+  type SubscriptionAllowanceDto,
 } from '@muxai/contracts';
 import { usagePeriodAt, type UsagePeriod } from '@muxai/billing';
 import type {
@@ -107,6 +108,20 @@ export class EntitlementService implements EntitlementPort {
 
   release(reservationId: string, reason: string): Promise<void> {
     return this.reservations.release(reservationId, reason);
+  }
+
+  /** The caller's own seat as shown to them. */
+  async allowanceDto(principal: Principal): Promise<SubscriptionAllowanceDto | null> {
+    const info = await this.getAllowance(principal);
+    return (
+      info && {
+        ...info,
+        limit: formatNanoUsd(info.limit),
+        consumed: formatNanoUsd(info.consumed),
+        reserved: formatNanoUsd(info.reserved),
+        remaining: formatNanoUsd(info.remaining),
+      }
+    );
   }
 
   async getAllowance(principal: Principal): Promise<AllowanceInfo | null> {

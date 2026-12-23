@@ -18,15 +18,11 @@ import {
 } from '../../../common/auth/decorators.ts';
 import { sendFile } from '../../../common/downloads/send-file.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
+import { datesOf } from '../reports/range.ts';
 import { ExportsService, type CsvFile } from './exports.service.ts';
 
-const rangeOf = (query: ExportQuery) => ({
-  from: query.from ? new Date(query.from) : undefined,
-  to: query.to ? new Date(query.to) : undefined,
-});
-
 function send(reply: FastifyReply, file: CsvFile): void {
-  void sendFile(reply, { ...file, contentType: 'text/csv; charset=utf-8' });
+  void sendFile(reply, file);
 }
 
 @Controller('api')
@@ -41,7 +37,7 @@ export class ExportsController {
     @Query(new ZodPipe(exportQuerySchema)) query: ExportQuery,
     @Res() reply: FastifyReply,
   ) {
-    send(reply, await this.exports.forWorkspace(asSession(principal), kind, rangeOf(query)));
+    send(reply, await this.exports.forWorkspace(asSession(principal), kind, datesOf(query)));
   }
 
   @RequireReseller()
@@ -53,7 +49,7 @@ export class ExportsController {
     @Query(new ZodPipe(exportQuerySchema)) query: ExportQuery,
     @Res() reply: FastifyReply,
   ) {
-    send(reply, await this.exports.forReseller(asSession(principal), id, kind, rangeOf(query)));
+    send(reply, await this.exports.forReseller(asSession(principal), id, kind, datesOf(query)));
   }
 
   @RequireOperator()
@@ -67,7 +63,7 @@ export class ExportsController {
     const workspaceId = query.workspaceId ?? null;
     send(
       reply,
-      await this.exports.forOperator(asSession(principal), kind, rangeOf(query), workspaceId),
+      await this.exports.forOperator(asSession(principal), kind, datesOf(query), workspaceId),
     );
   }
 }

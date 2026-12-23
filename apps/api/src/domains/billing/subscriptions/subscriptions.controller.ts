@@ -2,7 +2,6 @@ import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
 import {
   assignSeatRequestSchema,
   createSubscriptionRequestSchema,
-  formatNanoUsd,
   renewSubscriptionRequestSchema,
   type AssignSeatRequest,
   type CreateSubscriptionRequest,
@@ -32,17 +31,7 @@ export class SubscriptionsController {
   async allowance(
     @CurrentPrincipal() principal: Principal,
   ): Promise<{ data: SubscriptionAllowanceDto | null }> {
-    const info = await this.entitlements.getAllowance(principal);
-    if (!info) return { data: null };
-    return {
-      data: {
-        ...info,
-        limit: formatNanoUsd(info.limit),
-        consumed: formatNanoUsd(info.consumed),
-        reserved: formatNanoUsd(info.reserved),
-        remaining: formatNanoUsd(info.remaining),
-      },
-    };
+    return { data: await this.entitlements.allowanceDto(principal) };
   }
 
   @Get('plans')

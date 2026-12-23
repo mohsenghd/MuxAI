@@ -20,6 +20,7 @@ import {
   JOB_REGISTRY,
   NOTIFICATION_PORT,
   PRICING_PORT,
+  ROUTE_COST_PORT,
   type ApiKeyPrincipal,
   type AuditEntry,
   type AuthorizeInput,
@@ -34,6 +35,7 @@ import {
   type NotificationInput,
   type PricingPort,
   type RouteAttempt,
+  type RouteCost,
   type SessionPrincipal,
   type UnitPrices,
   type WorkspaceSummary,
@@ -46,7 +48,7 @@ import { PROCESS_ROLE } from '../../src/common/tokens.ts';
 import { PrismaService } from '../../src/common/prisma.service.ts';
 import { BillingDomainModule } from '../../src/domains/billing/billing.module.ts';
 import { CorrectionsService } from '../../src/domains/billing/corrections/corrections.service.ts';
-import { ROUTE_COST_PORT, type RouteCost } from '../../src/domains/billing/gateway-ports.ts';
+
 import { CreditService } from '../../src/domains/billing/ledger/credit.service.ts';
 import { LedgerService } from '../../src/domains/billing/ledger/ledger.service.ts';
 import { ReconciliationService } from '../../src/domains/billing/ledger/reconciliation.service.ts';

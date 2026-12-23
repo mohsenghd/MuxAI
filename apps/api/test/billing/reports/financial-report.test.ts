@@ -139,7 +139,7 @@ afterAll(async () => {
 
 describe('financial report', () => {
   it.each(['day', 'model', 'provider', 'workspace'])('by %s adds up to the totals', async (by) => {
-    const { rows, totals, unallocatedSubscriptionRevenue } = await report(by);
+    const { rows, totals, volume, unallocatedSubscriptionRevenue } = await report(by);
     expect(sum(rows, 'usageRevenue')).toBe(4n * USD); // 2 + 2 + 1 + 1 - 2 refunded
     expect(sum(rows, 'promoUsage')).toBe(parseNanoUsd(totals.promoUsage));
     expect(sum(rows, 'writtenOff')).toBe(parseNanoUsd(totals.writtenOff));
@@ -150,6 +150,8 @@ describe('financial report', () => {
     expect(sum(rows, 'usageRevenue') + subscriptions).toBe(parseNanoUsd(totals.netServiceRevenue));
     expect(sum(rows, 'grossProfit') + unallocated).toBe(parseNanoUsd(totals.grossProfit));
     expect(rows.reduce((n, r) => n + r.requests, 0)).toBe(4);
+    expect(volume).toMatchObject({ requests: 4, activeWorkspaces: 3, outputTokens: cents(750) });
+    expect(rows.reduce((n, r) => n + r.outputTokens, 0)).toBe(volume.outputTokens);
     expect(rows.reduce((n, r) => n + r.pendingCostRecords, 0)).toBe(totals.pendingCostRecords);
   });
 
@@ -211,12 +213,27 @@ describe('financial report', () => {
       usageRevenue: '0.000000000',
       promoUsage: '1.000000000',
     });
-    expect(workspaces.get(wsA)?.subscriptionRevenue).toBe('1.750000000');
+    // Owed at the end of the range: 100 - 3 of credit and 31 - 1.75 of service.
+    expect(workspaces.get(wsA)).toMatchObject({
+      subscriptionRevenue: '1.750000000',
+      walletLiability: '97.000000000',
+      deferredRevenue: '29.250000000',
+    });
+    const { rows, totals } = await report('workspace');
+    const owed = (key: 'walletLiability' | 'deferredRevenue') =>
+      rows.reduce((total, row) => total + parseNanoUsd(row[key] ?? '-1'), 0n);
+    expect(owed('walletLiability')).toBe(parseNanoUsd(totals.walletLiability));
+    expect(owed('deferredRevenue')).toBe(parseNanoUsd(totals.deferredRevenue));
+    expect(days[0]).toMatchObject({ walletLiability: null, deferredRevenue: null });
   });
 
   it('is for operators, over at most a year', async () => {
     const url = '/api/admin/billing/report?groupBy=day';
     expect((await call(h, session(wsA), 'GET', url)).status).toBe(403);
+    const file = '/api/admin/billing/report/export?groupBy=model';
+    expect((await call(h, session(wsA), 'GET', file)).status).toBe(403);
+    const csv = await call(h, operator, 'GET', `${file}&from=${FROM}&to=${TO}`);
+    expect(csv.body).toContain(`${modelB},${modelB},2,`);
     const long = await call(h, operator, 'GET', `${url}&from=2029-01-01T00:00:00.000Z&to=${TO}`);
     expect(long.status).toBe(400);
   });

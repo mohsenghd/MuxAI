@@ -15,10 +15,11 @@ import {
 } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { BudgetsService } from '../budgets/budgets.service.ts';
-import { inTransaction, isUniqueViolation } from '../database.ts';
+import { inTransaction, isUniqueViolation, type Tx } from '../database.ts';
 import { available, reserved } from '../ledger/accounts.ts';
 import { CreditService } from '../ledger/credit.service.ts';
 import { assertOpen, LedgerService } from '../ledger/ledger.service.ts';
+import { WalletClosingService } from '../ledger/wallet-closing.service.ts';
 import { QuoteService, requestIdConflict, toAuthorization } from './quote.service.ts';
 import { ReservationsService } from './reservations.service.ts';
 
@@ -31,6 +32,7 @@ export class BillingService implements BillingPort {
     private readonly budgets: BudgetsService,
     private readonly quotes: QuoteService,
     private readonly reservations: ReservationsService,
+    private readonly closing: WalletClosingService,
     @Inject(ENTITLEMENT_PORT) private readonly entitlements: EntitlementPort,
   ) {}
 
@@ -99,6 +101,11 @@ export class BillingService implements BillingPort {
       credit.set(row.workspaceId, { available: row.available, reserved: row.reserved });
     }
     return credit;
+  }
+
+  closeWallet(workspaceId: string, options: { transaction: unknown }): Promise<WorkspaceCredit> {
+    // The contract cannot name Prisma types.
+    return this.closing.closeIn(options.transaction as Tx, workspaceId);
   }
 
   estimateCost(input: Omit<AuthorizeInput, 'requestId'>): Promise<NanoUsd> {

@@ -10,7 +10,7 @@ import {
   type NanoUsd,
   type LedgerTransactionDto,
   type LedgerTransactionType,
-  type PageQuery,
+  type DatedPageQuery,
   type SessionPrincipal,
   type UsageRecordDto,
   type WalletDto,
@@ -19,6 +19,9 @@ import { Prisma, type LedgerLeg, type LedgerTransaction, type UsageRecord } from
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { afterCursor, NEWEST_FIRST, toPage } from '../database.ts';
 import { accountId } from '../ledger/accounts.ts';
+import { BudgetsService } from '../budgets/budgets.service.ts';
+import { EntitlementService } from '../subscriptions/entitlement.service.ts';
+import { createdWithin } from './range.ts';
 import { BillingSettingsService } from '../settings.service.ts';
 
 const OVERVIEW_DAYS = 30;
@@ -29,6 +32,8 @@ export class WalletReportsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: BillingSettingsService,
+    private readonly budgets: BudgetsService,
+    private readonly entitlements: EntitlementService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -46,14 +51,19 @@ export class WalletReportsService {
     };
   }
 
-  /** The last 30 UTC days including today; days without usage are zero. */
+  /**
+   * The last 30 UTC days including today; days without usage are zero. A MEMBER sees their own
+   * figures and nothing about the workspace wallet.
+   */
   async overview(principal: SessionPrincipal): Promise<BillingOverviewDto> {
-    const own = principal.role === 'ADMIN' ? undefined : principal.userId;
-    const [wallet, spend] = await Promise.all([
-      this.wallet(principal),
-      this.daily(principal.workspaceId, own),
+    const admin = principal.role === 'ADMIN';
+    const [wallet, spend, budget, allowance] = await Promise.all([
+      admin ? this.wallet(principal) : null,
+      this.daily(principal.workspaceId, admin ? undefined : principal.userId),
+      this.budgets.own(principal),
+      this.entitlements.allowanceDto(principal),
     ]);
-    return { wallet, ...spend };
+    return { wallet, ...spend, budget, allowance };
   }
 
   /** Usage of a workspace without users, keys or requests: what a reseller may see. */
@@ -137,13 +147,14 @@ export class WalletReportsService {
     };
   }
 
-  async transactions(principal: SessionPrincipal, query: PageQuery) {
+  async transactions(principal: SessionPrincipal, query: DatedPageQuery) {
     const { workspaceId } = principal;
     const rows = await this.prisma.client.ledgerTransaction.findMany({
       where: {
         AND: [
           { OR: [{ workspaceId }, { counterpartyWorkspaceId: workspaceId }] },
           { type: { not: 'REVENUE_RECOGNITION' } },
+          createdWithin(query),
           afterCursor(query.cursor),
         ],
       },
@@ -154,11 +165,12 @@ export class WalletReportsService {
     return toPage(rows, query.limit, (row) => toTransactionDto(row, workspaceId));
   }
 
-  async usage(principal: SessionPrincipal, query: PageQuery) {
+  async usage(principal: SessionPrincipal, query: DatedPageQuery) {
     const rows = await this.prisma.client.usageRecord.findMany({
       where: {
         workspaceId: principal.workspaceId,
         ...(principal.role === 'ADMIN' ? {} : { userId: principal.userId }),
+        ...createdWithin(query),
         ...afterCursor(query.cursor),
       },
       orderBy: NEWEST_FIRST,

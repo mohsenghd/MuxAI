@@ -2,10 +2,16 @@
 // The router enforces the same rule per request, because supplier costs change later.
 import { Injectable, Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { AppError, formatNanoUsd, type UnitPrices } from '@muxai/contracts';
+import {
+  AppError,
+  formatNanoUsd,
+  ROUTE_COST_PORT,
+  type RouteCostPort,
+  type UnitPrices,
+} from '@muxai/contracts';
 import { discountedPrices, divCeil, minimumSellingPrice } from '@muxai/billing';
 import { BillingSettingsService } from '../settings.service.ts';
-import { optionalPort, ROUTE_COST_PORT, type RouteCostPort } from '../gateway-ports.ts';
+import { optionalPort } from '../gateway-ports.ts';
 
 export interface PriceCheck {
   modelId: string;

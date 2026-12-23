@@ -3,10 +3,10 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, Res } from '@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   createPaymentRequestSchema,
-  pageQuerySchema,
+  datedPageQuerySchema,
   submitPaymentRequestSchema,
   type CreatePaymentRequest,
-  type PageQuery,
+  type DatedPageQuery,
   type Principal,
   type SubmitPaymentRequest,
 } from '@muxai/contracts';
@@ -26,6 +26,7 @@ export class BillingController {
     private readonly discounts: VolumeDiscountsService,
   ) {}
 
+  @RequireAdmin()
   @Get('wallet')
   async wallet(@CurrentPrincipal() principal: Principal) {
     return { data: await this.reports.wallet(asSession(principal)) };
@@ -39,7 +40,7 @@ export class BillingController {
   @Get('usage')
   usage(
     @CurrentPrincipal() principal: Principal,
-    @Query(new ZodPipe(pageQuerySchema)) query: PageQuery,
+    @Query(new ZodPipe(datedPageQuerySchema)) query: DatedPageQuery,
   ) {
     return this.reports.usage(asSession(principal), query);
   }
@@ -48,7 +49,7 @@ export class BillingController {
   @Get('transactions')
   transactions(
     @CurrentPrincipal() principal: Principal,
-    @Query(new ZodPipe(pageQuerySchema)) query: PageQuery,
+    @Query(new ZodPipe(datedPageQuerySchema)) query: DatedPageQuery,
   ) {
     return this.reports.transactions(asSession(principal), query);
   }
@@ -57,7 +58,7 @@ export class BillingController {
   @Get('payments')
   listPayments(
     @CurrentPrincipal() principal: Principal,
-    @Query(new ZodPipe(pageQuerySchema)) query: PageQuery,
+    @Query(new ZodPipe(datedPageQuerySchema)) query: DatedPageQuery,
   ) {
     return this.payments.list(asSession(principal), query);
   }

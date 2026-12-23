@@ -28,6 +28,8 @@ import { PaymentsService } from './payments/payments.service.ts';
 import { MinimumPriceGuard } from './pricing/minimum-price.guard.ts';
 import { VolumeDiscountsService } from './pricing/volume-discounts.service.ts';
 import { PricingService } from './pricing/pricing.service.ts';
+import { CustomerReportsController } from './reports/customer-reports.controller.ts';
+import { CustomerReportsService } from './reports/customer-reports.service.ts';
 import { FinancialReportService } from './reports/financial-report.service.ts';
 import { FinancialSummaryService } from './reports/financial-summary.service.ts';
 import { WalletReportsService } from './reports/wallet-reports.service.ts';
@@ -59,6 +61,7 @@ const services = [
   CorrectionsService,
   ResellerCreditService,
   WalletReportsService,
+  CustomerReportsService,
   FinancialSummaryService,
   FinancialReportService,
   ExportsService,
@@ -79,6 +82,7 @@ const services = [
     AdminPricingController,
     AdminBillingController,
     ExportsController,
+    CustomerReportsController,
   ],
   providers: [
     ...services,

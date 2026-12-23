@@ -12,9 +12,10 @@ import {
   type ClosedWalletDto,
   type DirectoryPort,
   type EventBus,
+  type WorkspaceCredit,
 } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
-import { inTransaction } from '../database.ts';
+import { inTransaction, type Tx } from '../database.ts';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.ts';
 import { LedgerService } from './ledger.service.ts';
 
@@ -35,33 +36,41 @@ export class WalletClosingService implements OnModuleInit {
   }
 
   /**
-   * Idempotent; the event is repeated for some days. The wallet closes first, so no subscription
-   * can start while the existing ones are being ended.
+   * For the event, which is repeated for some days. The deletion itself has already closed the
+   * wallet, so no subscription can start while the existing ones are being ended.
    */
   async close(workspaceId: string): Promise<void> {
-    await inTransaction(this.prisma.client, async (tx) => {
-      const { wallet } = await this.ledger.lockWallet(tx, workspaceId);
-      if (wallet.closedAt) return;
-      await tx.walletBalance.update({
-        where: { workspaceId },
-        data: { closedAt: this.clock.now() },
-      });
-      await this.audit.record(
-        {
-          principal: null,
-          workspaceId,
-          action: 'wallet.closed',
-          targetType: 'wallet',
-          targetId: workspaceId,
-          metadata: {
-            available: formatNanoUsd(wallet.available),
-            reserved: formatNanoUsd(wallet.reserved),
-          },
-        },
-        { transaction: tx },
-      );
-    });
+    await inTransaction(this.prisma.client, (tx) => this.closeIn(tx, workspaceId));
     await this.subscriptions.endAll(workspaceId, 'workspace deleted');
+  }
+
+  /**
+   * Close the wallet in the caller's transaction and return the credit left. Funding that is
+   * under way either committed before the lock and is counted here, or is refused after it. A
+   * missing wallet is created closed, so it cannot be opened later. Idempotent.
+   *
+   * Billing never waits for a workspace row, so a caller may hold that lock.
+   */
+  async closeIn(tx: Tx, workspaceId: string): Promise<WorkspaceCredit> {
+    const { wallet } = await this.ledger.lockWallet(tx, workspaceId);
+    const { available, reserved } = wallet;
+    if (wallet.closedAt) return { available, reserved };
+    await tx.walletBalance.update({
+      where: { workspaceId },
+      data: { closedAt: this.clock.now() },
+    });
+    await this.audit.record(
+      {
+        principal: null,
+        workspaceId,
+        action: 'wallet.closed',
+        targetType: 'wallet',
+        targetId: workspaceId,
+        metadata: { available: formatNanoUsd(available), reserved: formatNanoUsd(reserved) },
+      },
+      { transaction: tx },
+    );
+    return { available, reserved };
   }
 
   /** Closed wallets that still hold credit, newest first. */

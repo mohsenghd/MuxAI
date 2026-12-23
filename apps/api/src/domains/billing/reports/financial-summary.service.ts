@@ -142,6 +142,46 @@ export class FinancialSummaryService {
     return { wallets: BigInt(row?.wallets ?? '0'), deferred: BigInt(row?.deferred ?? '0') };
   }
 
+  /** What each workspace is owed at `to`: unspent credit, and paid service not yet delivered. */
+  async liabilities(
+    to: Date,
+    workspaceIds: string[] | undefined,
+    recognizer: Recognizer,
+  ): Promise<Map<string, { wallet: bigint; deferred: bigint }>> {
+    const only = (column: string) =>
+      workspaceIds ? Prisma.sql`AND ${Prisma.raw(column)} = ANY(${workspaceIds})` : Prisma.empty;
+    const [wallets, deferred] = await Promise.all([
+      this.prisma.client.$queryRaw<{ workspaceId: string; amount: string }[]>`
+        SELECT a.workspace_id AS "workspaceId",
+               SUM(CASE WHEN g.to_account_id = a.id THEN g.amount ELSE 0 END
+                 - CASE WHEN g.from_account_id = a.id THEN g.amount ELSE 0 END)::text AS amount
+        FROM ledger_accounts a
+        JOIN ledger_legs g ON a.id IN (g.to_account_id, g.from_account_id)
+        JOIN ledger_transactions t ON t.id = g.transaction_id
+        WHERE a.workspace_id IS NOT NULL AND t.created_at < ${to} ${only('a.workspace_id')}
+        GROUP BY 1`,
+      this.prisma.client.$queryRaw<{ workspaceId: string; amount: string }[]>`
+        SELECT t.workspace_id AS "workspaceId",
+               SUM(CASE WHEN g.to_account_id = 'platform:SUBSCRIPTION_DEFERRED'
+                        THEN g.amount ELSE -g.amount END)::text AS amount
+        FROM ledger_legs g JOIN ledger_transactions t ON t.id = g.transaction_id
+        WHERE 'platform:SUBSCRIPTION_DEFERRED' IN (g.to_account_id, g.from_account_id)
+          AND t.created_at < ${to} ${only('t.workspace_id')}
+        GROUP BY 1`,
+    ]);
+    const owed = new Map<string, { wallet: bigint; deferred: bigint }>();
+    const at = (id: string) => {
+      const entry = owed.get(id) ?? { wallet: 0n, deferred: 0n };
+      owed.set(id, entry);
+      return entry;
+    };
+    for (const row of wallets) at(row.workspaceId).wallet = BigInt(row.amount);
+    for (const { workspaceId, amount } of deferred) {
+      at(workspaceId).deferred = BigInt(amount) - recognizer.between(new Date(0), to, workspaceId);
+    }
+    return new Map([...owed].filter(([, o]) => o.wallet !== 0n || o.deferred !== 0n));
+  }
+
   /** Straight-line revenue of the terms paid before `to`, net of subscription refunds. */
   async recognizer(to: Date, workspaceIds: string[] | undefined): Promise<Recognizer> {
     const rows = await this.prisma.client.subscriptionTerm.findMany({
