@@ -12,7 +12,7 @@ export const OPENAI_OPTIONAL_PARAMETERS: readonly Reader[] = [
   ['parallel_tool_calls', (req) => (req.tools ? req.parallelToolCalls : undefined)],
   ['reasoning_effort', (req) => req.reasoningEffort],
 ];
-const SAMPLING: readonly Reader[] = [
+export const SAMPLING_PARAMETERS: readonly Reader[] = [
   ['temperature', (req) => req.temperature],
   ['top_p', (req) => req.topP],
 ];
@@ -50,7 +50,13 @@ function dropped(
       if (anthropicVersion(options) === ANTHROPIC_VERSION) add('temperature', 'top_p');
       if (!ANTHROPIC_EFFORTS.has(req.reasoningEffort ?? '')) add('reasoning_effort');
       break;
+    case 'bedrock':
+      add('seed', 'frequency_penalty', 'presence_penalty', 'parallel_tool_calls');
+      // Converse documents the same levels as the Claude API.
+      if (!ANTHROPIC_EFFORTS.has(req.reasoningEffort ?? '')) add('reasoning_effort');
+      break;
     case 'gemini':
+    case 'vertex':
       add('parallel_tool_calls');
       if (!GEMINI_THINKING_LEVELS.has(req.reasoningEffort ?? '')) add('reasoning_effort');
       break;
@@ -65,7 +71,7 @@ export function ignoredByRoute(
   route: { providerKind: ProviderKind; options: Record<string, unknown> },
 ): string[] {
   const names = dropped(req, route.providerKind, route.options);
-  return [...SAMPLING, ...OPENAI_OPTIONAL_PARAMETERS]
+  return [...SAMPLING_PARAMETERS, ...OPENAI_OPTIONAL_PARAMETERS]
     .filter(([name, read]) => read(req) !== undefined && names.has(name))
     .map(([name]) => name);
 }

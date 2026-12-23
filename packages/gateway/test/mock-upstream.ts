@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 export type MockStep =
   | { data: unknown }
   | { raw: string }
+  | { bytes: Uint8Array }
   | { waitMs: number }
   /** Cut the TCP connection. */
   | { destroy: true }
@@ -26,6 +27,8 @@ export interface RecordedRequest {
   path: string;
   headers: IncomingHttpHeaders;
   body: Record<string, unknown>;
+  /** The body as it arrived. */
+  text: string;
   /** Resolves when the client closed the connection before the response finished. */
   clientAborted: Promise<void>;
 }
@@ -92,9 +95,12 @@ export async function startMockUpstream(port = 0): Promise<MockUpstream> {
       headers: req.headers,
       body: req.headers['content-type']?.startsWith('multipart/')
         ? { multipart: text }
-        : text
-          ? (JSON.parse(text) as Record<string, unknown>)
-          : {},
+        : req.headers['content-type'] === 'application/x-www-form-urlencoded'
+          ? Object.fromEntries(new URLSearchParams(text))
+          : text
+            ? (JSON.parse(text) as Record<string, unknown>)
+            : {},
+      text,
       clientAborted,
     });
     const response = queue.shift() ?? {
@@ -118,6 +124,7 @@ export async function startMockUpstream(port = 0): Promise<MockUpstream> {
       if (left) return;
       if ('waitMs' in step) await new Promise((resolve) => setTimeout(resolve, step.waitMs));
       else if ('raw' in step) res.write(step.raw);
+      else if ('bytes' in step) res.write(step.bytes);
       else if ('data' in step) res.write(`data: ${JSON.stringify(step.data)}\n\n`);
       else if ('hang' in step) {
         await clientAborted;

@@ -18,17 +18,25 @@ const MAX_ERROR_BODY = 16 * 1024;
 export const MAX_JSON_BODY = 16 * 1024 * 1024;
 const MAX_SSE_BUFFER = 4 * 1024 * 1024;
 
+export function notConfigured(detail: string): UpstreamError {
+  return new UpstreamError(
+    'provider_not_configured',
+    'The provider for this model is not configured.',
+    { reachedProvider: false, affectsHealth: false, detail },
+  );
+}
+
 /** The API key of the route; `null` only when the operator declared that none is needed. */
 export function apiKeyOf(ctx: UpstreamContext): string | null {
-  const { apiKey } = ctx.credentials;
-  if (!apiKey && ctx.options.requiresApiKey !== false) {
-    throw new UpstreamError(
-      'provider_not_configured',
-      'The provider for this model is not configured.',
-      { reachedProvider: false, affectsHealth: false, detail: 'missing apiKey credential' },
-    );
-  }
-  return apiKey || null;
+  return ctx.options.requiresApiKey === false
+    ? ctx.credentials.apiKey || null
+    : credentialOf(ctx, 'apiKey');
+}
+
+export function credentialOf(ctx: UpstreamContext, name: string): string {
+  const value = ctx.credentials[name];
+  if (!value) throw notConfigured(`missing ${name} credential`);
+  return value;
 }
 
 /** What the request needs and this provider cannot do; another route may. */
@@ -40,10 +48,13 @@ export function notOffered(message: string, detail: string): UpstreamError {
   });
 }
 
+/** For requests whose headers depend on the final address or have to be fetched first. */
+export type InitFor = (url: URL) => RequestInit | Promise<RequestInit>;
+
 export interface UpstreamCall {
   deadline: AbortSignal;
   /** Rejects with UpstreamError for every non-2xx answer. */
-  send(path: string, init: RequestInit): Promise<Response>;
+  send(path: string, init: RequestInit | InitFor): Promise<Response>;
 }
 
 export function openCall(ctx: UpstreamContext, config: HttpAdapterConfig): UpstreamCall {
@@ -53,7 +64,8 @@ export function openCall(ctx: UpstreamContext, config: HttpAdapterConfig): Upstr
     deadline,
     async send(path, init) {
       const url = await endpoint(ctx, path, config);
-      const response = await fetch(url, { ...init, redirect: 'manual', signal });
+      const request = typeof init === 'function' ? await init(new URL(url)) : init;
+      const response = await fetch(url, { ...request, redirect: 'manual', signal });
       if (!response.ok) throw await errorFromResponse(response);
       return response;
     },
@@ -151,9 +163,11 @@ export async function errorFromResponse(response: Response): Promise<UpstreamErr
   const body = await readLimited(response, MAX_ERROR_BODY).catch(() => '');
   // Provider messages can echo keys, organization IDs or prompt text: keep only the short
   // machine-readable code.
-  const detail = [`HTTP ${status}`, upstreamCode(body)].filter(Boolean).join(' ');
+  const code = upstreamCode(body) || awsErrorType(response, body);
+  const detail = [`HTTP ${status}`, code].filter(Boolean).join(' ');
 
-  if (status === 429) {
+  // AWS documents ThrottlingException with both 429 and 400.
+  if (status === 429 || code === 'ThrottlingException') {
     const seconds = Number(response.headers.get('retry-after'));
     return new UpstreamError('upstream_error', 'The model provider is temporarily at capacity.', {
       attemptResult: 'rate_limited',
@@ -179,6 +193,19 @@ export async function errorFromResponse(response: Response): Promise<UpstreamErr
     });
   }
   return new UpstreamError('upstream_error', 'The model provider returned an error.', { detail });
+}
+
+/**
+ * `x-amzn-errortype: namespace#ThrottlingException:http://...`, or `__type` in the body.
+ * https://smithy.io/2.0/aws/protocols/aws-restjson1-protocol.html
+ */
+function awsErrorType(response: Response, body: string): string {
+  const inBody = /"__type"\s*:\s*"([^"]{1,200})"/.exec(body)?.[1];
+  const name = (response.headers.get('x-amzn-errortype') ?? inBody ?? '')
+    .split(':')[0]
+    ?.replace(/^.*?#/, '')
+    .trim();
+  return name && /^[a-zA-Z]{1,64}$/.test(name) ? name : '';
 }
 
 export function upstreamCode(body: string): string {
@@ -231,13 +258,18 @@ export async function checkHealth(
   ctx: UpstreamContext,
   config: HttpAdapterConfig,
   path: string,
-  headers: (ctx: UpstreamContext) => Record<string, string>,
+  headers: (
+    ctx: UpstreamContext,
+    url: URL,
+  ) => Record<string, string> | Promise<Record<string, string>>,
 ): Promise<{ ok: boolean; latencyMs: number; detail?: string }> {
   const startedAt = performance.now();
   const latency = (): number => Math.round(performance.now() - startedAt);
   const call = openCall(ctx, config);
   try {
-    const response = await call.send(path, { headers: headers(ctx) });
+    const response = await call.send(path, async (url) => ({
+      headers: await headers(ctx, url),
+    }));
     await response.body?.cancel();
     return { ok: true, latencyMs: latency() };
   } catch (error) {

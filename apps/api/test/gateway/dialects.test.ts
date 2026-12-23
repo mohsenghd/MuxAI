@@ -141,6 +141,8 @@ describe('POST /v1/embeddings', () => {
       },
     );
     expect(result.embeddings).toHaveLength(1);
+    // What billing settled, for the cost of indexing a document.
+    expect(result.charged).toBe(1n);
     expect(h.billing.authorized[0]).toMatchObject({ funding: 'subscription' });
   });
 });

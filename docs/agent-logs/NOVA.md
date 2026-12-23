@@ -99,3 +99,24 @@ Traps: inject a provider and add it to the module in one edit (shared tree). `[[
 the mid-stream failure. No fourth migration needed.
 - Cancelled media call: the hold is released when the adapter knows what was billed
   (`UpstreamError.knownUsage`; today only the demo adapter), otherwise it stays in RECONCILE.
+
+## Follow-up — dead keys, batch idempotency, presets, Azure/Bedrock/Vertex, speech (2026-12-23)
+
+Work completed:
+- Batches: `isApiKeyActive` before every item; an inactive key cancels its waiting batches without a charge.
+  `Idempotency-Key` on `POST /v1/batches`: the batch ID is derived from API key + header (no column).
+- Adapters: Azure OpenAI (v1 API, `openai-compatible.ts`), `bedrock.ts` (`aws-sigv4.ts`,
+  `aws-event-stream.ts`), `vertex.ts` (service account, shares `gemini.ts`), `gemini-speech.ts`.
+- Options `jsonSchema`, `region`, `project`, `location`; `omitParameters` takes `temperature`, `top_p`.
+- `GatewayClient.embed` returns `charged`; typed money uses `usdAmountInputSchema`.
+
+Tests: gateway package 211 passed; `test/gateway` + `test/limits` 120 passed; API build ok (198 files).
+
+Decisions:
+- A schema request on a route with `jsonSchema: false` is refused (another route may serve it), never stripped.
+- Same Idempotency-Key with another endpoint or other custom_ids = 400. Changed bodies under the same
+  custom_ids are not noticed: the first batch is returned.
+- Azure: v1 API, so no `api-version`; the deployment name is the upstream model.
+- Vertex: `token_uri` of the key file is ignored; a failed token request is never the customer's error.
+
+Not verified against any real provider. Live video: no provider, demo only.

@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   Param,
   Post,
@@ -19,6 +20,7 @@ import { BatchService } from './batch.service.ts';
 /**
  * Asynchronous requests. MuxAI's own shape: the requests are sent inline instead of as an uploaded file,
  * and results are read as JSON lines. A batch is visible to the key that created it only.
+ * `Idempotency-Key`: a repeated POST of the same API key answers with the first batch.
  */
 @ApiKeyAuth()
 @UseFilters(OpenAiErrorFilter)
@@ -31,8 +33,9 @@ export class BatchController {
   create(
     @Body() body: unknown,
     @CurrentPrincipal() principal: ApiKeyPrincipal,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ): Promise<Record<string, unknown>> {
-    return this.batches.create(principal, body);
+    return this.batches.create(principal, body, idempotencyKey);
   }
 
   @Get()

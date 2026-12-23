@@ -169,11 +169,10 @@ describe('providers', () => {
       expect(res).toMatchObject({ status: 400, code: 'DESTINATION_NOT_ALLOWED' });
       expect(res.details?.reason).toEqual(expect.any(String));
     }
-    for (const kind of ['bedrock', 'demo']) {
-      expect(
-        (await call('POST', '/providers', { kind, name: 'x', baseUrl: upstream.baseUrl })).code,
-      ).toBe('PROVIDER_KIND_UNAVAILABLE');
-    }
+    expect(
+      (await call('POST', '/providers', { kind: 'demo', name: 'x', baseUrl: upstream.baseUrl }))
+        .code,
+    ).toBe('PROVIDER_KIND_UNAVAILABLE');
     const { name } = await createProvider();
     expect(
       (
@@ -332,6 +331,30 @@ describe('models, routes and costs', () => {
 });
 
 describe('supplier balance', () => {
+  it('takes typed amounts in any length up to nine decimals and refuses the rest', async () => {
+    const { id } = await createProvider({ lowBalanceThreshold: ' 2.5 ' });
+    const threshold = async (lowBalanceThreshold: unknown) =>
+      call<ProviderDto>('PATCH', `/providers/${id}`, { lowBalanceThreshold });
+    for (const [typed, stored] of [
+      ['2', '2.000000000'],
+      ['2.500000000', '2.500000000'],
+      ['0.000000001', '0.000000001'],
+      ['10000000', '10000000.000000000'],
+    ] as const) {
+      expect((await threshold(typed)).data.balance.lowBalanceThreshold).toBe(stored);
+    }
+    for (const refused of ['-1', '1e3', '1.0000000001', '10000000.000000001', 2, '']) {
+      expect((await threshold(refused)).status).toBe(400);
+    }
+    // Fees may be left out.
+    const bought = await call<ProviderDto>('POST', `/providers/${id}/credit-purchases`, {
+      amount: '2.5',
+    });
+    expect(bought.status).toBeLessThan(300);
+    const [entry] = await h.prisma.providerCreditEntry.findMany({ where: { providerId: id } });
+    expect(entry).toMatchObject({ amount: 2_500_000_000n, fees: 0n });
+  });
+
   it('keeps confirmed and estimated apart and warns once per episode', async () => {
     const { id } = await createProvider({ lowBalanceThreshold: '5' });
     const at = `/providers/${id}`;

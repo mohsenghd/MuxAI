@@ -20,6 +20,7 @@ beforeEach(async () => {
   await h.resetRedis();
   h.fakes.now = null;
   h.fakes.inactiveMembers.clear();
+  h.fakes.inactiveKeys.clear();
   h.fakes.enqueued.length = 0;
 });
 
@@ -33,11 +34,12 @@ const call = async <T = Batch>(
   path: string,
   payload?: object,
   key = API_KEY,
+  headers: Record<string, string> = {},
 ) => {
   const res = await h.app.inject({
     method,
     url: `/v1/batches${path}`,
-    headers: { authorization: `Bearer ${key}` },
+    headers: { authorization: `Bearer ${key}`, ...headers },
     ...(payload ? { payload } : {}),
   });
   return { status: res.statusCode, text: res.payload, json: () => res.json<T>() };
@@ -160,6 +162,34 @@ describe('stopping', () => {
     expect(h.billing.authorized).toHaveLength(0);
   });
 
+  it('cancels waiting items of a key that expired or was revoked without the event arriving', async () => {
+    const mine = [await create([item('a'), item('b')]), await create([item('c')])];
+    const other = await call(
+      'POST',
+      '',
+      { endpoint: '/v1/chat/completions', requests: [item('d')] },
+      `${API_KEY}_two`,
+    );
+    h.fakes.inactiveKeys.add('key_1');
+    await batches.runWaiting();
+    for (const { id } of mine) {
+      const stopped = await get(id);
+      expect(stopped.status).toBe('cancelled');
+      expect(stopped.request_counts.cancelled).toBe(stopped.request_counts.total);
+      expect((await results(id)).every((line) => line.error?.code === 'cancelled')).toBe(true);
+    }
+    // Only the item of the other key ran.
+    expect(h.billing.authorized.map(({ principal }) => principal)).toEqual([
+      expect.objectContaining({ apiKeyId: 'key_two' }),
+    ]);
+    expect(h.billing.settled).toHaveLength(1);
+    const left = await h.prisma.gatewayBatchItem.count({ where: { request: { not: null } } });
+    expect(left).toBe(0);
+    expect(
+      (await call('GET', `/${other.json().id}`, undefined, `${API_KEY}_two`)).json(),
+    ).toMatchObject({ status: 'completed' });
+  });
+
   it('waits at a rate limit instead of failing, and expires after a day', async () => {
     h.fakes.now = new Date('2026-06-01T00:00:00.000Z');
     await h.prisma.gatewayRateLimitRule.create({
@@ -219,5 +249,46 @@ describe('isolation', () => {
     expect(next.json().data.map((batch) => batch.id)).toEqual([id]);
     expect((await call<{ data: Batch[] }>('GET', '', undefined, other)).json().data).toEqual([]);
     expect((await get(id)).status).toBe('in_progress');
+  });
+});
+
+describe('Idempotency-Key', () => {
+  const post = (requests: object[], idempotencyKey: string, key = API_KEY) =>
+    call('POST', '', { endpoint: '/v1/chat/completions', requests }, key, {
+      'idempotency-key': idempotencyKey,
+    });
+
+  it('answers a repeated request with the first batch, also in parallel and after it ran', async () => {
+    const requests = [item('a'), item('b')];
+    const answers = await Promise.all([1, 2, 3, 4].map(() => post(requests, 'order-7')));
+    expect(answers.map((res) => res.status)).toEqual([200, 200, 200, 200]);
+    const ids = new Set(answers.map((res) => res.json().id));
+    expect(ids.size).toBe(1);
+    expect(await h.prisma.gatewayBatchItem.count()).toBe(2);
+    await batches.runWaiting();
+    expect((await post(requests, 'order-7')).json()).toMatchObject({
+      id: [...ids][0],
+      status: 'completed',
+    });
+    await batches.runWaiting();
+    expect(h.billing.settled).toHaveLength(2);
+  });
+
+  it('belongs to one API key, and refuses other content and unusable keys', async () => {
+    const first = await post([item('a')], 'k');
+    const second = await post([item('a')], 'k', `${API_KEY}_two`);
+    expect(second.status).toBe(200);
+    expect(second.json().id).not.toBe(first.json().id);
+    for (const [requests, key] of [
+      [[item('b')], 'k'],
+      [[item('a'), item('b')], 'k'],
+      [[item('a')], 'x'.repeat(256)],
+      [[item('a')], 'with space'],
+    ] as const) {
+      const res = await post([...requests], key);
+      expect(res.status).toBe(400);
+      expect(res.text).toContain('Idempotency-Key');
+    }
+    expect(await h.prisma.gatewayBatch.count()).toBe(2);
   });
 });

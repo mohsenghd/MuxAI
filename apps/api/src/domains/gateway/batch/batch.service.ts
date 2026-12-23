@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
@@ -97,7 +98,18 @@ export class BatchService implements OnModuleInit {
 
   // ---------- Customer operations ----------
 
-  async create(principal: ApiKeyPrincipal, body: unknown): Promise<Record<string, unknown>> {
+  /**
+   * With an idempotency key the batch ID follows from it, so a repeated request finds the first batch
+   * and two at the same time meet at the primary key. The key stays taken for good.
+   */
+  async create(
+    principal: ApiKeyPrincipal,
+    body: unknown,
+    idempotencyKey?: string,
+  ): Promise<Record<string, unknown>> {
+    if (idempotencyKey !== undefined && !/^[\x21-\x7e]{1,255}$/.test(idempotencyKey)) {
+      throw invalid('Use 1 to 255 visible ASCII characters.', 'Idempotency-Key');
+    }
     const { endpoint, requests } = parse(createSchema, body);
     const seen = new Set<string>();
     requests.forEach((entry, i) => {
@@ -119,6 +131,26 @@ export class BatchService implements OnModuleInit {
     });
 
     const { workspaceId, apiKeyId, ownerUserId } = principal;
+    const id = `batch_${idempotencyKey === undefined ? nanoid(24) : hash(`${apiKeyId}\0${idempotencyKey}`)}`;
+    const earlier = async (): Promise<Record<string, unknown> | null> => {
+      const batch =
+        idempotencyKey === undefined
+          ? null
+          : await this.prisma.client.gatewayBatch.findFirst({
+              where: { id, ...owned(principal) },
+              include: { items: { select: { customId: true }, orderBy: { position: 'asc' } } },
+            });
+      if (!batch) return null;
+      const same =
+        batch.endpoint === endpoint &&
+        batch.items.length === requests.length &&
+        batch.items.every((item, i) => item.customId === requests[i]?.custom_id);
+      if (!same)
+        throw invalid('This key was already used for a different batch.', 'Idempotency-Key');
+      return this.render(batch);
+    };
+    const first = await earlier();
+    if (first) return first;
     const waiting = await this.prisma.client.gatewayBatchItem.count({
       where: { status: 'PENDING', batch: { workspaceId } },
     });
@@ -129,7 +161,6 @@ export class BatchService implements OnModuleInit {
       );
     }
     const now = this.clock.now();
-    const id = `batch_${nanoid(24)}`;
     const items = requests.map((entry, position) => {
       const itemId = nanoid(24);
       return {
@@ -140,7 +171,7 @@ export class BatchService implements OnModuleInit {
         request: this.seal(itemId, 'request', entry.body),
       };
     });
-    const batch = await this.prisma.client.$transaction(
+    const insert = this.prisma.client.$transaction(
       async (tx) => {
         const created = await tx.gatewayBatch.create({
           data: {
@@ -160,6 +191,14 @@ export class BatchService implements OnModuleInit {
       },
       { timeout: 30_000 },
     );
+    let batch: GatewayBatch;
+    try {
+      batch = await insert;
+    } catch (error) {
+      const winner = (error as { code?: unknown }).code === 'P2002' ? await earlier() : null;
+      if (winner) return winner;
+      throw error;
+    }
     // Without the message the scheduled run finds the batch within a minute.
     await this.wakeWorker();
     return this.render(batch);
@@ -218,7 +257,11 @@ export class BatchService implements OnModuleInit {
           error: item.response
             ? null
             : item.status === 'CANCELLED'
-              ? { code: 'cancelled', message: 'Not started: the batch was cancelled or expired.' }
+              ? {
+                  code: 'cancelled',
+                  message:
+                    'Not started: the batch was cancelled or expired, or its API key is no longer active.',
+                }
               : {
                   code: 'interrupted',
                   message:
@@ -334,6 +377,10 @@ export class BatchService implements OnModuleInit {
     let body: unknown;
     try {
       if (!item.request) throw new Error('the request of a waiting item is missing');
+      if (!(await this.directory.isApiKeyActive(item.workspace_id, item.api_key_id))) {
+        await this.stopForInactiveKey(item);
+        return true;
+      }
       await this.assertStillAllowed(item);
       const run = prepareBatchItem(endpoint, this.open(item.id, 'request', item.request));
       body = await run(this.orchestrator, {
@@ -370,7 +417,17 @@ export class BatchService implements OnModuleInit {
     return true;
   }
 
-  /** The key was checked when the batch was sent, possibly hours ago. */
+  /** Expired, or revoked while the event got lost. This item has not started either. */
+  private async stopForInactiveKey(item: ClaimedItem): Promise<void> {
+    await this.prisma.client.gatewayBatchItem.updateMany({
+      where: { id: item.id, status: 'RUNNING' },
+      data: { status: 'CANCELLED', request: null, requestId: null, completedAt: this.clock.now() },
+    });
+    await this.cancelWhere({ apiKeyId: item.api_key_id });
+    await this.closeFinished(item.batch_id);
+  }
+
+  /** The owner was checked when the batch was sent, possibly hours ago. */
   private async assertStillAllowed(item: ClaimedItem): Promise<void> {
     const workspace = await this.directory.getWorkspace(item.workspace_id);
     const allowed =
@@ -447,6 +504,9 @@ export class BatchService implements OnModuleInit {
     return JSON.parse(this.vault.open(`batch:${itemId}:${part}`, blob).json ?? 'null');
   }
 }
+
+const hash = (text: string): string =>
+  createHash('sha256').update(text).digest('base64url').slice(0, 32);
 
 const owned = ({ workspaceId, apiKeyId }: ApiKeyPrincipal): Prisma.GatewayBatchWhereInput => ({
   workspaceId,

@@ -33,6 +33,7 @@ import {
   upstreamCode,
 } from './http.ts';
 import type { HttpAdapterConfig } from './http.ts';
+import { geminiSpeech } from './gemini-speech.ts';
 import { forwards } from './ignored.ts';
 
 /**
@@ -44,7 +45,13 @@ const NO_SIGNATURE = 'skip_thought_signature_validator';
 export function createGeminiAdapter(config: HttpAdapterConfig): ProviderAdapter {
   return {
     kind: 'gemini',
-    chat: (req, ctx) => chat(req, ctx, config),
+    chat: (req, ctx) =>
+      geminiChat(req, ctx, config, {
+        kind: 'gemini',
+        path: modelPath(ctx),
+        headersFor,
+      }),
+    media: (req, ctx) => geminiSpeech(req, ctx, config, headersFor),
     healthCheck: (ctx) => checkHealth(ctx, config, '/models', headersFor),
   };
 }
@@ -55,17 +62,28 @@ function headersFor(ctx: UpstreamContext): Record<string, string> {
   return apiKey ? { 'x-goog-api-key': apiKey } : {};
 }
 
-async function* chat(
+const modelPath = (ctx: UpstreamContext): string =>
+  `/models/${encodeURIComponent(ctx.upstreamModel.replace(/^models\//, ''))}`;
+
+/** The Gemini API and Vertex AI differ in address and authentication only. */
+export interface GeminiVariant {
+  kind: 'gemini' | 'vertex';
+  /** The model, below the base URL. */
+  path: string;
+  headersFor(ctx: UpstreamContext): Record<string, string> | Promise<Record<string, string>>;
+}
+
+export async function* geminiChat(
   req: CanonicalChatRequest,
   ctx: UpstreamContext,
   config: HttpAdapterConfig,
+  { kind, path, headersFor }: GeminiVariant,
 ): AsyncGenerator<CanonicalStreamEvent, void, undefined> {
   const call = openCall(ctx, config);
   try {
-    const model = encodeURIComponent(ctx.upstreamModel.replace(/^models\//, ''));
-    const response = await call.send(
-      `/models/${model}:streamGenerateContent?alt=sse`,
-      jsonPost(headersFor(ctx), toBody(req, ctx)),
+    const body = toBody(req, ctx, kind);
+    const response = await call.send(`${path}:streamGenerateContent?alt=sse`, async () =>
+      jsonPost(await headersFor(ctx), body),
     );
     if (!response.body) throw malformed('empty response body');
     yield* toEvents(response.body, ctx.requestId);
@@ -78,8 +96,12 @@ async function* chat(
 
 type Part = Record<string, unknown>;
 
-function toBody(req: CanonicalChatRequest, ctx: UpstreamContext): Record<string, unknown> {
-  const route = { providerKind: 'gemini', options: ctx.options } as const;
+function toBody(
+  req: CanonicalChatRequest,
+  ctx: UpstreamContext,
+  kind: GeminiVariant['kind'],
+): Record<string, unknown> {
+  const route = { providerKind: kind, options: ctx.options };
   const system: string[] = [];
   const contents: { role: 'user' | 'model'; parts: Part[] }[] = [];
   /** Results name the function; the canonical form only has the call ID. */
@@ -107,8 +129,9 @@ function toBody(req: CanonicalChatRequest, ctx: UpstreamContext): Record<string,
 
   const config: Record<string, unknown> = {};
   if (req.maxOutputTokens !== undefined) config.maxOutputTokens = req.maxOutputTokens;
-  if (req.temperature !== undefined) config.temperature = req.temperature;
-  if (req.topP !== undefined) config.topP = req.topP;
+  if (req.temperature !== undefined && forwards(req, route, 'temperature'))
+    config.temperature = req.temperature;
+  if (req.topP !== undefined && forwards(req, route, 'top_p')) config.topP = req.topP;
   if (req.stop) config.stopSequences = req.stop;
   if (req.seed !== undefined && forwards(req, route, 'seed')) config.seed = req.seed;
   if (req.frequencyPenalty !== undefined && forwards(req, route, 'frequency_penalty'))
@@ -248,12 +271,14 @@ function toFinishReason(value: unknown, calledTools: boolean): FinishReason | nu
     case 'FINISH_REASON_UNSPECIFIED':
       return null;
     case 'MAX_TOKENS':
+    case 'CONTINUATION': // Vertex AI: the limit of one response was reached.
       return 'length';
     case 'SAFETY':
     case 'RECITATION':
     case 'BLOCKLIST':
     case 'PROHIBITED_CONTENT':
     case 'SPII':
+    case 'MODEL_ARMOR': // Vertex AI
       return 'content_filter';
     case 'OTHER':
     case 'MALFORMED_FUNCTION_CALL':

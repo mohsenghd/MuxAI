@@ -22,16 +22,6 @@ export interface ProviderFacts {
 }
 
 const CHECKED = '2026-12-23';
-const planned = (label: string, note: string): ProviderFacts => ({
-  label,
-  status: 'planned',
-  baseUrl: null,
-  options: {},
-  sources: [],
-  checkedOn: null,
-  notes: [note],
-});
-
 export const PROVIDER_MATRIX: Record<ProviderKind, ProviderFacts> = {
   demo: {
     label: 'Local demo provider',
@@ -82,11 +72,14 @@ export const PROVIDER_MATRIX: Record<ProviderKind, ProviderFacts> = {
       'https://aistudio.google.com/api-reference/generate-content/stream-generate-content',
       'https://aistudio.google.com/docs/thought-signatures.md?generate-content=true',
       'https://aistudio.google.com/docs/api-errors.md?generate-content=true',
+      'https://aistudio.google.com/docs/speech-generation?generate-content=true',
+      'https://docs.cloud.google.com/gemini/platform/models/text-to-speech/migration-guide',
     ],
     checkedOn: CHECKED,
     notes: [
       'Uses generateContent, which Google lists as legacy but supported.',
       'Models before Gemini 3 reject reasoning_effort; add it to omitParameters for their routes.',
+      'Speech works with the 3.8 text-to-speech models, which answer with a WAV file. Images, transcription and video are not connected.',
     ],
   },
   deepseek: {
@@ -95,13 +88,14 @@ export const PROVIDER_MATRIX: Record<ProviderKind, ProviderFacts> = {
     baseUrl: 'https://api.deepseek.com',
     options: {
       omitParameters: ['seed', 'parallel_tool_calls', 'frequency_penalty', 'presence_penalty'],
+      jsonSchema: false,
     },
     sources: [
       'https://api-docs.deepseek.com/',
       'https://api-docs.deepseek.com/api/create-chat-completion',
     ],
     checkedOn: CHECKED,
-    notes: ['Documents JSON mode, but no JSON schema output: disable structured output on routes.'],
+    notes: ['Documents JSON mode, but no JSON schema output: requests with a schema are refused.'],
   },
   xai: {
     label: 'xAI',
@@ -122,11 +116,11 @@ export const PROVIDER_MATRIX: Record<ProviderKind, ProviderFacts> = {
     label: 'Mistral AI',
     status: 'live_unverified',
     baseUrl: 'https://api.mistral.ai/v1',
-    options: { includeUsage: false, omitParameters: ['seed'] },
+    options: { includeUsage: false, omitParameters: ['seed'], jsonSchema: false },
     sources: ['https://docs.mistral.ai/api/endpoint/chat'],
     checkedOn: CHECKED,
     notes: [
-      'The wire format of JSON schema output could not be confirmed: disable structured output on routes until it is tested.',
+      'The wire format of JSON schema output could not be confirmed, so requests with a schema are refused. Set the option jsonSchema to true once it is tested.',
     ],
   },
   qwen: {
@@ -166,7 +160,62 @@ export const PROVIDER_MATRIX: Record<ProviderKind, ProviderFacts> = {
     checkedOn: CHECKED,
     notes: ['Servers differ: check usage reporting and the accepted parameters before use.'],
   },
-  azure_openai: planned('Azure OpenAI', 'No adapter in this version.'),
-  bedrock: planned('Amazon Bedrock', 'No adapter in this version.'),
-  vertex: planned('Google Vertex AI', 'No adapter in this version.'),
+  azure_openai: {
+    label: 'Azure OpenAI',
+    status: 'live_unverified',
+    baseUrl: null,
+    options: { maxTokensParam: 'max_completion_tokens' },
+    sources: [
+      'https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/azureopenai/chat?view=rest-microsoft-foundry-v1',
+      'https://learn.microsoft.com/en-us/azure/foundry/openai/api-version-lifecycle',
+      'https://learn.microsoft.com/en-us/azure/foundry/reference/rest/open-ai-models-list-models',
+    ],
+    checkedOn: CHECKED,
+    notes: [
+      'The address contains your resource name: https://YOUR-RESOURCE-NAME.openai.azure.com/openai/v1. The upstream model of a route is the deployment name.',
+      'Uses the v1 API, which needs no api-version. Images and audio are not connected.',
+      'Reasoning models may reject temperature and top_p; add them to omitParameters for their routes.',
+    ],
+  },
+  bedrock: {
+    label: 'Amazon Bedrock',
+    status: 'live_unverified',
+    baseUrl: null,
+    options: {},
+    sources: [
+      'https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ConverseStream.html',
+      'https://docs.aws.amazon.com/bedrock/latest/userguide/tool-use-client-side.html',
+      'https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html',
+      'https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html',
+      'https://docs.aws.amazon.com/general/latest/gr/bedrock.html',
+      'https://smithy.io/2.0/aws/amazon-eventstream.html',
+    ],
+    checkedOn: CHECKED,
+    notes: [
+      'The address contains the region: https://bedrock-runtime.REGION.amazonaws.com. For any other address set the option region.',
+      'The credentials need permission for bedrock:InvokeModelWithResponseStream; the health check also needs bedrock:ListAsyncInvokes, or set healthCheck to false.',
+      'Some Llama, Mistral and Writer models do not take tools while streaming, which is how MuxAI calls them: disable tools on their routes.',
+      'Models that reject temperature or top_p need them in omitParameters.',
+    ],
+  },
+  vertex: {
+    label: 'Google Vertex AI',
+    status: 'live_unverified',
+    baseUrl: 'https://aiplatform.googleapis.com/v1',
+    options: {},
+    sources: [
+      'https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.publishers.models/streamGenerateContent',
+      'https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/GenerateContentResponse',
+      'https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/GenerationConfig',
+      'https://docs.cloud.google.com/vertex-ai/generative-ai/docs/thought-signatures',
+      'https://developers.google.com/identity/protocols/oauth2/service-account',
+    ],
+    checkedOn: CHECKED,
+    notes: [
+      'Google now calls this product Gemini Enterprise Agent Platform. Gemini models of the publisher google only.',
+      'Needs the JSON key of a service account. The project comes from that key and the location from the address (global by default); the options project and location override them.',
+      'Tokens are requested from oauth2.googleapis.com; the token address inside the key file is not used.',
+      'The health check needs the permission aiplatform.endpoints.list, or set healthCheck to false.',
+    ],
+  },
 };

@@ -23,6 +23,7 @@ import {
   jsonPost,
   malformed,
   MAX_JSON_BODY,
+  notOffered,
   openCall,
   parseJson,
   readLimited,
@@ -30,7 +31,7 @@ import {
   upstreamCode,
 } from './http.ts';
 import type { HttpAdapterConfig } from './http.ts';
-import { omittedParameters, OPENAI_OPTIONAL_PARAMETERS } from './ignored.ts';
+import { omittedParameters, OPENAI_OPTIONAL_PARAMETERS, SAMPLING_PARAMETERS } from './ignored.ts';
 import { openAiMedia } from './openai-media.ts';
 
 const MAX_EMBEDDING_BODY = 128 * 1024 * 1024;
@@ -42,6 +43,10 @@ const MAX_EMBEDDING_BODY = 128 * 1024 * 1024;
  * - `requiresApiKey`: false for local servers without authentication
  * - `healthPath`: authenticated free GET, default '/models'
  * - `omitParameters`: optional request parameters the server does not support
+ * - `jsonSchema`: false for servers without JSON schema output; such requests are refused, because
+ *   dropping the schema would answer with something else than what was asked for
+ *
+ * Azure OpenAI (v1 API) differs in its key header only; the model name is the deployment name.
  */
 export function createOpenAiCompatibleAdapter(config: HttpAdapterConfig): ProviderAdapter {
   const kind = config.kind ?? 'openai_compatible';
@@ -58,7 +63,7 @@ export function createOpenAiCompatibleAdapter(config: HttpAdapterConfig): Provid
         ctx,
         config,
         typeof ctx.options.healthPath === 'string' ? ctx.options.healthPath : '/models',
-        headersFor,
+        authOf(config),
       ),
   };
 }
@@ -67,6 +72,12 @@ function headersFor(ctx: UpstreamContext): Record<string, string> {
   const apiKey = apiKeyOf(ctx);
   return apiKey ? { authorization: `Bearer ${apiKey}` } : {};
 }
+function azureHeadersFor(ctx: UpstreamContext): Record<string, string> {
+  const apiKey = apiKeyOf(ctx);
+  return apiKey ? { 'api-key': apiKey } : {};
+}
+const authOf = (config: HttpAdapterConfig): typeof headersFor =>
+  config.kind === 'azure_openai' ? azureHeadersFor : headersFor;
 
 async function* chat(
   req: CanonicalChatRequest,
@@ -77,7 +88,7 @@ async function* chat(
   try {
     const response = await call.send(
       '/chat/completions',
-      jsonPost({ ...headersFor(ctx), accept: 'text/event-stream' }, toUpstreamBody(req, ctx)),
+      jsonPost({ ...authOf(config)(ctx), accept: 'text/event-stream' }, toUpstreamBody(req, ctx)),
     );
     if (!response.body) throw malformed('empty response body');
 
@@ -106,7 +117,7 @@ async function embed(
   try {
     const response = await call.send(
       '/embeddings',
-      jsonPost(headersFor(ctx), {
+      jsonPost(authOf(config)(ctx), {
         model: ctx.upstreamModel,
         input: req.input,
         encoding_format: 'float',
@@ -168,6 +179,12 @@ function toUpstreamBody(req: CanonicalChatRequest, ctx: UpstreamContext): Record
   }
   if (req.responseFormat) {
     const format = req.responseFormat;
+    if (format.type === 'json_schema' && ctx.options.jsonSchema === false) {
+      throw notOffered(
+        'JSON schema output is not supported for this model; use JSON mode instead.',
+        'no JSON schema output',
+      );
+    }
     body.response_format =
       format.type === 'json_schema'
         ? {
@@ -180,11 +197,9 @@ function toUpstreamBody(req: CanonicalChatRequest, ctx: UpstreamContext): Record
           }
         : { type: format.type };
   }
-  if (req.temperature !== undefined) body.temperature = req.temperature;
-  if (req.topP !== undefined) body.top_p = req.topP;
   if (req.stop) body.stop = req.stop;
   const omitted = omittedParameters(ctx.options);
-  for (const [name, read] of OPENAI_OPTIONAL_PARAMETERS) {
+  for (const [name, read] of [...SAMPLING_PARAMETERS, ...OPENAI_OPTIONAL_PARAMETERS]) {
     const value = read(req);
     if (value !== undefined && !omitted.has(name)) body[name] = value;
   }

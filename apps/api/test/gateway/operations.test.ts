@@ -1,5 +1,6 @@
 // Provider presets, health history, and edits reaching every process.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PROVIDER_KINDS } from '@muxai/contracts';
 import type { ProviderDto, ProviderHealthHistoryDto, ProviderKindDto } from '@muxai/contracts';
 import { PROVIDER_MATRIX } from '@muxai/gateway';
 import { startMockUpstream } from '../../../../packages/gateway/test/mock-upstream.ts';
@@ -40,74 +41,110 @@ describe('provider kinds', () => {
   it('labels every live adapter as unverified and names its sources', async () => {
     const { data } = await call<ProviderKindDto[]>('GET', '/provider-kinds');
     const of = (kind: string) => data.find((entry) => entry.kind === kind);
-    for (const kind of ['openai', 'anthropic', 'gemini', 'openrouter', 'deepseek', 'mistral']) {
+    const live = PROVIDER_KINDS.filter((kind) => kind !== 'demo');
+    for (const kind of live) {
       expect(of(kind)).toMatchObject({ availability: 'available', verification: 'unverified' });
       expect(of(kind)?.sources.length).toBeGreaterThan(0);
     }
-    expect(of('bedrock')).toMatchObject({
-      availability: 'planned',
+    expect(of('demo')).toMatchObject({
+      availability: 'demo_only',
       verification: 'not_applicable',
     });
+    const required = (kind: string) =>
+      of(kind)
+        ?.credentialFields.filter((field) => field.required)
+        .map((field) => field.name);
+    expect(required('azure_openai')).toEqual(['apiKey']);
+    expect(required('bedrock')).toEqual(['accessKeyId', 'secretAccessKey']);
+    expect(required('vertex')).toEqual(['serviceAccountJson']);
     expect(of('demo')?.defaultBaseUrl).toBeNull();
     expect(of('anthropic')?.defaultBaseUrl).toBe(PROVIDER_MATRIX.anthropic.baseUrl);
   });
 
+  const secret = 'test-value-of-this-suite';
+  const apiKey = { apiKey: secret };
   it.each([
-    ['anthropic', { type: 'error', error: { type: 'overloaded_error', message: 'x' } }],
-    ['gemini', { error: { code: 503, status: 'UNAVAILABLE', message: 'x' } }],
-    ['openai', { error: { message: 'x' } }],
-  ])('sends a customer request through a %s provider', async (kind, errorBody) => {
-    const provider = (
-      await call<ProviderDto>('POST', '/providers', {
-        kind,
-        name: `preset ${kind}`,
-        baseUrl: upstream.baseUrl,
-        options: { healthCheck: false },
-      })
-    ).data;
-    expect((await call('PATCH', `/providers/${provider.id}`, { enabled: true })).status).toBe(409);
-    await call('PUT', `/providers/${provider.id}/credentials`, {
-      credentials: { apiKey: 'test-value-of-this-suite' },
-    });
-    expect((await call('PATCH', `/providers/${provider.id}`, { enabled: true })).status).toBe(200);
-    const id = `preset-${kind}`;
-    await h.prisma.aiModel.create({
-      data: {
-        id,
-        displayName: id,
-        capabilities: { streaming: true },
-        contextWindow: 1_000,
-        maxOutputTokens: 100,
-        enabled: true,
-        routes: { create: { id: `r-${kind}`, providerId: provider.id, upstreamModel: 'u' } },
-      },
-    });
-    await h.prisma.routeCostVersion.create({
-      data: {
-        routeId: `r-${kind}`,
-        input: 1n,
-        cachedInput: 1n,
-        cacheWrite: 1n,
-        output: 1n,
-        effectiveFrom: new Date('2026-01-01T00:00:00Z'),
-      },
-    });
-    const sentBefore = upstream.requests.length;
-    for (let i = 0; i < 5; i += 1) upstream.enqueue({ status: 503, json: errorBody });
-    const res = await h.chat({ model: id });
-    expect(res.statusCode).toBeGreaterThanOrEqual(500);
-    const sent = upstream.requests[sentBefore];
-    expect(sent?.headers).toMatchObject(
-      kind === 'anthropic'
-        ? { 'x-api-key': 'test-value-of-this-suite' }
-        : kind === 'gemini'
-          ? { 'x-goog-api-key': 'test-value-of-this-suite' }
-          : { authorization: 'Bearer test-value-of-this-suite' },
-    );
-    // The matrix option of the kind is applied.
-    if (kind === 'openai') expect(sent?.body).toHaveProperty('max_completion_tokens');
-    await h.prisma.gatewayProvider.update({ where: { id: provider.id }, data: { enabled: false } });
-  });
+    [
+      'anthropic',
+      { type: 'error', error: { type: 'overloaded_error', message: 'x' } },
+      apiKey,
+      'x-api-key',
+      secret,
+    ],
+    [
+      'gemini',
+      { error: { code: 503, status: 'UNAVAILABLE', message: 'x' } },
+      apiKey,
+      'x-goog-api-key',
+      secret,
+    ],
+    ['openai', { error: { message: 'x' } }, apiKey, 'authorization', `Bearer ${secret}`],
+    ['azure_openai', { error: { message: 'x' } }, apiKey, 'api-key', secret],
+    [
+      'bedrock',
+      { message: 'x' },
+      { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: secret },
+      'authorization',
+      /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/\d{8}\/eu-west-1\/bedrock\/aws4_request, /,
+    ],
+  ])(
+    'sends a customer request through a %s provider',
+    async (kind, errorBody, credentials, header, value) => {
+      const provider = (
+        await call<ProviderDto>('POST', '/providers', {
+          kind,
+          name: `preset ${kind}`,
+          baseUrl: upstream.baseUrl,
+          options: { healthCheck: false, ...(kind === 'bedrock' ? { region: 'eu-west-1' } : {}) },
+        })
+      ).data;
+      expect((await call('PATCH', `/providers/${provider.id}`, { enabled: true })).status).toBe(
+        409,
+      );
+      await call('PUT', `/providers/${provider.id}/credentials`, {
+        credentials,
+      });
+      expect((await call('PATCH', `/providers/${provider.id}`, { enabled: true })).status).toBe(
+        200,
+      );
+      const id = `preset-${kind}`;
+      await h.prisma.aiModel.create({
+        data: {
+          id,
+          displayName: id,
+          capabilities: { streaming: true },
+          contextWindow: 1_000,
+          maxOutputTokens: 100,
+          enabled: true,
+          routes: { create: { id: `r-${kind}`, providerId: provider.id, upstreamModel: 'u' } },
+        },
+      });
+      await h.prisma.routeCostVersion.create({
+        data: {
+          routeId: `r-${kind}`,
+          input: 1n,
+          cachedInput: 1n,
+          cacheWrite: 1n,
+          output: 1n,
+          effectiveFrom: new Date('2026-01-01T00:00:00Z'),
+        },
+      });
+      const sentBefore = upstream.requests.length;
+      for (let i = 0; i < 5; i += 1) upstream.enqueue({ status: 503, json: errorBody });
+      const res = await h.chat({ model: id });
+      expect(res.statusCode).toBeGreaterThanOrEqual(500);
+      const sent = upstream.requests[sentBefore];
+      expect(sent?.headers[header]).toEqual(
+        typeof value === 'string' ? value : expect.stringMatching(value),
+      );
+      // The matrix option of the kind is applied.
+      if (kind.endsWith('openai')) expect(sent?.body).toHaveProperty('max_completion_tokens');
+      await h.prisma.gatewayProvider.update({
+        where: { id: provider.id },
+        data: { enabled: false },
+      });
+    },
+  );
 });
 
 describe('health history', () => {

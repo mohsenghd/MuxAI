@@ -143,6 +143,7 @@ export class Fakes {
     enqueue: async (name) => void this.enqueued.push(name),
   };
   inactiveMembers = new Set<string>();
+  inactiveKeys = new Set<string>();
   readonly entitlements = {
     getAllowance: async () => {
       if (this.allowanceError) throw this.allowanceError;
@@ -164,6 +165,7 @@ export class Fakes {
         : null,
     getUsers: async (ids) => ids.map((id) => ({ id, email: `${id}@example.test`, name: id })),
     isActiveMember: async (_workspaceId, userId) => !this.inactiveMembers.has(userId),
+    isApiKeyActive: async (_workspaceId, apiKeyId) => !this.inactiveKeys.has(apiKeyId),
     listMembers: async () => [
       {
         id: 'user_1',

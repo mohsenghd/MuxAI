@@ -60,15 +60,9 @@ import { z } from 'zod';
 import { isoDateTime } from './common.ts';
 import { RATE_LIMIT_WINDOWS } from '../billing.ts';
 import { MEDIA_OPERATIONS, PROVIDER_KINDS } from '../gateway.ts';
-import { moneyStringSchema, nonNegativeMoneyStringSchema } from '../money.ts';
+import { moneyStringSchema, nonNegativeMoneyStringSchema, usdAmountInputSchema } from '../money.ts';
 
 const count = z.number().int().nonnegative();
-
-/** Money typed by a person: USD, up to 9 fraction digits, below 10 million. */
-export const usdInputSchema = z
-  .string()
-  .trim()
-  .regex(/^\d{1,7}(\.\d{1,9})?$/, 'must be a USD amount with at most 9 fraction digits');
 
 // ---------- Customer models ----------
 export const unitPricesDtoSchema = z.object({
@@ -300,10 +294,29 @@ export const providerOptionsSchema = z.strictObject({
   anthropicVersion: z.enum(['2023-06-01', '2026-10-21']).optional(),
   /** false when the server has no free endpoint to check. */
   healthCheck: z.boolean().optional(),
+  /** false when the server has no JSON schema output: such requests are refused instead of sent. */
+  jsonSchema: z.boolean().optional(),
+  /** Bedrock: needed when the address is not bedrock-runtime.{region}.amazonaws.com. */
+  region: z
+    .string()
+    .regex(/^[a-z0-9-]{1,50}$/)
+    .optional(),
+  /** Vertex AI: default is the project of the service account. */
+  project: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9.:-]{1,99}$/)
+    .optional(),
+  /** Vertex AI: default is the location in the address, else `global`. */
+  location: z
+    .string()
+    .regex(/^[a-z0-9-]{1,50}$/)
+    .optional(),
   /** Optional request parameters this server does not support. */
   omitParameters: z
     .array(
       z.enum([
+        'temperature',
+        'top_p',
         'seed',
         'frequency_penalty',
         'presence_penalty',
@@ -323,7 +336,7 @@ export const createProviderSchema = z.object({
   baseUrl: z.string().trim().min(1).max(500),
   options: providerOptionsSchema.default({}),
   renewalDate: dateOnly.nullable().default(null),
-  lowBalanceThreshold: usdInputSchema.nullable().default(null),
+  lowBalanceThreshold: usdAmountInputSchema.nullable().default(null),
 });
 export type CreateProvider = z.infer<typeof createProviderSchema>;
 
@@ -333,7 +346,7 @@ export const updateProviderSchema = z.object({
   options: providerOptionsSchema.optional(),
   enabled: z.boolean().optional(),
   renewalDate: dateOnly.nullable().optional(),
-  lowBalanceThreshold: usdInputSchema.nullable().optional(),
+  lowBalanceThreshold: usdAmountInputSchema.nullable().optional(),
 });
 export type UpdateProvider = z.infer<typeof updateProviderSchema>;
 
@@ -368,15 +381,15 @@ export type ProviderCreditEntryDto = z.infer<typeof providerCreditEntryDtoSchema
 const reference = z.string().trim().min(1).max(200).nullable().default(null);
 const note = z.string().trim().min(1).max(500).nullable().default(null);
 export const createCreditPurchaseSchema = z.object({
-  amount: usdInputSchema,
-  fees: usdInputSchema.default('0'),
+  amount: usdAmountInputSchema,
+  fees: usdAmountInputSchema.default('0.000000000'),
   reference,
   note,
   /** Default: now. Must not be in the future. */
   occurredAt: isoDateTime.optional(),
 });
 export type CreateCreditPurchase = z.infer<typeof createCreditPurchaseSchema>;
-export const confirmBalanceSchema = z.object({ amount: usdInputSchema, note });
+export const confirmBalanceSchema = z.object({ amount: usdAmountInputSchema, note });
 export type ConfirmBalance = z.infer<typeof confirmBalanceSchema>;
 
 // ---------- Models and routes (operator) ----------
@@ -481,14 +494,14 @@ export const updateRouteSchema = z.object({ ...routeFields, enabled: z.boolean()
 export type UpdateRoute = z.infer<typeof updateRouteSchema>;
 
 const usdPrices = {
-  input: usdInputSchema,
-  cachedInput: usdInputSchema,
-  cacheWrite: usdInputSchema,
-  output: usdInputSchema,
-  perImage: usdInputSchema.optional(),
-  perAudioSecond: usdInputSchema.optional(),
-  perVideoSecond: usdInputSchema.optional(),
-  perRequest: usdInputSchema.optional(),
+  input: usdAmountInputSchema,
+  cachedInput: usdAmountInputSchema,
+  cacheWrite: usdAmountInputSchema,
+  output: usdAmountInputSchema,
+  perImage: usdAmountInputSchema.optional(),
+  perAudioSecond: usdAmountInputSchema.optional(),
+  perVideoSecond: usdAmountInputSchema.optional(),
+  perRequest: usdAmountInputSchema.optional(),
 };
 /** Creates a new immutable version. Past usage keeps the version it was served with. */
 export const createRouteCostSchema = z.object({

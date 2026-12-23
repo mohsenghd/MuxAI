@@ -191,6 +191,7 @@ export class OrchestratorService {
     }
     let embeddings: number[][] | null = null;
     let usage: NormalizedUsage | null = null;
+    let charged: bigint | undefined;
     const events = this.run({
       ...call,
       model,
@@ -208,13 +209,13 @@ export class OrchestratorService {
     });
     for await (const event of events) {
       if (event.type === 'embeddings') embeddings = event.embeddings;
-      else if (event.type === 'usage') usage = event.usage;
+      else if (event.type === 'usage') ({ usage, charged } = event);
       else if (event.type === 'error') throw event.error;
     }
     if (!embeddings || !usage) {
       throw cancelled();
     }
-    return { embeddings, usage };
+    return { embeddings, usage, ...(charged === undefined ? {} : { charged }) };
   }
 
   async media(
