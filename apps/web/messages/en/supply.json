@@ -788,7 +788,12 @@
     "lift": "Lift hold",
     "liftBody": "This removes MuxAI’s own hold only. It does not bypass or change any restriction of the supplier, which stays in force at the supplier.",
     "reason": "Reason",
-    "confirm": "I confirmed with the supplier that use is permitted; I am not bypassing its restriction."
+    "confirm": "I confirmed with the supplier that use is permitted; I am not bypassing its restriction.",
+    "place": "Place hold",
+    "placeBody": "While it is open, nothing under its scope serves requests. Lifting it is a separate action.",
+    "placeConfirm": "I want to stop serving from this scope.",
+    "target": "Target",
+    "choose": "Choose"
   },
   "margin": {
     "title": "Margin breaches",
@@ -982,6 +987,42 @@
     "definition": "Quota",
     "asOf": "Read at",
     "reason": "Reason",
-    "nothingToConfirm": "Add a quota before entering a reading."
+    "nothingToConfirm": "Add a quota before entering a reading.",
+    "anchorAt": "Window anchor time (optional)",
+    "anchorHint": "Any moment at which a window starts.",
+    "multiplier": "Multiplier for {model}",
+    "multiplierHint": "In millionths; empty means 1.",
+    "supplierKey": "Supplier's key for this limit",
+    "supplierKeyHint": "Matches the supplier’s usage reports to this quota."
+  },
+  "reconcile": {
+    "title": "Attempts awaiting reconciliation",
+    "hint": "Their result was lost, so the whole held capacity counts as an estimate until you resolve them. No customer money changes here.",
+    "empty": "Nothing awaits reconciliation.",
+    "request": "Request and attempt",
+    "account": "Supplier subscription",
+    "model": "Model",
+    "estimate": "Held estimate",
+    "estimateValue": "{input} input, up to {output} output tokens",
+    "sent": "Sent",
+    "notSent": "Nothing was sent",
+    "why": "Note",
+    "resolve": "Resolve",
+    "resolveBody": "State what the supplier shows. This is recorded with your name and cannot be undone.",
+    "outcome": "Outcome",
+    "outcomes": {
+      "KEEP_ESTIMATE": "Keep the estimate",
+      "NOT_SENT": "The request never arrived",
+      "CONFIRM_USAGE": "Enter the supplier’s figures"
+    },
+    "figures": {
+      "requests": "Requests",
+      "inputTokens": "Input tokens",
+      "outputTokens": "Output tokens",
+      "images": "Images",
+      "audioMs": "Audio milliseconds",
+      "videoMs": "Video milliseconds"
+    },
+    "reason": "Reason"
   }
 }

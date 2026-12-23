@@ -74,7 +74,12 @@ function List({ workspaceId, operator }: { workspaceId: string; operator: boolea
                         <p className={n.readAt ? 'break-words text-fg-muted' : 'font-medium break-words'}>{text(n)}</p>
                         <p className="text-xs text-fg-muted">
                           {formatDateTime(n.createdAt, locale)}
-                          {!n.readAt && (
+                          {operator && n.kind.startsWith('billing.exchange_rate_') && (
+                          <Link href="/admin/settings" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
+                            {t('openRate')}
+                          </Link>
+                        )}
+                        {!n.readAt && (
                             <Badge tone="warning" className="ms-2">
                               {t('unread')}
                             </Badge>

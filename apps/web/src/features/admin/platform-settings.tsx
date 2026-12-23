@@ -4,6 +4,7 @@ import { billingSettingsDtoSchema, updateBillingSettingsRequestSchema, type Bill
 import { bpsToPercent, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatToman, Ltr, formatPercent } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
+import { ConfirmButton } from '@/components/confirm';
 import { ActionDialog, bps, digits, integer, text, type Values } from '@/components/action-dialog';
 import { PageHeader, QueryState } from '@/components/page';
 import { RateLimits } from '@/components/rate-limits';
@@ -49,8 +50,56 @@ function Sections({ settings }: { settings: BillingSettingsDto }) {
   const value = (input: string | null, ltr = false) =>
     input === null ? <span className="text-fg-muted">{t('notConfigured')}</span> : ltr ? <Ltr className="break-all">{input}</Ltr> : <bdi>{input}</bdi>;
 
+  const rate = settings.exchangeRate;
   return (
     <>
+      {rate && (
+        <>
+          {(rate.stale || rate.expiresSoon) && (
+            <p role="alert" data-testid="rate-warning" className={`rounded-md px-3 py-2 ${rate.stale ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}>
+              {rate.stale
+                ? rate.expiresAt
+                  ? t('rate.stale', { date: formatDateTime(rate.expiresAt, locale) })
+                  : t('rate.neverSet')
+                : t('rate.expiresSoon', { date: formatDateTime(rate.expiresAt!, locale) })}
+            </p>
+          )}
+          <Section
+            title={t('rate.title')}
+            hint={t('rate.hint')}
+            rows={[
+              [t('tomanPerUsd'), <bdi key="r">{formatToman(settings.tomanPerUsd, locale)}</bdi>],
+              [t('rate.setAt'), rate.setAt ? formatDateTime(rate.setAt, locale) : t('rate.never')],
+              [t('rate.expiresAt'), rate.expiresAt ? formatDateTime(rate.expiresAt, locale) : t('rate.never')],
+              [t('rate.validHours'), formatInteger(rate.validHours, locale)],
+              [t('rate.noticeHours'), formatInteger(rate.noticeHours, locale)],
+            ]}
+            edit={
+              <div className="flex flex-wrap gap-2">
+                <ConfirmButton
+                  testId="rate-confirm"
+                  danger={false}
+                  label={t('rate.confirm')}
+                  title={t('rate.confirm')}
+                  description={t('rate.confirmBody', { rate: formatToman(settings.tomanPerUsd, locale) })}
+                  success={t('saved')}
+                  action={() => submit({ confirmExchangeRate: true })}
+                />
+                <ActionDialog
+                  {...common}
+                  title={t('rate.title')}
+                  initial={{ validHours: String(rate.validHours), noticeHours: String(rate.noticeHours) }}
+                  fields={[
+                    { name: 'validHours', label: t('rate.validHours'), type: 'number' },
+                    { name: 'noticeHours', label: t('rate.noticeHours'), type: 'number' },
+                  ]}
+                  toBody={(v) => ({ exchangeRate: { validHours: integer(v, 'validHours'), noticeHours: integer(v, 'noticeHours') } })}
+                />
+              </div>
+            }
+          />
+        </>
+      )}
       <Section
         title={t('pricing')}
         hint={t('updated', { date: formatDateTime(settings.updatedAt, locale) })}

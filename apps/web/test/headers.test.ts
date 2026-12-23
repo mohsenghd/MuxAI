@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { contentSecurityPolicy } from '../security-headers.ts';
 import nextConfig from '../next.config.ts';
+import { config as proxyConfig } from '../src/proxy.ts';
 import { API_URL } from '../src/lib/api/url.ts';
 
 describe('security headers', () => {
@@ -28,5 +29,11 @@ describe('security headers', () => {
   it('lets a page run only scripts that carry its nonce', () => {
     const script = contentSecurityPolicy('abc', false).split('; ').find((d) => d.startsWith('script-src '));
     expect(script).toBe("script-src 'self' 'nonce-abc' 'strict-dynamic'");
+  });
+
+  it('gives every page a nonce, missing dotted paths included, and leaves assets alone', () => {
+    const matches = (path: string) => new RegExp(`^${proxyConfig.matcher[0]}$`).test(path);
+    for (const path of ['/', '/fa/overview', '/nope.txt', '/fa/a/b.png']) expect(matches(path)).toBe(true);
+    for (const path of ['/_next/static/chunks/a.js', '/icon.svg']) expect(matches(path)).toBe(false);
   });
 });

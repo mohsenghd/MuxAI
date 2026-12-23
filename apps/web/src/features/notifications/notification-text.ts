@@ -24,7 +24,9 @@ export function useNotificationText() {
     }
     // A subscription payment adds no wallet credit, so its amount is left out rather than shown as zero.
     const noCredit = kind.startsWith('payment.') && !/[1-9]/.test(String(params.creditUsd ?? ''));
-    const key = noCredit ? `noCredit.${kind}` : `kinds.${kind}`;
+    // An exchange rate that was never dated has no expiry to name.
+    const undated = kind.startsWith('billing.exchange_rate_') && !values.expiresAt;
+    const key = noCredit ? `noCredit.${kind}` : undated ? 'undatedRate' : `kinds.${kind}`;
     const known = t.has(key) && [...t.raw(key).matchAll(/\{(\w+)\}/g)].every((m) => m[1]! in values);
     return known ? t(key, values) : t('unknownKind', { kind });
   };

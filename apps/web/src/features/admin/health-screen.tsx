@@ -1,7 +1,7 @@
 'use client';
 
 import { gatewayHealthDtoSchema, systemHealthSchema, type LatencyCounter } from '@muxai/contracts';
-import { Button, Card, CardHeader, EmptyState, formatDateTime, formatInteger, Ltr } from '@muxai/ui';
+import { Badge, Button, Card, CardHeader, EmptyState, formatDateTime, formatInteger, Ltr } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -22,6 +22,9 @@ export function useGatewayHealth() {
     queryFn: () => apiData('/api/admin/gateway/health', gatewayHealthDtoSchema),
   });
 }
+
+/** A due job waiting longer than this has no worker picking it up in time. */
+const STALE_LAG_SECONDS = 300;
 
 function Counters({ title, rows }: { title: string; rows: LatencyCounter[] }) {
   const t = useTranslations('admin.health');
@@ -102,6 +105,26 @@ function Health() {
                     { header: t('waiting'), cell: (q) => n(q.waiting) },
                     { header: t('active'), cell: (q) => n(q.active) },
                     { header: t('failed'), cell: (q) => n(q.failed) },
+                    {
+                      header: t('lag'),
+                      // Older API builds send none of these: unknown is shown as a dash.
+                      cell: (q) =>
+                        q.lagSeconds === undefined ? (
+                          '—'
+                        ) : q.lagSeconds > STALE_LAG_SECONDS ? (
+                          <Badge tone="warning">{t('lagStale', { count: n(q.lagSeconds) })}</Badge>
+                        ) : (
+                          t('seconds', { count: n(q.lagSeconds) })
+                        ),
+                    },
+                    {
+                      header: t('lastRun'),
+                      cell: (q) => (q.lastRunAt === undefined ? '—' : q.lastRunAt === null ? <span className="text-fg-muted">{t('neverRun')}</span> : formatDateTime(q.lastRunAt, locale)),
+                    },
+                    {
+                      header: t('lastFailed'),
+                      cell: (q) => (q.lastFailedAt === undefined ? '—' : q.lastFailedAt === null ? t('noFailure') : formatDateTime(q.lastFailedAt, locale)),
+                    },
                   ]}
                 />
               )}

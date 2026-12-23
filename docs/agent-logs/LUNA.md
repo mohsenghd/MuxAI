@@ -126,3 +126,15 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
   (dev and production): no CSP violation, contract mismatch (dev), unnamed control or low text contrast on the pages
   visited.
 - Open: verify against the real API at the gate.
+
+## 2026-12-23 — Wave 3 follow-ups (claude-sonnet-5-6)
+
+- System Health queue table: lag (stale above 300 s), last run ("never run"), last final failure.
+- Proxy matcher now covers dotted paths, so a missing `x.txt` renders per request with a nonce.
+  Side effect: `/x.txt` and `/favicon.ico` redirect to `/<locale>/...` and end in the in-app
+  "page not found" screen with status 200.
+- Incidents screen: place enforcement hold, resolve RECONCILE reservations
+  (`features/admin/supply/capacity-operations.tsx`).
+- Quota form: anchor time, per-model multipliers (millionths), supplier key.
+- Exchange-rate notification texts, stale/expiring warning, confirm and validity editing.
+- Checks: web 74 tests, typecheck, eslint, build; production browser run against my mock only.

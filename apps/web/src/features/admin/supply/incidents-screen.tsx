@@ -20,6 +20,7 @@ import { PageHeader } from '@/components/page';
 import { RequireOperator } from '@/components/require';
 import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
+import { PlaceHold, UnsettledReservations } from './capacity-operations.tsx';
 import { BASE, Gate, seg, SupplyStatus, useAccountOptions, useValueLabel } from './shared.tsx';
 
 function Holds() {
@@ -35,10 +36,13 @@ function Holds() {
         title={t('title')}
         description={t('subtitle')}
         actions={
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={lifted} onChange={(e) => setLifted(e.target.checked)} />
-            {t('includeLifted')}
-          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={lifted} onChange={(e) => setLifted(e.target.checked)} />
+              {t('includeLifted')}
+            </label>
+            <PlaceHold />
+          </div>
         }
       />
       <PagedTable<SupplyHoldDto>
@@ -198,6 +202,7 @@ export function IncidentsScreen() {
         <PageHeader title={t('title')} description={t('subtitle')} />
         <Incidents />
         <Holds />
+        <UnsettledReservations />
       </div>
     </RequireOperator>
   );

@@ -537,7 +537,14 @@
     "time": "Time",
     "status": "Status",
     "errorCode": "Error code",
-    "capacityAccounts": "{total} supplier subscriptions, {paused} paused"
+    "capacityAccounts": "{total} supplier subscriptions, {paused} paused",
+    "lag": "Waiting for a worker",
+    "lagStale": "Stuck for {count} s",
+    "seconds": "{count} s",
+    "lastRun": "Last run",
+    "neverRun": "Never run",
+    "lastFailed": "Last final failure",
+    "noFailure": "None"
   },
   "platform": {
     "title": "Platform settings",
@@ -564,7 +571,21 @@
     "bankName": "Bank",
     "accountHolder": "Account holder",
     "accountNumber": "Account number",
-    "iban": "IBAN"
+    "iban": "IBAN",
+    "rate": {
+      "title": "Exchange rate validity",
+      "hint": "A stale rate stays in use; confirm it or change it.",
+      "stale": "The exchange rate expired on {date} and is still in use. Confirm it or enter a new one.",
+      "neverSet": "The exchange rate has never been confirmed and is in use. Confirm it or enter a new one.",
+      "expiresSoon": "The exchange rate expires on {date}.",
+      "setAt": "Set or confirmed",
+      "expiresAt": "Valid until",
+      "never": "Never",
+      "validHours": "Validity (hours)",
+      "noticeHours": "Warn before expiry (hours)",
+      "confirm": "Confirm current rate",
+      "confirmBody": "You confirm that {rate} per USD is correct now. It is used for new pro forma invoices."
+    }
   },
   "discounts": {
     "workspaceId": "Workspace ID",

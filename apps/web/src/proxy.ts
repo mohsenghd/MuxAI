@@ -19,4 +19,6 @@ export default function proxy(request: NextRequest): NextResponse {
   return response;
 }
 
-export const config = { matcher: ['/((?!_next|.*\\..*).*)'] };
+// Paths with a dot are included: a missing "page.txt" must render per request too, or its 404 page
+// would meet the policy without a nonce. Only build assets and the one static file are left out.
+export const config = { matcher: ['/((?!_next/|icon\\.svg$).*)'] };

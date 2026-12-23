@@ -41,6 +41,10 @@
     "supply": {
       "expiring": "Supplier subscription {accountName} ends in {daysLeft} days ({expiresAt}).",
       "expired": "Supplier subscription {accountName} ended on {expiredAt}."
+    },
+    "billing": {
+      "exchange_rate_expiring": "The exchange rate expires on {expiresAt}.",
+      "exchange_rate_expired": "The exchange rate expired on {expiresAt} and is still in use."
     }
   },
   "noCredit": {
@@ -52,5 +56,7 @@
   "operatorSubtitle": "Events of the platform and of your workspace",
   "operatorEmptyBody": "Provider alerts and the alerts of your workspace appear here.",
   "openProviders": "Open providers",
-  "openRenewals": "Open renewals"
+  "openRenewals": "Open renewals",
+  "undatedRate": "The exchange rate has never been confirmed.",
+  "openRate": "Review exchange rate"
 }

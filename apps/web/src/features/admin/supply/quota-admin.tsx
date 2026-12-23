@@ -33,7 +33,10 @@ const CUSTOM_UNITS = ['INFERENCE_UNITS', 'CREDITS', 'CUSTOM'];
 /** The window rule typed into the form. */
 export function quotaWindowRule(v: Values) {
   const kind = text(v, 'kind');
-  if (kind === 'FIXED') return { kind, seconds: integer(v, 'seconds') };
+  if (kind === 'FIXED') {
+    const anchorAt = isoOrNull(v, 'anchorAt');
+    return { kind, seconds: integer(v, 'seconds'), ...(anchorAt === null ? {} : { anchorAt }) };
+  }
   if (kind === 'ROLLING') {
     const bucketSeconds = integer(v, 'bucketSeconds');
     return { kind, seconds: integer(v, 'seconds'), ...(bucketSeconds === null ? {} : { bucketSeconds }) };
@@ -52,11 +55,16 @@ function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: stri
   const models = useAdminModels();
   const custom = (v: Values) => CUSTOM_UNITS.includes(String(v.unit));
   const windowIs = (...kinds: string[]) => (v: Values) => kinds.includes(String(v.kind));
+  const counts = (v: Values, modelId: string) => {
+    const chosen = v.modelIds as string[];
+    return chosen.length === 0 || chosen.includes(modelId);
+  };
   const fields: FieldDef[] = [
     { name: 'unit', label: t('unit'), type: 'select', options: QUOTA_UNITS.map((u) => ({ value: u, label: label(u) })) },
     { name: 'allowance', label: t('allowance'), type: 'number' },
     { name: 'kind', label: t('kind'), type: 'select', options: ['FIXED', 'ROLLING', 'CALENDAR', 'SUPPLIER_SCHEDULE'].map((k) => ({ value: k, label: t(`kinds.${k}`) })) },
     { name: 'seconds', label: t('seconds'), type: 'number', visible: windowIs('FIXED', 'ROLLING') },
+    { name: 'anchorAt', label: t('anchorAt'), type: 'datetime-local', hint: t('anchorHint'), visible: windowIs('FIXED') },
     { name: 'bucketSeconds', label: t('bucketSeconds'), type: 'number', visible: windowIs('ROLLING') },
     { name: 'calendarUnit', label: t('calendarUnit'), type: 'select', options: ['DAY', 'WEEK', 'MONTH'].map((u) => ({ value: u, label: t(`calendar.${u}`) })), visible: windowIs('CALENDAR') },
     { name: 'timeZone', label: t('timeZone'), ltr: true, visible: windowIs('CALENDAR') },
@@ -64,7 +72,18 @@ function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: stri
     { name: 'nextResetAt', label: t('nextReset'), type: 'datetime-local', visible: windowIs('SUPPLIER_SCHEDULE') },
     ...COEFFICIENTS.map((c): FieldDef => ({ name: `coef_${c}`, label: t(`coefficients.${c}`), type: 'number', hint: t('millionths'), visible: custom })),
     { name: 'modelIds', label: t('models'), type: 'multi', hint: t('modelsHint'), options: options(models.data, (m) => m.id, (m) => m.displayName) },
+    // One multiplier per model the quota counts: the chosen ones, or every model when none is chosen.
+    ...(models.data ?? []).map(
+      (m): FieldDef => ({
+        name: `mult_${m.id}`,
+        label: t('multiplier', { model: m.displayName }),
+        type: 'number',
+        hint: t('multiplierHint'),
+        visible: (v) => counts(v, m.id),
+      }),
+    ),
     { name: 'label', label: t('label') },
+    { name: 'supplierKey', label: t('supplierKey'), hint: t('supplierKeyHint'), ltr: true },
     { name: 'syncExpected', label: t('syncExpected'), type: 'checkbox' },
     { name: 'staleAfterSeconds', label: t('staleAfter'), type: 'number' },
     { name: 'stalePolicy', label: t('stalePolicy'), type: 'select', options: STALE_POLICIES.map((p) => ({ value: p, label: t(`stale.${p}`) })) },
@@ -89,6 +108,10 @@ function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: stri
           window: quotaWindowRule(v),
           modelIds: v.modelIds,
           ...(custom(v) ? { coefficients: Object.fromEntries(COEFFICIENTS.flatMap((c) => (digits(v, `coef_${c}`) === '' ? [] : [[c, digits(v, `coef_${c}`)]]))) } : {}),
+          modelMultipliers: Object.fromEntries(
+            (models.data ?? []).flatMap((m) => (counts(v, m.id) && digits(v, `mult_${m.id}`) !== '' ? [[m.id, digits(v, `mult_${m.id}`)]] : [])),
+          ),
+          supplierKey: text(v, 'supplierKey') || null,
           label: text(v, 'label') || null,
           syncExpected: v.syncExpected === true,
           staleAfterSeconds: integer(v, 'staleAfterSeconds'),
@@ -145,10 +168,11 @@ export function QuotaDefinitions({ scope, scopeId }: { scope: QuotaScope; scopeI
                 fields={[
                   { name: 'allowance', label: t('allowance'), type: 'number' },
                   { name: 'label', label: t('label') },
+                  { name: 'supplierKey', label: t('supplierKey'), ltr: true },
                   { name: 'stalePolicy', label: t('stalePolicy'), type: 'select', options: STALE_POLICIES.map((p) => ({ value: p, label: t(`stale.${p}`) })) },
                 ]}
-                initial={{ allowance: q.allowance, label: q.label ?? '', stalePolicy: q.stalePolicy }}
-                toBody={(v) => ({ allowance: digits(v, 'allowance'), label: text(v, 'label') || null, stalePolicy: text(v, 'stalePolicy') })}
+                initial={{ allowance: q.allowance, label: q.label ?? '', supplierKey: q.supplierKey ?? '', stalePolicy: q.stalePolicy }}
+                toBody={(v) => ({ allowance: digits(v, 'allowance'), label: text(v, 'label') || null, supplierKey: text(v, 'supplierKey') || null, stalePolicy: text(v, 'stalePolicy') })}
                 schema={updateQuotaDefinitionSchema}
                 submit={(body) => apiData(`${BASE}/quota-definitions/${seg(q.id)}`, quotaDefinitionSchema, { method: 'PATCH', body })}
                 submitLabel={tc('save')}

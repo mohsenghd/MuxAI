@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { createRoutingPolicySchema, quotaWindowSchema, routingPlanSchema, supplyAccountSchema, supplyBulkSchema, supplyOverviewSchema, type QuotaWindowDto } from '@muxai/contracts';
+import { createRoutingPolicySchema, quotaWindowSchema, routingPlanSchema, supplyAccountSchema, supplyBulkSchema, supplyOverviewSchema, type QuotaWindowDto,
+  resolveCapacityReservationSchema,
+} from '@muxai/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -10,6 +12,7 @@ import supply from '../messages/en/supply.json';
 import notifications from '../messages/en/notifications.json';
 import { bulkBody } from '../src/features/admin/supply/bulk.tsx';
 import { OverviewView } from '../src/features/admin/supply/overview-screen.tsx';
+import { reservationResolution } from '../src/features/admin/supply/capacity-operations.tsx';
 import { RowResults } from '../src/features/admin/supply/row-results.tsx';
 import { PlanView } from '../src/features/admin/supply/plan-view.tsx';
 import { policyConfig } from '../src/features/admin/supply/routing-screen.tsx';
@@ -194,6 +197,28 @@ describe('wave 2', () => {
     }
     view(<Text />);
     expect(screen.getByText(/Supplier subscription Plan 1 ends in 3 days/)).toBeTruthy();
+  });
+});
+
+describe('capacity operations', () => {
+  it('sends figures only for confirmed usage, as the contract expects', () => {
+    const kept = reservationResolution({ outcome: 'KEEP_ESTIMATE', reason: 'no better figure', inputTokens: '5' });
+    expect(kept).toEqual({ outcome: 'KEEP_ESTIMATE', reason: 'no better figure' });
+    const confirmed = reservationResolution({ outcome: 'CONFIRM_USAGE', reason: 'read at supplier', requests: '1', inputTokens: '۱۲۰', outputTokens: '40' });
+    expect(resolveCapacityReservationSchema.parse(confirmed)).toMatchObject({ inputTokens: 120, outputTokens: 40, images: 0 });
+    expect(resolveCapacityReservationSchema.safeParse(reservationResolution({ outcome: 'CONFIRM_USAGE', reason: 'x' })).success).toBe(false);
+  });
+
+  it('words an exchange rate notification with and without a date', () => {
+    function Text({ params }: { params: Record<string, string> }) {
+      const text = useNotificationText();
+      return <p>{text({ kind: 'billing.exchange_rate_expired', params })}</p>;
+    }
+    view(<Text params={{}} />);
+    expect(screen.getByText(notifications.undatedRate)).toBeTruthy();
+    cleanup();
+    view(<Text params={{ expiresAt: '2026-12-26T00:00:00.000Z' }} />);
+    expect(screen.getByText(/The exchange rate expired on/)).toBeTruthy();
   });
 });
 

@@ -41,6 +41,10 @@
     "supply": {
       "expiring": "اشتراک تأمین‌کننده «{accountName}» تا {daysLeft} روز دیگر پایان می‌یابد ({expiresAt}).",
       "expired": "اشتراک تأمین‌کننده «{accountName}» در {expiredAt} پایان یافت."
+    },
+    "billing": {
+      "exchange_rate_expiring": "اعتبار نرخ ارز در {expiresAt} تمام می‌شود.",
+      "exchange_rate_expired": "نرخ ارز در {expiresAt} منقضی شده و هنوز به کار می‌رود."
     }
   },
   "noCredit": {
@@ -52,5 +56,7 @@
   "operatorSubtitle": "رویدادهای سامانه و فضای کاری شما",
   "operatorEmptyBody": "هشدارهای تأمین‌کنندگان و هشدارهای فضای کاری شما اینجا نمایش داده می‌شود.",
   "openProviders": "مشاهدهٔ تأمین‌کنندگان",
-  "openRenewals": "مشاهده تمدیدها"
+  "openRenewals": "مشاهده تمدیدها",
+  "undatedRate": "نرخ ارز هرگز تأیید نشده است.",
+  "openRate": "بررسی نرخ ارز"
 }
