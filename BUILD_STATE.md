@@ -71,13 +71,13 @@ skipped by design, 0 failed. Identical to the Phase 1 final counts. This is the 
 
 | Name | Agent ID | Current task | Status |
 |------|----------|--------------|--------|
-| ORION (opus, reported Opus 5.6) | a6db7d4c2fb2ca010 | Wave 1 committed f64472e. Step A + Wave 2 inventory (renewals, warnings, CSV import/export, bulk, Test 1) handed back 09:35Z — NOT yet re-run by ASTRA (tree would not boot while TERRA mid-edit), uncommitted. Now: follow-ups (landed cost on rows, provider-row lock, warning outbox, ARCHIVED pairs) then H6, H7, H4, H3 backend. Migration `phase2_supply` waits for ASTRA's signal (after Wave 2 schemas) | running since 09:36Z |
+| ORION (opus, Opus 5.6) | a6db7d4c2fb2ca010 | Wave 2 inventory + follow-ups + H3/H4/H6/H7 handed back 10:00Z; ASTRA re-ran inventory 59, isolation+scaffold 53, identity 228 tests passed but purge-job.test.ts failed at file level in the full run (passes alone; ORION to look). UNCOMMITTED (apps/api identity, common, inventory, core + supply-inventory prisma). Now: contract 0.2.3 (pools, sourcesFor accountIds), origin compare on credential store, exchange-rate event subscription, migration PREPARED but cut only on ASTRA's signal (waits for VEGA's schema; includes TERRA H5 columns + widened CHECK, NOVA idempotency table + gateway_requests.charged, enum additions approved) | running since 10:08Z |
 | VEGA (opus, reported Opus 5.6 at start) | a209f425a8db23d06 | Wave 1 accepted and committed ec151a7 (ASTRA read capacity-reservations.service.ts in full; re-ran test/supply/capacity: 126 passed). Now Wave 2: pool concurrency, QUOTA_EXHAUSTED transitions, usage route, snapshots/stale policy/manual reconciliation, crash recovery (Test 13), Tests 8, 14, then adversarial suite and H13 | running since 09:55Z |
-| NOVA (opus, reported Opus 5.6) | a0ae42d4aa5358183 | Wave 1 accepted and committed 606d3ad (ASTRA read gate, eligibility, execution, router, orchestrator, supply-attempts; re-ran gateway 313, supply/routing 42, test/gateway 127, test/limits 22). Now Wave 2: recheck refresh, P2-2 open-request sweep, provider-row lock, twelve strategies, hybrid, policy versions, decisions, simulator, health, incidents, Tests 2, 3, 9, 10 | running since 09:35Z |
-| TERRA (opus, reported Opus 5.6) | a834325522ca6c3fc | Wave 1 committed 014cbfe. Wave 2: unit economics, allocation, margin protection, planning, overview, Tests 11, 12, 15 | running since 09:27Z |
+| NOVA (opus, Opus 5.6) | a0ae42d4aa5358183 | Wave 1 committed 606d3ad. Wave 2 handed back 10:06Z; ASTRA read planner + hybrid + eligibility clause + interrupted job and re-ran gateway 367, supply/routing 115, test/gateway 127, test/limits 22 (one transient 500 while NOVA mid-edit, then 22 twice). UNCOMMITTED together with in-progress H1 (packages/gateway, apps/api gateway domain, supply/routing, gateway.prisma, supply-routing.prisma, 30-routing.sql). Now: contract 0.2.2/0.2.3 follow-ups, decision retention job, H1 idempotency, H2 destination pinning | running since 10:08Z |
+| TERRA (opus, Opus 5.6) | a834325522ca6c3fc | Wave 2 committed 31757e4 (ASTRA re-ran billing 78, supply/economics 50, test/billing 229). Now Wave 3: second factor on payment approval and money routes, H5 (schema final, reported 10:12Z), H1 billing side, pg deprecation warning | running since 10:08Z |
 | ATLAS (sonnet, reported Sonnet 5.6) | a237a86d734fe6009 | Done: synthetic supplier cb58912, script wiring c4e5f29 (ASTRA to run at S-G2), H12 5f3885c, chaos harness 27ef511 (not re-run by ASTRA yet). Now: supply seed (demo only), reconcile.ts supply checks, supply job monitoring, supply variant of chaos (a), performance harness through supply routing. Scenario (c) and 30-minute soak still wait | running since 09:56Z |
-| LUNA (sonnet, reported Sonnet 5.6) | a6c0fe1a4548b597c | Wave 1 UI committed 0fb2c9c (ASTRA re-ran web 49, typecheck, lint; browser seen only against LUNA's mock). Now Wave 2: renewals, bulk, CSV, quota groups, workspace profiles, then routing/simulator/incidents/overview as contracts land | running since 09:36Z |
-| SOL (sonnet, reported Sonnet 5.6) | a58759d165d7394e9 | Wave 2 UI committed 622ad75 (ASTRA re-ran web 63, lint; typecheck then failed only in LUNA's in-progress incidents-screen.tsx). Seen by SOL against a real API on its own DB with zero traffic; request-history table and routing charts not seen in a browser. Next: browser pass on seeded data once the seed exists | idle since 09:50Z |
+| LUNA (sonnet, Sonnet 5.6) | a6c0fe1a4548b597c | Wave 1 0fb2c9c, Wave 2 cee49f8 (ASTRA web run 69 passed; browser only against LUNA's mock). Now Wave 3: new labels, remaining screens (breaches, plan, quota definitions, health, decisions), H3 screens, H8 CSP + accessibility | running since 10:10Z |
+| SOL (sonnet, Sonnet 5.6) | a58759d165d7394e9 | Wave 2 622ad75 + adaptation to server figures and usage route cee49f8. Nothing of the second round seen in a browser. Next: browser pass on seeded data on ASTRA's signal | idle since 10:10Z |
 
 Six engineers are running (NOVA, VEGA, TERRA, ORION, LUNA, ATLAS): the maximum. SOL is idle.
 Defect P2-2 (ATLAS chaos): a request killed in flight stays PENDING in `gateway_requests` after
@@ -159,6 +159,20 @@ operator API before requiring zero.
   block is committed; the block is the source of truth, the state its display.
 - Hybrid ordering in Wave 1 is fixed "paid capacity first, then metered"; it becomes the routing
   policy's decision in NOVA's Wave 2 (default unchanged).
+
+- Contracts 0.2.2 (a4a0fa9) `RouteCost.providerId?`; 0.2.3 (e312378) clause `routing_strategy`,
+  `IncidentInput.modelId`, `sourcesFor({accountIds})`, `SupplyDirectoryPort.pools`; 0.2.4 (ade1e4c)
+  configurable alert percents, `supply.margin_breach.severity`, `billing.exchange_rate_expiring`.
+  Env: `API_KEY_PEPPER_PREVIOUS` added.
+- Routing policies are served at `/api/admin/supply/routing/policies` (pools and models), not
+  `pools/:id/policy` as in S04.
+- H6: ORION keeps a cross-network sign-in block that applies only on a network the user has not
+  used in 30 days, so the two Phase 1 assertions stay; residual goes to COMMERCIAL_READINESS.
+- Migration approvals: enum additions (`gateway_settlement_state` UNKNOWN, request status
+  INTERRUPTED) and the widened CHECK `billing_alerts_values_check` (1..100) are approved as
+  additive / data-preserving; one migration `phase2_supply` is cut after VEGA's schema is final.
+- Work verified by ASTRA but not yet committed sits in the tree with in-progress hardening edits
+  of the same owner; it is committed at the owner's next hand-back.
 
 ## Deviations from the planning pack (still in force from Phase 1)
 
