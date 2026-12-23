@@ -71,8 +71,8 @@ Defects found during the build, by whoever found them. "Regression run" names th
 | 11 | ASTRA (decision) | A plain member could read the workspace wallet balance | Endpoint open to members | TERRA + LUNA | yes | member pass in the browser (G4); isolation suite |
 | 12 | ASTRA (code review) | `?key=` accepted as an API key on every route | Gemini dialect handling applied globally | ORION | yes | identity suite |
 | 13 | ASTRA | API could not boot for about a minute at 01:24Z | NOVA mid-edit in the shared tree (provider injected before it was in the module) | NOVA (process: atomic edits) | — | later boots and runs |
-| 14 | ASTRA (browser, G4) | Member overview: "Your requests" shows 10 while the member made 17 requests | Tiles count wallet-funded usage only and do not say so | LUNA (label) | open | |
-| 15 | ASTRA / LUNA | Date inputs show `mm/dd/yyyy` in fa; percent digits and per-million wording in fa | Native date control; copy | LUNA | open (second round) | |
+| 14 | ASTRA (browser, G4) | Member overview: "Your requests" shows 10 while the member made 17 requests | Tiles count wallet-funded usage only and do not say so | LUNA (label) | yes | e240bd7, screenshot inspected |
+| 15 | ASTRA / LUNA | Date inputs show `mm/dd/yyyy` in fa; percent digits and per-million wording in fa | Native date control; copy | LUNA | partly: digits and wording fixed; native date input format remains (caption added) | e240bd7 |
 | 16 | ATLAS, confirmed by ASTRA | API reference §3.1 said nothing is charged on a timeout | `assess()` returns a hold; the text was wrong | NOVA | yes | e718b91, reference re-read |
 | 17 | ASTRA (review) | A batch item larger than the token limit waited for a window that can never fit it | Limiter reported "retry later" for a request that never fits | NOVA | yes | gateway 214, api gateway+limits 131 |
 | 18 | NOVA (self-review) | Router recorded a provider attempt although the caller had aborted before dispatch | Attempt recorded before the abort check | NOVA | yes | gateway 214 |
@@ -382,3 +382,25 @@ four endpoints and no compatibility gaps (NOVA is writing `docs/api-reference.md
   reviewed-route list. Run by ASTRA: `test/billing test/isolation` 23 files / 271 passed;
   `packages/billing` 47 passed; `pnpm typecheck` clean; eslint clean.
 - Not yet shown in the UI: hold badge, reviewed badge, held-credit panel (queued for LUNA).
+
+### Official SDKs against the local gateway, LUNA second round (2026-12-23 03:10–03:35Z, ≈H3:25–H3:50)
+
+All calls by ASTRA against the integration stack on 127.0.0.1:4000 with the demo provider and the demo
+key of `ws_demo_funded`. Scripts: `.local/sdk-compat/run.mjs`, `run.py` (git-ignored scratch; SDKs
+installed into `.local/` only).
+
+| SDK | Version | Calls | Result |
+|---|---|---|---|
+| `@anthropic-ai/sdk` (JS) | 1.25.0 | create, system + multi-turn, stream, tool use, unknown model, failure inside a stream, bearer token, model list | all as expected; `countTokens` 404 (documented gap) |
+| `@google/genai` (JS) | 3.12.0 | generateContent, stream, system instruction + config, function calling, model list, unknown model | all as expected **only with `apiVersion: 'v1beta'`**; without it the SDK calls `/v1` and gets 404, and `models.list()` is silently empty. `embedContent`, `countTokens` 404 (documented gaps) |
+| `openai` (Python) | 3.76.1 | chat, stream with usage, tools, responses, responses stream, embeddings, model list, unknown model, bad key, failure inside a stream | all as expected |
+| `anthropic` (Python) | 2.25.0 | create, stream, unknown model | all as expected |
+
+The demo provider calls the first offered tool whenever tools are present; `[[demo:tool_call]]` in my
+script is not a directive (NOVA's correction). No AI coding tool was run against the build.
+
+LUNA second round (e240bd7), verified by ASTRA: `pnpm typecheck` 9/9; `pnpm lint` clean; web 28 passed;
+ui 10 passed; `next build` (separate output folder) ok; dark-mode screenshots of the admin overview,
+member overview at 390 px and Studio inspected: readable contrast, no overflow, wallet-only tiles now
+say so (defect 14 closed). Defect 15: digits and wording fixed; native date inputs still show the
+browser's format, with a caption in the locale's calendar (accepted limitation).
