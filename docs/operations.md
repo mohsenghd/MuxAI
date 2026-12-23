@@ -12,19 +12,73 @@ What has been exercised on the build machine is said so; the rest is untested.
 | `.env` | Secrets, including the two keys below |
 | `.local\` | Generated demo credentials |
 
-The Redis-compatible server holds only counters and short-lived caches.
+The Redis-compatible server holds only counters (such as rate limits) and short-lived caches. It is
+not part of the backup and starts empty after a restore.
 
-## Backup
+## Backup and restore
 
-Stop everything, then copy the files. A copy taken while PostgreSQL runs is not a valid backup.
+This is a cold copy: everything is stopped, then files are copied. A copy taken while PostgreSQL runs
+is **not** a valid backup.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1 -Services
-# then copy .data, storage and .env to a safe place
-```
+### Back up
 
-Keep `.env` with the backup: without its keys stored provider credentials cannot be decrypted.
-Restoring from such a copy has **not** been exercised.
+1. Stop everything, including PostgreSQL and the Redis-compatible server:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1 -Services
+   ```
+
+   If it warns that the data services were left running (another instance uses them), stop that
+   instance first and run it again.
+2. Copy `.data\postgres`, `.data\postgres.password`, `storage\` and `.env` to a safe place.
+3. Start again: `powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1`.
+
+Keep `.env` with the backup: without its keys stored provider credentials cannot be decrypted. The
+copy holds secrets and customer data, so protect it like the live system.
+
+### Restore
+
+Everything written after the backup point is lost, **including payments approved since then: the
+operator must enter them again from the bank records.** API keys revoked and members removed since
+then are active again, so repeat those changes too.
+
+1. Stop everything: `powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1 -Services`.
+2. Move the live `.data\postgres`, `storage\` and `.env` aside. Do not delete them until the restored
+   system has been checked.
+3. Copy the backed-up `.data\postgres`, `.data\postgres.password`, `storage\` and `.env` back to the
+   same places.
+4. Start without installing or building:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1 -SkipInstall -SkipBuild
+   ```
+
+5. Check the ledger and the stack: `powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1`.
+
+### What was exercised
+
+Run once on the build machine (Windows 11, Windows PowerShell 5.1, demo data) on 2026-12-23. The
+copy was 373 MB of `.data\postgres`, which also held test databases, and took 9 seconds with the
+other items. After the backup one more API request was made, then the copy was restored:
+
+- Row counts of every table and content hashes of the money tables were identical to the backup point.
+- The request made after the backup was gone, as expected.
+- No migrations were pending, and the demo seed added nothing ("already present 55").
+- A session opened before the backup still worked.
+- `verify.ps1`: 11 passed, 0 failed; ledger reconciliation found 0 differences.
+
+**Not tested:**
+
+- restoring on a different machine or to a different path;
+- logical backups (`pg_dump` style);
+- point-in-time recovery;
+- restoring only one workspace.
+
+## Logs
+
+The scripts write logs to `.data\logs`. The output of the demo seed run by `start.ps1` is also
+appended to `.data\logs\seed.log`, with start and exit markers, so a failed first start can still be
+read after a later one succeeds. A second instance (`MUXAI_AGENT`) uses `.data\logs-<name>`.
 
 ## Keys
 

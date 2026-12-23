@@ -125,3 +125,9 @@ Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 5
 - Change: `packages/database/seed/run.mjs` now also appends the seed output to `.data/logs[-agent]/seed.log`, with start and
   exit markers, so the failing step survives a successful second run.
 - Scratch scripts and logs: `.data/atlas-seedloop/`.
+
+## ATLAS report summary — backup and restore documentation (2026-12-23, docs only)
+- `docs/operations.md`: backup and restore steps written from ASTRA's rehearsal (05:00-05:04Z, not run by me), with its
+  results and untested limits; new "Logs" section naming `.data\logs\seed.log`.
+- `README.md`: documentation table row now says "Backup and restore". `README.fa.md` does not mention backup; unchanged.
+- No code, tests or servers.
