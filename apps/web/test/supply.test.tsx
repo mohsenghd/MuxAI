@@ -17,6 +17,8 @@ import { RowResults } from '../src/features/admin/supply/row-results.tsx';
 import { PlanView } from '../src/features/admin/supply/plan-view.tsx';
 import { policyConfig } from '../src/features/admin/supply/routing-screen.tsx';
 import { useNotificationText } from '../src/features/notifications/notification-text.ts';
+import { ApiError } from '../src/lib/api/client.ts';
+import { useErrorMessage } from '../src/lib/errors.ts';
 import { QuotaCell } from '../src/features/admin/supply/accounts-screen.tsx';
 import { QuotaBar } from '../src/features/admin/supply/quota-bar.tsx';
 import { bucketOf, tightestByBucket, usedBps } from '../src/features/admin/supply/quota.ts';
@@ -219,6 +221,19 @@ describe('capacity operations', () => {
     cleanup();
     view(<Text params={{ expiresAt: '2026-12-26T00:00:00.000Z' }} />);
     expect(screen.getByText(/The exchange rate expired on/)).toBeTruthy();
+  });
+});
+
+describe('refusals', () => {
+  it('says why in words, and does not hide a conflict it has no words for', () => {
+    function Message({ error }: { error: unknown }) {
+      return <p>{useErrorMessage()(error)}</p>;
+    }
+    view(<Message error={new ApiError(409, 'SUPPLY_ACTION_REFUSED', 'x', { reason: { code: 'POOL_SERVES_NO_MODEL' } })} />);
+    expect(screen.getByText(supply.reasons.POOL_SERVES_NO_MODEL)).toBeTruthy();
+    cleanup();
+    view(<Message error={new ApiError(409, 'SOME_NEW_CONFLICT', 'x')} />);
+    expect(screen.getByText(/SOME_NEW_CONFLICT/)).toBeTruthy();
   });
 });
 

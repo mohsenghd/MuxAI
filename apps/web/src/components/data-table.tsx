@@ -54,7 +54,8 @@ export function DataTable<T>({ label, columns, rows, rowKey, actions, empty, emp
                 ))}
                 {actions && (
                   <Td className="sticky end-0 bg-surface px-3">
-                    <div className="flex flex-wrap justify-end gap-2 xl:flex-nowrap">{actions(row)}</div>
+                    {/* One row of buttons on wide screens, except where a disabled action writes out its reason. */}
+                    <div className="flex flex-wrap items-start justify-end gap-2 has-[[data-gated]]:min-w-56 xl:flex-nowrap xl:has-[[data-gated]]:flex-wrap">{actions(row)}</div>
                   </Td>
                 )}
               </tr>

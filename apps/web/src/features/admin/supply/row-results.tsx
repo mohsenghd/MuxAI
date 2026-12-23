@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { useUiLocale } from '@/lib/locale';
+import { useReason } from '@/lib/reasons';
 
 export const rowResultsSchema = z.array(
   z.object({ row: z.number(), ok: z.boolean(), id: z.string().optional(), code: z.string().optional(), field: z.string().optional() }),
@@ -14,7 +15,9 @@ export const rowResultsSchema = z.array(
 /** A row code is an error code or a refusal reason; an unknown one is shown as it is. */
 export function useRowCode() {
   const t = useTranslations('supply.rowCodes');
-  return (code: string) => (t.has(code) ? t(code) : code);
+  const errors = useTranslations('errors');
+  const reason = useReason();
+  return (code: string) => (t.has(code) ? t(code) : (reason({ code }) ?? (errors.has(code) ? errors(code) : code)));
 }
 
 export function RowResults({ rows, name }: { rows: RowResult[]; name?: (row: RowResult) => string | undefined }) {

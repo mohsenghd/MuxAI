@@ -124,7 +124,12 @@
     "POOL_HAS_NO_ACCOUNTS": "The pool has no subscriptions.",
     "ALREADY_REVERSED": "This entry is already reversed.",
     "IS_REVERSAL": "A reversal cannot be reversed.",
-    "POOL_NOT_AVAILABLE": "The pool no longer exists or is archived."
+    "POOL_NOT_AVAILABLE": "The pool no longer exists or is archived.",
+    "ENFORCEMENT_HOLD": "An enforcement hold applies.",
+    "LIMIT_EXHAUSTED": "A limit that applies now is used up until {until}.",
+    "LIMIT_IN_USE": "The change would take an account out from under a limit that applies now.",
+    "REQUESTS_IN_FLIGHT": "Requests are still running. Try again when they finish.",
+    "POOL_SERVES_NO_MODEL": "This pool serves no model, so there is nothing to preview."
   },
   "suppliers": {
     "title": "Suppliers",
@@ -749,7 +754,8 @@
     "preview": "Preview draft",
     "proposed": "With this draft",
     "current": "Current",
-    "blocked": "Cannot be activated as it is: {reason}"
+    "blocked": "Cannot be activated as it is: {reason}",
+    "usedModel": "Previewed for {model}."
   },
   "incidents": {
     "title": "Incidents",
@@ -856,7 +862,19 @@
     "revenue": "Attributed revenue to date",
     "profit": "Gross profit to date",
     "subscriptionCost": "Cost on subscriptions, same days",
-    "meteredCost": "Cost on metered routes, same days"
+    "meteredCost": "Cost on metered routes, same days",
+    "reliability": {
+      "title": "Measured reliability",
+      "hint": "For your decision; not part of any figure above.",
+      "account": "Supplier subscription",
+      "errorRate": "Error rate",
+      "latency": "Average latency",
+      "incidents": "Open incidents",
+      "rate": "{rate} ({failures} of {attempts})",
+      "ms": "{ms} ms",
+      "noData": "No data",
+      "notAvailable": "Reliability figures are not available."
+    }
   },
   "health": {
     "title": "Source health",

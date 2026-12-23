@@ -19,7 +19,7 @@ import { Stats } from '@/components/stat';
 import { apiData } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { ProfitBasis } from '../supply-analytics/marks.tsx';
-import { BASE, useAdminModels, useValueLabel, useWorkspaces } from './shared.tsx';
+import { BASE, useAccountOptions, useAdminModels, useValueLabel, useWorkspaces } from './shared.tsx';
 import { orUnavailable } from './unavailable.tsx';
 
 export function MarginBreaches() {
@@ -75,6 +75,46 @@ export function MarginBreaches() {
         </div>
       )}
     </QueryState>,
+  );
+}
+
+type Measured = SupplyProcurementPlanDto['groups'][number]['recommendation']['inputs']['reliability'];
+
+/** What was measured per account. It informs the operator and is part of no figure above. */
+function Reliability({ accountIds, measured }: { accountIds: string[]; measured: Measured | undefined }) {
+  const t = useTranslations('supply.procurement.reliability');
+  const locale = useUiLocale();
+  const accounts = useAccountOptions();
+  if (!measured || measured.status === 'NOT_AVAILABLE') return <p className="text-sm text-fg-muted">{t('notAvailable')}</p>;
+  const rows = accountIds.map((id) => ({ id, figures: measured.accounts.find((a) => a.accountId === id) }));
+  const none = <span className="text-fg-muted">{t('noData')}</span>;
+  return (
+    <div className="grid gap-1">
+      <h4 className="font-medium">{t('title')}</h4>
+      <p className="text-xs text-fg-muted">{t('hint')}</p>
+      <DataTable
+        label={t('title')}
+        rows={rows}
+        rowKey={(r) => r.id}
+        empty={t('noData')}
+        columns={[
+          { header: t('account'), cell: (r) => <bdi>{accounts.data?.find((a) => a.id === r.id)?.displayName ?? r.id}</bdi> },
+          {
+            header: t('errorRate'),
+            cell: ({ figures: f }) =>
+              f === undefined || f.errorRateBps === null
+                ? none
+                : t('rate', { rate: formatPercent(f.errorRateBps, locale), failures: formatInteger(f.failures, locale), attempts: formatInteger(f.attempts, locale) }),
+          },
+          {
+            header: t('latency'),
+            cell: ({ figures: f }) => (f === undefined || f.averageLatencyMs === null ? none : t('ms', { ms: formatInteger(f.averageLatencyMs, locale) })),
+          },
+          // Absent from the list also means no open incident.
+          { header: t('incidents'), cell: ({ figures: f }) => formatInteger(f?.openIncidents ?? 0, locale) },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -148,6 +188,7 @@ function Plan({ plan }: { plan: SupplyProcurementPlanDto }) {
                 </div>
               ))}
             </dl>
+            <Reliability accountIds={g.accountIds} measured={g.recommendation.inputs.reliability} />
             <ProfitBasis basis={g.history.grossProfitBasis} pending={g.history.pendingCostRecords} />
           </CardBody>
         </Card>

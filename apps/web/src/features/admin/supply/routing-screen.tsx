@@ -140,6 +140,7 @@ function Preview({ policy }: { policy: RoutingPolicyDto }) {
   const t = useTranslations('supply.simulator');
   const reason = useReasonText();
   const choices = useRequestOptions();
+  const modelName = (id: string) => choices.models.find((m) => m.value === id)?.label ?? id;
   return (
     <ActionDialog
       testId="policy-preview"
@@ -157,6 +158,7 @@ function Preview({ policy }: { policy: RoutingPolicyDto }) {
       result={(r) => (
         <div className="grid gap-4">
           {r.blockedBy && <p className="rounded-md bg-danger-soft px-3 py-2 text-danger">{t('blocked', { reason: reason(r.blockedBy) })}</p>}
+          <p>{t('usedModel', { model: modelName(r.modelId) })}</p>
           <h3 className="font-semibold">{t('proposed')}</h3>
           <PlanView plan={r.proposed} />
           <h3 className="font-semibold">{t('current')}</h3>

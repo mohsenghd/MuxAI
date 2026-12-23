@@ -1,18 +1,29 @@
 'use client';
 
+import { reasonCodeSchema } from '@muxai/contracts';
 import { useTranslations } from 'next-intl';
 import { useCallback } from 'react';
 import { ApiError } from './api/client.ts';
+import { useReason } from './reasons.ts';
 
 /** Maps stable server error codes to localized messages with a generic fallback. */
 export function useErrorMessage() {
   const t = useTranslations('errors');
+  const sentence = useReason();
   return useCallback(
     (error: unknown): string => {
       const code = error instanceof ApiError ? error.code : 'UNKNOWN';
-      return t.has(code) ? t(code) : t('UNKNOWN');
+      // A refused supply action says why in its reason; that says more than the error code.
+      const reason = error instanceof ApiError ? reasonCodeSchema.safeParse(error.details?.reason) : null;
+      if (reason?.success) {
+        const said = sentence(reason.data);
+        if (said) return said;
+      }
+      if (t.has(code)) return t(code);
+      // A conflict this build has no words for yet still says that it is one, and which.
+      return error instanceof ApiError && error.status === 409 ? t('CONFLICT_UNNAMED', { code }) : t('UNKNOWN');
     },
-    [t],
+    [t, sentence],
   );
 }
 

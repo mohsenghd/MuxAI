@@ -46,7 +46,8 @@ function ImportForm({ close }: { close: () => void }) {
       setChecked(result);
       if (!dryRun) await client.invalidateQueries();
     } catch (error) {
-      setChecked(null);
+      // Only a failed dry run makes the shown result wrong; a refused import changed nothing.
+      if (dryRun) setChecked(null);
       setFailure(fileError(error));
     } finally {
       setBusy(false);

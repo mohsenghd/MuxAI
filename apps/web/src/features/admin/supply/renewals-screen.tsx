@@ -22,7 +22,7 @@ import { Stats } from '@/components/stat';
 import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { TermDialog } from './account-forms.tsx';
-import { BASE, list, SupplyStatus, useSuppliers } from './shared.tsx';
+import { BASE, list, SupplyStatus, useAccountOptions, useSuppliers } from './shared.tsx';
 
 const settingsSchema = z.object({ warningDays: z.array(z.number().int()), updatedAt: z.string().nullable() });
 const WINDOWS = [7, 14, 30, 90, 365];
@@ -72,6 +72,7 @@ function Renewals() {
   const tt = useTranslations('supply.terms');
   const locale = useUiLocale();
   const suppliers = useSuppliers();
+  const accounts = useAccountOptions();
   const [days, setDays] = useState(30);
   const [supplierId, setSupplierId] = useState('');
   const filters = { days, supplierId: supplierId || undefined };
@@ -172,7 +173,7 @@ function Renewals() {
           empty={tt('empty')}
           rowKey={(r) => r.id}
           columns={[
-            { header: t('account'), cell: (r) => <Ltr className="break-all">{r.accountId}</Ltr> },
+            { header: t('account'), cell: (r) => <bdi>{accounts.data?.find((a) => a.id === r.accountId)?.displayName ?? r.accountId}</bdi> },
             { header: tt('period'), cell: (r) => `${formatDateTime(r.startsAt, locale)} – ${formatDateTime(r.endsAt, locale)}` },
             { header: tt('price'), cell: (r) => <Ltr>{`${r.price} ${r.currency}`}</Ltr> },
             { header: tt('landed'), cell: (r) => <Ltr>{formatUsd(r.currentLandedCost ?? r.landedCost, locale)}</Ltr> },

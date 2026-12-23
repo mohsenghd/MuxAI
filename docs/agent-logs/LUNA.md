@@ -150,3 +150,14 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - Checks: web 87 tests, eslint; browser pass on a dev server against my mock. Typecheck and build
   of the web app were failing at the end on an uncommitted contract change hitting SOL's
   `supply-analytics/account-economics.tsx`.
+
+## 2026-12-23 — Follow-up batch 3, from the supply e2e run (claude-sonnet-5-6)
+
+- Disabled-action reasons wrap: they inherited `whitespace-nowrap` from the table cell and covered
+  the next button. Rows with such a reason also wrap their buttons.
+- Pool draft preview shows the model the server used; `POOL_SERVES_NO_MODEL` labelled.
+- Refused requests now show their `details.reason` as a sentence; an unnamed 409 shows its code.
+- Renewal history shows names; procurement plan shows per-account reliability.
+- A real CSV import that is refused or cancelled at the code step keeps the dry-run result.
+- Checks: web tests, typecheck, eslint, production build; browser run against my mock. ATLAS's
+  e2e specs were not run by me.

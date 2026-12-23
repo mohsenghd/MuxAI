@@ -18,6 +18,7 @@ import { useId, type ReactNode } from 'react';
 import { z } from 'zod';
 import { text, type Values } from '@/components/action-dialog';
 import { apiData, apiPage } from '@/lib/api/client';
+import { useReason } from '@/lib/reasons';
 
 export const BASE = SUPPLY_ADMIN_BASE;
 export const seg = encodeURIComponent;
@@ -42,12 +43,8 @@ export function SupplyStatus({ value }: { value: string }) {
 
 export function useReasonText() {
   const t = useTranslations('supply.reasons');
-  const label = useValueLabel();
-  return (reason: ReasonCode | undefined): string => {
-    if (!reason || !t.has(reason.code)) return t('unknown');
-    const params = Object.fromEntries(Object.entries(reason.params ?? {}).map(([k, v]) => [k, label(String(v))]));
-    return t(reason.code, params);
-  };
+  const sentence = useReason();
+  return (reason: ReasonCode | undefined): string => (reason && sentence(reason)) ?? t('unknown');
 }
 
 export const actionOf = (actions: AllowedAction[], name: string) => actions.find((a) => a.action === name);
@@ -63,7 +60,7 @@ export function Gate({ actions, action, label, children }: { actions: AllowedAct
   if (!found) return null;
   if (found.allowed) return <>{children}</>;
   return (
-    <span className="grid max-w-56 gap-0.5">
+    <span className="grid max-w-56 min-w-40 gap-0.5 whitespace-normal" data-gated>
       <Button size="sm" variant="secondary" disabled aria-describedby={id}>
         {label}
       </Button>

@@ -114,5 +114,8 @@
   "SECOND_FACTOR_NOT_ENABLED": "Two-step sign-in is not on.",
   "SECOND_FACTOR_NOT_STARTED": "The setup expired or was not started. Start again.",
   "SECOND_FACTOR_OWN": "Use \"Turn off\" in your own settings.",
-  "PROVIDER_ORIGIN_CHANGED": "The connection address changed while you were working. Nothing was stored; review the new address and try again."
+  "PROVIDER_ORIGIN_CHANGED": "The connection address changed while you were working. Nothing was stored; review the new address and try again.",
+  "CREDENTIAL_CHANGED": "The credential changed meanwhile. Reload and try again.",
+  "POOL_SERVES_NO_MODEL": "This pool serves no model, so there is nothing to preview.",
+  "CONFLICT_UNNAMED": "The server refused this because it conflicts with existing data ({code})."
 }
