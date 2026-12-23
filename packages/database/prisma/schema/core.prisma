@@ -241,7 +241,8 @@ model AuditLogEntry {
 /// One row per recipient.
 model Notification {
   id          String    @id @default(cuid())
-  workspaceId String    @map("workspace_id")
+  /// null: about the platform. Shown to the user only while they are an operator.
+  workspaceId String?   @map("workspace_id")
   userId      String    @map("user_id")
   kind        String
   params      Json      @default("{}")
@@ -249,9 +250,10 @@ model Notification {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   readAt      DateTime? @map("read_at") @db.Timestamptz(3)
 
-  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  /// Platform rows: partial unique index notifications_platform_dedupe_key (SQL).
   @@unique([workspaceId, userId, dedupeKey])
   @@index([userId, workspaceId, createdAt])
   @@map("notifications")

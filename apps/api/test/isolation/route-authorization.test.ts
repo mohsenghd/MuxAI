@@ -32,6 +32,8 @@ const ACCOUNT = [
   'GET /api/downloads', // the signed link names the user
   'GET /api/me',
   'GET /api/me/sessions',
+  'GET /api/notifications', // without a workspace: operators only, decided by the handler
+  'GET /api/notifications/unread-count',
   'PATCH /api/me',
   'POST /api/auth/logout',
   'POST /api/me/active-workspace',
@@ -40,6 +42,8 @@ const ACCOUNT = [
   'POST /api/me/password',
   'POST /api/me/sessions/:id/revoke',
   'POST /api/me/sessions/revoke-others',
+  'POST /api/notifications/:id/read',
+  'POST /api/notifications/read-all',
 ];
 
 /** Every member of the active workspace, not only admins. */
@@ -58,8 +62,6 @@ const MEMBER = [
   'GET /api/billing/usage', // members: own requests only
   'GET /api/limits',
   'GET /api/models',
-  'GET /api/notifications',
-  'GET /api/notifications/unread-count',
   'GET /api/studio/assistants',
   'GET /api/studio/context',
   'GET /api/studio/conversations',
@@ -74,8 +76,6 @@ const MEMBER = [
   'GET /api/workspaces/current',
   'PATCH /api/studio/conversations/:id',
   'PATCH /api/studio/documents/:id',
-  'POST /api/notifications/:id/read',
-  'POST /api/notifications/read-all',
   'POST /api/studio/assistants',
   'POST /api/studio/compare/estimate',
   'POST /api/studio/compare/run',

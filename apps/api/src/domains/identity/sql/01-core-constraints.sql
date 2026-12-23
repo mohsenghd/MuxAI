@@ -30,6 +30,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS invitations_one_open_per_email
   ON invitations (workspace_id, email)
   WHERE accepted_at IS NULL AND revoked_at IS NULL;
 
+-- Platform notifications have no workspace, and NULLs never collide in the general unique index.
+CREATE UNIQUE INDEX IF NOT EXISTS notifications_platform_dedupe_key
+  ON notifications (user_id, dedupe_key)
+  WHERE workspace_id IS NULL;
+
 -- Append-only audit log. The default SQLSTATE (P0001) keeps the message intact through Prisma.
 CREATE OR REPLACE FUNCTION audit_log_reject_mutation() RETURNS trigger
 LANGUAGE plpgsql AS $$

@@ -244,3 +244,20 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - The session cookie's Secure flag depends on NODE_ENV and WEB_ORIGIN only, not on forwarded headers.
 - Provider notifications: nothing coded. `notifications.workspace_id` is NOT NULL and operators (seed and create-operator) have no workspace. Proposal: make it nullable plus a partial unique index on (user_id, dedupe_key) where it is null.
 - `test/scaffold.test.ts test/identity test/isolation`: 23 files, 238 passed, 4 failed, all in `isolation/shared-resources.test.ts` (402 NO_ACTIVE_SUBSCRIPTION from the uncommitted plan-tools change in Studio). Tests not adjusted.
+
+## ORION report — Migration 5 and operator notifications
+
+- Migration `20261223033620_platform_notifications`: `notifications.workspace_id` nullable, partial unique index `notifications_platform_dedupe_key`. NOT applied to `muxai_dev` (ASTRA does that). `cut-migration.mjs` has a new option `--nullable=<table>.<column>` that lets exactly that DROP NOT NULL through.
+- Upgrade proof on migrations 1-4 with 201 rows: same count and content hash, existing index objects untouched and still effective, no drift.
+- `notifications/platform-notifications.ts` subscribes to `provider.low_balance` and `provider.health_changed` and writes one row per active operator and episode; dedupe key `<kind>:<providerId>:<occurredAt>`.
+- All four `/api/notifications` routes serve an operator without a workspace; anybody else without one still gets 403 NO_ACTIVE_WORKSPACE. They moved from MEMBER to ACCOUNT in `route-authorization.test.ts`. The scope carries an `OR`, as does a cursor: always combine through `AND`.
+- `test/identity/platform-notifications.test.ts`: 6 tests, through the real `watchProviders()`. Two deliberate breaks of the scope each made one isolation test fail.
+- `test/scaffold.test.ts test/identity test/isolation` on a migrations-built database: 24 files, 248 passed, 0 failed. Workspace typecheck clean.
+
+## ORION report — Intermittent failure in platform-notifications.test.ts
+
+- Test defect, not a product defect. The file started its own worker app, whose scheduled `gateway.provider-health` job re-announced the provider the first test had left low and wrote a row for every active operator, including the one the failing test had just created. Not other files (they run serially) and not a stale operator flag (read from the database on every request).
+- Reproduced by holding the window open across a scheduled run: `toHaveLength(1)` got 2; the extra row was created 2 ms after the job completed. That ASTRA's uncaptured failure was the same assertion is an inference.
+- Fix, in the test file only: the watch job is called in a second app without a schedule; a separate test starts a real worker, enqueues the job and closes it; low-balance tests end their episode. No assertion weakened. New test: 20 role changes in an open session, each effective on the next request.
+- `vitest run test/scaffold.test.ts test/identity test/isolation test/billing/alerts` on a migrations-built database, six consecutive runs: 26 files, 258 passed, 0 failed each.
+- Rule for later tests: a test app with role `worker` runs every scheduled job. Start one only where the test is about the worker.

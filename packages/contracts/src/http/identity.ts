@@ -48,7 +48,9 @@
 //   DELETE /api/workspaces/current/deletion            -> {ok} (withdraws the request)
 //   GET    /api/workspaces/current/audit               auditQuerySchema, page of AuditEntryDto
 //
-// Notifications of the signed-in user in the active workspace
+// Notifications of the signed-in user in the active workspace. An operator also gets their platform
+// notifications (provider.low_balance, provider.unhealthy, provider.recovered; params: providerName),
+// with or without an active workspace. Everybody else without one: 403 NO_ACTIVE_WORKSPACE.
 //   GET    /api/notifications?unread=true              page of NotificationDto
 //   GET    /api/notifications/unread-count             -> { count: number }
 //   POST   /api/notifications/:id/read                 -> NotificationDto

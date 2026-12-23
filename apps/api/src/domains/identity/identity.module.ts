@@ -37,6 +37,7 @@ import { mailPortProvider } from './mail/mail-drivers.ts';
 import { MailQueue } from './mail/mail-queue.ts';
 import { NotificationController } from './notifications/notification.controller.ts';
 import { NotificationService } from './notifications/notification.service.ts';
+import { PlatformNotifications } from './notifications/platform-notifications.ts';
 import { IdentityProvisioningService } from './provisioning/identity-provisioning.service.ts';
 import { AccessRequestService } from './public/access-request.service.ts';
 import { DevMailboxController } from './public/dev-mailbox.controller.ts';
@@ -91,6 +92,7 @@ import { WorkspaceService } from './workspaces/workspace.service.ts';
     MailQueue,
     SendMailJob,
     IdentityProvisioningService,
+    PlatformNotifications,
     { provide: PrincipalResolver, useClass: IdentityPrincipalResolver },
     { provide: DIRECTORY_PORT, useClass: DirectoryService },
     { provide: ACCESS_PORT, useClass: AccessService },

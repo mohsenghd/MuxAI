@@ -1,5 +1,6 @@
 // Cut a consolidated migration. ORION only; never edit a migration that has been applied.
-// Usage: node packages/database/scripts/cut-migration.mjs <name> [--dry-run]
+// Usage: node packages/database/scripts/cut-migration.mjs <name> [--dry-run] [--nullable=<table>.<column>]
+//   --nullable approves exactly one relaxation, DROP NOT NULL on that column, after ASTRA agreed.
 //   --dry-run  write no migration; print the diff and prove that the result applies to a database
 //              built from the existing migrations.
 // Stops when the diff changes or removes anything that exists; such a step is written by hand.
@@ -52,8 +53,11 @@ if (hasMigrations) {
 }
 
 // Prisma marks nothing as destructive in a script, so look at the statements.
+const nullable = /^--nullable=([a-z0-9_]+)\.([a-z0-9_]+)$/.exec(process.argv.find((a) => a.startsWith('--nullable=')) ?? '');
+const approved = nullable && `ALTER TABLE "${nullable[1]}" ALTER COLUMN "${nullable[2]}" DROP NOT NULL`;
 const suspicious = diff
   .split(/;\s*\n/)
+  .filter((q) => q.replace(/--.*$/gm, '').trim().replace(/;$/, '') !== approved)
   .filter((q) => /\b(DROP|RENAME|TRUNCATE|DELETE|UPDATE)\b|ALTER COLUMN|ALTER TYPE/i.test(q.replace(/--.*$/gm, '').replace(/ON (DELETE|UPDATE)/g, '')));
 if (suspicious.length > 0) {
   console.error(`Not purely additive, nothing written:\n${suspicious.join(';\n')}`);
