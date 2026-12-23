@@ -257,6 +257,8 @@ $ curl $MUXAI_API_URL/v1/embeddings -H "Authorization: Bearer $MUXAI_API_KEY" -H
 
 ### 2.6 Gemini: /v1beta/models
 
+Only the `/v1beta` prefix is served. A client that defaults to `/v1` must be pinned to `v1beta` (section 5).
+
 `GET /v1beta/models` and `GET /v1beta/models/{id}` list chat models with their token limits. Gemini's format
 has no fields for tools, structured output or image input, so `description` names them. Prices are on
 `/v1/models`. No pagination, no embedding models.
@@ -636,6 +638,7 @@ endpoint (404) or field. `-` = that API has no such feature here.
 | `GET /v1/responses/{id}` | 404, nothing is stored |
 | `/v1/messages/count_tokens`, `/v1/messages/batches` | 404 |
 | Gemini `countTokens`, `embedContent`, `batchEmbedContents`, `predict`, `/v1beta/files`, `/v1beta/cachedContents`, `/v1beta/openai` | 404 |
+| Gemini methods under `/v1` (`/v1/models/{id}:generateContent`, `:streamGenerateContent`) | 404 in OpenAI's error shape; use `/v1beta` (section 5) |
 | OpenAI's file-based batches | `/v1/batches` exists with a **different** request and result format |
 | Anthropic's model list format | `/v1/models` always answers in the OpenAI format |
 
@@ -667,12 +670,30 @@ Change the base URL and the key, and use a model ID from `/v1/models`.
 |---|---|---|
 | OpenAI SDKs and OpenAI-compatible tools | `http://127.0.0.1:4000/v1` | `OPENAI_BASE_URL`, `OPENAI_API_KEY`, or the constructor |
 | Anthropic SDKs and Anthropic-compatible tools | `http://127.0.0.1:4000` (without `/v1`) | usually `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY` (sent as `x-api-key`) or `ANTHROPIC_AUTH_TOKEN` (sent as a bearer token) |
-| Gemini clients | `http://127.0.0.1:4000` (they add `/v1beta`) | depends on the client; sent as `x-goog-api-key` |
+| Gemini clients | `http://127.0.0.1:4000`, **API version pinned to `v1beta`** | depends on the client; sent as `x-goog-api-key` |
 
 ```js
 import OpenAI from 'openai';
 const client = new OpenAI({ baseURL: 'http://127.0.0.1:4000/v1', apiKey: process.env.MUXAI_API_KEY });
 ```
+
+```js
+import Anthropic from '@anthropic-ai/sdk';
+const client = new Anthropic({ baseURL: 'http://127.0.0.1:4000', apiKey: process.env.MUXAI_API_KEY });
+```
+
+```js
+import { GoogleGenAI } from '@google/genai';
+const client = new GoogleGenAI({
+  apiKey: process.env.MUXAI_API_KEY,
+  apiVersion: 'v1beta', // required
+  httpOptions: { baseUrl: 'http://127.0.0.1:4000' },
+});
+```
+
+**Gemini clients must use `v1beta`.** MuxAI has the Gemini endpoints under `/v1beta` only; `/v1/models` is the
+OpenAI model list. Without `apiVersion: 'v1beta'`, `@google/genai` 3.12.0 called `/v1`: generating answered 404
+with an error in OpenAI's shape, and `models.list()` returned an **empty list without any error**.
 
 What was actually run:
 
@@ -682,8 +703,23 @@ What was actually run:
 | PowerShell, Python (standard library), JavaScript `fetch` | run, see [api-examples](api-examples/README.md) |
 | OpenAI Node SDK: chat, streaming, embeddings, errors ([script](../tests/examples/openai-sdk.mjs)) | run |
 | OpenAI Node SDK configured by `OPENAI_BASE_URL` and `OPENAI_API_KEY`: responses, streamed responses, model list and extension, failure inside a stream, no retry of a request that is too large | run |
-| OpenAI Python SDK, Anthropic SDKs, Google SDKs | **not run** |
+| Anthropic JavaScript SDK (`@anthropic-ai/sdk` 1.25.0), results below | run by ASTRA |
+| Google Gen AI JavaScript SDK (`@google/genai` 3.12.0) with `v1beta`, results below | run by ASTRA |
+| OpenAI Python SDK, Anthropic and Google SDKs for other languages | **not run** |
 | AI coding tools (editor extensions, terminal agents) | **not run.** None was tried against this build |
+
+| Call | Anthropic JavaScript SDK | Google Gen AI JavaScript SDK |
+|---|---|---|
+| Single answer | works, with usage | works, with usage |
+| System prompt | works, also with several turns and content blocks | works, with output limit and temperature |
+| Stream | works, `messages.stream(...).finalMessage()` | works, total usage on the last chunk |
+| Tool call | works, `tool_use` block | works, `functionCalls` |
+| Unknown model | `NotFoundError`, 404, `not_found_error` | `ApiError`, 404 |
+| Failure inside a stream | `APIError`, type `api_error` | not run |
+| Key as a bearer token (`authToken`) | works | - |
+| Model list | works, 3 models; entries have the OpenAI fields | works, 2 chat models |
+| Token counting | 404 | 404 |
+| Embeddings | - | 404, use `/v1/embeddings` |
 
 All runs used the demo provider. A tool that supports a custom base URL may work, but expect trouble where it
 depends on something in section 4. Likely points for coding tools: more than 128 tools, built-in or

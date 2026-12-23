@@ -157,3 +157,11 @@ Work completed:
 Tests: gateway 214 passed; API `test/gateway test/limits` 131 passed; typecheck, ESLint, Prettier clean.
 
 Known limitations: no reasoning capability in the model record; the usage list does not show that a hold is open.
+
+## NOVA report — SDK results in the API reference
+
+- `docs/api-reference.md` §5: results of the Anthropic and Google JavaScript SDKs (run by ASTRA, not by NOVA) and
+  the required `v1beta` pin for Gemini clients.
+- Gemini generation under `/v1` was considered and not added: model listing through that SDK would still be
+  silently empty, so its users need the `v1beta` pin anyway, and `?key=` on `/v1` would need a change in the
+  identity domain. No code changed, no tests run.
