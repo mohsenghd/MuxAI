@@ -77,6 +77,13 @@ export interface BillingPort {
   estimateCost(input: Omit<AuthorizeInput, 'requestId'>): Promise<NanoUsd>;
   /** Wallet credit by workspace. A workspace without a wallet is reported as zero. No side effects. */
   getWorkspaceCredit(workspaceIds: string[]): Promise<Map<string, WorkspaceCredit>>;
+  /**
+   * Locks and closes the wallet inside the caller's transaction and returns what is left in it.
+   * Moves no money. Idempotent: an already closed wallet returns its current credit. A rollback of
+   * the caller's transaction leaves the wallet open. A workspace without a wallet returns zero.
+   * `transaction` is the caller's Prisma transaction client, as for AuditPort.record.
+   */
+  closeWallet(workspaceId: string, options: { transaction: unknown }): Promise<WorkspaceCredit>;
 }
 
 export interface WorkspaceCredit {

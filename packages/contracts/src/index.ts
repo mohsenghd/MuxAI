@@ -15,6 +15,7 @@
 //        GatewayClient.media/estimateMedia; GatewayDispatchPort (token GATEWAY_DISPATCH).
 // 0.1.5  BillingPort.getWorkspaceCredit (used by identity before a workspace deletion).
 // 0.1.6  RouteCostPort / RouteCost (token ROUTE_COST_PORT): billing's minimum-price check at publication.
+// 0.1.7  BillingPort.closeWallet (workspace deletion closes the wallet in its own transaction).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
