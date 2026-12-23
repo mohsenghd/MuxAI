@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import type {
   RecoveryCodesDto,
   SecondFactorEnrolmentDto,
+  SupplyAccountDto,
   SupplyBulkResultDto,
   SupplyImportResultDto,
 } from '@muxai/contracts';
@@ -23,6 +24,7 @@ import {
 } from './harness.ts';
 
 let i: Inventory;
+const move = (to: string) => ({ to, reason: 'decided by the operator' });
 const renewal = (from: number, to: number) => ({
   ...term(i, from * DAY, to * DAY),
   reference: `INV-${from}`,
@@ -93,7 +95,17 @@ it('approval, credentials, purchases and enabling need it; switching off never d
   const enable = ['POST', `/accounts/${account.id}/routing`, { enabled: true }] as const;
   const bulk = (action: string) =>
     ['POST', '/accounts/bulk', { action, accountIds: [account.id] }] as const;
+  const activate = ['POST', `/accounts/${other.id}/transition`, move('ACTIVE')] as const;
+  const activateAll = [
+    'POST',
+    '/accounts/bulk',
+    { action: 'transition', accountIds: [other.id], ...move('ACTIVE') },
+  ] as const;
+  // Routing stays enabled: what follows would put the account back into use.
+  await i.ok('POST', `/accounts/${other.id}/transition`, move('SUSPENDED'));
   const guarded = [
+    activate,
+    activateAll,
     approve,
     enable,
     ['PUT', `/accounts/${bare.id}/credential`, apiKey()] as const,
@@ -121,6 +133,16 @@ it('approval, credentials, purchases and enabling need it; switching off never d
   });
   expect(await stored()).toEqual(before);
 
+  const stateOf = async () => (await i.ok<SupplyAccountDto>('GET', `/accounts/${other.id}`)).state;
+  expect(await stateOf()).toBe('SUSPENDED');
+  // Every other target needs none, one by one and in bulk.
+  for (const to of ['READY', 'PENDING_VERIFICATION', 'DISABLED', 'SUSPENDED']) {
+    await i.ok('POST', `/accounts/${other.id}/transition`, move(to));
+    expect(await stateOf()).toBe(to);
+  }
+  const disable = { action: 'transition', accountIds: [other.id], ...move('DISABLED') };
+  expect(await i.ok('POST', '/accounts/bulk', disable)).toMatchObject({ succeeded: 1 });
+  await i.ok('POST', `/accounts/${other.id}/transition`, move('SUSPENDED'));
   await i.ok('POST', `/accounts/${other.id}/routing`, { enabled: false });
   expect((await i.ok<SupplyBulkResultDto>(...bulk('disable_routing'))).rows[0]?.code).toBe(
     'ALREADY_DISABLED',
@@ -130,6 +152,10 @@ it('approval, credentials, purchases and enabling need it; switching off never d
 
   await own('verify', code());
   await i.ok(...approve);
+  await i.ok(...activate);
+  expect(await stateOf()).toBe('ACTIVE');
+  await i.ok('POST', `/accounts/${other.id}/transition`, move('SUSPENDED'));
+  expect(await i.ok(...activateAll)).toMatchObject({ succeeded: 1 });
   await i.ok('PUT', `/accounts/${bare.id}/credential`, apiKey());
   await i.ok('POST', `/accounts/${bare.id}/terms`, term(i));
   await i.ok('POST', `/accounts/${other.id}/renewals`, renewal(59, 89));

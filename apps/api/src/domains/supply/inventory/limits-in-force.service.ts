@@ -3,6 +3,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   SUPPLY_CAPACITY_PORT,
+  type InventoryRefusalCode,
   type QuotaScope,
   type ReasonCode,
   type SupplyCapacityPort,
@@ -157,8 +158,9 @@ export class LimitsInForceService {
   }
 }
 
-const held: ReasonCode = { code: 'ENFORCEMENT_HOLD' };
-function refuse(action: string, reason: ReasonCode): never {
+type Refusal = ReasonCode & { code: InventoryRefusalCode };
+const held: Refusal = { code: 'ENFORCEMENT_HOLD' };
+function refuse(action: string, reason: Refusal): never {
   throw refused(action, reason);
 }
 

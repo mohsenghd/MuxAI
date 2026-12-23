@@ -270,6 +270,32 @@ describe('identity at the supplier', () => {
     expect(await identity.check()).not.toContainEqual(difference);
   });
 
+  it('reports a live account whose key cannot be read, by its ID only', async () => {
+    const { fields } = apiKey().credential;
+    const id = await older(fields);
+    const { credentialId } = await i.ok<SupplyAccountDto>('GET', `/accounts/${id}`);
+    const where = { id: credentialId ?? '' };
+    const { encryptedSecret } = await i.t.db.supplyCredential.findUniqueOrThrow({ where });
+    const difference = {
+      subject: `account ${id}`,
+      expected: 'a readable credential',
+      actual: 'unreadable',
+    };
+    const identity = i.t.app.get(IdentityService);
+    expect(await identity.check()).not.toContainEqual(difference);
+    const broken = Uint8Array.from(encryptedSecret);
+    broken[broken.length - 1]! ^= 1;
+    await i.t.db.supplyCredential.update({ where, data: { encryptedSecret: broken } });
+    try {
+      expect(await identity.check()).toContainEqual(difference);
+      await archive(id);
+      expect(await identity.check()).not.toContainEqual(difference);
+    } finally {
+      // The key rotation suite reads every credential in this database.
+      await i.t.db.supplyCredential.update({ where, data: { encryptedSecret } });
+    }
+  });
+
   it('takes one reference of a supplier for one account, whatever the agreement', async () => {
     const other = await secondAgreement();
     const supplierAccountReference = `acct-${randomUUID().slice(0, 8)}`;
@@ -302,7 +328,12 @@ describe('identity at the supplier', () => {
       dryRun: false,
     });
     expect(imported.rows).toMatchObject([
-      { ok: false, code: 'REFERENCE_TAKEN', field: 'supplierAccountReference' },
+      {
+        ok: false,
+        code: 'REFERENCE_TAKEN',
+        field: 'supplierAccountReference',
+        accountId: first.id,
+      },
     ]);
     // Another supplier may use the same text.
     const strange = await approved(i);

@@ -17,12 +17,16 @@ export class OperatorTextPipe<T> extends ZodPipe<T> {
 }
 
 const IDENTIFIER = /(Id|Ids|Key)$/;
+/** Of a list only, e.g. `allowedModels`. */
+const IDENTIFIER_LIST = /Models$/;
 
 function secretField(value: unknown, path: string[]): string | null {
   if (typeof value === 'string') {
     // The last name on the way: `accountIds.0` is an identifier like `accountId`.
     const name = path.findLast((part) => !/^\d+$/.test(part)) ?? '';
-    const isSecret = IDENTIFIER.test(name) ? identifierLooksLikeSecret : looksLikeSecret;
+    const listed = name !== path.at(-1);
+    const isIdentifier = IDENTIFIER.test(name) || (listed && IDENTIFIER_LIST.test(name));
+    const isSecret = isIdentifier ? identifierLooksLikeSecret : looksLikeSecret;
     return isSecret(value) ? path.join('.') : null;
   }
   if (typeof value !== 'object' || value === null) return null;

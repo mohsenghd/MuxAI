@@ -17,6 +17,7 @@ import {
   type SupplyCapacityPort,
   type SupplyConnectionPort,
   type SupplyCostPort,
+  type SupplyIdentityErrorCode,
   type SupplyQuotaRefreshDto,
   type SupplyVerificationDto,
   type TransitionAccount,
@@ -513,7 +514,7 @@ async function uniqueReference<T>(write: Promise<T>): Promise<T> {
   } catch (error) {
     if (isUniqueViolation(error))
       throw AppError.conflict(
-        'REFERENCE_TAKEN',
+        'REFERENCE_TAKEN' satisfies SupplyIdentityErrorCode,
         'The agreement already has an account with this reference.',
         { field: 'supplierAccountReference' },
       );

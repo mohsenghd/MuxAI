@@ -25,8 +25,9 @@ const LABELLED =
   /(?:\b(?:bearer|basic)\s+|(?:^|[^\p{L}])(?:token|key|توکن|کلید)[^\S\n]*[:=]\s*)([\w.~+/=-]{8,})/giu;
 const BASIC = /\bbasic\s+([\w+/-]{8,}={0,2})/gi;
 
+/** A UUID also behind a prefix: `model_<uuid>`. */
 const OWN_IDS =
-  /\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\bc[a-z0-9]{24}\b|\b(req|msg|resp|chatcmpl)[-_][\w-]+/g;
+  /(?<![A-Za-z0-9])[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![A-Za-z0-9])|\bc[a-z0-9]{24}\b|\b(req|msg|resp|chatcmpl)[-_][\w-]+/g;
 const RUN = /[\w+/=.~-]{20,}/g;
 
 export const looksLikeBrowserSession = (text: string): boolean =>

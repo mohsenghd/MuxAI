@@ -127,6 +127,10 @@ import { SuppliersService } from './suppliers.service.ts';
 import { TermsService } from './terms.service.ts';
 
 /** Suppliers. Operator only, like every controller in this file. */
+/** A transition to ACTIVE, of one account or as a bulk action. */
+const activates = (body: unknown): boolean =>
+  (body as { to?: unknown } | undefined)?.to === 'ACTIVE';
+
 @RequireOperator()
 @Controller('api/admin/supply/suppliers')
 export class SuppliersController {
@@ -302,7 +306,8 @@ export class SupplyAccountsController {
   }
 
   @RequireSecondFactor(
-    (body) => (body as { action?: unknown } | undefined)?.action === 'enable_routing',
+    (body) =>
+      (body as { action?: unknown } | undefined)?.action === 'enable_routing' || activates(body),
   )
   @Post('bulk')
   @HttpCode(200)
@@ -363,6 +368,8 @@ export class SupplyAccountsController {
     return { data: await this.accounts.setRouting(principal, id, input.enabled) };
   }
 
+  // With routing enabled this puts the capacity back into use. Stopping has to work at once.
+  @RequireSecondFactor(activates)
   @Post(':id/transition')
   @HttpCode(200)
   async transition(

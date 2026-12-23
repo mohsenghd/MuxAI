@@ -14,6 +14,7 @@ import {
   type EventBus,
   type Principal,
   type ReasonCode,
+  type RowResult,
 } from '@muxai/contracts';
 import { Prisma } from '@muxai/database';
 import { describeError } from '../../../common/logging/redact.ts';
@@ -144,15 +145,23 @@ export function isUniqueViolation(error: unknown): boolean {
 const logger = new Logger('SupplyInventory');
 
 /** One row of a bulk operation or import: a refusal is reported by its reason. */
-export function rowFailure(error: unknown): { code: string; field?: string } {
+export function rowFailure(
+  error: unknown,
+): Pick<RowResult, 'field' | 'accountId'> & { code: string } {
   if (!(error instanceof AppError)) {
     logger.error(`row failed: ${describeError(error)}`);
     return { code: 'INTERNAL_ERROR' };
   }
-  const { reason, field } = (error.details ?? {}) as { reason?: ReasonCode; field?: unknown };
+  const { reason, field, ...details } = (error.details ?? {}) as {
+    reason?: ReasonCode;
+    field?: unknown;
+    accountId?: unknown;
+  };
+  const accountId = details.accountId ?? reason?.params?.accountId;
   return {
     code: error.code === 'SUPPLY_ACTION_REFUSED' && reason ? reason.code : error.code,
     ...(typeof field === 'string' ? { field } : {}),
+    ...(typeof accountId === 'string' ? { accountId } : {}),
   };
 }
 

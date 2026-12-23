@@ -32,6 +32,8 @@ it.each([
   ['a cookie', 'Cookie: auth=hunter2secret'],
   ['a session', 'sessionid=hunter2secret'],
   ['cookies without a label', 'theme=dark; auth=abcdef0123456789'],
+  ['a synthetic key made of a UUID', 'syn_b279ae4b-c019-4d8a-acf2-cf9af93d51f4'],
+  ['a key behind a UUID', `b279ae4b-c019-4d8a-acf2-cf9af93d51f4_${HEX}`],
   ['a bare hexadecimal key', `it is ${HEX}`],
   ['a bare mixed key', 'Zk3jQ8vT1mN6xR4bW9cY2dF7gH5pL0sA'],
 ])('refuses %s', (_, text) => {
@@ -78,22 +80,27 @@ it.each([
   'SYNTHETIC-DEMO-AGREEMENT',
   'duplicate of cmjz4k2x90001v8d7h3g5t6r1',
   'refund for req_lWfSInYfyy-IXDAF1H1fQAii',
-  `account ${'b279ae4b-c019-4d8a-acf2-cf9af93d51f4'}`,
+  'account b279ae4b-c019-4d8a-acf2-cf9af93d51f4',
+  'model_b279ae4b-c019-4d8a-acf2-cf9af93d51f4',
+  'Plan_b279ae4b-c019-4d8a-acf2-cf9af93d51f4',
 ])('accepts %s', (text) => {
   expect(looksLikeSecret(text)).toBe(false);
 });
 
 it('accepts identifiers with a prefix', () => {
   for (let n = 0; n < 500; n += 1)
-    expect(looksLikeSecret(`provider-${randomUUID()} acct-${randomUUID().slice(0, 8)}`)).toBe(
-      false,
-    );
+    expect(
+      looksLikeSecret(
+        `provider-${randomUUID()} model_${randomUUID()} acct-${randomUUID().slice(0, 8)}`,
+      ),
+    ).toBe(false);
 });
 
 it('names the field and lets identifiers be random', () => {
   const schema = z.object({
     accountIds: z.array(z.string()).optional(),
     idempotencyKey: z.string().optional(),
+    allowedModels: z.union([z.string(), z.array(z.string())]).optional(),
     payee: z.object({ note: z.string() }).optional(),
   });
   const pipe = new OperatorTextPipe(schema);
@@ -107,7 +114,11 @@ it('names the field and lets identifiers be random', () => {
   };
   const random = randomBytes(16).toString('hex');
   expect(refusal({ accountIds: [`ws_${random}`], idempotencyKey: random })).toBeNull();
+  expect(refusal({ allowedModels: [`model_${random}`] })).toBeNull();
   for (const [body, field] of [
+    [{ allowedModels: ['x', `syn_somebody_${HEX}`] }, 'allowedModels.1'],
+    // One text is no list of identifiers.
+    [{ allowedModels: `model_${random}` }, 'allowedModels'],
     [{ accountIds: ['x', `syn_somebody_${HEX}`] }, 'accountIds.1'],
     [{ payee: { note: `ws ${random}` } }, 'payee.note'],
   ] as const) {

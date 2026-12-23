@@ -57,6 +57,8 @@ export const rowResultSchema = z.object({
   id: z.string().optional(),
   code: z.string().optional(),
   field: z.string().optional(),
+  /** The account that a refusal names, e.g. the one that has the reference already. */
+  accountId: z.string().optional(),
 });
 export type RowResult = z.infer<typeof rowResultSchema>;
 
@@ -138,10 +140,11 @@ export type RowResult = z.infer<typeof rowResultSchema>;
 //              CREDENTIAL_OF_ARCHIVED_ACCOUNT {accountId}: one key and one reference of a supplier are
 //              one account, now and in the past. Only the last one can be repeated with `takeOver`.
 //              Enabling routing is refused while two accounts have the same key or reference.
+//   `limits` and `identity` are listed in INVENTORY_REFUSAL_CODES.
 // Other codes: 400 UNKNOWN_REFERENCE {field}, INVALID_PERIOD, CREDENTIAL_NOT_PROGRAMMATIC,
 //   SECRET_NOT_ALLOWED {field} for any text of a body, names included, CSV_* (see the import),
 //   QUOTA_GROUP_CYCLE; 409 NAME_TAKEN, AGREEMENT_CHANGED {version}, AGREEMENT_IN_USE, TERM_OVERLAP,
-//   CAPACITY_HELD {held}, CREDENTIAL_NOT_SHAREABLE, PROVIDER_ORIGIN_CHANGED {origin},
+//   CAPACITY_HELD {held}, CREDENTIAL_NOT_SHAREABLE (linking one of another agreement or connection), PROVIDER_ORIGIN_CHANGED {origin},
 //   REFERENCE_TAKEN {accountId?}, NO_PREVIOUS_TERM, CONNECTION_IN_USE, POOL_CLOSED, POOL_SUPPLIER, POOL_WORKSPACE; 503 supply_port_unavailable {port},
 //   supply_identity_unavailable (the database was restored without its encryption key)
 import { CAPACITY_SHARING_MODES, CAPACITY_SUPPLY_TYPES } from '../supply.ts';
@@ -151,6 +154,24 @@ import { isoDateTime, pageQuerySchema } from './common.ts';
 import { moneyStringSchema } from '../money.ts';
 
 const supplyName = z.string().trim().min(1).max(120);
+/** `reason.code` of the refusals that keep one supplier account one account, under its limits. */
+export const INVENTORY_REFUSAL_CODES = [
+  'CREDENTIAL_OF_OTHER_ACCOUNT',
+  'CREDENTIAL_OF_ARCHIVED_ACCOUNT',
+  'REFERENCE_OF_OTHER_ACCOUNT',
+  'ENFORCEMENT_HOLD',
+  'LIMIT_EXHAUSTED',
+  'LIMIT_IN_USE',
+  'REQUESTS_IN_FLIGHT',
+] as const;
+export type InventoryRefusalCode = (typeof INVENTORY_REFUSAL_CODES)[number];
+/** Error codes of their own about the same: 409 and 503. */
+export const SUPPLY_IDENTITY_ERROR_CODES = [
+  'REFERENCE_TAKEN',
+  'supply_identity_unavailable',
+] as const;
+export type SupplyIdentityErrorCode = (typeof SUPPLY_IDENTITY_ERROR_CODES)[number];
+
 const supplyText = (max: number) => z.string().trim().min(1).max(max).nullable().optional();
 const supplyId = z.string().min(1).max(64);
 const supplyList = (maxItem = 120) =>
@@ -755,8 +776,6 @@ export const setSupplyCredentialSchema = z.strictObject({
   expectedOrigin,
   credential: supplyCredentialInputSchema,
   takeOver,
-  /** @deprecated No effect: accounts no longer share a credential. */
-  replaceShared: z.boolean().optional(),
 });
 export type SetSupplyCredential = z.infer<typeof setSupplyCredentialSchema>;
 /** The stored credential of an archived account of the same agreement and connection. */
@@ -2054,9 +2073,35 @@ const usageCertainty = {
   usageSource: z.enum(USAGE_SOURCES),
   /** LOW while any usage is estimated or unknown. */
   confidence: z.enum(USAGE_CONFIDENCE),
-  /** Attempts that reached the supplier without a usable usage figure: in no consumption figure. */
+  /**
+   * Attempts that reached the supplier without a usable usage figure in billing, those only the
+   * capacity engine recorded included: in no consumption figure.
+   */
   unknownUsageAttempts: z.number().int(),
 };
+
+/**
+ * Why these figures and the usage report of the capacity engine may differ, over the same range.
+ * An attempt can be in several counts. All zero = both count the same attempts.
+ */
+export const supplyCapacityComparisonSchema = z.object({
+  /**
+   * Counted by the engine, without a usage record: the process stopped before billing heard of the
+   * request. Part of `unknownUsageAttempts`. Nothing was charged for them.
+   */
+  unrecordedAttempts: z.number().int(),
+  /** Their tokens as the engine measured or estimated them; upper bounds excluded. */
+  unrecordedTokens: wholeAmountStringSchema,
+  /** Attempts nobody counted: the engine holds the most they may have used, economics less. */
+  upperBoundAttempts: z.number().int(),
+  /** Requests whose customer credit is still held: an operator may yet charge them. */
+  parkedHolds: z.number().int(),
+  /** Attempts whose usage an operator decided in the engine; billing does not follow. */
+  operatorCorrections: z.number().int(),
+  /** Attempts that one side counted inside the range and the other outside it. */
+  acrossRangeEdge: z.number().int(),
+});
+export type SupplyCapacityComparisonDto = z.infer<typeof supplyCapacityComparisonSchema>;
 
 export const supplyCapacityFigureSchema = z.object({
   definitionId: z.string(),
@@ -2111,6 +2156,8 @@ export const supplyAccountEconomicsSchema = z.object({
     /** Attributed net revenue per 1M consumed tokens; `null` without tokens. */
     revenuePerMillionTokens: moneyStringSchema.nullable(),
   }),
+  /** The API always sends it. */
+  capacityComparison: supplyCapacityComparisonSchema.optional(),
   /** Net revenue the recorded cost asks for. Not a forecast of what will come in. */
   targets: z.object({
     /** Total landed cost; `null` when it is unknown. */
@@ -2321,6 +2368,8 @@ export const supplyEconomicsSummarySchema = z.object({
     /** The same with taxes, verification and fees, less refunds and credits. */
     landedCost: moneyStringSchema,
   }),
+  /** Over all accounts. The API always sends it. */
+  capacityComparison: supplyCapacityComparisonSchema.optional(),
   rows: z.array(supplyEconomicsRowSchema),
 });
 export type SupplyEconomicsSummaryDto = z.infer<typeof supplyEconomicsSummarySchema>;

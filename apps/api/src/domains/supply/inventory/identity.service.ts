@@ -4,7 +4,13 @@
 // or archived. The secret itself is never kept here, logged or reported.
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
-import { AppError, CREDENTIAL_VAULT_PORT, type CredentialVaultPort } from '@muxai/contracts';
+import {
+  AppError,
+  CREDENTIAL_VAULT_PORT,
+  type CredentialVaultPort,
+  type InventoryRefusalCode,
+  type SupplyIdentityErrorCode,
+} from '@muxai/contracts';
 import type { SupplyAccount } from '@muxai/database';
 import { describeError } from '../../../common/logging/redact.ts';
 import { LimitsInForceService } from './limits-in-force.service.ts';
@@ -108,7 +114,7 @@ export class IdentityService implements OnApplicationBootstrap {
     });
     if (live)
       throw AppError.conflict(
-        'REFERENCE_TAKEN',
+        'REFERENCE_TAKEN' satisfies SupplyIdentityErrorCode,
         'The supplier already has an account with this reference.',
         { field: 'supplierAccountReference', accountId: live.id },
       );
@@ -154,7 +160,7 @@ export class IdentityService implements OnApplicationBootstrap {
   /** Two live accounts of an older installation may have one key; neither gets routing (again). */
   async assertSole(tx: Tx, accountId: string): Promise<void> {
     await lock(tx);
-    const group = (await this.duplicates(tx)).find(({ ids }) => ids.includes(accountId));
+    const group = (await this.duplicates(tx)).groups.find(({ ids }) => ids.includes(accountId));
     const other = group?.ids.find((id) => id !== accountId);
     if (group && other) refuse(group.code, other, 'enable_routing');
   }
@@ -172,8 +178,8 @@ export class IdentityService implements OnApplicationBootstrap {
     const { db } = this.work;
     const row = await latestKey(db);
     if (row) this.openKey(row);
-    const groups = await db.$transaction((tx) => this.duplicates(tx));
-    return groups.map(({ code, ids }) => ({
+    const { groups, unreadable } = await db.$transaction((tx) => this.duplicates(tx));
+    const duplicates = groups.map(({ code, ids }) => ({
       subject: `accounts ${ids.join(', ')}`,
       expected:
         code === 'CREDENTIAL_OF_OTHER_ACCOUNT'
@@ -181,9 +187,20 @@ export class IdentityService implements OnApplicationBootstrap {
           : 'one account per supplier reference',
       actual: `${ids.length} accounts`,
     }));
+    // An account whose key cannot be compared is not covered by the lines above.
+    return [
+      ...duplicates,
+      ...unreadable.map((id) => ({
+        subject: `account ${id}`,
+        expected: 'a readable credential',
+        actual: 'unreadable',
+      })),
+    ];
   }
 
-  private async duplicates(tx: Tx): Promise<{ code: DuplicateCode; ids: string[] }[]> {
+  private async duplicates(
+    tx: Tx,
+  ): Promise<{ groups: { code: DuplicateCode; ids: string[] }[]; unreadable: string[] }> {
     const accounts = await tx.supplyAccount.findMany({
       where: { archivedAt: null },
       select: { id: true, supplierId: true, supplierAccountReference: true, credentialId: true },
@@ -197,8 +214,9 @@ export class IdentityService implements OnApplicationBootstrap {
           secretOf(this.vault.open(credentialBinding(row.id), row.encryptedSecret)),
         );
       } catch {
-        // Unreadable: it serves no request, and `rotate-keys credentials` lists it.
+        // Unreadable: it serves no request. Its accounts are returned below.
       }
+    const unreadable: string[] = [];
     const groups = new Map<string, { code: DuplicateCode; ids: string[] }>();
     const add = (code: DuplicateCode, by: string[], id: string) => {
       const name = JSON.stringify([code, ...by]);
@@ -207,11 +225,12 @@ export class IdentityService implements OnApplicationBootstrap {
     };
     for (const { id, supplierId, supplierAccountReference, credentialId } of accounts) {
       const secret = credentialId === null ? undefined : secrets.get(credentialId);
+      if (credentialId !== null && secret === undefined) unreadable.push(id);
       if (secret !== undefined) add('CREDENTIAL_OF_OTHER_ACCOUNT', [secret], id);
       if (supplierAccountReference !== null)
         add('REFERENCE_OF_OTHER_ACCOUNT', [supplierId, supplierAccountReference.trim()], id);
     }
-    return [...groups.values()].filter(({ ids }) => ids.length > 1);
+    return { groups: [...groups.values()].filter(({ ids }) => ids.length > 1), unreadable };
   }
 
   /**
@@ -275,16 +294,19 @@ export class IdentityService implements OnApplicationBootstrap {
   }
 }
 
-type DuplicateCode = 'CREDENTIAL_OF_OTHER_ACCOUNT' | 'REFERENCE_OF_OTHER_ACCOUNT';
+type DuplicateCode = Extract<
+  InventoryRefusalCode,
+  'CREDENTIAL_OF_OTHER_ACCOUNT' | 'REFERENCE_OF_OTHER_ACCOUNT'
+>;
 
-function refuse(code: string, accountId: string, action = 'set_credential'): never {
+function refuse(code: InventoryRefusalCode, accountId: string, action = 'set_credential'): never {
   throw refused(action, { code, params: { accountId } });
 }
 
 const unavailable = () =>
   new AppError(
     503,
-    'supply_identity_unavailable',
+    'supply_identity_unavailable' satisfies SupplyIdentityErrorCode,
     'Supplier keys cannot be compared: the encryption key of this database is not configured.',
   );
 

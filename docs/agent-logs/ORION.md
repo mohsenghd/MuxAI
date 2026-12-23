@@ -339,9 +339,21 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - D6-D8 `inventory/identity.service.ts`: one supplier-side account = one MuxAI account. Keyed fingerprints of every key an account ever had (`supply_account_identities`, append-only) and former references; HMAC key in `supply_identity_keys`, sealed by the vault, re-encrypted by `rotate-keys credentials`. All comparisons under one advisory lock; keys without a fingerprint are recorded inside the same transaction first, and by `supply.inventory.identity` (worker start, hourly).
 - **Several subscriptions behind one supplier key are ONE account with several terms and quota definitions.** Credentials are no longer shared (for ATLAS's docs).
 - `takeOver: { reason }` on set and link: only for the key of an archived account with no hold, exhaustion or current usage; audited `supply.credential.taken_over`.
-- Database restored without its encryption key: error in the log at start, 503 `supply_identity_unavailable` when a key is set. Restore the old key into `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS`. If it is lost for good, every credential has to be entered again, and deleting the row of `supply_identity_keys` starts a new key: old fingerprints then recognise nothing. Treat as a security event.
+- Database restored without its encryption key: error in the log at start, 503 `supply_identity_unavailable` when a key is set. Restore the old key into `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS`. If it is lost for good (rehearsed on a private database): 1. `DELETE FROM supply_identity_keys`; the next credential set, or the worker job, makes a new key; 2. enter every live credential again on its own account, held accounts first: until a key is entered again under the new HMAC key, another account can take it. `reconcile inventory` lists every live account still unreadable. The append-only table keeps its old rows and goes on working. Lost: recognition of every key not entered again, including removed, replaced and archived ones; references are still recognised. Until all are entered, set no key on another account. Treat as a security event.
 - `IdentityService.check()` is the inventory reconciliation; `reconcile.ts` (ATLAS) does not call it yet.
 - D3 `common/security/secret-text.ts`, `common/http/operator-text.pipe.ts`; lists of refused and accepted text in `test/identity/secret-text.test.ts`. Fields named `...Id`, `...Ids`, `...Key` may be random. A bare 64-hex transaction hash in free text is refused.
 - D5: `POST api-keys` and `api-keys/:id/rotate` need a recent proof from a user with a second factor.
 - Margin notifications dedupe per event (`occurredAt`), not per cost rate.
 - Results after the last change: inventory 76, identity 292, routing + isolation 186, economics 66, billing/admin + ops 74 passed; capacity 169 before the last pipe change. Open in VEGA's suites, not from this work as far as checked: D9, evasion "limit is used up", crash, write-ahead, stale-selection.
+
+## ORION report — unreadable credentials in the reconciliation, refusal codes as a list
+
+- `IdentityService.check()` lists each live account whose stored credential cannot be opened (`account <id>`, unreadable). It still throws when the identity key cannot be opened.
+- `INVENTORY_REFUSAL_CODES`, `SUPPLY_IDENTITY_ERROR_CODES` in `packages/contracts/src/http/supply.ts`. `replaceShared` removed. `CREDENTIAL_NOT_SHAREABLE` stays: linking a credential of another agreement or connection.
+- Import and bulk rows carry `accountId` when a refusal names an account.
+
+## ORION report — second factor on activation, identifiers in operator text
+
+- `POST accounts/:id/transition` with `to: 'ACTIVE'` and `POST accounts/bulk` with `to: 'ACTIVE'` need a recent proof from an operator with a second factor. Every other target does not. No job activates a SUSPENDED, DISABLED or READY account.
+- `operator-text.pipe.ts`: entries of a list named `...Models` are identifiers. `secret-text.ts`: a UUID behind an underscore is an ID.
+- `limitsInForce` on the capacity port: after S-G2.
