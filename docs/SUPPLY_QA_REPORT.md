@@ -77,6 +77,7 @@ snapshot (`node .local/phase1-dump.mjs snapshot <db>`).
 | 12:58–13:02 | TERRA’s final tree (D9, refused attempts, plan pipe), uncommitted | `vitest run test/billing test/supply/economics test/supply/inventory` on one fresh database | 45 files passed, 3 failed; 404 passed, 5 failed. `billing/pricing/minimum-and-discounts.test.ts` (Phase 1) 3 cases and `supply/economics/margin.test.ts` 1 case: global billing settings left changed by an earlier test file (order-dependent). Returned to TERRA. `supply/inventory/second-factor.test.ts` 1 case: ORION’s edit in flight. |
 | 13:02 | LUNA final batch + follow-ups, SOL capacity-comparison block (uncommitted) | `pnpm --filter @muxai/web test`; typecheck; `eslint apps/web/src apps/web/test` | 14 files, 102 passed; clean; clean |
 | 13:08 | Reconciliations on the upgraded Phase 1 clone `muxai_test_upgrade_3` (Phase 1 data + both Phase 2 migrations), build of 12:56Z | `node apps/api/dist/reconcile.js ledger procurement capacity inventory` | ledger 0, procurement 0, capacity 0, inventory 0 differences; exit 0 |
+| 13:08–13:13 | ORION: activation guard, identity check, shared text rule (9126336) | `vitest run test/supply/inventory test/identity` on a fresh migrated database; eslint on common, inventory and its tests | 36 files, 373 passed; clean |
 
 ## 4. Acceptance tests 1–16
 
