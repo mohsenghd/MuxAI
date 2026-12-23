@@ -41,6 +41,12 @@ export const envSchema = z
     /** Queue driver. "pg" (pg-boss on PostgreSQL) is the local default; "bullmq" needs real Redis. */
     QUEUE_DRIVER: z.enum(['pg', 'bullmq']).default('pg'),
     /** Outgoing mail. "none": links are handed to the inviter or operator (and the demo mailbox). */
+    /**
+     * Number of reverse proxies in front of the API that are trusted to set X-Forwarded-For.
+     * 0 = none: the client address is the socket address. Behind a proxy with 0, every client
+     * shares the proxy's address in sign-in limits and in the audit log.
+     */
+    TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
     MAIL_DRIVER: z.enum(['none', 'smtp']).default('none'),
     /** smtp://user:password@host:587 or smtps://user:password@host:465. Required for MAIL_DRIVER=smtp. */
     SMTP_URL: z.string().optional(),

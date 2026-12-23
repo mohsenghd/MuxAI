@@ -20,6 +20,7 @@
 // 0.1.9  CanonicalEmbeddingResult.charged; usdAmountInputSchema / positiveUsdAmountInputSchema (one
 //        request schema for typed money: 1 to 9 fraction digits, normalised to the wire form).
 // 0.1.10 Meta.mail ('none' | 'smtp', default 'none'): the web app words link dialogs by it.
+// 0.1.11 PLAN_TOOLS / PlanTool: the vocabulary of plan `tools` (Studio features a seat may use).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

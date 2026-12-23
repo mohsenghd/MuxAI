@@ -107,8 +107,16 @@ export interface AllowanceInfo {
   allowedModels: string[] | null;
   /** Plan-level rate limits; enforced by the gateway's RateLimitPort. */
   rateLimits: PlanRateLimit[];
+  /**
+   * Studio features of the plan, from PLAN_TOOLS. Chat, playground and model comparison belong to
+   * every plan. Stored values outside the vocabulary grant nothing.
+   */
   tools: string[];
 }
+
+/** The Studio features a plan can include beyond chat, playground and model comparison. */
+export const PLAN_TOOLS = ['assistants', 'knowledge', 'image', 'audio', 'video'] as const;
+export type PlanTool = (typeof PLAN_TOOLS)[number];
 
 export interface PlanRateLimit {
   window: RateLimitWindow;

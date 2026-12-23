@@ -199,3 +199,12 @@ Work completed:
 
 Tests: `settlement/held-usage.test.ts`; `test/billing` 223 passed on a migrations database;
 `packages/billing` 47 passed. The route net needs `GET /api/billing/holds` in its member list (ORION's file).
+
+## TERRA report — feature inventory of SPEC §11–§16 and §18
+
+Read-only; no code changes. Not complete: plan tools are stored but enforced nowhere; no enterprise
+contract; IRR is only named, never accepted; alert thresholds are fixed; no alert on a subscription
+allowance or before credit expires; only an operator links an existing workspace to a reseller; batch
+usage has no price of its own; ledger legs have no currency column (always USD).
+Tests run: billing 223, gateway (5 files) 77, limits/identity/studio/route net (6 files) 60,
+`packages/billing` 47. All passed.

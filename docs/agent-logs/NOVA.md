@@ -166,3 +166,12 @@ Known limitations: no reasoning capability in the model record; the usage list d
   silently empty, so its users need the `v1beta` pin anyway, and `?key=` on `/v1` would need a change in the
   identity domain. No code changed, no tests run.
 - Follow-up: added the OpenAI and Anthropic Python SDK results to §5 (run by ASTRA). Documentation only.
+
+## NOVA report — feature inventory and gateway library evaluation
+
+- Read-only inventory of SPEC §8, §9, §10, §15 (rate limits) and §20 (demo provider), delivered in the report.
+- Found gaps: `provider.low_balance` and `provider.health_changed` have no subscriber, so nobody is notified;
+  `renewalDate` is stored without a reminder or a test; the 30-day window has no test; synchronous endpoints do not
+  read `Idempotency-Key`; routes have no policy field; capacity means concurrency only.
+- New `docs/gateway-library-evaluation.md` (desk evaluation, no trial).
+- Tests: gateway 214 passed; API `test/gateway test/limits` 131 passed.
