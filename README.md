@@ -71,7 +71,8 @@ Move-Item .local\demo-credentials.txt .local\demo-credentials.old
 
 - **demo**: a local demo provider answers model requests. No AI model is called and nothing is
   charged by any vendor. It is labelled: a DEMO badge in the header, a "simulated answer" label on
-  answers, "(local demo fixture)" in model names, and every demo answer says it is one. Seller and
+  answers, "(local demo fixture)" in model names, and every demo answer says it is one.
+  `muxai-demo-large` accepts images and says how many it received without looking at them. Seller and
   bank details on demo invoices are obviously fictitious. Do not send money to them.
 - **live**: the demo provider is absent and there is no fallback to demo answers. No demo data is
   created.
@@ -100,10 +101,19 @@ The gateway serves `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/e
 accepted, ignored and refused fields, errors and compatibility gaps are in the
 [API reference](docs/api-reference.md).
 
+## Plans and Studio features
+
+A subscription plan lists the Studio features it includes (assistants, knowledge base, image, audio,
+video). Chat, playground and comparison are in every plan. The demo data has a full "Team" plan and a
+"Starter" plan without those features. Rules: [docs/financial-rules.md](docs/financial-rules.md#subscriptions).
+
 ## Configuring a real provider
 
 Real vendor adapters exist but **none has ever been called against the vendor** (see
 [docs/providers.md](docs/providers.md)). Calls to a real provider cost money.
+
+Live mode accepts only public HTTPS upstream addresses. A self-hosted OpenAI-compatible server on a
+private or loopback address cannot be connected.
 
 1. Sign in as the operator and open **Providers**, then **Add provider**. It is created disabled.
 2. On the provider's page choose **Set credentials** and enter the key. It is write-only: it is
@@ -164,3 +174,14 @@ A second, separate stack (own ports, database, logs and credentials file) is sta
 - No online payment gateway: top-ups are manual bank transfers approved by the operator.
 - Invoices are pro forma documents and are not connected to an official tax system.
 - Performance numbers describe one development machine only.
+- `Idempotency-Key` works on batches only: a client that retries any other request is charged again.
+- A changed plan reaches a running subscription only when its renewed term starts. This includes a
+  database seeded before the demo plan had Studio features: seed a fresh one to get them at once.
+- No enterprise contracts, only negotiated price lists per workspace.
+- Payments are in TOMAN; IRR is only a label and is never accepted.
+- Batches have no discount.
+- Alert thresholds (70, 90, 100 %) are fixed.
+- Gemini clients must set the API version to `v1beta`.
+- No second sign-in factor.
+- The audit log does not record profile edits or workspace switches.
+- `API_KEY_PEPPER` cannot be changed without invalidating every API key.

@@ -107,3 +107,8 @@ Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 5
 - Seed: demo plan has all PLAN_TOOLS (untouched old v1 upgraded to v2), "Demo - Starter plan" added without tools. Existing subscriptions keep their version.
 - README links, TRUSTED_PROXY_HOPS in operations.md and compose.yaml.
 - New e2e specs theme and held-credit. Full suite on a fresh private DB: 59 passed, 3 skipped (held-credit runs in desktop-en only).
+
+## ATLAS report summary — documentation pass after the hardening round (2026-12-23)
+- Plan tools, allowance alerts, security headers, provider notifications, live-mode upstream rule, known limitations.
+- Dockerfile/compose pass API_PUBLIC_URL to the web build (compose untested). start.ps1 verified: CSP on 3120 allows localhost:4140.
+- E2E on a fresh private DB: 59 passed, 3 skipped.

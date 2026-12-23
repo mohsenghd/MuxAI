@@ -24,6 +24,9 @@ const lines = [
   '- Speech: `gemini`.',
   '- Video: **no real provider**. Only the local demo provider produces video.',
   '',
+  'In live mode every base URL must be a public HTTPS address: a server on a private or loopback address',
+  'cannot be connected.',
+  '',
   '| Provider | Kind | Status | Default base URL | Documentation read on |',
   '|---|---|---|---|---|',
   ...entries.map(([kind, facts]) => {

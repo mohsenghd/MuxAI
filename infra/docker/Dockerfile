@@ -14,6 +14,9 @@ RUN pnpm install --frozen-lockfile --config.strict-dep-builds=false
 RUN pnpm db:generate
 ARG NEXT_PUBLIC_API_URL=http://localhost:4000
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+# Where the API says its download and media links are, when that differs: the web app's
+# Content-Security-Policy is fixed at build time and must allow it.
+ARG API_PUBLIC_URL
 ENV NODE_ENV=production
 RUN pnpm --filter @muxai/api run build && pnpm --filter @muxai/web run build
 

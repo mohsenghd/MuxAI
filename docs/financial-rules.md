@@ -43,7 +43,9 @@ only).
 
 Admins can cap a workspace, a member or an API key. A cap limits spending; it does not move money
 into a separate pot. Alerts are raised at 70 %, 90 % and 100 %, once per funding cycle or budget
-period. A budget can be exceeded only when a provider reports more usage than the held maximum, and
+period. The holder of a subscription seat is told the same way when 70, 90 or 100 % of the seat's
+allowance is used, once per threshold and period; administrators are not notified per seat. The
+thresholds are fixed. A budget can be exceeded only when a provider reports more usage than the held maximum, and
 only by requests already accepted.
 
 ## Credit kinds and expiry
@@ -57,6 +59,15 @@ A plan has a monthly or yearly price, a number of seats and an included allowanc
 month. Studio use by a seated member is taken from that allowance and never from the wallet. When
 it is used up, requests are refused until the reset date shown. API keys do not use the allowance.
 A plan may also include a grant of API credit.
+
+A plan lists the Studio features it includes, from a fixed set: assistants, knowledge base, image,
+audio and video. Chat, playground and model comparison are in every plan. The server enforces this: a
+request for a feature the plan lacks is refused (403 `TOOL_NOT_IN_PLAN`). Listing, downloading and
+deleting your own data never needs a seat or the feature.
+
+A running subscription keeps the plan version it was sold on. A change to the plan applies from the
+renewed term. The demo data has a full "Team" plan and a "Starter" plan without any of these features
+(on sale, held by nobody).
 
 ## Resellers
 

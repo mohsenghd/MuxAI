@@ -157,6 +157,30 @@ limits and in the audit log.
 It does not affect the session cookie, whose Secure flag depends on `NODE_ENV` and `WEB_ORIGIN`.
 Tested in `apps/api/test/identity/trusted-proxy.test.ts`; not tried with a real proxy.
 
+## Web security headers
+
+The web app sends a Content-Security-Policy, `nosniff`, a referrer policy, `X-Frame-Options: DENY`
+and a permissions policy (no camera, microphone or location).
+
+- **Restricted:** scripts, styles, connections and media come from the web app's own origin (and the
+  API's where needed); scripts from other origins, `eval` (outside the development server), plugins,
+  framing and form targets elsewhere are refused.
+- **Not restricted:** inline scripts and inline styles are **allowed**, so the policy does not stop an
+  injected inline script.
+
+The API address is compiled into the web build and into the policy. Build with `NEXT_PUBLIC_API_URL`
+set to the public API address, and `API_PUBLIC_URL` too if it differs; otherwise the browser blocks
+API calls or media previews. `start.ps1` sets both to the port it uses. With Docker both are build
+arguments (not tried).
+
+## Provider notifications
+
+Every active operator is notified in the app when a provider balance runs low, when a provider fails
+and when it recovers. A low balance is re-announced to the system about once a minute until it
+recovers (operators get one notification per episode), so a lost event is made up for. A health
+change is announced once and can be lost if the process dies at that moment; the health page still
+shows the right status.
+
 ## Deployment checklist
 
 Nothing has been deployed. Before putting this in front of real users:
@@ -166,6 +190,8 @@ Nothing has been deployed. Before putting this in front of real users:
 - [ ] Generate new `API_KEY_PEPPER`, `CREDENTIALS_ENCRYPTION_KEY` and database password. The API
       refuses weak or placeholder values in production.
 - [ ] Serve web and API over HTTPS behind a reverse proxy; do not expose PostgreSQL or Redis.
+- [ ] Build the web app with the public `NEXT_PUBLIC_API_URL` (and `API_PUBLIC_URL`) and check media
+      previews in a browser (see **Web security headers**).
 - [ ] Set `TRUSTED_PROXY_HOPS` to the number of proxies and close every other way to reach the API
       (see **Behind a reverse proxy**).
 - [ ] Configure and test mail delivery (see **E-mail**), or decide how invitation and password links
