@@ -52,6 +52,11 @@ snapshot (`node .local/phase1-dump.mjs snapshot <db>`).
 | 09:53 | Vertical slice, in process with every real module and the synthetic supplier over HTTP | `vitest run test/supply/routing/slice.test.ts test/scaffold.test.ts` | 7 passed |
 | 10:00–10:05 | TERRA Wave 2 (31757e4) | `pnpm --filter @muxai/billing test`; `vitest run test/supply/economics`; `vitest run test/billing` (fresh database each) | 78; 50; 229 passed (Phase 1 billing count unchanged). Code read: allocations.service.ts |
 | 10:06 | ORION Wave 2 inventory | `vitest run test/supply/inventory` | 9 files, 59 passed. An earlier run at 09:44 failed 10 of 54 while ORION and TERRA were mid-edit; not reproducible on the settled tree |
+| 10:14–10:16 | NOVA Wave 2 | gateway package; `test/supply/routing`; `test/gateway`; `test/limits` | 367; 115; 127; 22 (limits: one transient 500 in the first run while NOVA was editing the Gemini controller, then 22 twice) |
+| 10:11 | ORION hardening H3/H4/H6/H7 (uncommitted) | `test/identity`; `test/isolation test/scaffold.test.ts` | identity 228 tests passed, but `purge-job.test.ts` failed at file level in the full run (passes alone) — open with ORION; isolation + scaffold 53 passed |
+| 10:11 | LUNA + SOL Wave 2 (cee49f8) | `pnpm --filter @muxai/web test` | 13 files, 69 passed |
+| 10:19 | ATLAS seed, reconcile, monitoring (e911a2f) | `vitest run test/ops` | 6 files, 33 passed (seed idempotent, live mode empty) |
+| 10:24 | NOVA H1 + H2 (7bf92b1) | gateway package; `test/gateway`; `test/supply/routing`; `test/limits` | 376; 150; 121; 22 passed. Code read: connection.ts (lookup-time address check, per-request dispatcher, no redirects), idempotency key and fingerprint |
 
 ## 4. Acceptance tests 1–16
 
@@ -66,6 +71,7 @@ Filled in as each is run.
 
 | # | Found by | Defect | Fix | Verified |
 |---|---|---|---|---|
+| P2-3 | ATLAS (H9 log redaction test) | A supplier that echoes the account's API key in the error `code` / `type` field got it into `UpstreamError.detail` and the orchestrator's warn line (`upstreamCode()` accepted any short token). Phase 1 code path, reachable with any provider. | Assigned to NOVA 10:27Z: nothing derived from an upstream answer may contain a value of the call's credentials. | Open; proof `apps/api/test/ops/supply-log-redaction.test.ts` last case |
 | P2-2 | ATLAS (chaos a, b) | Phase 1 gap: a request whose API process is killed in flight stayed `PENDING` in `gateway_requests` forever, also after its customer hold was resolved. | NOVA: worker job `gateway.close-interrupted` closes such requests after 4 × the longest route timeout + 10 min as `FAILED/abandoned` (never dispatched) or `INTERRUPTED` with settlement `UNKNOWN` (dispatched); no usage invented, no money or capacity touched. | Pending ASTRA's run |
 | P2-1 | ATLAS (git archive copy), confirmed by ASTRA with `git check-ignore -v` | Phase 1 defect: `apps/api/src/common/storage/local-storage.ts` was never in git because the ignore rule `storage/` was not anchored; a fresh clone could not start the API. Phase 1's "start from nothing" check ran in the working tree and could not see it. | `.gitignore` anchored to `/storage/` and `/apps/api/storage/`; file tracked (64bd716). No other ignored source file under apps, packages, tests, infra, scripts. | Tracked file listed by `git ls-files`. A start from a `git archive` copy is added to final acceptance. |
 
