@@ -46,6 +46,10 @@ Wave 1 — vertical slice. Four engineers running (ORION, TERRA, NOVA, LUNA). Se
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
+| ORION (opus) | acafe2ea1f59e82f5 | Wave 1: core.prisma, auth, sessions, PrincipalResolver, API keys, ports, main.ts hardening | H0:24 | running |
+| TERRA (opus) | a2f8fd7a51f0e5163 | Wave 1: packages/billing math, billing.prisma, ledger, wallet, BillingPort, pricing v1, manual payments, Tests C D E J | H0:24 | running |
+| NOVA (opus) | a110756eda10c8b1a | Wave 1: packages/gateway, demo provider, OpenAI-compatible transport, /v1/models, /v1/chat/completions, GatewayClient | H0:24 | running |
+| LUNA (sonnet) | a7d13c003291184d0 | Wave 1: brand, tokens, components, fa/en shell, sign-in, Overview, API Access, Usage & Billing, Admin Payments | H0:24 | running |
 
 ## Architecture decisions (deviations from docs/planning only)
 
