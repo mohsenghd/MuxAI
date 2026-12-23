@@ -8,6 +8,7 @@
 //        NotificationPort, Clock, JobRegistry, AppError, MODEL_NOT_IN_PLAN, internal_error.
 // 0.1.1  DirectoryPort.getApiKeySpendingLimit; CanonicalChatRequest gains seed, frequencyPenalty,
 //        presencePenalty, parallelToolCalls, reasoningEffort (all optional).
+// 0.1.2  CanonicalStreamEvent 'usage' gains optional `charged` (set by the orchestrator after settle).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

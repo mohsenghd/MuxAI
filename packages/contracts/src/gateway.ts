@@ -77,7 +77,11 @@ export type CanonicalStreamEvent =
   | { type: 'text_delta'; text: string }
   | { type: 'reasoning_delta'; text: string }
   | { type: 'tool_call_delta'; index: number; id?: string; name?: string; argumentsDelta?: string }
-  | { type: 'usage'; usage: NormalizedUsage }
+  /**
+   * `charged` is set only by the gateway orchestrator on the event it emits after settlement
+   * (the amount billing actually charged for this request); adapters never set it.
+   */
+  | { type: 'usage'; usage: NormalizedUsage; charged?: NanoUsd }
   | { type: 'finish'; reason: FinishReason }
   | { type: 'error'; error: GatewayError };
 
