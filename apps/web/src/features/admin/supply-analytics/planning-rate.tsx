@@ -183,7 +183,7 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
       close();
     } catch (error) {
       const { field, termId: covering, termStartsAt } = (error instanceof ApiError && error.code === 'VALIDATION_ERROR' && error.details) || {};
-      const date = typeof termStartsAt === 'string' ? formatCalendarDate(termStartsAt, locale) : null;
+      const date = typeof termStartsAt === 'string' ? formatDateTime(termStartsAt, locale) : null;
       // With a term ID another term covers that moment; with only a start the rate was before its own.
       if (typeof covering === 'string' && date && (field === 'validFrom' || field === 'termId')) {
         setRefused({ at: field, text: t('errors.otherTerm', { date }), covering });
@@ -198,6 +198,16 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
       setBusy(false);
     }
   };
+
+  const termText = (term: SupplyTermDto) =>
+    t('termOption', {
+      from: formatCalendarDate(term.startsAt, locale),
+      to: formatCalendarDate(term.endsAt, locale),
+      cost: formatUsd(term.currentLandedCost ?? term.landedCost, locale),
+    });
+  const chosen = terms.find((term) => term.id === termId);
+  // The native control shows the Gregorian calendar; in Persian the same moment is repeated below it.
+  const moment = locale === 'fa' && !Number.isNaN(Date.parse(validFrom)) ? formatDateTime(new Date(validFrom).toISOString(), locale) : null;
 
   const refusedAt = (at: 'validFrom' | 'termId') =>
     refused?.at === at ? (
@@ -225,15 +235,17 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
         <Select id="rate-term" value={termId} onChange={(e) => setTermId(e.target.value)}>
           {terms.map((term) => (
             <option key={term.id} value={term.id}>
-              {t('termOption', {
-                from: formatCalendarDate(term.startsAt, locale),
-                to: formatCalendarDate(term.endsAt, locale),
-                cost: formatUsd(term.currentLandedCost ?? term.landedCost, locale),
-              })}
+              {termText(term)}
             </option>
           ))}
         </Select>
       </Field>
+      {/* A narrow select cuts the option off. */}
+      {chosen && (
+        <p className="text-xs sm:hidden" data-testid="chosen-term">
+          {termText(chosen)}
+        </p>
+      )}
       {next && (
         <p className="text-sm font-medium" data-testid="next-term">
           {t('nextTerm', { date: formatCalendarDate(next.startsAt, locale) })}
@@ -313,6 +325,11 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
       <Field id="rate-from" label={t('validFrom')} hint={t('validFromHint')} error={refusedAt('validFrom') ?? (has('validFrom') ? t('errors.pastStart') : undefined)}>
         <Input id="rate-from" type="datetime-local" dir="ltr" value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
       </Field>
+      {moment && (
+        <p className="text-xs" data-testid="valid-from-local">
+          {t('validFromLocal', { moment })}
+        </p>
+      )}
       <Field id="rate-note" label={t('note')}>
         <Textarea id="rate-note" value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>

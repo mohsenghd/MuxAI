@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within, fireEvent } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { formatCalendarDate } from '@muxai/ui';
+import { formatCalendarDate, formatDateTime } from '@muxai/ui';
 import common from '../messages/en/common.json';
 import errors from '../messages/en/errors.json';
 import supply from '../messages/en/supply.json';
@@ -678,7 +678,7 @@ describe('planning rate form', () => {
   });
 
   it.each([
-    ['the start of the term when the server gives it', { field: 'validFrom', termStartsAt: later.startsAt }, rate.errors.beforeTerm.replace('{date}', formatCalendarDate(later.startsAt, 'en'))],
+    ['the start of the term when the server gives it', { field: 'validFrom', termStartsAt: later.startsAt }, rate.errors.beforeTerm.replace('{date}', formatDateTime(later.startsAt, 'en'))],
     ['the past otherwise', { field: 'validFrom' }, rate.errors.pastStart],
   ])('says at the start field that a rate cannot begin before %s', async (_, details, sentence) => {
     const refuse = () => new Response(JSON.stringify({ error: { code: 'VALIDATION_ERROR', message: 'x', details } }), { status: 400 });
@@ -692,7 +692,7 @@ describe('planning rate form', () => {
 
   const covered = (field: string, termId: string) => () =>
     new Response(JSON.stringify({ error: { code: 'VALIDATION_ERROR', message: 'x', details: { field, termId, termStartsAt: later.startsAt } } }), { status: 400 });
-  const otherTerm = rate.errors.otherTerm.replace('{date}', formatCalendarDate(later.startsAt, 'en'));
+  const otherTerm = rate.errors.otherTerm.replace('{date}', formatDateTime(later.startsAt, 'en'));
 
   it.each([
     ['validFrom', 'rate-from-error'],
@@ -719,6 +719,37 @@ describe('planning rate form', () => {
     publish();
     expect(await screen.findByText(otherTerm)).toBeTruthy();
     expect(screen.queryByRole('button', { name: rate.selectTerm })).toBeNull();
+  });
+
+  it('repeats the chosen term as a line for narrow screens only', async () => {
+    view(<MissingRate accountId="a1" />, server(created, [], [later, term]));
+    await open();
+    const line = () => screen.getByTestId('chosen-term');
+    const selected = () => (screen.getByLabelText(rate.term) as HTMLSelectElement).selectedOptions[0]!.textContent;
+    expect(line().textContent).toBe(selected());
+    expect(line().className).toContain('sm:hidden');
+    fireEvent.change(screen.getByLabelText(rate.term), { target: { value: 't-next' } });
+    expect(line().textContent).toBe(selected());
+  });
+
+  it.each(['fa', 'en'] as const)('shows the entered start in the Persian calendar only in Persian (%s)', async (locale) => {
+    vi.stubGlobal('fetch', vi.fn(server(created, [])));
+    const fa = await import('../messages/fa/supply-analytics.json');
+    const messages = locale === 'fa' ? fa.default : analytics;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <NextIntlClientProvider locale={locale} messages={{ common, errors, supply, 'supply-analytics': messages }} timeZone="UTC">
+          <MissingRate accountId="a1" />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    await open();
+    expect(screen.queryByTestId('valid-from-local')).toBeNull();
+    type(messages.rate.validFrom, '2030-03-21T10:30');
+    if (locale === 'en') return expect(screen.queryByTestId('valid-from-local')).toBeNull();
+    const moment = formatDateTime(new Date('2030-03-21T10:30').toISOString(), 'fa');
+    expect(moment).toContain('۱۴۰۹');
+    expect(screen.getByTestId('valid-from-local').textContent).toBe(messages.rate.validFromLocal.replace('{moment}', moment));
   });
 
   it('changes nothing when the second-factor step is cancelled', async () => {
@@ -782,5 +813,17 @@ describe('a link to an account on the economics page itself', () => {
     follow('account=a2');
     await vi.waitFor(() => expect(picker().value).toBe('a2'));
     expect(scrolled).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('quota labels in words', () => {
+  it.each([
+    ['Synthetic demo: requests_hourly', analytics.quota.demoLabel.replace('{name}', analytics.quota.keys.requests_hourly)],
+    ['Weekly TOKENS_INPUT cap', `Weekly ${supply.values.TOKENS_INPUT} cap`],
+    ['five_hour_window', 'five hour window'],
+    ['API plan of the supplier', 'API plan of the supplier'],
+  ])('%s', (label, shown) => {
+    view(<QuotaTable windows={[window({ label })]} owner={() => 'x'} cards />);
+    expect(screen.getByText(shown)).toBeTruthy();
   });
 });

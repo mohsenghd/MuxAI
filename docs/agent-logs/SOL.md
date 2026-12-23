@@ -321,3 +321,8 @@ api typecheck and eslint clean.
 
 ## SOL report — D32 "another term covers this moment" (model Sonnet 5.6, claude-sonnet-5-6)
 Planning-rate form tells the three start refusals apart by `details` and offers to select the covering term. Stubbed tests.
+
+## SOL report — three supply-analytics polish items (model Sonnet 5.6, claude-sonnet-5-6)
+Quota labels in words (fa/en); chosen term repeated under the select below `sm`; in fa the entered start is shown in
+the Persian calendar; start refusals show date and time. No browser run or build (soak running).
+`pnpm --filter @muxai/web test` 145/145, web typecheck and eslint on own paths clean.

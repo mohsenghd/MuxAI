@@ -22,7 +22,18 @@ export function QuotaTable({
 }) {
   const t = useTranslations('supply-analytics.quota');
   const label = useValueLabel();
+  const tv = useTranslations('supply.values');
   const locale = useUiLocale();
+  /** A stored label is free text; identifiers and enum values inside it are put into words. */
+  const readable = (text: string): string => {
+    const demo = /^Synthetic demo: (.+)$/.exec(text)?.[1];
+    if (demo) return t('demoLabel', { name: readable(demo) });
+    return text.replace(/\b[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+\b|\b[A-Z]{3,}\b/g, (word) => {
+      if (t.has(`keys.${word}`)) return t(`keys.${word}`);
+      if (tv.has(word)) return tv(word);
+      return word.includes('_') ? word.replaceAll('_', ' ').toLowerCase() : word;
+    });
+  };
   const amount = (w: QuotaWindowDto, value: string) => (
     <bdi className="tabular-nums">
       {isEstimated(w.usageSource, w.confidence) && '≈ '}
@@ -43,7 +54,7 @@ export function QuotaTable({
           cell: (w) => (
             <span>
               {[label(w.unit), t(`kinds.${w.windowKind}`), size(w)].filter(Boolean).join(' · ')}
-              {w.label && <bdi className="block text-xs text-fg-muted whitespace-normal! [overflow-wrap:anywhere]">{w.label}</bdi>}
+              {w.label && <bdi className="block text-xs text-fg-muted whitespace-normal! [overflow-wrap:anywhere]">{readable(w.label)}</bdi>}
               <span className="block text-xs text-fg-muted">
                 {t('reset')}: {w.nextResetAt ? formatDateTime(w.nextResetAt, locale) : <Unknown />}
               </span>

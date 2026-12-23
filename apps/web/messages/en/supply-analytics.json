@@ -113,6 +113,13 @@
       "DAY": "daily",
       "WEEK": "weekly",
       "MONTH": "monthly"
+    },
+    "demoLabel": "Synthetic demo: {name}",
+    "keys": {
+      "requests_hourly": "requests per hour",
+      "tokens_daily": "tokens per day",
+      "group_requests_daily": "group requests per day",
+      "agreement_requests_daily": "agreement requests per day"
     }
   },
   "prices": {
@@ -432,6 +439,7 @@
     "noRatePastOthers": "No rate for the other models in this version",
     "termHint": "A rate for the running term ends when the rate of the next term begins. To correct the next term, choose that term.",
     "nextTerm": "Next term starts {date}",
-    "selectTerm": "Select that term"
+    "selectTerm": "Select that term",
+    "validFromLocal": "Entered moment: {moment}"
   }
 }

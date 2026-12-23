@@ -226,3 +226,8 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - `packages/ui` Field now gives its control aria-invalid and aria-describedby (context, same props API);
   borders unchanged for forms that did not mark the control. New test `packages/ui/test/field.test.tsx`.
 - Not covered: controls outside Field (ActionDialog checkbox and multi list, raw file/checkbox inputs).
+
+## LUNA report — ActionDialog and CSV import aria wiring, H8 (claude-sonnet-5-6)
+- Checkboxes, multi-selects and the CSV file input are tied to hint and error; no visual change.
+  New `apps/web/test/dialog-aria.test.tsx`. ui 21, web 148 passed; typechecks and eslint clean.
+- Not done: the planning-rate refusal date lives in SOL's `planning-rate.tsx`.

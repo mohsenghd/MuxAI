@@ -230,14 +230,25 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
           const error = invalid.includes(field.name) ? (field.invalidMessage ?? t('invalidField')) : undefined;
           const common = { id, name: field.name, 'aria-invalid': error ? true : undefined };
           const value = values[field.name]!;
+          // Checkboxes and lists are not inside a `Field`, so they are tied to their texts here.
+          const hintId = field.hint ? `${id}-hint` : undefined;
+          const errorId = error ? `${id}-error` : undefined;
+          const describedBy = [errorId, hintId].filter(Boolean).join(' ') || undefined;
           if (field.type === 'checkbox') {
             return (
               <label key={field.name} className="flex items-start gap-2">
-                <Checkbox {...common} className="mt-1" checked={value === true} onChange={(e) => set(field.name, e.target.checked)} />
+                <Checkbox
+                  {...common}
+                  aria-labelledby={`${id}-label`}
+                  aria-describedby={describedBy}
+                  className="mt-1"
+                  checked={value === true}
+                  onChange={(e) => set(field.name, e.target.checked)}
+                />
                 <span>
-                  {field.label}
-                  {field.hint && <span className="block text-xs text-fg-muted">{field.hint}</span>}
-                  {error && <span role="alert" className="block text-xs text-danger">{error}</span>}
+                  <span id={`${id}-label`}>{field.label}</span>
+                  {field.hint && <span id={hintId} className="block text-xs text-fg-muted">{field.hint}</span>}
+                  {error && <span id={errorId} role="alert" className="block text-xs text-danger">{error}</span>}
                 </span>
               </label>
             );
@@ -245,12 +256,13 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
           if (field.type === 'multi') {
             const selected = value as string[];
             return (
-              <fieldset key={field.name}>
+              <fieldset key={field.name} aria-describedby={describedBy}>
                 <legend className="mb-1 font-medium">{field.label}</legend>
                 <div className="max-h-40 overflow-y-auto rounded-md border border-border p-2">
                   {field.options?.map((o) => (
                     <label key={o.value} className="flex items-center gap-2 py-1">
                       <Checkbox
+                        aria-invalid={error ? true : undefined}
                         checked={selected.includes(o.value)}
                         onChange={(e) =>
                           set(field.name, e.target.checked ? [...selected, o.value] : selected.filter((x) => x !== o.value))
@@ -261,8 +273,8 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
                   ))}
                   {!field.options?.length && <p className="text-fg-muted">{t('noOptions')}</p>}
                 </div>
-                {field.hint && <p className="text-xs text-fg-muted">{field.hint}</p>}
-                {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+                {field.hint && <p id={hintId} className="text-xs text-fg-muted">{field.hint}</p>}
+                {error && <p id={errorId} role="alert" className="text-xs text-danger">{error}</p>}
               </fieldset>
             );
           }

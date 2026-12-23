@@ -8,7 +8,7 @@ import {
 import { Badge, Button, Dialog, DialogContent, formatInteger, Ltr, toast } from '@muxai/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { z } from 'zod';
 import { API_URL, ApiError, apiData } from '@/lib/api/client';
 import { useErrorMessage } from '@/lib/errors';
@@ -27,6 +27,7 @@ function ImportForm({ close }: { close: () => void }) {
   const [checked, setChecked] = useState<SupplyImportResultDto | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const id = useId();
   const n = (value: number) => formatInteger(value, locale);
 
   const fileError = (error: unknown) => {
@@ -57,7 +58,7 @@ function ImportForm({ close }: { close: () => void }) {
   const imported = checked !== null && !checked.dryRun;
   return (
     <div className="grid gap-3 text-sm">
-      <ul className="grid gap-1 rounded-md border border-border p-3 text-xs">
+      <ul id={`${id}-hint`} className="grid gap-1 rounded-md border border-border p-3 text-xs">
         <li>{t('secretColumns')}</li>
         <li className="font-medium">{t('noPasswords')}</li>
         <li>
@@ -76,6 +77,8 @@ function ImportForm({ close }: { close: () => void }) {
           type="file"
           accept=".csv,text/csv"
           data-testid="import-file"
+          aria-describedby={failure ? `${id}-error ${id}-hint` : `${id}-hint`}
+          aria-invalid={failure ? true : undefined}
           onChange={(e) => {
             setChecked(null);
             setFailure(null);
@@ -86,7 +89,7 @@ function ImportForm({ close }: { close: () => void }) {
         />
       </label>
       {failure && (
-        <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-danger">
+        <p id={`${id}-error`} role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-danger">
           {failure}
         </p>
       )}
