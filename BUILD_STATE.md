@@ -10,7 +10,7 @@ Phase 1 (MVP) is complete; its final state file and QA report are archived in
 - Phase 2 start: 2026-12-23T08:40:44Z (12:10 Asia/Tehran)
 - Hard deadline (start + 24h): 2026-12-24T08:40Z
 - Feature freeze (start + 20h): 2026-12-24T04:40Z
-- Elapsed at last update: H0:22 (09:02Z). Wave 0 done, S-G1 passed, Wave 1 launching.
+- Elapsed at last update: H0:40 (09:20Z). Wave 1 running with six engineers.
 
 ## Runtime verification (Phase 2)
 
@@ -71,13 +71,16 @@ skipped by design, 0 failed. Identical to the Phase 1 final counts. This is the 
 
 | Name | Agent ID | Current task | Status |
 |------|----------|--------------|--------|
-| ORION (opus) | a6db7d4c2fb2ca010 | Wave 1: inventory, vault, pools, directory port, migration | running since 09:03Z |
+| ORION (opus) | a6db7d4c2fb2ca010 | Wave 1 items 1–6 done and committed f64472e (ASTRA re-ran 83 tests). Now: contract additions (providerUsage, permittedRoutingStrategies), then Wave 2 inventory (renewals, warnings, CSV, bulk, Test 1). Migration waits for ASTRA's signal | running since 09:20Z |
 | VEGA (opus) | a209f425a8db23d06 | Wave 1: quota engine, reservations, sweeper, Tests 4–7 | running since 09:03Z |
 | NOVA (opus) | a0ae42d4aa5358183 | Wave 1: sources, agreement gate, strategies, synthetic adapter, orchestrator | running since 09:05Z |
 | TERRA (opus) | a834325522ca6c3fc | Wave 1: procurement book, recognition, cost rates, settlement cost basis | running since 09:05Z |
-| ATLAS (sonnet) | a237a86d734fe6009 | Wave 1: synthetic supplier server, start.ps1 wiring, seed (after services exist) | running since 09:05Z |
-| LUNA (sonnet) | a6c0fe1a4548b597c | probe done; starts when inventory DTOs exist | idle |
+| ATLAS (sonnet) | a237a86d734fe6009 | Done: synthetic supplier cb58912, script wiring c4e5f29 (ASTRA to run at S-G2), H12 5f3885c. Now: chaos harness tests/chaos (a, b proven on short runs; c written, run later). Supply seed waits for ASTRA's signal | running since 09:20Z |
+| LUNA (sonnet) | a6c0fe1a4548b597c | Supply nav, Suppliers and agreements, Subscriptions table and forms, Pools | running since 09:20Z |
 | SOL (sonnet) | — | not started (Wave 2) | |
+
+Six engineers are running: the maximum. Models confirmed by each engineer's own report: NOVA and
+TERRA still to state theirs in their first hand-back; ATLAS reported Sonnet 5.6.
 
 ## Phase 2 contract decisions (ASTRA; these settle open points in S02–S06)
 
@@ -118,6 +121,18 @@ skipped by design, 0 failed. Identical to the Phase 1 final counts. This is the 
     four supply schema files.
 13. New `RouteAttempt` fields are optional (absent = Phase 1 metered route), so every Phase 1
     producer and test keeps compiling unchanged.
+
+## Open decisions and notes for integration (ASTRA)
+
+- An account stores its own `supplyType` and the provider has `supply_type`: the provider's is
+  authoritative for routing; ORION restricts account types to capacity types; check for a
+  mismatch at integration.
+- ORION's agreement machine has no APPROVED → PENDING_VERIFICATION: the slice uses `suspend` and
+  a second never-approved agreement.
+- H12 proposes overrides for `effect` and `mysql2` (dev-only, unreachable): try in Wave 3 on a
+  quiet tree; not applied now. Embedded PostgreSQL binaries ship no licence texts: readiness item.
+- Defect P2-1 (source file ignored by git) fixed in 64bd716; final acceptance starts from a
+  `git archive` copy.
 
 ## Deviations from the planning pack (still in force from Phase 1)
 
