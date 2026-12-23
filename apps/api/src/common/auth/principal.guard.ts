@@ -50,8 +50,17 @@ export class PrincipalGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (needsFactor?.(request.body) && !(await this.resolver.hasProvenSecondFactor(principal))) {
-      throw new AppError(403, 'SECOND_FACTOR_STEP_UP', 'Confirm the second factor for this action');
+    if (needsFactor?.(request.body)) {
+      if (await this.resolver.mustEnrolSecondFactor(principal)) {
+        throw new AppError(
+          403,
+          'SECOND_FACTOR_ENROLMENT_REQUIRED',
+          'Turn on two-step sign-in before this action',
+        );
+      }
+      if (!(await this.resolver.hasProvenSecondFactor(principal))) {
+        throw new AppError(403, 'SECOND_FACTOR_STEP_UP', 'Confirm the second factor for this action');
+      }
     }
     request.principal = principal;
     return true;

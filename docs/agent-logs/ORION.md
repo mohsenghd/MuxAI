@@ -407,3 +407,10 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - After the wait the sign-in checks the account again: deleted, or another password since -> `INVALID_CREDENTIALS`; second factor turned on since -> `SECOND_FACTOR_REQUIRED`.
 - Two more paths were against the order and lost the deletion of the account in the same way: the password reset (link before user) and the workspace switch (session before workspace). `test/identity/lock-order.test.ts` holds both. Accepting an invitation, as a new or an existing user, already followed it.
 - Results: see the hand-back of this task.
+
+## ORION report — H3: platform operators must have a second factor; waiting holds
+
+- `OPERATOR_SECOND_FACTOR` is read in one place, `SecondFactorService.isMandatory`. `PrincipalGuard` asks `mustEnrolSecondFactor` before `hasProvenSecondFactor`, only where the rule of `RequireSecondFactor` applies: 403 `SECOND_FACTOR_ENROLMENT_REQUIRED`. Turning the own factor off: 409 `SECOND_FACTOR_MANDATORY`.
+- `holds.waiting_for_operator` -> kinds `holds.customer_waiting`, `holds.capacity_waiting` (`count`, `oldestSince`), once per operator, side and UTC day.
+- Three existing tests issue a password reset as an operator without a factor in live mode, where the default is now "required": by ASTRA's decision they run with `OPERATOR_SECOND_FACTOR: 'optional'`, every assertion unchanged.
+- No test was run when this was handed back (the machine was busy with the soak).

@@ -528,3 +528,12 @@ Reconciliation: zero differences. No schema change, no dependency.
 - Results, fresh database: 289 passed, 1 failed (that case): economics, single-connection, inventory and six adversarial files.
 - The gate stopped at `packages/billing/test/money-guard.test.ts`: `Math.max` and `Math.min` on times in `economics/**`.
   Rewritten without `Math`. Lesson: the `packages/billing` suite is part of every hand-back that touches `economics/**`.
+
+## TERRA report — holds that wait for an operator are announced (contract 0.2.13)
+
+- `billing.sweep-reservations` ends every run with `WaitingHoldsAlertService.announce`: one count of reservations in
+  RECONCILE outside any transaction, event `holds.waiting_for_operator` (`customer`) when there are any. Also after a
+  failed sweep. A failure of the count or the publication is a warning only.
+- The time of parking is not stored. `oldestSince` is the earlier of the hold's expiry and its usage record: exact for an
+  unknown outcome, for a hold parked by the sweep the expiry (up to one run early, more after a worker outage).
+- Tests written, NOT run (machine reserved): `billing/alerts/waiting-holds.test.ts`. Typecheck and eslint clean.

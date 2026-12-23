@@ -57,6 +57,10 @@ export class IdentityPrincipalResolver extends PrincipalResolver {
     return principal;
   }
 
+  override mustEnrolSecondFactor(principal: SessionPrincipal): Promise<boolean> {
+    return this.secondFactor.mustEnrol(principal);
+  }
+
   override hasProvenSecondFactor(principal: SessionPrincipal): Promise<boolean> {
     return this.secondFactor.isProven(principal);
   }

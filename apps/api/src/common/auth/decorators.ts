@@ -48,7 +48,8 @@ export const SECOND_FACTOR_KEY = 'muxai:second-factor';
 export type SecondFactorRule = (body: unknown) => boolean;
 /**
  * For a user with a second factor the route needs a recent proof of it in this session
- * (403 SECOND_FACTOR_STEP_UP). Users without one are not affected. `when` limits it to some bodies.
+ * (403 SECOND_FACTOR_STEP_UP). Users without one are not affected, except a platform operator where
+ * operators must have one (403 SECOND_FACTOR_ENROLMENT_REQUIRED). `when` limits it to some bodies.
  */
 export const RequireSecondFactor = (when: SecondFactorRule = () => true) =>
   SetMetadata(SECOND_FACTOR_KEY, when);

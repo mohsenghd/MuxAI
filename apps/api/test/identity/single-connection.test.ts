@@ -268,6 +268,8 @@ describe('links by mail on a single database connection', () => {
       singleConnection: true,
       env: {
         MUXAI_MODE: 'live',
+        // The rule about operators without a second factor has its own tests.
+        OPERATOR_SECOND_FACTOR: 'optional',
         MAIL_DRIVER: 'smtp',
         SMTP_URL: 'smtp://127.0.0.1:4109', // nothing listens: only a worker would connect
         MAIL_FROM: 'MuxAI <no-reply@muxai.test>',

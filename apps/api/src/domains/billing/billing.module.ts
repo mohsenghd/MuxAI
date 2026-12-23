@@ -10,6 +10,7 @@ import { AdminPlansController } from './admin/admin-plans.controller.ts';
 import { AdminPricingController } from './admin/admin-pricing.controller.ts';
 import { AlertsService } from './alerts/alerts.service.ts';
 import { ExchangeRateAlertService } from './alerts/exchange-rate-alert.service.ts';
+import { WaitingHoldsAlertService } from './alerts/waiting-holds-alert.service.ts';
 import { BillingController } from './billing.controller.ts';
 import { BudgetsController } from './budgets/budgets.controller.ts';
 import { BudgetsService } from './budgets/budgets.service.ts';
@@ -76,6 +77,7 @@ const services = [
   ExportsService,
   AlertsService,
   ExchangeRateAlertService,
+  WaitingHoldsAlertService,
   AdminBillingService,
   BillingJobs,
 ];

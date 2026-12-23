@@ -240,3 +240,21 @@
   transaction, so watch from another connection.
 - Runs: `rates-by-term` 22/22 x3, `renewals` 10/10 x3, `conflicts-files` 13/13 x3, `sign-in` 17/17 x3, `conflicts` 9/9 x2,
   `rates-and-terms` 6/6, `studio/media` 12/12, `lock-order` 3/3 x2, five identity files 56/56.
+
+## VEGA report — reading `COMMERCIAL_READINESS.md` against its evidence (Opus 5.6, claude-opus-5-6), 2026-12-23
+
+- Read only; no test, server or database was used. HEAD bdd0718. List handed to ASTRA; no document of ASTRA's was edited.
+- Most misleading: a metered pilot is called ready after H14 to H16, without H17 (no real provider was ever called).
+- The software does not enforce the adapter or the acceptance run: any provider kind can carry a capacity account, and a key entered as
+  metered supply needs no agreement. An approval is an operator's statement.
+- A restore brings back lifted agreements and routing, forgets enforcement holds placed since, and resets counted usage. The
+  restore procedure does not say so.
+- No notification tells an operator about parked holds.
+- Parked holds after a crash are accounted for, not released: section 1 should say so.
+
+## VEGA report — operators are told about parked capacity (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- `supply.capacity-sweep` ends every run with one aggregate query outside any transaction and publishes
+  `holds.waiting_for_operator` (side `capacity`) while reservations are in RECONCILE, also when the sweep itself failed. A failure of
+  the count or the publication is a warning only. "Since" is `closed_at`, set when the sweeper parks a reservation.
+- `test/supply/capacity/waiting-for-operator.test.ts`: 4 cases, NOT YET RUN (machine reserved). No existing test changed.

@@ -35,6 +35,8 @@ const PASSWORD = 'a-new-password-1';
 const INVITATIONS = '/api/workspaces/current/invitations';
 const SMTP: Partial<Env> = {
   MUXAI_MODE: 'live',
+  // The rule about operators without a second factor has its own tests.
+  OPERATOR_SECOND_FACTOR: 'optional',
   MAIL_DRIVER: 'smtp',
   SMTP_URL: `smtp://mailer:${LOGIN_SECRET}@127.0.0.1:${PORT}`,
   MAIL_FROM: 'MuxAI <no-reply@muxai.test>',

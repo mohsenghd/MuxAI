@@ -40,6 +40,15 @@ export const envSchema = z
       .int()
       .positive()
       .default(24 * 14),
+    /**
+     * Whether a platform operator must have a second factor for the guarded operator actions
+     * (agreement, payment and capacity approvals and the like). Unset: required in live mode,
+     * optional in demo mode. Read it through `operatorSecondFactorRequired`.
+     */
+    OPERATOR_SECOND_FACTOR: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.enum(['required', 'optional']).optional(),
+    ),
     /** Queue driver. "pg" (pg-boss on PostgreSQL) is the local default; "bullmq" needs real Redis. */
     QUEUE_DRIVER: z.enum(['pg', 'bullmq']).default('pg'),
     /** Outgoing mail. "none": links are handed to the inviter or operator (and the demo mailbox). */
@@ -82,6 +91,15 @@ export const envSchema = z
   });
 
 export type Env = z.infer<typeof envSchema>;
+
+/** True when a platform operator without a second factor is refused on the guarded actions. */
+export function operatorSecondFactorRequired(
+  env: Pick<Env, 'OPERATOR_SECOND_FACTOR' | 'MUXAI_MODE'>,
+): boolean {
+  return env.OPERATOR_SECOND_FACTOR
+    ? env.OPERATOR_SECOND_FACTOR === 'required'
+    : env.MUXAI_MODE === 'live';
+}
 
 /** Walk up from `start` to the repository root (the directory containing pnpm-workspace.yaml). */
 export function findRepoRoot(start: string = process.cwd()): string {

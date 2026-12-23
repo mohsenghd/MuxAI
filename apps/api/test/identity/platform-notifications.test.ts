@@ -293,6 +293,42 @@ describe('platform notifications', () => {
     expect(await seen(customer.userId)).toEqual([]);
   });
 
+  it('announces waiting holds once per operator, side and UTC day', async () => {
+    const operators = [
+      await createUser(api, { isPlatformOperator: true }),
+      await createUser(api, { isPlatformOperator: true }),
+    ];
+    const suspended = await createUser(api, { isPlatformOperator: true });
+    await api.db.user.update({ where: { id: suspended.userId }, data: { status: 'SUSPENDED' } });
+    const customer = await createUser(api);
+    const oldestSince = '2031-05-01T08:00:00.000Z';
+    const send = async (side: 'customer' | 'capacity', occurredAt: string, count: number) => {
+      for (const t of [api, watcher])
+        bus(t).publish({ type: 'holds.waiting_for_operator', side, count, oldestSince, occurredAt });
+      await Promise.all([bus(api).drain(), bus(watcher).drain()]);
+    };
+    const seen = async ({ userId }: Actor) =>
+      (
+        await api.db.notification.findMany({
+          where: { userId, params: { path: ['oldestSince'], equals: oldestSince } },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        })
+      ).map((row) => [row.kind, row.params, row.workspaceId]);
+    const row = (side: string, count: number) => [`holds.${side}_waiting`, { count, oldestSince }, null];
+
+    await send('customer', '2031-05-03T00:00:00.000Z', 3);
+    await send('customer', '2031-05-03T23:59:59.999Z', 4);
+    for (const actor of operators) expect(await seen(actor)).toEqual([row('customer', 3)]);
+    await send('capacity', '2031-05-03T12:00:00.000Z', 1);
+    await send('customer', '2031-05-04T00:00:00.000Z', 5);
+    for (const actor of operators) {
+      const rows = await seen(actor);
+      expect(rows).toHaveLength(3);
+      expect(rows).toEqual(expect.arrayContaining([row('customer', 3), row('capacity', 1), row('customer', 5)]));
+    }
+    for (const actor of [suspended, customer]) expect(await seen(actor)).toEqual([]);
+  });
+
   it('serves every notification route to an operator without an active workspace', async () => {
     const alone = await createUser(api, { isPlatformOperator: true });
     const s = await login(api, alone);

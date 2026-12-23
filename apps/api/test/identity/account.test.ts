@@ -180,7 +180,8 @@ describe('own account', () => {
 describe('live mode', () => {
   let t: TestApp;
   beforeAll(async () => {
-    t = await startTestApp({ env: { MUXAI_MODE: 'live' } });
+    // The rule about operators without a second factor has its own tests.
+    t = await startTestApp({ env: { MUXAI_MODE: 'live', OPERATOR_SECOND_FACTOR: 'optional' } });
   });
   afterAll(async () => {
     await t.app.close();

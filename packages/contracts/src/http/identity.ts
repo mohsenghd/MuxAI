@@ -25,6 +25,7 @@
 //   POST   /api/me/second-factor/recovery-codes        secondFactorCodeRequestSchema -> RecoveryCodesDto
 //          Replaces all recovery codes.
 //   POST   /api/me/second-factor/disable               disableSecondFactorSchema -> SecondFactorDto
+//          409 SECOND_FACTOR_MANDATORY: a platform operator where operators must have one (see below)
 //   POST   /api/me/delete                              deleteAccountRequestSchema -> {ok} (clears cookie)
 //          Irreversible. 409 LAST_ADMIN (details.workspaces: names) or LAST_OPERATOR.
 //   POST   /api/me/invitations/accept                  invitationTokenSchema -> MeResponse (workspace activated)
@@ -122,6 +123,12 @@
 //     accounts except as a dry run, approve a payment, grant operator rights, issue a password reset, reset a
 //     second factor) need a proof not older than 15 minutes in this session; signing in counts. Without
 //     it: 403 SECOND_FACTOR_STEP_UP. Ask for a code, POST /api/me/second-factor/verify, repeat the action.
+//   - OPERATOR_SECOND_FACTOR=required (the default in live mode; optional in demo mode): a platform
+//     operator without a second factor gets 403 SECOND_FACTOR_ENROLMENT_REQUIRED on every action that
+//     would ask for a proof, also as the admin of a workspace. Send them to the enrolment, then repeat
+//     the action. Signing in, the enrolment and everything that needs no proof still work. An operator
+//     cannot turn the own factor off: 409 SECOND_FACTOR_MANDATORY. Another operator can still reset
+//     it; the next such action then needs a new enrolment. Other users are not affected.
 //   - A code works once. Right after signing in, the user has to wait for the next one (up to 30 s).
 //   - Signed in, a wrong code is 403 SECOND_FACTOR_INVALID (not 401: the session is fine).
 //
@@ -132,14 +139,15 @@
 //   401 UNAUTHENTICATED, INVALID_CREDENTIALS, SECOND_FACTOR_REQUIRED, SECOND_FACTOR_INVALID (login)
 //   403 FORBIDDEN, ACCOUNT_SUSPENDED, CSRF_INVALID, ORIGIN_NOT_ALLOWED, NO_ACTIVE_WORKSPACE,
 //       WRONG_PASSWORD (current password), INVITATION_EMAIL_MISMATCH, SECOND_FACTOR_INVALID,
-//       SECOND_FACTOR_STEP_UP
+//       SECOND_FACTOR_STEP_UP, SECOND_FACTOR_ENROLMENT_REQUIRED
 //   404 NOT_FOUND
 //   409 ALREADY_MEMBER, INVITATION_OPEN, INVITATION_CLOSED, ACCOUNT_EXISTS, LAST_ADMIN,
 //       LAST_OPERATOR, API_KEY_NOT_ACTIVE, CUSTOMER_ALREADY_ONBOARDED, NOT_A_RESELLER,
 //       RESELLER_NESTING, RESELLER_HAS_CUSTOMERS, ALREADY_LINKED, USER_NOT_ACTIVE,
 //       DELETION_NOT_REQUESTED, CREDIT_REMAINING, CREDIT_CHANGED,
 //       WORKSPACE_DELETED, CONCURRENT_CHANGE (try again), SECOND_FACTOR_ENABLED,
-//       SECOND_FACTOR_NOT_ENABLED, SECOND_FACTOR_NOT_STARTED, SECOND_FACTOR_OWN
+//       SECOND_FACTOR_NOT_ENABLED, SECOND_FACTOR_NOT_STARTED, SECOND_FACTOR_OWN,
+//       SECOND_FACTOR_MANDATORY
 //   410 LINK_EXPIRED (download link)
 //   429 TOO_MANY_ATTEMPTS (details.retryAfterSeconds)
 //   503 SERVICE_UNAVAILABLE

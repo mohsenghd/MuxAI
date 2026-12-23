@@ -650,6 +650,16 @@ export class CapacityReservationsService {
     }
   }
 
+  /** Reservations in RECONCILE, and when the oldest of them was parked; `null` = there is none. */
+  async waitingForOperator(): Promise<{ count: number; oldestSince: Date | null }> {
+    const { _count, _min } = await this.prisma.client.supplyCapacityReservation.aggregate({
+      where: { state: 'RECONCILE' },
+      _count: true,
+      _min: { closedAt: true },
+    });
+    return { count: _count, oldestSince: _min.closedAt };
+  }
+
   private recover(reservationId: string): Promise<'released' | 'reconciled' | null> {
     return inTransaction(this.prisma.client, async (tx) => {
       const reservation = await this.lock(tx, reservationId);

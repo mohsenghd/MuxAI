@@ -26,9 +26,9 @@ const RATES_AFTER_TERM = {
 /**
  * Tells every active operator about a provider that ran low, failed or recovered, about supplier
  * subscriptions that end soon or have ended, about supply that costs more than its price allows,
- * about what a new term did to the cost rates of its account, and about an exchange rate that
- * expires. The rows have no workspace; NotificationController shows them only while the user is an
- * operator.
+ * about what a new term did to the cost rates of its account, about an exchange rate that expires,
+ * and once a day about held credit and held supplier capacity that wait for an operator. The rows
+ * have no workspace; NotificationController shows them only while the user is an operator.
  */
 @Injectable()
 export class PlatformNotifications implements OnModuleInit {
@@ -80,6 +80,14 @@ export class PlatformNotifications implements OnModuleInit {
         expired ? 'billing.exchange_rate_expired' : 'billing.exchange_rate_expiring',
         expiresAt ?? 'undated',
         expiresAt === null ? {} : { expiresAt },
+      ),
+    );
+    // Repeated by every run of the sweepers while any hold waits: the first one of a UTC day counts.
+    this.events.subscribe('holds.waiting_for_operator', ({ side, count, oldestSince, occurredAt }) =>
+      this.notifyOperators(
+        side === 'customer' ? 'holds.customer_waiting' : 'holds.capacity_waiting',
+        occurredAt.slice(0, 'YYYY-MM-DD'.length),
+        { count, oldestSince },
       ),
     );
   }

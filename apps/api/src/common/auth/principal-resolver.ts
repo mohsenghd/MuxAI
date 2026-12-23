@@ -11,6 +11,10 @@ export abstract class PrincipalResolver {
   abstract resolveSession(request: FastifyRequest): Promise<SessionPrincipal | null>;
   /** Resolve the API key principal, or null when the key is missing, unknown, revoked or expired. */
   abstract resolveApiKey(request: FastifyRequest): Promise<ApiKeyPrincipal | null>;
+  /** True for a platform operator without the second factor that operators must have here. */
+  mustEnrolSecondFactor(_principal: SessionPrincipal): Promise<boolean> {
+    return Promise.resolve(false);
+  }
   /** False when the user has a second factor and this session lacks a recent proof of it. */
   hasProvenSecondFactor(_principal: SessionPrincipal): Promise<boolean> {
     return Promise.resolve(true);

@@ -5,6 +5,7 @@ import { JOB_REGISTRY, type JobRegistry } from '@muxai/contracts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../common/tokens.ts';
 import { AlertsService } from '../alerts/alerts.service.ts';
 import { ExchangeRateAlertService } from '../alerts/exchange-rate-alert.service.ts';
+import { WaitingHoldsAlertService } from '../alerts/waiting-holds-alert.service.ts';
 import { ReservationsService } from '../charging/reservations.service.ts';
 import { CreditService } from '../ledger/credit.service.ts';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.ts';
@@ -26,6 +27,7 @@ export class BillingJobs implements OnModuleInit {
     private readonly subscriptions: SubscriptionsService,
     private readonly alerts: AlertsService,
     private readonly exchangeRate: ExchangeRateAlertService,
+    private readonly waitingHolds: WaitingHoldsAlertService,
     @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
     @Inject(PROCESS_ROLE) private readonly role: ProcessRole,
   ) {}
@@ -45,9 +47,14 @@ export class BillingJobs implements OnModuleInit {
   }
 
   async sweepReservations(): Promise<void> {
-    const { unsent, parked } = await this.reservations.sweepExpired();
-    if (unsent > 0) this.logger.log(`${String(unsent)} holds of unsent requests released`);
-    if (parked > 0) this.logger.warn(`${String(parked)} expired holds need reconciliation`);
+    try {
+      const { unsent, parked } = await this.reservations.sweepExpired();
+      if (unsent > 0) this.logger.log(`${String(unsent)} holds of unsent requests released`);
+      if (parked > 0) this.logger.warn(`${String(parked)} expired holds need reconciliation`);
+    } finally {
+      // Also after a failed sweep: what was parked before still waits.
+      await this.waitingHolds.announce();
+    }
   }
 
   async expireCredit(): Promise<void> {

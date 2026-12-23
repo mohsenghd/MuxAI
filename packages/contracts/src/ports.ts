@@ -248,6 +248,23 @@ export type DomainEvent =
       expiresAt: string | null;
       expired: boolean;
       occurredAt: string;
+    }
+  /**
+   * For platform operators: holds that only an operator can resolve are waiting. `customer` =
+   * customer credit of requests whose outcome is unknown (reservation state RECONCILE), `capacity` =
+   * supplier capacity reservations in RECONCILE. Published by the sweeper of each side on every run
+   * while any are waiting; the consumer announces it once a day (UTC) per side.
+   */
+  | {
+      type: 'holds.waiting_for_operator';
+      side: 'customer' | 'capacity';
+      count: number;
+      /**
+       * When the oldest of them was parked. For a customer hold parked by the sweep it is the
+       * hold's expiry, up to a sweep interval (or the worker's downtime) before the parking.
+       */
+      oldestSince: string;
+      occurredAt: string;
     };
 
 export type DomainEventType = DomainEvent['type'];

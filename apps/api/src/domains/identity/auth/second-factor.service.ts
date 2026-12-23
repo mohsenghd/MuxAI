@@ -1,7 +1,9 @@
 // Optional TOTP second factor with recovery codes. Off by default; once a user turns it on, signing
-// in needs it, and sensitive operator actions need a recent proof in the same session.
+// in needs it, and sensitive operator actions need a recent proof in the same session. Where
+// OPERATOR_SECOND_FACTOR requires it, a platform operator without one cannot do those actions.
 import { randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
+import { operatorSecondFactorRequired, type Env } from '@muxai/config';
 import {
   AppError,
   CLOCK,
@@ -18,6 +20,7 @@ import type { Prisma } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { sha256Hex } from '../../../common/security/crypto.ts';
 import { base32, matchTotp, newTotpSecret, otpauthUrl } from '../../../common/security/totp.ts';
+import { ENV } from '../../../common/tokens.ts';
 import { AuditService } from '../audit/audit.service.ts';
 import { lockUser, shareWorkspacesOf } from '../database.ts';
 import { AttemptLimiter } from './attempt-limiter.ts';
@@ -44,6 +47,7 @@ export class SecondFactorService {
     private readonly audit: AuditService,
     @Inject(CREDENTIAL_VAULT_PORT) private readonly vault: CredentialVaultPort,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(ENV) private readonly env: Env,
   ) {}
 
   async status(principal: SessionPrincipal): Promise<SecondFactorDto> {
@@ -60,6 +64,11 @@ export class SecondFactorService {
       recoveryCodesLeft: await db.recoveryCode.count({ where: { userId, usedAt: null } }),
       provenUntil: until > this.clock.now().getTime() ? new Date(until).toISOString() : null,
     };
+  }
+
+  /** A platform operator without the second factor that operators must have here. */
+  async mustEnrol(principal: SessionPrincipal): Promise<boolean> {
+    return this.isMandatory(principal) && !(await this.status(principal)).enabled;
   }
 
   /** True without a second factor. */
@@ -167,6 +176,8 @@ export class SecondFactorService {
   }
 
   async disable(principal: SessionPrincipal, input: DisableSecondFactor, client: ClientInfo): Promise<SecondFactorDto> {
+    if (this.isMandatory(principal))
+      throw AppError.conflict('SECOND_FACTOR_MANDATORY', 'Platform operators cannot turn off two-step sign-in');
     await this.assertPassword(principal.userId, input.password, client);
     await this.withRedeemed(principal, input.code, client, async (tx) => {
       await this.remove(tx, principal.userId);
@@ -191,6 +202,10 @@ export class SecondFactorService {
   }
 
   // ---------- Helpers ----------
+
+  private isMandatory({ isPlatformOperator }: SessionPrincipal): boolean {
+    return isPlatformOperator && operatorSecondFactorRequired(this.env);
+  }
 
   /** Runs `change` in one transaction with using up the code, which also proves the session. */
   private withRedeemed<T extends object | true>(
