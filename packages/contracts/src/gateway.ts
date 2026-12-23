@@ -112,11 +112,55 @@ export interface UpstreamContext {
   requestId: string;
 }
 
+// ---------- Media (image, speech, transcription, video) ----------
+// Usage and prices reuse the existing dimensions: images / audioSeconds / videoSeconds with
+// perImage / perAudioSecond / perVideoSecond.
+export const MEDIA_OPERATIONS = ['image', 'speech', 'transcription', 'video'] as const;
+export type MediaOperation = (typeof MEDIA_OPERATIONS)[number];
+
+export interface MediaFile {
+  data: Uint8Array;
+  mediaType: string;
+}
+
+export type CanonicalMediaRequest =
+  /** `source` makes it an edit; `size` is 'WxH'. */
+  | { type: 'image'; model: string; prompt: string; count: number; size?: string; source?: MediaFile; mask?: MediaFile }
+  | { type: 'speech'; model: string; text: string; voice?: string }
+  /** `durationSeconds` is measured on the server, never taken from the client. */
+  | { type: 'transcription'; model: string; audio: MediaFile; durationSeconds: number; language?: string }
+  | { type: 'video'; model: string; prompt: string; durationSeconds: number; size?: string; source?: MediaFile };
+
+export interface CanonicalMediaResult {
+  files: MediaFile[];
+  /** Transcription text. */
+  text?: string;
+  usage: NormalizedUsage;
+  /** Set by the orchestrator after settlement. */
+  charged?: NanoUsd;
+  /** Produced by the local demo provider: every consumer must label it as demo. */
+  demo: boolean;
+}
+
+export interface MediaSupport {
+  operations: MediaOperation[];
+  imageEdit?: boolean;
+  sizes?: string[];
+  voices?: string[];
+  maxCount?: number;
+  maxDurationSeconds?: number;
+}
+
 export interface ProviderAdapter {
   readonly kind: ProviderKind;
   /** Adapters always stream internally; a non-streaming response is the collected stream. */
   chat(req: CanonicalChatRequest, ctx: UpstreamContext): AsyncIterable<CanonicalStreamEvent>;
   embed?(req: CanonicalEmbeddingRequest, ctx: UpstreamContext): Promise<CanonicalEmbeddingResult>;
+  media?(
+    req: CanonicalMediaRequest,
+    ctx: UpstreamContext,
+    onProgress?: (percent: number) => void,
+  ): Promise<CanonicalMediaResult>;
   healthCheck(ctx: UpstreamContext): Promise<{ ok: boolean; latencyMs: number; detail?: string }>;
 }
 
@@ -163,6 +207,8 @@ export interface ModelDescriptor {
   prices: UnitPrices | null;
   /** True when the model is served by the labelled local demo provider. */
   demo: boolean;
+  /** Media operations the model supports; `null` for chat and embedding models. */
+  media: MediaSupport | null;
 }
 
 export interface GatewayCallOptions {
@@ -171,6 +217,10 @@ export interface GatewayCallOptions {
   requestId: string;
   signal?: AbortSignal;
   surface?: 'studio_chat' | 'studio_playground' | 'studio_compare' | 'studio_assistant' | 'studio_media';
+}
+
+export interface MediaCallOptions extends GatewayCallOptions {
+  onProgress?: (percent: number) => void;
 }
 
 /** Used in-process by AI Studio. Runs the full authorize -> route -> settle sequence. */
@@ -187,6 +237,23 @@ export interface GatewayClient {
   ): Promise<CanonicalEmbeddingResult>;
   listModels(principal: Principal): Promise<ModelDescriptor[]>;
   estimate(req: CanonicalChatRequest, principal: Principal, funding: Funding): Promise<NanoUsd>;
+  /** One call for image, speech, transcription and video. Reserve -> execute -> settle like chat. */
+  media(
+    req: CanonicalMediaRequest,
+    principal: Principal,
+    opts: MediaCallOptions,
+  ): Promise<CanonicalMediaResult>;
+  estimateMedia(req: CanonicalMediaRequest, principal: Principal, funding: Funding): Promise<NanoUsd>;
+}
+
+/**
+ * Lets billing ask the gateway about expired holds (token GATEWAY_DISPATCH).
+ * Atomically gives up the requests that never reached a provider and returns their IDs: from
+ * then on they never will, so their holds can be released. An ID missing from the result was
+ * dispatched or is unknown: keep it for operator review. Repeatable.
+ */
+export interface GatewayDispatchPort {
+  claimUndispatched(requestIds: string[]): Promise<Set<string>>;
 }
 
 export type RateLimitScope = 'workspace' | 'member' | 'api_key' | 'model' | 'plan';

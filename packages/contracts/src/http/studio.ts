@@ -74,7 +74,7 @@ export const temporaryChatSchema = z.object({
   messages: z
     .array(z.object({ role: z.enum(['user', 'assistant']), text: prompt.min(1) }))
     .min(1)
-    .max(100)
+    .max(400)
     .refine((m) => m[m.length - 1]?.role === 'user', 'the last message must be from the user'),
 });
 export type TemporaryChat = z.infer<typeof temporaryChatSchema>;
@@ -139,6 +139,8 @@ export interface ChatMessageDto {
   /** USD string; null when the charge of this answer is not known here (see usage reports). */
   charged: string | null;
   errorCode: string | null;
+  /** Older messages that were not sent to the model for this answer (context window). */
+  omittedMessages: number;
   finishReason: string | null;
   attachments: AttachmentDto[];
   createdAt: string;
@@ -192,6 +194,8 @@ export type StudioStreamEvent =
       messageId: string | null;
       model: string;
       demo: boolean;
+      /** Older history messages not sent because they did not fit the model's context window. */
+      omittedMessages: number;
     }
   | { type: 'delta'; text: string }
   | { type: 'reasoning'; text: string }

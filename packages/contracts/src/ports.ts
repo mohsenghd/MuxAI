@@ -9,6 +9,7 @@ export const ENTITLEMENT_PORT = Symbol.for('muxai.EntitlementPort');
 export const PRICING_PORT = Symbol.for('muxai.PricingPort');
 export const GATEWAY_CLIENT = Symbol.for('muxai.GatewayClient');
 export const RATE_LIMIT_PORT = Symbol.for('muxai.RateLimitPort');
+export const GATEWAY_DISPATCH = Symbol.for('muxai.GatewayDispatchPort');
 export const DIRECTORY_PORT = Symbol.for('muxai.DirectoryPort');
 export const ACCESS_PORT = Symbol.for('muxai.AccessPort');
 export const AUDIT_PORT = Symbol.for('muxai.AuditPort');

@@ -21,6 +21,8 @@ export const envSchema = z.object({
   API_KEY_PEPPER: z.string().min(32),
   /** Base64 of 32 random bytes; AES-256-GCM key for provider credentials. */
   CREDENTIALS_ENCRYPTION_KEY: z.string().min(40),
+  /** Decrypt-only keys kept during rotation: comma-separated base64, 32 bytes each. */
+  CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: z.string().optional(),
   STORAGE_DIR: z.string().default('./storage'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   SESSION_IDLE_MINUTES: z.coerce.number().int().positive().default(60 * 24),

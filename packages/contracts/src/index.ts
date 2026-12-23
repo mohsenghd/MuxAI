@@ -11,6 +11,8 @@
 // 0.1.2  CanonicalStreamEvent 'usage' gains optional `charged` (set by the orchestrator after settle).
 // 0.1.3  AuditPort.record takes optional { transaction } (atomic audit); GatewayError code 'service_unavailable' (503);
 //        DomainEvent gains 'workspace.deleted' and 'user.deleted'.
+// 0.1.4  Media: CanonicalMediaRequest/Result, MediaSupport, ProviderAdapter.media?, ModelDescriptor.media,
+//        GatewayClient.media/estimateMedia; GatewayDispatchPort (token GATEWAY_DISPATCH).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

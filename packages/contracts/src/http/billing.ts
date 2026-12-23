@@ -11,6 +11,8 @@
 //   GET    /api/billing/usage                          page of UsageRecordDto
 // Workspace ADMIN
 //   GET    /api/billing/transactions                   page of LedgerTransactionDto
+//   GET    /api/billing/volume-discount                -> WorkspaceVolumeDiscountDto
+//   GET    /api/billing/exports/:kind?from&to          CSV download, kind = transactions|usage|payments
 //   GET    /api/billing/lots                           -> CreditLotDto[] (credit left, by kind and expiry)
 //   GET    /api/billing/payments                       page of PaymentDto (a reseller's purchase history too)
 //   POST   /api/billing/payments                       createPaymentRequestSchema -> PaymentDetailsDto
@@ -47,6 +49,8 @@
 // Reseller (ADMIN of a reseller workspace). Customer list and onboarding: /api/reseller/customers.
 //   GET    /api/reseller/credit                        -> ResellerCreditDto (balance, distributable, customers)
 //   GET    /api/reseller/credit/customers/:id/usage    -> ResellerCustomerUsageDto (aggregates only)
+//   GET    /api/reseller/credit/customers/:id/exports/:kind?from&to  CSV of a linked customer, without
+//          users, API keys, request IDs and bank references
 //   GET    /api/reseller/credit/transfers              page of TransferDto
 //   POST   /api/reseller/credit/transfers              createTransferRequestSchema -> TransferDto
 //
@@ -73,6 +77,10 @@
 //   POST   /api/admin/pricing/withdraw                 withdrawPriceRequestSchema -> AdminPriceDto
 //          A withdrawn WORKSPACE or RESELLER price falls back to the next list; PUBLIC: not sold.
 //   PUT    /api/admin/pricing/models/:modelId/margin   setModelMarginRequestSchema -> AdminPriceDto
+//          Publishing below the minimum price of an active route: 409 PRICE_BELOW_MINIMUM
+//          (details.violations) unless overrideMinimumPrice is set with a note.
+//   GET    /api/admin/pricing/volume-discounts?workspaceId -> VolumeDiscountDto (that scope's own schedule)
+//   POST   /api/admin/pricing/volume-discounts         publishVolumeDiscountRequestSchema -> VolumeDiscountDto
 //   GET    /api/admin/billing/settings                 -> BillingSettingsDto
 //   PATCH  /api/admin/billing/settings                 updateBillingSettingsRequestSchema -> BillingSettingsDto
 //          Includes seller and payee (bank) details. Unset fields are null: show "not configured".
@@ -86,6 +94,8 @@
 //          Reverses the unspent part of a PAYMENT, GRANT or TRANSFER.
 //   POST   /api/admin/billing/usage/:id/refund         refundRequestSchema -> AdminTransactionDto
 //   GET    /api/admin/billing/summary?from&to&workspaceId -> FinancialSummaryDto
+//   GET    /api/admin/billing/report?groupBy&from&to&workspaceId -> FinancialReportDto (up to 366 days)
+//   GET    /api/admin/billing/exports/:kind?workspaceId&from&to  CSV download
 //
 // Operator: reconciliation
 //   GET    /api/admin/billing/reconciliation           -> LedgerCheckDto (runs the invariant query)
@@ -104,12 +114,14 @@
 //       PAYMENT_NOT_DECIDABLE, PAYMENT_NOT_EDITABLE, PAYMENT_UNDER_REVIEW, PLAN_NOT_AVAILABLE,
 //       SUBSCRIPTION_NOT_ACTIVE, SUBSCRIPTION_CANCELLED, RENEWAL_ALREADY_REQUESTED, SEAT_OCCUPIED,
 //       USER_ALREADY_SEATED, INSUFFICIENT_TRANSFERABLE_CREDIT (details.transferable), NOT_REFUNDABLE,
-//       NOT_REVERSIBLE (details.available), ALREADY_RESOLVED, MODEL_NOT_PRICED
+//       NOT_REVERSIBLE (details.available), ALREADY_RESOLVED, MODEL_NOT_PRICED,
+//       PRICE_BELOW_MINIMUM (details.violations)
 //   429 BUDGET_EXCEEDED (details.scope, resetAt), SPENDING_CAP_REACHED (details.scope 'api_key')
 import { z } from 'zod';
 import { isoDateTime, pageQuerySchema } from './common.ts';
 import { RATE_LIMIT_WINDOWS } from '../billing.ts';
 import {
+  parseNanoUsd,
   moneyStringSchema,
   nonNegativeMoneyStringSchema,
   wholeAmountStringSchema,
@@ -194,6 +206,8 @@ export const usageRecordDtoSchema = z.object({
   reasoningTokens: z.number().int(),
   charged: nonNegativeMoneyStringSchema,
   priceVersionId: z.string(),
+  /** Volume discount applied to the prices of that version. */
+  discountBps: z.number().int(),
   usageSource: z.enum(['provider', 'estimated', 'unknown']),
 });
 export type UsageRecordDto = z.infer<typeof usageRecordDtoSchema>;
@@ -366,6 +380,11 @@ export const budgetDtoSchema = z.object({
   reserved: nonNegativeMoneyStringSchema,
   /** Never negative. */
   remaining: nonNegativeMoneyStringSchema,
+  /**
+   * Used beyond the limit. Possible when the provider reports more usage than the request had
+   * reserved, or when the limit was lowered. New requests are refused until it is zero.
+   */
+  overLimit: nonNegativeMoneyStringSchema,
   /** MONTHLY resets on the first of the month, 00:00 UTC. NONE counts from when it was set. */
   period: budgetPeriodSchema,
   resetAt: isoDateTime.nullable(),
@@ -639,6 +658,19 @@ const scopeMessage = {
   message: 'workspaceId is required exactly when scope is not PUBLIC',
   path: ['workspaceId'],
 };
+const minimumPriceOverride = {
+  /**
+   * Accept a price below the minimum for the target margin. Needs a note; audited. Requests are
+   * still routed only to suppliers that meet the margin, so the model may become unavailable.
+   */
+  overrideMinimumPrice: z.boolean().optional(),
+};
+const overrideHasNote = (v: {
+  overrideMinimumPrice?: boolean | undefined;
+  note?: string | undefined;
+}) => !v.overrideMinimumPrice || !!v.note;
+const overrideMessage = { message: 'an override needs a note', path: ['note'] };
+
 export const publishPriceRequestSchema = z
   .object({
     ...priceTarget,
@@ -646,16 +678,74 @@ export const publishPriceRequestSchema = z
     targetMarginBps: marginBpsSchema.nullable().optional(),
     /** Default: immediately. */
     effectiveAt: isoDateTime.optional(),
+    ...minimumPriceOverride,
   })
-  .refine(scopeMatches, scopeMessage);
+  .refine(scopeMatches, scopeMessage)
+  .refine(overrideHasNote, overrideMessage);
 export type PublishPriceRequest = z.infer<typeof publishPriceRequestSchema>;
 export const withdrawPriceRequestSchema = z.object(priceTarget).refine(scopeMatches, scopeMessage);
 export type WithdrawPriceRequest = z.infer<typeof withdrawPriceRequestSchema>;
-export const setModelMarginRequestSchema = z.object({
-  /** `null` = use the global default. Publishes a new public version with unchanged prices. */
-  targetMarginBps: marginBpsSchema.nullable(),
-});
+export const setModelMarginRequestSchema = z
+  .object({
+    /** `null` = use the global default. Publishes a new public version with unchanged prices. */
+    targetMarginBps: marginBpsSchema.nullable(),
+    note: z.string().trim().max(300).optional(),
+    ...minimumPriceOverride,
+  })
+  .refine(overrideHasNote, overrideMessage);
 export type SetModelMarginRequest = z.infer<typeof setModelMarginRequestSchema>;
+/** Discount on wallet-funded usage by what the workspace has spent in the current UTC month. */
+export const volumeDiscountTierSchema = z.object({
+  minMonthlySpend: boundedMoneySchema,
+  discountBps: z.number().int().min(1).max(9_999),
+});
+const volumeTiersSchema = z
+  .array(volumeDiscountTierSchema)
+  .max(20)
+  .refine(
+    (tiers) =>
+      tiers.every((tier, i) => {
+        const previous = tiers[i - 1];
+        return (
+          !previous ||
+          (parseNanoUsd(tier.minMonthlySpend) > parseNanoUsd(previous.minMonthlySpend) &&
+            tier.discountBps > previous.discountBps)
+        );
+      }),
+    'spend and discount must increase from tier to tier',
+  );
+export const volumeDiscountDtoSchema = z.object({
+  /** null = never configured. */
+  id: z.string().nullable(),
+  /** null = the schedule for every workspace without its own. */
+  workspaceId: z.string().nullable(),
+  tiers: z.array(volumeDiscountTierSchema),
+  note: z.string().nullable(),
+  createdAt: isoDateTime.nullable(),
+});
+export type VolumeDiscountDto = z.infer<typeof volumeDiscountDtoSchema>;
+export const publishVolumeDiscountRequestSchema = z
+  .object({
+    workspaceId: z.string().min(1).nullable(),
+    /** Ascending. Empty = no discount. */
+    tiers: volumeTiersSchema,
+    note: z.string().trim().max(300).optional(),
+    ...minimumPriceOverride,
+  })
+  .refine(overrideHasNote, overrideMessage);
+export type PublishVolumeDiscountRequest = z.infer<typeof publishVolumeDiscountRequestSchema>;
+export const volumeDiscountQuerySchema = z.object({ workspaceId: z.string().min(1).optional() });
+export type VolumeDiscountQuery = z.infer<typeof volumeDiscountQuerySchema>;
+/** What a workspace admin sees. */
+export const workspaceVolumeDiscountDtoSchema = z.object({
+  tiers: z.array(volumeDiscountTierSchema),
+  /** Wallet-funded usage of the current UTC month, net of refunds. */
+  monthlySpend: nonNegativeMoneyStringSchema,
+  currentDiscountBps: z.number().int(),
+  resetAt: isoDateTime,
+});
+export type WorkspaceVolumeDiscountDto = z.infer<typeof workspaceVolumeDiscountDtoSchema>;
+
 export const currentPricesQuerySchema = z
   .object({ scope: priceScopeSchema.default('PUBLIC'), workspaceId: z.string().min(1).optional() })
   .refine(scopeMatches, scopeMessage);
@@ -831,10 +921,75 @@ export const financialSummaryDtoSchema = z.object({
   grossProfit: moneyStringSchema,
   /** null without revenue. */
   grossMarginBps: z.number().int().nullable(),
-  /** Wallet balances plus unrecognized subscription revenue, as of now or `to`. */
+  /** Credit in customer wallets, as of now or `to`. */
+  walletLiability: nonNegativeMoneyStringSchema,
+  /** Subscription payments not yet recognized as revenue, as of now or `to`. */
+  deferredRevenue: nonNegativeMoneyStringSchema,
+  /** walletLiability + deferredRevenue. */
   creditLiability: nonNegativeMoneyStringSchema,
 });
 export type FinancialSummaryDto = z.infer<typeof financialSummaryDtoSchema>;
+
+export const reportGroupSchema = z.enum(['day', 'model', 'provider', 'workspace']);
+export type ReportGroup = z.infer<typeof reportGroupSchema>;
+export const financialReportQuerySchema = z
+  .object({
+    groupBy: reportGroupSchema,
+    /** Inclusive; default: 30 days before `to`. */
+    from: isoDateTime.optional(),
+    /** Exclusive; default: now. */
+    to: isoDateTime.optional(),
+    workspaceId: z.string().min(1).optional(),
+  })
+  .refine((q) => !q.from || !q.to || q.from < q.to, {
+    message: 'from must precede to',
+    path: ['from'],
+  });
+export type FinancialReportQuery = z.infer<typeof financialReportQuerySchema>;
+export const financialReportRowSchema = z.object({
+  /** UTC date, model ID, provider ID or workspace ID. Provider '' = no supplier was reached. */
+  key: z.string(),
+  /** Workspace name; otherwise the key. */
+  label: z.string(),
+  requests: z.number().int(),
+  /** Paid usage minus refunds of it. */
+  usageRevenue: moneyStringSchema,
+  /** Recognized straight-line. Always zero when grouped by model or provider. */
+  subscriptionRevenue: moneyStringSchema,
+  promoUsage: nonNegativeMoneyStringSchema,
+  writtenOff: nonNegativeMoneyStringSchema,
+  supplierCost: nonNegativeMoneyStringSchema,
+  pendingCostRecords: z.number().int(),
+  grossProfit: moneyStringSchema,
+  grossMarginBps: z.number().int().nullable(),
+});
+export type FinancialReportRow = z.infer<typeof financialReportRowSchema>;
+export const financialReportDtoSchema = z.object({
+  from: isoDateTime,
+  to: isoDateTime,
+  groupBy: reportGroupSchema,
+  /** Rows add up to these totals, with `unallocatedSubscriptionRevenue`. */
+  totals: financialSummaryDtoSchema,
+  rows: z.array(financialReportRowSchema),
+  /** Subscription revenue that belongs to no single model or provider. Zero by day and workspace. */
+  unallocatedSubscriptionRevenue: moneyStringSchema,
+});
+export type FinancialReportDto = z.infer<typeof financialReportDtoSchema>;
+
+// ====================================================================== CSV exports
+export const exportKindSchema = z.enum(['transactions', 'usage', 'payments']);
+export type ExportKind = z.infer<typeof exportKindSchema>;
+export const exportQuerySchema = z.object({
+  from: isoDateTime.optional(),
+  /** Exclusive; default: now. */
+  to: isoDateTime.optional(),
+});
+export type ExportQuery = z.infer<typeof exportQuerySchema>;
+export const adminExportQuerySchema = exportQuerySchema.extend({
+  /** Default: every workspace. */
+  workspaceId: z.string().min(1).optional(),
+});
+export type AdminExportQuery = z.infer<typeof adminExportQuerySchema>;
 
 // ====================================================================== reconciliation
 export const ledgerCheckDtoSchema = z.object({
