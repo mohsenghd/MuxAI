@@ -2,35 +2,34 @@
 // A7 and A9 on PostgreSQL.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  emptyUsage,
   supplyCostRateSchema,
   type FinancialReportDto,
   type RouteAttempt,
-  type SupplyAccountEconomicsDto,
   type SupplyCostRateDto,
-  type UnitPrices,
 } from '@muxai/contracts';
 import {
   attempt,
-  authorizeInput,
   call,
-  cents,
   expectReconciled,
-  fund,
   id,
   operator,
   pricedModel,
-  providerUsage,
   USD,
 } from '../../billing/harness.ts';
 import {
   addAccount,
+  economicsOf,
+  fixed,
+  fundedWorkspace,
   BASE,
   line,
+  PLANNING,
   recordTerm,
+  serveOn,
   startSupplyHarness,
   term120,
   termInput,
+  uniform,
   type SupplyHarness,
 } from './harness.ts';
 
@@ -46,61 +45,18 @@ afterAll(async () => {
   await h.close();
 });
 
-const all = (price: bigint): UnitPrices => ({
-  input: price,
-  cachedInput: price,
-  cacheWrite: price,
-  output: price,
-});
+const all = uniform;
 const FREE = all(0n);
-/** $0.40 per 1M tokens at a customer price of $1. */
-const PLANNING = all(400_000_000n);
-
-const fixed = (accountId: string, over: Partial<RouteAttempt> = {}): RouteAttempt =>
-  attempt({
-    supplyAccountId: accountId,
-    costBasis: 'FIXED_CAPACITY',
-    landedUnitCosts: FREE,
-    planningUnitCosts: PLANNING,
-    costRateId: 'rate_1',
-    ...over,
-  });
-
 /** Settles one request of `usdCents` and returns its record. */
-async function serve(
+const serve = (
   ws: string,
   usdCents: number,
   attempts: RouteAttempt[],
   known = true,
   model = modelId,
-) {
-  const auth = await h.billing.authorize(authorizeInput(ws, model, cents(usdCents)));
-  const usage = known ? providerUsage({ outputTokens: cents(usdCents) }) : emptyUsage('unknown');
-  await h.billing.settle({
-    reservationId: auth.reservationId,
-    usage,
-    outcome: 'completed',
-    attempts: attempts.map((a) => (a.result === 'success' && known ? { ...a, usage } : a)),
-  });
-  return h.prisma.usageRecord.findUniqueOrThrow({
-    where: { reservationId: auth.reservationId },
-    include: { attempts: { orderBy: { position: 'asc' } } },
-  });
-}
-async function funded(usdCents: number): Promise<string> {
-  const ws = id('ws');
-  await fund(h, ws, usdCents);
-  return ws;
-}
-const economics = async (accountId: string, query = '') =>
-  (
-    await call<SupplyAccountEconomicsDto>(
-      h,
-      operator,
-      'GET',
-      `${BASE}/accounts/${accountId}/economics${query}`,
-    )
-  ).data;
+) => serveOn(h, { ws, model, usdCents, attempts, known });
+const funded = (usdCents: number) => fundedWorkspace(h, usdCents);
+const economics = (accountId: string, query = '') => economicsOf(h, accountId, query);
 
 describe('settlement of a fixed-capacity attempt', () => {
   it('costs nothing more; the planning figure is stored apart', async () => {
@@ -364,6 +320,13 @@ describe('account economics', () => {
       grossMarginBps: 4783,
       returnOnCostBps: 9167,
       pendingCostRecords: 0,
+      consumedTokens: '235000000',
+      usageSource: 'MEASURED',
+      confidence: 'HIGH',
+      unknownUsageAttempts: 0,
+      grossProfitBasis: 'FULL',
+      costPerMillionTokens: '0.510638298',
+      revenuePerMillionTokens: '0.978723404',
     };
     const total = await economics(account.id);
     expect(total.actual).toEqual(expected);

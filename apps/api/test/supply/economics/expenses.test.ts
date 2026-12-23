@@ -166,7 +166,8 @@ describe('append-only', () => {
         periodStart: new Date(0),
         periodEnd: new Date(1),
         line: 'UNUSED',
-        allocatedCost: 1n,
+        unit: 'TOKENS_TOTAL',
+        allocatedCost: 0n,
       },
     });
     for (const table of ['supply_expenses', 'supply_cost_rates', 'supply_revenue_allocations']) {

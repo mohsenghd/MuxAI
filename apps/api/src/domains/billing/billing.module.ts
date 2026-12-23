@@ -27,6 +27,7 @@ import { ManualBankTransfer, PAYMENT_PROVIDER } from './payments/payment-provide
 import { PaymentsService } from './payments/payments.service.ts';
 import { MinimumPriceGuard } from './pricing/minimum-price.guard.ts';
 import { VolumeDiscountsService } from './pricing/volume-discounts.service.ts';
+import { PriceLimitsService } from './pricing/price-limits.service.ts';
 import { PricingService } from './pricing/pricing.service.ts';
 import { CustomerReportsController } from './reports/customer-reports.controller.ts';
 import { CustomerReportsService } from './reports/customer-reports.service.ts';
@@ -37,6 +38,7 @@ import { WalletReportsService } from './reports/wallet-reports.service.ts';
 import { ResellerCreditController } from './reseller/reseller-credit.controller.ts';
 import { ResellerCreditService } from './reseller/reseller-credit.service.ts';
 import { BillingSettingsService } from './settings.service.ts';
+import { PRICE_LIMITS_PORT } from './supply-ports.ts';
 import { EntitlementService } from './subscriptions/entitlement.service.ts';
 import { PlansService } from './subscriptions/plans.service.ts';
 import { SubscriptionsController } from './subscriptions/subscriptions.controller.ts';
@@ -50,6 +52,7 @@ const services = [
   VolumeDiscountsService,
   MinimumPriceGuard,
   PricingService,
+  PriceLimitsService,
   BudgetsService,
   QuoteService,
   ReservationsService,
@@ -92,7 +95,8 @@ const services = [
     { provide: BILLING_PORT, useExisting: BillingService },
     { provide: PRICING_PORT, useExisting: PricingService },
     { provide: ENTITLEMENT_PORT, useExisting: EntitlementService },
+    { provide: PRICE_LIMITS_PORT, useExisting: PriceLimitsService },
   ],
-  exports: [...services, BILLING_PORT, PRICING_PORT, ENTITLEMENT_PORT],
+  exports: [...services, BILLING_PORT, PRICING_PORT, ENTITLEMENT_PORT, PRICE_LIMITS_PORT],
 })
 export class BillingDomainModule {}

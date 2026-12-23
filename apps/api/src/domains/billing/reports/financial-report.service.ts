@@ -1,6 +1,7 @@
 // The financial summary broken down by day, model, supplier, route or workspace. Rows are computed from
 // usage records, refund transactions and paid terms, and always add up to the summary.
 import { Inject, Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   CLOCK,
   DIRECTORY_PORT,
@@ -9,6 +10,8 @@ import {
   type DirectoryPort,
   type FinancialReportDto,
   type FinancialReportRow,
+  parseNanoUsd,
+  type FinancialSummaryDto,
   type NanoUsd,
   type ReportGroup,
 } from '@muxai/contracts';
@@ -16,6 +19,8 @@ import { grossMarginBps, grossProfit } from '@muxai/billing';
 import { Prisma } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import type { Column } from '../exports/csv.ts';
+import { optionalPort } from '../gateway-ports.ts';
+import { SUPPLY_FINANCIALS_PORT, type SupplyFinancialsPort } from '../supply-ports.ts';
 import { reportRange } from './range.ts';
 import { readTokens, TOKEN_SUMS, type TokenRow } from './tokens.ts';
 import {
@@ -77,6 +82,7 @@ export class FinancialReportService {
     private readonly summary: FinancialSummaryService,
     @Inject(DIRECTORY_PORT) private readonly directory: DirectoryPort,
     @Inject(CLOCK) private readonly clock: Clock,
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   async report(query: {
@@ -142,6 +148,30 @@ export class FinancialReportService {
       volume: await this.volume(from, to, workspaceIds),
       rows: sorted.map(([key, figures]) => toRow(key, names.get(key) ?? key, figures)),
       unallocatedSubscriptionRevenue: formatNanoUsd(unallocated),
+      supply: workspaceIds ? null : await this.supplySection(from, to, totals),
+    };
+  }
+
+  /** The fixed price of capacity: an expense of the range, not of any request or row. */
+  private async supplySection(
+    from: Date,
+    to: Date,
+    totals: FinancialSummaryDto,
+  ): Promise<FinancialReportDto['supply']> {
+    const port = optionalPort<SupplyFinancialsPort>(this.moduleRef, SUPPLY_FINANCIALS_PORT);
+    if (!port) return null;
+    const { fixed, invoicedFees, accounts } = await port.costBetween(from, to);
+    const revenue = parseNanoUsd(totals.netServiceRevenue);
+    const cost = parseNanoUsd(totals.supplierCost) + fixed + invoicedFees;
+    return {
+      requestProfitBasis: 'CONTRIBUTION_BEFORE_FIXED_CAPACITY_COST',
+      fixedCapacityCost: formatNanoUsd(fixed),
+      invoicedUsageFees: formatNanoUsd(invoicedFees),
+      grossProfitAfterFixedCapacity: formatNanoUsd(grossProfit(revenue, cost)),
+      grossMarginAfterFixedCapacityBps: toMarginNumber(
+        totals.pendingCostRecords > 0 ? null : grossMarginBps(revenue, cost),
+      ),
+      accounts,
     };
   }
 

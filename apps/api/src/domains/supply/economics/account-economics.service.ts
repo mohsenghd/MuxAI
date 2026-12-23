@@ -1,23 +1,43 @@
 // Result of one supply account: joins the procurement book with the usage it served. Reads only.
 import { Inject, Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   AppError,
   CLOCK,
   formatNanoUsd,
   type Clock,
+  type QuotaUnit,
   type SupplyAccountEconomicsDto,
   type SupplyAccountEconomicsQuery,
 } from '@muxai/contracts';
 import {
   accountResult,
+  consumedUnits,
+  dailyAverage,
+  perMillionUnits,
+  projectForward,
   purchaseCost,
+  ratioBps,
   recognizedFixedExpense,
   recognizedIncrementalExpense,
+  targetRevenue,
   totalLandedCost,
+  totalTokens,
 } from '@muxai/billing';
 import { PrismaService } from '../../../common/prisma.service.ts';
-import { ExpenseBook } from './expense-book.ts';
+import { optionalPort } from '../../billing/gateway-ports.ts';
+import { PRICE_LIMITS_PORT, type PriceLimitsPort } from '../../billing/supply-ports.ts';
+import { AccountUsageService, sumUsage, type UsageTotals } from './account-usage.service.ts';
+import { capacityFigure, governingWindow, SupplyCapacityLookup } from './capacity-view.ts';
+import { ExpenseBook, type RecordedTerm } from './expense-book.ts';
+import { certaintyOf, optionalAmount as optional, toBps } from './figures.ts';
 import { SupplyDirectoryLookup } from './supply-directory.ts';
+
+const DAY_MS = 86_400_000;
+export const TRAILING_DAYS = 7;
+
+const later = (a: Date, b: Date) => (a > b ? a : b);
+const earlier = (a: Date, b: Date) => (a < b ? a : b);
 
 @Injectable()
 export class AccountEconomicsService {
@@ -25,6 +45,9 @@ export class AccountEconomicsService {
     private readonly prisma: PrismaService,
     private readonly book: ExpenseBook,
     private readonly directory: SupplyDirectoryLookup,
+    private readonly accountUsage: AccountUsageService,
+    private readonly capacity: SupplyCapacityLookup,
+    private readonly moduleRef: ModuleRef,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -43,18 +66,20 @@ export class AccountEconomicsService {
     if (!account) throw AppError.notFound('Supply account not found');
     const termId = query.termId ?? null;
     // `to` is exclusive; one millisecond later includes what was written at this instant.
-    let window = { from: new Date(0), to: new Date(asOf.getTime() + 1) };
+    const until = new Date(asOf.getTime() + 1);
+    let window = { from: new Date(0), to: until };
     if (termId) {
       const term = await this.book.term(this.prisma.client, termId);
       if (term?.accountId !== accountId) throw AppError.notFound('Term not found');
       const { start, end } = term.period;
-      window = { from: start, to: end < window.to ? end : window.to };
+      window = { from: start, to: earlier(end, until) };
     }
-    const [entries, usage] = await Promise.all([
+    const [entries, usage, terms] = await Promise.all([
       this.prisma.client.supplyExpense.findMany({
         where: { accountId, ...(termId ? { termId } : {}) },
       }),
       this.usage(accountId, window.from, window.to),
+      this.book.terms(this.prisma.client, [accountId]),
     ]);
     const landedCost = totalLandedCost(entries);
     const recognizedExpense = recognizedFixedExpense(entries, asOf);
@@ -67,6 +92,15 @@ export class AccountEconomicsService {
     });
     // An unknown cost is not zero: no ratio is stated while one is open.
     const stated = (bps: bigint | null) => (usage.pending > 0 ? null : toBps(bps));
+    const tokens = totalTokens(usage.quantities);
+    const prices = optionalPort<PriceLimitsPort>(this.moduleRef, PRICE_LIMITS_PORT);
+    const targetMarginBps = query.targetMarginBps ?? (await prices?.defaultTargetMarginBps()) ?? 0;
+
+    const term = termId
+      ? terms.find((t) => t.termId === termId)
+      : terms.findLast((t) => t.start <= asOf && t.end > asOf);
+    const own = term && (await this.termUse(term, until));
+    const forecast = own && term.end > asOf ? await this.forecast(term, own, asOf) : null;
     return {
       accountId,
       accountName: account.displayName,
@@ -81,10 +115,29 @@ export class AccountEconomicsService {
         promoUsage: formatNanoUsd(usage.promo),
         subscriptionUsageValue: formatNanoUsd(usage.subscription),
         grossProfit: formatNanoUsd(result.grossProfit),
+        grossProfitBasis: 'FULL',
         grossMarginBps: stated(result.grossMarginBps),
         returnOnCostBps: stated(result.returnOnCostBps),
         pendingCostRecords: usage.pending,
+        consumedTokens: tokens.toString(),
+        ...certaintyOf(usage),
+        costPerMillionTokens: optional(perMillionUnits(recognizedExpense, tokens)),
+        revenuePerMillionTokens: optional(perMillionUnits(usage.revenue, tokens)),
       },
+      targets: {
+        breakEvenRevenue: formatNanoUsd(landedCost),
+        targetMarginBps,
+        targetRevenue:
+          landedCost < 0n ? null : optional(targetRevenue(landedCost, targetMarginBps)),
+      },
+      utilization: own?.utilization ?? null,
+      capacity: query.asOf ? null : await this.capacityNow(accountId),
+      forecast,
+      forecastUnavailable: forecast
+        ? null
+        : term && term.end > asOf && term.start <= asOf
+          ? 'NOT_ENOUGH_DATA'
+          : 'NO_CURRENT_TERM',
       planning: {
         allocatedCost: formatNanoUsd(usage.allocated),
         unallocatedAttempts: usage.unallocated,
@@ -92,73 +145,98 @@ export class AccountEconomicsService {
     };
   }
 
-  /**
-   * Revenue belongs to the account whose attempt served the request (or failed it last), usage fees
-   * to each account that caused them. A cost an operator stated later goes to the attempt that was
-   * open, as in the financial report.
-   */
-  private async usage(accountId: string, from: Date, to: Date) {
-    const [row] = await this.prisma.client.$queryRaw<
-      {
-        revenue: string;
-        promo: string;
-        subscription: string;
-        fees: string;
-        pending: number;
-        allocated: string;
-        unallocated: number;
-      }[]
-    >`
-      WITH own AS (
-        SELECT usage_record_id AS id, COALESCE(SUM(supplier_cost), 0) AS known,
-               BOOL_OR(supplier_cost IS NULL) AS open, COALESCE(SUM(allocated_cost), 0) AS allocated,
-               COUNT(*) FILTER (WHERE cost_basis::text = 'FIXED_CAPACITY' AND allocated_cost IS NULL) AS unallocated
-        FROM usage_attempts WHERE supply_account_id = ${accountId} GROUP BY usage_record_id
-      ),
-      records AS (
-        SELECT u.*, own.known AS own_known, own.open AS own_open, own.allocated, own.unallocated,
-               COALESCE((SELECT SUM(a.supplier_cost) FROM usage_attempts a
-                         WHERE a.usage_record_id = u.id), 0) AS known,
-               (SELECT a.supply_account_id IS NOT DISTINCT FROM ${accountId} FROM usage_attempts a
-                WHERE a.usage_record_id = u.id
-                ORDER BY (a.result = 'success') DESC, a.position DESC LIMIT 1) AS served,
-               (SELECT a.supply_account_id IS NOT DISTINCT FROM ${accountId} FROM usage_attempts a
-                WHERE a.usage_record_id = u.id AND a.supplier_cost IS NULL
-                ORDER BY (a.result = 'success') DESC, a.position DESC LIMIT 1) AS holds_open
-        FROM own JOIN usage_records u ON u.id = own.id
-        WHERE u.created_at >= ${from} AND u.created_at < ${to}
-      )
-      SELECT
-        COALESCE(SUM(charged_paid - refunded_paid) FILTER (WHERE served), 0)::text AS revenue,
-        COALESCE(SUM(charged_promo - (refunded - refunded_paid))
-          FILTER (WHERE served AND funding::text = 'WALLET'), 0)::text AS promo,
-        COALESCE(SUM(charged - refunded)
-          FILTER (WHERE served AND funding::text = 'SUBSCRIPTION'), 0)::text AS subscription,
-        COALESCE(SUM(CASE
-          WHEN supplier_cost IS NULL THEN own_known
-          WHEN supplier_cost >= known THEN
-            own_known + CASE WHEN COALESCE(holds_open, served) THEN supplier_cost - known ELSE 0 END
-          WHEN served THEN supplier_cost
-          ELSE 0 END), 0)::text AS fees,
-        (COUNT(*) FILTER (WHERE supplier_cost IS NULL AND own_open))::int AS pending,
-        COALESCE(SUM(allocated), 0)::text AS allocated,
-        COALESCE(SUM(unallocated), 0)::int AS unallocated
-      FROM records`;
+  private async usage(accountId: string, from: Date, to: Date): Promise<UsageTotals> {
+    return sumUsage(await this.accountUsage.lines(this.prisma.client, [accountId], from, to));
+  }
+
+  private async capacityNow(accountId: string): Promise<SupplyAccountEconomicsDto['capacity']> {
+    const view = (await this.capacity.availability([accountId]))?.get(accountId);
+    if (!view) return null;
+    const window = governingWindow(view);
     return {
-      revenue: BigInt(row?.revenue ?? '0'),
-      promo: BigInt(row?.promo ?? '0'),
-      subscription: BigInt(row?.subscription ?? '0'),
-      fees: BigInt(row?.fees ?? '0'),
-      pending: row?.pending ?? 0,
-      allocated: BigInt(row?.allocated ?? '0'),
-      unallocated: row?.unallocated ?? 0,
+      admits: view.admits,
+      confidence: view.confidence,
+      governing: window && capacityFigure(window),
+    };
+  }
+
+  /** The term's allowance as its rate card states it, against MuxAI's own metering. */
+  private async termUse(term: RecordedTerm, until: Date) {
+    const [rate, usage] = await Promise.all([
+      this.prisma.client.supplyCostRate.findFirst({
+        where: { termId: term.termId, createdAt: { lt: until } },
+        orderBy: { sequence: 'desc' },
+      }),
+      this.usage(term.accountId, term.start, earlier(term.end, until)),
+    ]);
+    if (!rate) return { usage, consumed: null, unit: null, allowance: 0n, utilization: null };
+    const unit = rate.allowanceUnit as QuotaUnit;
+    const { allowance } = rate;
+    const consumed = consumedUnits(usage.quantities, unit);
+    const { usageSource, confidence } = certaintyOf(usage);
+    return {
+      usage,
+      consumed,
+      unit,
+      allowance,
+      utilization: {
+        termId: term.termId,
+        unit,
+        allowance: allowance.toString(),
+        consumed: consumed?.toString() ?? null,
+        remaining:
+          consumed === null ? null : (allowance > consumed ? allowance - consumed : 0n).toString(),
+        utilizationBps: consumed === null ? null : toBps(ratioBps(consumed, allowance)),
+        usageSource,
+        confidence,
+      },
+    };
+  }
+
+  /** At the pace of the last days. `null` before a full day of the term has been observed. */
+  private async forecast(
+    term: RecordedTerm,
+    own: Awaited<ReturnType<AccountEconomicsService['termUse']>>,
+    asOf: Date,
+  ): Promise<SupplyAccountEconomicsDto['forecast']> {
+    const from = later(term.start, new Date(asOf.getTime() - TRAILING_DAYS * DAY_MS));
+    if (asOf.getTime() - from.getTime() < DAY_MS) return null;
+    const [recent, entries] = await Promise.all([
+      this.usage(term.accountId, from, new Date(asOf.getTime() + 1)),
+      this.prisma.client.supplyExpense.findMany({ where: { termId: term.termId } }),
+    ]);
+    const atEnd = (soFar: bigint, observed: bigint) =>
+      soFar + projectForward(observed, { from, to: asOf }, term.end);
+    const revenue = atEnd(own.usage.revenue, recent.revenue);
+    const fees =
+      atEnd(own.usage.fees, recent.fees) + recognizedIncrementalExpense(entries, term.end);
+    const profit = revenue - totalLandedCost(entries) - fees;
+    const units = own.unit && consumedUnits(recent.quantities, own.unit);
+    let unused: bigint | null = null;
+    if (own.consumed !== null && units !== null) {
+      const used = atEnd(own.consumed, units);
+      unused = own.allowance > used ? own.allowance - used : 0n;
+    }
+    return {
+      basis: 'TRAILING_DAILY_AVERAGE',
+      termId: term.termId,
+      termEndsAt: term.end.toISOString(),
+      observedFrom: from.toISOString(),
+      daysRemaining: wholeDays(asOf, term.end),
+      averageDailyTokens: (
+        dailyAverage(totalTokens(recent.quantities), from, asOf) ?? 0n
+      ).toString(),
+      estimatedUnusedUnits: unused?.toString() ?? null,
+      estimatedUnusedBps: unused === null ? null : toBps(ratioBps(unused, own.allowance)),
+      projectedRevenue: formatNanoUsd(revenue),
+      projectedGrossProfit: formatNanoUsd(profit),
+      grossProfitBasis: 'FULL',
+      projectedGrossMarginBps:
+        own.usage.pending + recent.pending > 0 ? null : toBps(ratioBps(profit, revenue)),
     };
   }
 }
 
-/** A tiny revenue against a large cost: keep the ratio within safe integers. */
-function toBps(bps: bigint | null): number | null {
-  if (bps === null) return null;
-  const min = -2_147_483_648n;
-  return Number(bps < min ? min : bps); // non-money: basis points
-}
+/** A started day counts. */
+export const wholeDays = (from: Date, to: Date): number =>
+  to <= from ? 0 : Math.ceil((to.getTime() - from.getTime()) / DAY_MS); // non-money: days

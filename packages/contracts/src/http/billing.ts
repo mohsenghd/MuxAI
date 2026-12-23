@@ -1213,6 +1213,35 @@ export const financialReportDtoSchema = z.object({
   rows: z.array(financialReportRowSchema),
   /** Subscription revenue that belongs to no single model, provider or route. Zero by day and workspace. */
   unallocatedSubscriptionRevenue: moneyStringSchema,
+  /**
+   * Fixed-price supply in the range. The profits above are contributions before this cost; here it is
+   * taken off once, for the whole range. `null` for one workspace, which carries no fixed cost, and
+   * without the supply domain.
+   */
+  supply: z
+    .object({
+      /** Label of the request-level profits above. */
+      requestProfitBasis: z.literal('CONTRIBUTION_BEFORE_FIXED_CAPACITY_COST'),
+      /** Fixed cost recognized in the range. */
+      fixedCapacityCost: moneyStringSchema,
+      /** Usage fees invoiced apart from the requests, recognized in the range. */
+      invoicedUsageFees: moneyStringSchema,
+      /** `totals.grossProfit` less the two. */
+      grossProfitAfterFixedCapacity: moneyStringSchema,
+      /** Rounded down like every margin here; `null` without revenue or while a cost is pending. */
+      grossMarginAfterFixedCapacityBps: z.number().int().nullable(),
+      accounts: z.array(
+        z.object({
+          /** `null` = cost recorded for an agreement. */
+          accountId: z.string().nullable(),
+          accountName: z.string().nullable(),
+          fixedCapacityCost: moneyStringSchema,
+          invoicedUsageFees: moneyStringSchema,
+        }),
+      ),
+    })
+    .nullable()
+    .optional(),
 });
 export type FinancialReportDto = z.infer<typeof financialReportDtoSchema>;
 

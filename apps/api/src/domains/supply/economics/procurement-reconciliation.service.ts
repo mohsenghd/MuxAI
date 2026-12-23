@@ -3,6 +3,8 @@
 import { Injectable } from '@nestjs/common';
 import type { SupplyReconciliationDto } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
+import { closedMonthsTotal } from './allocations.service.ts';
+import type { Tx } from './database.ts';
 import { ExpenseBook } from './expense-book.ts';
 
 export type ProcurementDifference = SupplyReconciliationDto['differences'][number];
@@ -81,9 +83,40 @@ export class ProcurementReconciliationService {
             });
           }
         }
+        differences.push(...(await closedMonthDifferences(tx)));
         return differences;
       },
       { isolationLevel: 'RepeatableRead', timeout: 60_000 },
     );
   }
+}
+
+/** Closed months of an account add up to the cost recognized by the end of the last one. */
+async function closedMonthDifferences(tx: Tx): Promise<ProcurementDifference[]> {
+  const closed = await tx.supplyRevenueAllocation.groupBy({
+    by: ['accountId'],
+    _sum: { allocatedCost: true },
+    _max: { periodEnd: true, createdAt: true },
+  });
+  const entries = await tx.supplyExpense.findMany({
+    where: { accountId: { in: closed.map((row) => row.accountId) } },
+  });
+  return closed.flatMap(({ accountId, _sum, _max }) => {
+    const { periodEnd, createdAt } = _max;
+    if (!periodEnd || !createdAt) return [];
+    const expected = closedMonthsTotal(
+      entries.filter((entry) => entry.accountId === accountId),
+      { periodEnd, createdAt },
+    );
+    const actual = _sum.allocatedCost ?? 0n;
+    if (actual === expected) return [];
+    return [
+      {
+        check: 'period_allocation' as const,
+        subject: accountId,
+        expected: expected.toString(),
+        actual: actual.toString(),
+      },
+    ];
+  });
 }

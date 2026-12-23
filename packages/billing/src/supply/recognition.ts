@@ -60,12 +60,19 @@ export function straightLineRecognized(
  * Expense recognized up to `asOf`. Straight-line entries of the same service period are added up
  * before the division: a term's tax and fees must not lose a nano-USD each.
  */
-export function recognizedExpense(entries: readonly ExpenseEntry[], asOf: Date): NanoUsd {
-  let recognized = 0n;
+export const recognizedExpense = (entries: readonly ExpenseEntry[], asOf: Date): NanoUsd =>
+  recognized(entries, asOf, (paidAt) => paidAt <= asOf);
+
+function recognized(
+  entries: readonly ExpenseEntry[],
+  asOf: Date,
+  isPaid: (paidAt: Date) => boolean,
+): NanoUsd {
+  let total = 0n;
   const periods = new Map<string, { start: Date; end: Date; total: NanoUsd }>();
   for (const entry of entries) {
     if (entry.recognition === 'IMMEDIATE') {
-      if (entry.paidAt <= asOf) recognized += entry.amount;
+      if (isPaid(entry.paidAt)) total += entry.amount;
       continue;
     }
     const { servicePeriodStart: start, servicePeriodEnd: end } = entry;
@@ -75,11 +82,29 @@ export function recognizedExpense(entries: readonly ExpenseEntry[], asOf: Date):
     period.total += entry.amount;
     periods.set(key, period);
   }
-  for (const { start, end, total } of periods.values()) {
-    recognized += straightLineRecognized(total, start, end, asOf);
+  for (const period of periods.values()) {
+    total += straightLineRecognized(period.total, period.start, period.end, asOf);
   }
-  return recognized;
+  return total;
 }
+
+/**
+ * Fixed cost recognized before `boundary`, the end (exclusive) of a period. The cost of a period is
+ * the difference of its two boundaries, so adjacent periods add up without gap or overlap.
+ */
+export const fixedExpenseBefore = (entries: readonly ExpenseEntry[], boundary: Date): NanoUsd =>
+  recognized(entries.filter(isFixed), boundary, (paidAt) => paidAt < boundary);
+
+/** Invoiced usage fees recognized before `boundary`. */
+export const incrementalExpenseBefore = (
+  entries: readonly ExpenseEntry[],
+  boundary: Date,
+): NanoUsd =>
+  recognized(
+    entries.filter((entry) => !isFixed(entry)),
+    boundary,
+    (paidAt) => paidAt < boundary,
+  );
 
 /** Fixed cost of the capacity recognized up to `asOf`; usage fees are separate. */
 export const recognizedFixedExpense = (entries: readonly ExpenseEntry[], asOf: Date): NanoUsd =>

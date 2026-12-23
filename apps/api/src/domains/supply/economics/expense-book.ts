@@ -107,6 +107,27 @@ const identity = (row: Prisma.SupplyExpenseCreateManyInput | SupplyExpense): str
     ),
   ].join('|');
 
+/**
+ * Orders new entries and period closes of an account, so `createdAt` says which entries a closed
+ * month has seen. Held until the caller's transaction ends.
+ */
+export async function lockAccounts(tx: Tx, accountIds: readonly (string | null)[]): Promise<void> {
+  const known = [...new Set(accountIds.filter((id) => id !== null))].sort();
+  for (const id of known) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`supply.expenses:${id}`}, 0))`;
+  }
+}
+
+/** A term as recorded with its purchase. */
+export interface RecordedTerm {
+  termId: string;
+  accountId: string;
+  agreementId: string | null;
+  start: Date;
+  end: Date;
+  landedCost: NanoUsd;
+}
+
 @Injectable()
 export class ExpenseBook {
   constructor(@Inject(CLOCK) private readonly clock: Clock) {}
@@ -119,6 +140,10 @@ export class ExpenseBook {
     tx: Tx,
     entries: readonly NewExpense[],
   ): Promise<{ rows: SupplyExpense[]; created: number }> {
+    await lockAccounts(
+      tx,
+      entries.map((entry) => entry.accountId),
+    );
     const wanted = entries.map((entry) => toRow(entry, this.clock.now()));
     // ON CONFLICT DO NOTHING: a unique violation would abort the caller's transaction. It waits for
     // a concurrent writer of the same key, whose entry the next statement then sees.
@@ -147,6 +172,7 @@ export class ExpenseBook {
     original: SupplyExpense,
     by: { userId: string; reason: string },
   ): Promise<SupplyExpense | null> {
+    await lockAccounts(tx, [original.accountId]);
     const { originalAmount } = original;
     const idempotencyKey = `reversal:${original.id}`;
     const { count } = await tx.supplyExpense.createMany({
@@ -179,6 +205,37 @@ export class ExpenseBook {
     const costs = new Map(termIds.map((id) => [id, 0n]));
     for (const row of sums) if (row.termId) costs.set(row.termId, row._sum.amount ?? 0n);
     return costs;
+  }
+
+  /** Every term with a net recorded cost, earliest first. */
+  async terms(db: Reader, accountIds: readonly string[] | null): Promise<RecordedTerm[]> {
+    const rows = await db.supplyExpense.findMany({
+      where: {
+        termId: { not: null },
+        ...(accountIds ? { accountId: { in: [...accountIds] } } : {}),
+        kind: { not: 'INCREMENTAL_USAGE' },
+        // A reversed entry and its reversal cancel out, and its period may have been the mistake.
+        reversalOfId: null,
+        reversal: null,
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const terms = new Map<string, RecordedTerm>();
+    const landed = new Map<string, NanoUsd>();
+    for (const row of rows) {
+      const { termId, accountId, servicePeriodStart: start, servicePeriodEnd: end } = row;
+      if (!termId || !accountId) continue;
+      landed.set(termId, (landed.get(termId) ?? 0n) + row.amount);
+      const purchase = row.kind === 'PURCHASE' || row.kind === 'RENEWAL';
+      if (start && end && (purchase || !terms.has(termId))) {
+        const { agreementId } = row;
+        terms.set(termId, { termId, accountId, agreementId, start, end, landedCost: 0n });
+      }
+    }
+    return [...terms.values()]
+      .map((term) => ({ ...term, landedCost: landed.get(term.termId) ?? 0n }))
+      .filter((term) => term.landedCost > 0n)
+      .sort((a, b) => a.start.getTime() - b.start.getTime());
   }
 
   /** Account, agreement and service period of a term, as recorded with its purchase. */

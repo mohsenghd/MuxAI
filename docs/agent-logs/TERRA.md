@@ -256,3 +256,35 @@ Decisions:
 
 Open: margin breaches, forecasts, renewals economics, planning, overview, period close, Tests 11, 12, 15
 (Wave 2); H5 (Wave 3). Not tested against the real inventory module, only with a fake directory.
+
+## TERRA report — Phase 2 Wave 2: unit economics, period close, margin breaches, planning, overview
+
+Work completed:
+- `accounts/:id/economics` complete: targets, utilization, live capacity, per-1M figures, separate `forecast`.
+- Months are closed by the job `supply.close-periods` into `supply_revenue_allocations` (idempotent per
+  account and month, advisory lock); `accounts/:id/allocations` shows closed or provisional months.
+- `margin/breaches` and the event `supply.margin_breach`; `procurement/plan`; `overview`;
+  `economics/summary`; `supply` section in the financial report.
+- Tests 11 (`margin`, `margin-routing`), 12 (`settlement`), 15 (`reporting`), plus `periods`, `planning`.
+
+Tests: `packages/billing` 78 passed; `test/supply/economics` 50 passed; `test/supply/inventory` 59 passed; `test/billing` 229 passed; each on
+a fresh `--push` database.
+
+Decisions:
+- A period is a UTC month, closed one hour after it ends, never reopened. A cost recorded later for a closed
+  month goes into the next open one. New check `period_allocation` in the procurement reconciliation.
+- Summary, overview and financial report accrue a late cost to the days it belongs to, so for a closed
+  month they can differ from the stored allocation until the next close.
+- `supply_revenue_allocations.unit` is new. Units that usage cannot show (credits, custom, inference units)
+  are shared out by planning value.
+- An account in several pools is one row (`SEVERAL_POOLS`), not one per pool.
+- Billing and supply economics meet only in `domains/billing/supply-ports.ts` (two tokens).
+- ExpenseBook takes a per-account advisory lock, so `createdAt` orders entries against closes.
+
+- Requested by SOL: every supply figure with a profit carries `grossProfitBasis` (a model row is
+  `BEFORE_UNUSED_CAPACITY_COST`), consumption carries source, confidence and unknown attempts, the server
+  owns the per-1M figures, summary totals carry `purchaseCost` and `landedCost` of what was in service.
+- Pricing screens: a capacity route has no cost per route; show planning rate plus fees, as a planning figure.
+
+Open: provider of a capacity route (`RouteCost.providerId`), reliability (no read method on the health
+port), requests that were refused are not part of the demand. H5 and the billing side of H1 are Wave 3.

@@ -70,3 +70,13 @@ export const formatUnitCosts = (costs: UnitPrices): PriceListDto =>
   Object.fromEntries(
     Object.entries(costs).map(([key, value]) => [key, formatNanoUsd(value as NanoUsd)]),
   ) as PriceListDto;
+
+/** What the margin guard compares with a price: planning rate plus fee, per dimension. */
+export function effectiveCostsOf(row: SupplyCostRate): UnitPrices {
+  const planning = planningCostsOf(row);
+  const fees = feesOf(row);
+  const dimensions = [...Object.keys(planning), ...Object.keys(fees)] as (keyof UnitPrices)[];
+  return Object.fromEntries(
+    dimensions.map((key) => [key, (planning[key] ?? 0n) + (fees[key] ?? 0n)]),
+  ) as unknown as UnitPrices;
+}

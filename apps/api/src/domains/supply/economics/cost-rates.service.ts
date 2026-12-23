@@ -20,6 +20,7 @@ import { Prisma, type SupplyCostRate } from '@muxai/database';
 import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { ExpenseBook } from './expense-book.ts';
+import { MarginBreachesService } from './margin-breaches.service.ts';
 import { SupplyDirectoryLookup, unknownReference } from './supply-directory.ts';
 import {
   feeColumns,
@@ -38,6 +39,7 @@ export class CostRatesService {
     private readonly prisma: PrismaService,
     private readonly book: ExpenseBook,
     private readonly directory: SupplyDirectoryLookup,
+    private readonly breaches: MarginBreachesService,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -81,6 +83,8 @@ export class CostRatesService {
     const allowance = BigInt(body.allowance);
     const fees = body.incrementalUnitCosts ? parseUnitCosts(body.incrementalUnitCosts) : NO_FEES;
     const versionId = randomUUID();
+
+    const [replaced = null] = await this.versionsInForce([accountId], validFrom);
 
     await this.prisma.client.$transaction(async (tx) => {
       const term = await this.book.term(tx, termId);
@@ -158,6 +162,7 @@ export class CostRatesService {
         { transaction: tx },
       );
     });
+    await this.breaches.announce(accountId, versionId, replaced);
     const [rows, current] = await Promise.all([
       this.prisma.client.supplyCostRate.findMany({
         where: { versionId },
@@ -168,12 +173,15 @@ export class CostRatesService {
     return rows.map((row) => toDto(row, current));
   }
 
-  /** The version in force now of each account; the same rule as `effectiveUnitCosts`. */
-  private async versionsInForce(accountIds: string[] | null): Promise<Set<string>> {
+  /** The version in force of each account; the same rule as `effectiveUnitCosts`. */
+  private async versionsInForce(
+    accountIds: string[] | null,
+    at = this.clock.now(),
+  ): Promise<Set<string>> {
     const only = accountIds ? Prisma.sql`AND account_id = ANY(${accountIds})` : Prisma.empty;
     const rows = await this.prisma.client.$queryRaw<{ versionId: string }[]>`
       SELECT DISTINCT ON (account_id) version_id AS "versionId"
-      FROM supply_cost_rates WHERE valid_from <= ${this.clock.now()} ${only}
+      FROM supply_cost_rates WHERE valid_from <= ${at} ${only}
       ORDER BY account_id, valid_from DESC, sequence DESC`;
     return new Set(rows.map((row) => row.versionId));
   }

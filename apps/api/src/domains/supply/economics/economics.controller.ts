@@ -5,24 +5,37 @@ import {
   recordSupplyExpenseSchema,
   reverseSupplyExpenseSchema,
   supplyAccountEconomicsQuerySchema,
+  supplyAllocationQuerySchema,
   supplyCostRateQuerySchema,
+  supplyEconomicsSummaryQuerySchema,
   supplyExpenseQuerySchema,
+  supplyMarginBreachQuerySchema,
+  supplyProcurementPlanQuerySchema,
   type Clock,
   type CreateSupplyCostRate,
   type Principal,
   type RecordSupplyExpense,
   type ReverseSupplyExpense,
   type SupplyAccountEconomicsQuery,
+  type SupplyAllocationQuery,
   type SupplyCostRateQuery,
+  type SupplyEconomicsSummaryQuery,
   type SupplyExpenseQuery,
+  type SupplyMarginBreachQuery,
+  type SupplyProcurementPlanQuery,
   type SupplyReconciliationDto,
 } from '@muxai/contracts';
 import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { AccountEconomicsService } from './account-economics.service.ts';
+import { AllocationsService } from './allocations.service.ts';
 import { CostRatesService } from './cost-rates.service.ts';
 import { ExpensesService } from './expenses.service.ts';
+import { MarginBreachesService } from './margin-breaches.service.ts';
+import { SupplyOverviewService } from './overview.service.ts';
+import { ProcurementPlanService } from './procurement-plan.service.ts';
 import { ProcurementReconciliationService } from './procurement-reconciliation.service.ts';
+import { SupplySummaryService } from './summary.service.ts';
 
 @RequireOperator()
 @Controller('api/admin/supply')
@@ -31,6 +44,11 @@ export class SupplyEconomicsController {
     private readonly expenses: ExpensesService,
     private readonly rates: CostRatesService,
     private readonly economics: AccountEconomicsService,
+    private readonly allocations: AllocationsService,
+    private readonly summaries: SupplySummaryService,
+    private readonly overviews: SupplyOverviewService,
+    private readonly breaches: MarginBreachesService,
+    private readonly plans: ProcurementPlanService,
     private readonly reconciliation: ProcurementReconciliationService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -76,6 +94,40 @@ export class SupplyEconomicsController {
     @Query(new ZodPipe(supplyAccountEconomicsQuerySchema)) query: SupplyAccountEconomicsQuery,
   ) {
     return { data: await this.economics.forAccount(id, query) };
+  }
+
+  @Get('accounts/:id/allocations')
+  async accountAllocations(
+    @Param('id') id: string,
+    @Query(new ZodPipe(supplyAllocationQuerySchema)) query: SupplyAllocationQuery,
+  ) {
+    return { data: await this.allocations.forAccount(id, query) };
+  }
+
+  @Get('economics/summary')
+  async summary(
+    @Query(new ZodPipe(supplyEconomicsSummaryQuerySchema)) query: SupplyEconomicsSummaryQuery,
+  ) {
+    return { data: await this.summaries.summary(query) };
+  }
+
+  @Get('overview')
+  async overview() {
+    return { data: await this.overviews.overview() };
+  }
+
+  @Get('margin/breaches')
+  async marginBreaches(
+    @Query(new ZodPipe(supplyMarginBreachQuerySchema)) query: SupplyMarginBreachQuery,
+  ) {
+    return { data: await this.breaches.list(query) };
+  }
+
+  @Get('procurement/plan')
+  async procurementPlan(
+    @Query(new ZodPipe(supplyProcurementPlanQuerySchema)) query: SupplyProcurementPlanQuery,
+  ) {
+    return { data: await this.plans.plan(query) };
   }
 
   @Get('economics/reconciliation')

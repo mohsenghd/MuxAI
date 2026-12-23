@@ -880,10 +880,18 @@ export type SupplyWorkspaceProfileDto = z.infer<typeof supplyWorkspaceProfileSch
 //   POST   holds                            createSupplyHoldSchema -> SupplyHoldDto
 //   POST   holds/:id/lift                   liftSupplyHoldSchema -> SupplyHoldDto
 //   GET    capacity/invariants              -> CapacityInvariantDto[] (empty = correct)
+//   GET    quota-summaries?accountIds=a,b   -> AccountQuotaSummaryDto[] (at most 100; unknown IDs are missing)
+//   GET    usage?from&to&groupBy            -> SupplyUsageDto
+//          groupBy=group: usage of an account in nested groups appears in each of them, so rows
+//          may add up to more than `totals`.
+//   GET    capacity/reservations?state&accountId   page of CapacityReservationDto (newest first)
+//          state=RECONCILE: attempts whose result was lost; their whole hold counts as an estimate.
+//   POST   capacity/reservations/:id/resolve   resolveCapacityReservationSchema -> CapacityReservationDto
 //
-// Codes: 400 UNKNOWN_REFERENCE {field}, 409 QUOTA_ARCHIVED, HOLD_ALREADY_LIFTED.
+// Codes: 400 UNKNOWN_REFERENCE {field}, 409 QUOTA_ARCHIVED, HOLD_ALREADY_LIFTED,
+//   CAPACITY_NOT_IN_RECONCILE.
 import { ENFORCEMENT_HOLD_CAUSES, QUOTA_SCOPES, QUOTA_UNITS as quotaUnits } from '../supply.ts';
-import { QUOTA_WINDOW_KINDS, STALE_POLICIES } from '../supply.ts';
+import { CAPACITY_RESERVATION_STATES, QUOTA_WINDOW_KINDS, STALE_POLICIES } from '../supply.ts';
 import { wholeAmountStringSchema as quotaFigureSchema } from '../money.ts';
 
 const quotaAmount = z.string().regex(/^\d{1,18}$/, 'must be a whole number');
@@ -1039,6 +1047,10 @@ export const quotaWindowSchema = z.object({
   scopeId: z.string(),
   unit: z.enum(quotaUnits),
   windowKind: z.enum(QUOTA_WINDOW_KINDS),
+  /** Size of a FIXED or ROLLING window; otherwise `null`. */
+  windowSeconds: z.number().int().nullable(),
+  /** CALENDAR only. */
+  calendarUnit: z.enum(['DAY', 'WEEK', 'MONTH']).nullable(),
   modelIds: z.array(z.string()).nullable(),
   label: z.string().nullable(),
   allowance: quotaFigureSchema,
@@ -1094,6 +1106,23 @@ export const accountQuotaSchema = z.object({
 });
 export type AccountQuotaDto = z.infer<typeof accountQuotaSchema>;
 
+/** For lists of accounts: the quota without its windows, except the one with the least headroom. */
+export const accountQuotaSummarySchema = accountQuotaSchema
+  .omit({ windows: true, tightest: true })
+  .extend({
+    /** `null` when no limit is defined; such an account serves nothing. */
+    tightest: quotaWindowSchema.extend({ utilizationBps: z.number().int() }).nullable(),
+  });
+export type AccountQuotaSummaryDto = z.infer<typeof accountQuotaSummarySchema>;
+
+export const quotaSummariesQuerySchema = z.object({
+  accountIds: z
+    .string()
+    .transform((value) => [...new Set(value.split(',').filter(Boolean))])
+    .pipe(z.array(z.string().max(64)).min(1).max(100)),
+});
+export type QuotaSummariesQuery = z.output<typeof quotaSummariesQuerySchema>;
+
 export const accountQuotaQuerySchema = z.object({ modelId: z.string().min(1).max(200).optional() });
 
 export const confirmQuotaSchema = z.strictObject({
@@ -1135,7 +1164,7 @@ export type QuotaReconciliationQuery = z.output<typeof quotaReconciliationQueryS
 
 export const quotaReconciliationSchema = z.object({
   id: z.string(),
-  /** LATE_SETTLEMENT: the amounts of one reservation. Otherwise: of the whole window. */
+  /** With `reservationId`: the amounts of that attempt. Otherwise: of the whole window. */
   kind: z.enum(['SUPPLIER_REPORT', 'MANUAL', 'LATE_SETTLEMENT']),
   definitionId: z.string(),
   accountId: z.string(),
@@ -1179,6 +1208,117 @@ export const capacityInvariantSchema = z.object({
   actual: z.string(),
 });
 export type CapacityInvariantDto = z.infer<typeof capacityInvariantSchema>;
+
+export const capacityReservationQuerySchema = pageQuerySchema.extend({
+  state: z.enum(CAPACITY_RESERVATION_STATES).optional(),
+  accountId: z.string().min(1).max(64).optional(),
+});
+export type CapacityReservationQuery = z.output<typeof capacityReservationQuerySchema>;
+
+/** Supplier capacity taken for one attempt. Not customer money. */
+export const capacityReservationSchema = z.object({
+  id: z.string(),
+  requestId: z.string(),
+  attempt: z.number().int(),
+  accountId: z.string(),
+  agreementId: z.string(),
+  poolId: z.string().nullable(),
+  modelId: z.string(),
+  workspaceId: z.string(),
+  state: z.enum(CAPACITY_RESERVATION_STATES),
+  /** Stable code or the caller's note, for the operator. */
+  stateReason: z.string().nullable(),
+  /** The most the attempt may use. */
+  estimate: z.object({
+    requests: z.number().int(),
+    inputTokens: z.number().int(),
+    maxOutputTokens: z.number().int(),
+    images: z.number().int().optional(),
+    audioMs: z.number().int().optional(),
+    videoMs: z.number().int().optional(),
+  }),
+  /** `null` while nothing has been counted. */
+  usageSource: usageSourceSchema.nullable(),
+  confidence: usageConfidenceSchema.nullable(),
+  createdAt: isoDateTime,
+  /** `null` = nothing was sent to the supplier. */
+  dispatchedAt: isoDateTime.nullable(),
+  expiresAt: isoDateTime,
+  closedAt: isoDateTime.nullable(),
+  /** Action: 'resolve'. */
+  allowedActions: z.array(allowedActionSchema),
+});
+export type CapacityReservationDto = z.infer<typeof capacityReservationSchema>;
+
+const resolutionReason = z.string().trim().min(1).max(500);
+const usedAmount = z.number().int().nonnegative().max(1_000_000_000_000);
+export const resolveCapacityReservationSchema = z.discriminatedUnion('outcome', [
+  /** The supplier shows that the request never arrived: the estimate is taken back. */
+  z.strictObject({ outcome: z.literal('NOT_SENT'), reason: resolutionReason }),
+  /** Nothing better will be known. The figure stays an estimate. */
+  z.strictObject({ outcome: z.literal('KEEP_ESTIMATE'), reason: resolutionReason }),
+  /** Figures read at the supplier. */
+  z.strictObject({
+    outcome: z.literal('CONFIRM_USAGE'),
+    reason: resolutionReason,
+    requests: usedAmount.min(1).default(1),
+    inputTokens: usedAmount,
+    outputTokens: usedAmount,
+    images: usedAmount.default(0),
+    audioMs: usedAmount.default(0),
+    videoMs: usedAmount.default(0),
+  }),
+]);
+export type ResolveCapacityReservation = z.output<typeof resolveCapacityReservationSchema>;
+
+export const SUPPLY_USAGE_GROUPS = [
+  'account',
+  'pool',
+  'group',
+  'agreement',
+  'supplier',
+  'model',
+] as const;
+export const supplyUsageQuerySchema = z.object({
+  /** Inclusive. */
+  from: isoDateTime,
+  /** Exclusive. Default: now. */
+  to: isoDateTime.optional(),
+  groupBy: z.enum(SUPPLY_USAGE_GROUPS).default('account'),
+});
+export type SupplyUsageQuery = z.output<typeof supplyUsageQuerySchema>;
+
+const supplyUsageFigures = {
+  /** Attempts that reached the supplier. */
+  requests: quotaFigureSchema,
+  /** Cached input included. */
+  inputTokens: quotaFigureSchema,
+  outputTokens: quotaFigureSchema,
+  /** Attempts nobody counted: the most each of them may have used is in the figures. */
+  unknownUsageAttempts: quotaFigureSchema,
+  /** The weakest source of any part. */
+  usageSource: usageSourceSchema,
+  confidence: usageConfidenceSchema,
+};
+/** Counted by the capacity engine, by the time an attempt was settled. Not billing. */
+export const supplyUsageSchema = z.object({
+  from: isoDateTime,
+  to: isoDateTime,
+  /** Distance of the points of `series`. */
+  stepSeconds: z.number().int(),
+  totals: z.object(supplyUsageFigures),
+  rows: z.array(
+    z.object({
+      /** `null`: usage outside every pool or group. */
+      key: z.string().nullable(),
+      /** Accounts and suppliers only; `null` when unknown. */
+      label: z.string().nullable(),
+      ...supplyUsageFigures,
+    }),
+  ),
+  series: z.array(z.object({ at: isoDateTime, requests: quotaFigureSchema, tokens: quotaFigureSchema })),
+});
+export type SupplyUsageDto = z.infer<typeof supplyUsageSchema>;
 
 // ---------- NOVA: routing ----------
 //
@@ -1852,6 +1992,22 @@ export const supplyAccountEconomicsQuerySchema = z.object({
 });
 export type SupplyAccountEconomicsQuery = z.infer<typeof supplyAccountEconomicsQuerySchema>;
 
+/**
+ * FULL = after the fixed cost of the capacity and the usage fees.
+ * BEFORE_UNUSED_CAPACITY_COST = a model carries only the part it used; the rest is a row of its own.
+ */
+export const supplyProfitBasisSchema = z.enum(['FULL', 'BEFORE_UNUSED_CAPACITY_COST']);
+export type SupplyProfitBasis = z.infer<typeof supplyProfitBasisSchema>;
+/** How sure a consumption figure of MuxAI's own metering is. */
+const usageCertainty = {
+  /** ESTIMATED when part of the usage is an estimate. */
+  usageSource: z.enum(USAGE_SOURCES),
+  /** LOW while any usage is estimated or unknown. */
+  confidence: z.enum(USAGE_CONFIDENCE),
+  /** Attempts that reached the supplier without a usable usage figure: in no consumption figure. */
+  unknownUsageAttempts: z.number().int(),
+};
+
 export const supplyCapacityFigureSchema = z.object({
   definitionId: z.string(),
   unit: z.enum(QUOTA_UNITS),
@@ -1890,6 +2046,7 @@ export const supplyAccountEconomicsSchema = z.object({
     subscriptionUsageValue: moneyStringSchema,
     /** Revenue - recognized - incremental. An upper bound while `pendingCostRecords` is not 0. */
     grossProfit: moneyStringSchema,
+    grossProfitBasis: supplyProfitBasisSchema,
     /** `null` without revenue, and while `pendingCostRecords` is not 0. Rounded half up. */
     grossMarginBps: z.number().int().nullable(),
     /** Gross profit / landed cost; `null` without a cost, and while a cost is pending. */
@@ -1898,8 +2055,7 @@ export const supplyAccountEconomicsSchema = z.object({
     pendingCostRecords: z.number().int(),
     /** Input, cache and output tokens the account processed, failed attempts included. */
     consumedTokens: wholeAmountStringSchema,
-    /** Attempts that reached the supplier without a usable usage figure: not in `consumedTokens`. */
-    unknownUsageAttempts: z.number().int(),
+    ...usageCertainty,
     /** Recognized expense per 1M consumed tokens; `null` without tokens. */
     costPerMillionTokens: moneyStringSchema.nullable(),
     /** Attributed net revenue per 1M consumed tokens; `null` without tokens. */
@@ -1950,6 +2106,7 @@ export const supplyAccountEconomicsSchema = z.object({
       estimatedUnusedBps: z.number().int().nullable(),
       projectedRevenue: moneyStringSchema,
       projectedGrossProfit: moneyStringSchema,
+      grossProfitBasis: supplyProfitBasisSchema,
       projectedGrossMarginBps: z.number().int().nullable(),
     })
     .nullable(),
@@ -2056,12 +2213,18 @@ const supplyResultFigures = {
   promoUsage: moneyStringSchema,
   /** Information only, not revenue. */
   subscriptionUsageValue: moneyStringSchema,
-  /** After the fixed cost. An upper bound while `pendingCostRecords` is not 0. */
+  /** An upper bound while `pendingCostRecords` is not 0. */
   grossProfit: moneyStringSchema,
+  grossProfitBasis: supplyProfitBasisSchema,
   /** `null` without revenue, and while a cost is pending. */
   grossMarginBps: z.number().int().nullable(),
   pendingCostRecords: z.number().int(),
   consumedTokens: wholeAmountStringSchema,
+  ...usageCertainty,
+  /** `recognizedExpense` per 1M consumed tokens, rounded half up; `null` without tokens. */
+  costPerMillionTokens: moneyStringSchema.nullable(),
+  /** `attributedNetRevenue` per 1M consumed tokens, rounded half up; `null` without tokens. */
+  revenuePerMillionTokens: moneyStringSchema.nullable(),
 };
 export const supplyEconomicsRowSchema = z.object({
   /**
@@ -2081,7 +2244,17 @@ export const supplyEconomicsSummarySchema = z.object({
   from: isoDateTime,
   to: isoDateTime,
   /** Always the sum of the rows. By model, `pendingCostRecords` may be spread over several rows. */
-  totals: z.object(supplyResultFigures),
+  totals: z.object({
+    ...supplyResultFigures,
+    /**
+     * Whole cost of what was in service in the range: straight-line entries whose service period
+     * overlaps it, and immediate ones paid in it. `recognizedExpense` is the part that falls into the
+     * range, so these two do not add up over adjacent ranges. Purchases and renewals only.
+     */
+    purchaseCost: moneyStringSchema,
+    /** The same with taxes, verification and fees, less refunds and credits. */
+    landedCost: moneyStringSchema,
+  }),
   rows: z.array(supplyEconomicsRowSchema),
 });
 export type SupplyEconomicsSummaryDto = z.infer<typeof supplyEconomicsSummarySchema>;
@@ -2209,6 +2382,7 @@ export const supplyProcurementGroupSchema = z.object({
     incrementalExpense: moneyStringSchema,
     attributedNetRevenue: moneyStringSchema,
     grossProfit: moneyStringSchema,
+    grossProfitBasis: supplyProfitBasisSchema,
     grossMarginBps: z.number().int().nullable(),
     pendingCostRecords: z.number().int(),
   }),

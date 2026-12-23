@@ -131,6 +131,8 @@ model SupplyRevenueAllocation {
   line              SupplyAllocationLine
   modelId           String?              @map("model_id")
   workspaceId       String?              @map("workspace_id")
+  /// QUOTA_UNITS, or PLANNING_VALUE (nUSD at the planning rate) for allowances that usage cannot measure.
+  unit              String
   consumedUnits     BigInt               @default(0) @map("consumed_units")
   /// nUSD of recognized fixed cost.
   allocatedCost     BigInt               @map("allocated_cost")

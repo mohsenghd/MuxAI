@@ -295,7 +295,8 @@ export class PricingService implements PricingPort {
     return (await this.latest(listsFor(workspace))).filter((row) => !row.withdrawn);
   }
 
-  private async everyCurrentPrice(): Promise<PriceRow[]> {
+  /** The price in force of every list, public and private. */
+  async everyCurrentPrice(modelIds?: string[]): Promise<PriceRow[]> {
     const owners = await this.prisma.client.priceVersion.findMany({
       distinct: ['scope', 'scopeWorkspaceId'],
       select: { scope: true, scopeWorkspaceId: true },
@@ -305,7 +306,7 @@ export class PricingService implements PricingPort {
         ? { scope: 'PUBLIC' }
         : { scope, workspaceId: scopeWorkspaceId },
     );
-    return (await this.latest(lists)).filter((row) => !row.withdrawn);
+    return (await this.latest(lists, modelIds)).filter((row) => !row.withdrawn);
   }
 
   private async assertListOwner(list: PriceList): Promise<void> {

@@ -1,16 +1,36 @@
 // The billing harness plus supply economics, with a fake inventory.
 import {
+  emptyUsage,
+  SUPPLY_CAPACITY_PORT,
   SUPPLY_COST_PORT,
   SUPPLY_DIRECTORY_PORT,
+  type AgreementView,
+  type AuthorizeInput,
+  type AvailabilityView,
   type RecordTermExpensesInput,
+  type RouteAttempt,
+  type SupplyAccountEconomicsDto,
   type SupplyAccountSummary,
+  type SupplyCapacityPort,
   type SupplyCostPort,
   type SupplyDirectoryPort,
   type TermExpenseLine,
+  type UnitPrices,
 } from '@muxai/contracts';
 import { SupplyEconomicsModule } from '../../../src/domains/supply/economics/economics.module.ts';
 import { ProcurementReconciliationService } from '../../../src/domains/supply/economics/procurement-reconciliation.service.ts';
-import { id, startHarness, type Harness } from '../../billing/harness.ts';
+import {
+  attempt,
+  authorizeInput,
+  call,
+  cents,
+  fund,
+  id,
+  operator,
+  providerUsage,
+  startHarness,
+  type Harness,
+} from '../../billing/harness.ts';
 
 export const DAY = 86_400_000;
 export const BASE = '/api/admin/supply';
@@ -19,30 +39,56 @@ export interface SupplyHarness extends Harness {
   costs: SupplyCostPort;
   procurement: ProcurementReconciliationService;
   accounts: Map<string, SupplyAccountSummary>;
+  /** Answers of the capacity engine; an account without one is unknown to it. */
+  capacity: Map<string, AvailabilityView>;
+  /** Overrides of the approved default. */
+  agreements: Map<string, Partial<AgreementView>>;
 }
 
 export async function startSupplyHarness(): Promise<SupplyHarness> {
   const accounts = new Map<string, SupplyAccountSummary>();
+  const capacity = new Map<string, AvailabilityView>();
+  const agreements = new Map<string, Partial<AgreementView>>();
+  const engine: Partial<SupplyCapacityPort> = {
+    availability: async (ids) =>
+      new Map(ids.flatMap((key) => (capacity.has(key) ? [[key, capacity.get(key)!]] : []))),
+  };
   const directory: Partial<SupplyDirectoryPort> = {
     accountSummaries: async (ids) =>
       [...accounts.values()].filter((account) => !ids || ids.includes(account.id)),
-    agreement: async (agreementId) =>
-      [...accounts.values()].some((account) => account.agreementId === agreementId)
-        ? ({ id: agreementId } as Awaited<ReturnType<SupplyDirectoryPort['agreement']>>)
-        : null,
+    agreement: async (agreementId) => {
+      const account = [...accounts.values()].find((a) => a.agreementId === agreementId);
+      if (!account) return null;
+      return {
+        id: agreementId,
+        supplierId: account.supplierId,
+        status: 'APPROVED',
+        validFrom: '2020-01-01T00:00:00.000Z',
+        validTo: null,
+        ...agreements.get(agreementId),
+      } as AgreementView;
+    },
   };
   const harness = await startHarness({
     modules: [SupplyEconomicsModule],
-    ports: [{ provide: SUPPLY_DIRECTORY_PORT, useValue: directory }],
+    ports: [
+      { provide: SUPPLY_DIRECTORY_PORT, useValue: directory },
+      { provide: SUPPLY_CAPACITY_PORT, useValue: engine },
+    ],
   });
   return Object.assign(harness, {
     costs: harness.app.get<SupplyCostPort>(SUPPLY_COST_PORT),
     procurement: harness.app.get(ProcurementReconciliationService),
     accounts,
+    capacity,
+    agreements,
   });
 }
 
-export function addAccount(h: SupplyHarness): SupplyAccountSummary {
+export function addAccount(
+  h: SupplyHarness,
+  over: Partial<SupplyAccountSummary> = {},
+): SupplyAccountSummary {
   const account: SupplyAccountSummary = {
     id: id('acct'),
     displayName: 'Synthetic account',
@@ -61,6 +107,7 @@ export function addAccount(h: SupplyHarness): SupplyAccountSummary {
     poolIds: [],
     quotaGroupIds: [],
     archivedAt: null,
+    ...over,
   };
   h.accounts.set(account.id, account);
   return account;
@@ -112,3 +159,66 @@ export async function term120(h: SupplyHarness, days = 30) {
   await recordTerm(h, input);
   return { account, input, termId: input.termId };
 }
+
+export const uniform = (price: bigint): UnitPrices => ({
+  input: price,
+  cachedInput: price,
+  cacheWrite: price,
+  output: price,
+});
+/** $0.40 per 1M tokens at a customer price of $1. */
+export const PLANNING = uniform(400_000_000n);
+
+export const fixed = (accountId: string, over: Partial<RouteAttempt> = {}): RouteAttempt =>
+  attempt({
+    supplyAccountId: accountId,
+    costBasis: 'FIXED_CAPACITY',
+    landedUnitCosts: uniform(0n),
+    planningUnitCosts: PLANNING,
+    costRateId: 'rate_1',
+    ...over,
+  });
+
+/** Settles one request of `usdCents` (10,000 output tokens each) and returns its record. */
+export async function serveOn(
+  h: Harness,
+  request: {
+    ws: string;
+    model: string;
+    usdCents: number;
+    attempts: RouteAttempt[];
+    known?: boolean;
+    /** Who asks, and how it is paid. Default: a key of the workspace, from its wallet. */
+    by?: Partial<AuthorizeInput>;
+  },
+) {
+  const { ws, model, usdCents, attempts, known = true, by } = request;
+  const auth = await h.billing.authorize(authorizeInput(ws, model, cents(usdCents), by));
+  const usage = known ? providerUsage({ outputTokens: cents(usdCents) }) : emptyUsage('unknown');
+  await h.billing.settle({
+    reservationId: auth.reservationId,
+    usage,
+    outcome: 'completed',
+    attempts: attempts.map((a) => (a.result === 'success' && known ? { ...a, usage } : a)),
+  });
+  return h.prisma.usageRecord.findUniqueOrThrow({
+    where: { reservationId: auth.reservationId },
+    include: { attempts: { orderBy: { position: 'asc' } } },
+  });
+}
+
+export async function fundedWorkspace(h: Harness, usdCents: number): Promise<string> {
+  const ws = id('ws');
+  await fund(h, ws, usdCents);
+  return ws;
+}
+
+/** GET below the supply API as an operator; fails on anything but 200. */
+export async function read<T>(h: Harness, path: string): Promise<T> {
+  const response = await call<T>(h, operator, 'GET', `${BASE}${path}`);
+  if (response.status !== 200) throw new Error(`${path}: ${response.body}`);
+  return response.data;
+}
+
+export const economicsOf = (h: Harness, accountId: string, query = '') =>
+  read<SupplyAccountEconomicsDto>(h, `/accounts/${accountId}/economics${query}`);

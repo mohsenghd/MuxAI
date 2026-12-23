@@ -3,6 +3,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   AppError,
   SUPPLY_DIRECTORY_PORT,
+  type AgreementView,
   type SupplyAccountSummary,
   type SupplyDirectoryPort,
 } from '@muxai/contracts';
@@ -28,6 +29,15 @@ export class SupplyDirectoryLookup {
   async account(id: string): Promise<SupplyAccountSummary | null> {
     const summaries = await this.required().accountSummaries([id]);
     return summaries.find((account) => account.id === id) ?? null;
+  }
+
+  /** Every account, archived ones included. */
+  accounts(): Promise<SupplyAccountSummary[]> {
+    return this.required().accountSummaries();
+  }
+
+  agreement(id: string): Promise<AgreementView | null> {
+    return this.required().agreement(id);
   }
 
   async agreementExists(id: string): Promise<boolean> {

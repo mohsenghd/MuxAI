@@ -1,31 +1,54 @@
-// Supply economics. Owner: TERRA. Provides and exports: SUPPLY_COST_PORT.
+// Supply economics. Owner: TERRA. Provides and exports: SUPPLY_COST_PORT, SUPPLY_FINANCIALS_PORT.
 // Global, like every domain module: other areas and domains inject the port by token. The exported
 // service classes are for the seed, jobs and tests, which run inside the application context.
 import { Global, Module } from '@nestjs/common';
 import { SUPPLY_COST_PORT } from '@muxai/contracts';
+import { SUPPLY_FINANCIALS_PORT } from '../../billing/supply-ports.ts';
+import { SupplyEconomicsJobs } from '../jobs/economics/economics-jobs.ts';
 import { AccountEconomicsService } from './account-economics.service.ts';
+import { AccountUsageService } from './account-usage.service.ts';
+import { AllocationsService } from './allocations.service.ts';
+import { SupplyCapacityLookup } from './capacity-view.ts';
 import { CostRatesService } from './cost-rates.service.ts';
 import { SupplyEconomicsController } from './economics.controller.ts';
 import { ExpenseBook } from './expense-book.ts';
 import { ExpensesService } from './expenses.service.ts';
+import { SupplyFiguresService } from './figures.ts';
+import { MarginBreachesService } from './margin-breaches.service.ts';
+import { SupplyOverviewService } from './overview.service.ts';
+import { ProcurementPlanService } from './procurement-plan.service.ts';
 import { ProcurementReconciliationService } from './procurement-reconciliation.service.ts';
+import { SupplySummaryService } from './summary.service.ts';
 import { SupplyCostService } from './supply-cost.service.ts';
 import { SupplyDirectoryLookup } from './supply-directory.ts';
 
 const services = [
   ExpenseBook,
   SupplyDirectoryLookup,
+  SupplyCapacityLookup,
+  AccountUsageService,
+  SupplyFiguresService,
   SupplyCostService,
   ExpensesService,
+  MarginBreachesService,
   CostRatesService,
+  AllocationsService,
   AccountEconomicsService,
+  SupplySummaryService,
+  SupplyOverviewService,
+  ProcurementPlanService,
   ProcurementReconciliationService,
+  SupplyEconomicsJobs,
 ];
 
 @Global()
 @Module({
   controllers: [SupplyEconomicsController],
-  providers: [...services, { provide: SUPPLY_COST_PORT, useExisting: SupplyCostService }],
-  exports: [...services, SUPPLY_COST_PORT],
+  providers: [
+    ...services,
+    { provide: SUPPLY_COST_PORT, useExisting: SupplyCostService },
+    { provide: SUPPLY_FINANCIALS_PORT, useExisting: SupplySummaryService },
+  ],
+  exports: [...services, SUPPLY_COST_PORT, SUPPLY_FINANCIALS_PORT],
 })
 export class SupplyEconomicsModule {}

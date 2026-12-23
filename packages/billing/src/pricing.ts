@@ -85,7 +85,12 @@ export function customerCharge(usage: NormalizedUsage, prices: UnitPrices): Nano
 
 /** What the supplier costs us: rounds half up. */
 export function supplierCost(usage: NormalizedUsage, unitCosts: UnitPrices): NanoUsd {
-  return divHalfUp(costNumerator(billableQuantities(usage), unitCosts), TOKENS_PER_PRICE_UNIT);
+  return supplierCostOf(billableQuantities(usage), unitCosts);
+}
+
+/** The same for quantities summed over many requests. */
+export function supplierCostOf(quantities: BillableQuantities, unitCosts: UnitPrices): NanoUsd {
+  return divHalfUp(costNumerator(quantities, unitCosts), TOKENS_PER_PRICE_UNIT);
 }
 
 function estimateQuantities(estimate: UsageEstimate): BillableQuantities {
