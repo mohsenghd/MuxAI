@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { CLOCK, type AuditEntry, type AuditPort, type Clock, type Principal } from '@muxai/contracts';
+import { CLOCK, type AuditEntry, type AuditPort, type AuditWriteOptions, type Clock, type Principal } from '@muxai/contracts';
 import type { Prisma } from '@muxai/database';
 import { toSafeJson } from '../../../common/logging/redact.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
@@ -19,9 +19,14 @@ export class AuditService implements AuditPort {
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
-  /** Rejects when the entry cannot be written; callers must not swallow that silently. */
-  async record(entry: AuditEntry): Promise<void> {
-    await this.recordIn(this.prisma.client, entry);
+  /**
+   * Rejects when the entry cannot be written; callers must not swallow that silently. With
+   * `transaction` the entry commits or rolls back together with the caller's work.
+   */
+  async record(entry: AuditEntry, options: AuditWriteOptions = {}): Promise<void> {
+    // The contract cannot name Prisma types; this is the only place that restores them.
+    const tx = options.transaction as Prisma.TransactionClient | undefined;
+    await this.recordIn(tx ?? this.prisma.client, entry);
   }
 
   /** Write the entry in the caller's transaction, so the action and its trail commit together. */

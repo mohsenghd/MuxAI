@@ -23,7 +23,14 @@ import { SessionCookies } from './auth/session-cookies.ts';
 import { SessionService } from './auth/session.service.ts';
 import { AccessService } from './directory/access.service.ts';
 import { DirectoryService } from './directory/directory.service.ts';
+import {
+  AccountDeletionController,
+  AdminDeletionController,
+  WorkspaceDeletionController,
+} from './deletion/deletion.controller.ts';
+import { DeletionService } from './deletion/deletion.service.ts';
 import { InvitationService } from './invitations/invitation.service.ts';
+import { IdentityPurgeJob } from './jobs/purge.job.ts';
 import { NotificationController } from './notifications/notification.controller.ts';
 import { NotificationService } from './notifications/notification.service.ts';
 import { IdentityProvisioningService } from './provisioning/identity-provisioning.service.ts';
@@ -50,6 +57,9 @@ import { WorkspaceService } from './workspaces/workspace.service.ts';
     ResellerCustomerController,
     AdminIdentityController,
     DevMailboxController,
+    AccountDeletionController,
+    WorkspaceDeletionController,
+    AdminDeletionController,
   ],
   providers: [
     PasswordService,
@@ -70,6 +80,8 @@ import { WorkspaceService } from './workspaces/workspace.service.ts';
     ResellerService,
     AdminService,
     AccessRequestService,
+    DeletionService,
+    IdentityPurgeJob,
     IdentityProvisioningService,
     { provide: PrincipalResolver, useClass: IdentityPrincipalResolver },
     { provide: DIRECTORY_PORT, useClass: DirectoryService },

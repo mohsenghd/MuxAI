@@ -21,6 +21,7 @@ import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AuditService } from '../audit/audit.service.ts';
 import { lockWorkspace } from '../database.ts';
+import { assertNotDeleted } from '../deletion/deletion.service.ts';
 import { InvitationService } from '../invitations/invitation.service.ts';
 import { MemberService } from '../workspaces/member.service.ts';
 import { ResellerLinks } from '../workspaces/reseller-links.ts';
@@ -136,6 +137,7 @@ export class AdminService {
   ): Promise<AdminWorkspaceDto> {
     const changed = await this.prisma.client.$transaction(async (tx) => {
       const workspace = await lockWorkspace(tx, id);
+      await assertNotDeleted(tx, id);
       if (workspace.status === status) return false;
       await tx.workspace.update({ where: { id }, data: { status } });
       await this.record(tx, principal, id, status === 'SUSPENDED' ? 'workspace.suspended' : 'workspace.reactivated');
@@ -176,6 +178,7 @@ export class AdminService {
   async inviteAdmin(principal: SessionPrincipal, workspaceId: string, email: string): Promise<CreatedInvitation> {
     return this.prisma.client.$transaction(async (tx) => {
       await lockWorkspace(tx, workspaceId);
+      await assertNotDeleted(tx, workspaceId);
       return this.invitations.replaceAdminInvitation(tx, workspaceId, principal, email, 'same_email');
     });
   }
@@ -209,9 +212,10 @@ export class AdminService {
       // Lock every active operator, so two operators removing each other are serialized.
       const operators = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM users WHERE is_platform_operator AND status = 'ACTIVE' ORDER BY id FOR UPDATE`;
-      const user = await tx.user.findUnique({ where: { id: userId }, select: { isPlatformOperator: true } });
+      const user = await tx.user.findUnique({ where: { id: userId }, select: { isPlatformOperator: true, status: true } });
       if (!user) throw AppError.notFound('User not found');
       if (user.isPlatformOperator === enabled) return;
+      if (enabled && user.status !== 'ACTIVE') throw AppError.conflict('USER_NOT_ACTIVE', 'The user is not active');
       if (!enabled && !operators.some((o) => o.id !== userId)) {
         throw AppError.conflict('LAST_OPERATOR', 'The platform needs at least one active operator');
       }

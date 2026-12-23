@@ -92,3 +92,49 @@ Integration requirements (what others must change or call):
 - ATLAS: `worker.ts` uses the default Nest logger, without redaction; use `PinoNestLogger`.
 - TERRA, NOVA: triggers raising `restrict_violation` appear in Prisma as foreign-key errors.
 - LUNA: build against the header of `http/identity.ts`; never say that an email was sent.
+
+## ORION report — Integration point 2 and Wave 3: deletion, downloads, hardening
+
+Work completed:
+- Migration `20261223005410_wave2` (13 tables, 29 columns, 10 enums), proven on a populated `init` database; applied to `muxai_dev` by ASTRA.
+- `AuditPort.record(entry, { transaction })` writes inside the caller's transaction.
+- Purge job `identity.purge` (hourly, worker): sessions 30 days after their end, reset tokens and invitation token hashes 7 days after closing, mailbox rows after 7 days; repeats deletion events for 7 days. Never touches `audit_log`.
+- Data deletion: workspace (admin request, operator confirmation) and account (self-service with password, or operator). Endpoints: header of `http/identity.ts`. New table `data_deletions`, SQL in `domains/identity/sql/02-data-deletion.sql`.
+- Download links: `common/downloads/{download-links.service,download.controller,send-file}.ts`, `GET /api/downloads?token=`.
+- Hardening: `X-Frame-Options: DENY`, JSON depth limit 64, Redis commands bounded to 1.5 s, one log line per Redis outage.
+
+Files modified:
+- `apps/api/src/common/{common.module.ts,downloads/**,http/configure-app.ts,storage/local-storage.ts}`, `apps/api/src/domains/identity/**`, `packages/contracts/src/http/identity.ts`, `packages/database/prisma/{schema/core.prisma,migrations/**}`, `apps/api/test/{identity,isolation}/**`
+
+Dependencies added: none.
+
+Tests executed (exact commands):
+- `node packages/database/scripts/test-db.mjs orion --push`
+- `DATABASE_URL=<muxai_test_orion> REDIS_KEY_PREFIX=orion: pnpm --filter @muxai/api exec vitest run test/scaffold.test.ts test/identity test/isolation`
+- `pnpm --filter @muxai/api typecheck`; `pnpm exec eslint` on the owned paths
+- `node packages/database/scripts/cut-migration.mjs wave3 --dry-run`
+
+Actual results:
+- 14 files, 122 passed, 0 failed, twice in a row. Lint clean. Typecheck: no errors in ORION's files; 4 in gateway and studio files being edited.
+- Defects found by the new tests and fixed: signing in with the placeholder address of a deleted account returned 500; with Redis down the limiters refused only after several seconds; a successful account deletion used up the per-IP allowance.
+- Wave 3 dry run: additive only, applies on top of `wave2`. Not cut.
+
+Known limitations:
+- No mail channel: invitation and reset links are returned to the person who creates them, email addresses are not verified, and in live mode only an operator can issue a reset link. Texts say "link created", never "sent".
+- Until migration 3, `muxai_dev` lacks `data_deletions`: the deletion endpoints, operator suspend/reactivate, admin invitations by operator or reseller to an existing workspace, and the purge job's repeat step fail there. Sign-in and all other reads work.
+- The audit log is append-only, so entries written before a deletion keep the emails and IP addresses they contain (invitations, removed members).
+- A deleted workspace keeps its name, API key names and payment proofs, as financial records. Remaining credit is not refunded or checked.
+- Downloads do not support range requests, so a video cannot be scrubbed before it is loaded.
+- Not tested: a real browser.
+
+Decisions to review:
+- Deletion state lives in its own table, not in columns on users/workspaces, so the shared client keeps working on databases without migration 3.
+- A deleted workspace is SUSPENDED for good; a deleted user is SUSPENDED with name "Deleted user" and email `deleted-<id>@deleted.invalid`. The old address can be registered again.
+- The sole admin of a workspace cannot delete the account; the workspace must get another admin or be deleted first.
+- Download links work only for the user they were created for, with a live session; API keys cannot use them.
+
+Integration requirements (what others must change or call):
+- SOL, TERRA: `links.create(principal, { ref, fileName, contentType, disposition?, ttlSeconds?, scope? })` from `DownloadLinks` (exported by CommonModule); check first that this person may have the file. Generated files: `sendFile(reply, { body, fileName, contentType })`.
+- SOL, NOVA, TERRA: subscribe to `workspace.deleted` and `user.deleted`, idempotently. Stored files in documents, media and exports are removed by ORION; rows are yours. Keep ledger, usage and payment rows.
+- LUNA: deletion screens; `Deleted user` arrives as a plain English name.
+- ASTRA: call for migration 3.

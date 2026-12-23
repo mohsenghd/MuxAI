@@ -83,6 +83,23 @@ describe('identity services', () => {
     expect(rows.map((r) => [r.userId, r.kind, r.params])).toEqual([[admin.userId, 'wallet.low_balance', { percent: 70 }]]);
   });
 
+  it('writes audit entries inside the transaction it is given, and on its own without one', async () => {
+    const audit = t.app.get<AuditPort>(AUDIT_PORT);
+    const [inside, outside, committed] = [uniqueEmail('in'), uniqueEmail('out'), uniqueEmail('committed')];
+    const entry = (targetId: string) => ({ principal: null, workspaceId: null, action: 'test', targetType: 'test', targetId });
+    await expect(
+      t.db.$transaction(async (transaction) => {
+        await audit.record(entry(inside), { transaction });
+        await audit.record(entry(outside));
+        expect(await transaction.auditLogEntry.count({ where: { targetId: inside } })).toBe(1);
+        throw new Error('roll back');
+      }),
+    ).rejects.toThrow('roll back');
+    await t.db.$transaction((transaction) => audit.record(entry(committed), { transaction }));
+    const count = (targetId: string) => t.db.auditLogEntry.count({ where: { targetId } });
+    expect([await count(inside), await count(outside), await count(committed)]).toEqual([0, 1, 1]);
+  });
+
   it('strips secrets and serializes bigint in audit metadata', async () => {
     const audit = t.app.get<AuditPort>(AUDIT_PORT);
     const targetId = uniqueEmail('target');

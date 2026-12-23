@@ -9,7 +9,7 @@ import { CLOCK, CSRF_HEADER, SESSION_COOKIE, type Clock, type MeResponse, type W
 import { AppModule } from '../../src/app.module.ts';
 import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
 import { PrismaService } from '../../src/common/prisma.service.ts';
-import { ENV } from '../../src/common/tokens.ts';
+import { ENV, PROCESS_ROLE, type ProcessRole } from '../../src/common/tokens.ts';
 import { IdentityProvisioningService } from '../../src/domains/identity/provisioning/identity-provisioning.service.ts';
 
 export class TestClock implements Clock {
@@ -35,7 +35,9 @@ export interface TestApp {
   identity: IdentityProvisioningService;
 }
 
-export async function startTestApp(options: { controllers?: Type[]; env?: Partial<Env> } = {}): Promise<TestApp> {
+export async function startTestApp(
+  options: { controllers?: Type[]; env?: Partial<Env>; role?: ProcessRole } = {},
+): Promise<TestApp> {
   const env: Env = { ...loadEnv(), LOG_LEVEL: 'info', ...options.env };
   if (!/\/muxai_test_\w+/.test(env.DATABASE_URL)) {
     throw new Error('identity tests need DATABASE_URL to point at a muxai_test_<name> database');
@@ -51,6 +53,8 @@ export async function startTestApp(options: { controllers?: Type[]; env?: Partia
   const moduleRef = await Test.createTestingModule({ imports: [AppModule], controllers: options.controllers ?? [] })
     .overrideProvider(ENV)
     .useValue(env)
+    .overrideProvider(PROCESS_ROLE)
+    .useValue(options.role ?? 'api')
     .overrideProvider(CLOCK)
     .useValue(clock)
     .compile();
@@ -93,6 +97,9 @@ export async function createWorkspaceWith(t: TestApp, actor: Actor, role: Worksp
 }
 
 export class SessionClient {
+  /** One address per client, so repeated runs do not add up in the per-IP limits. */
+  private readonly remoteAddress = randomIp();
+
   constructor(
     private readonly t: TestApp,
     readonly token: string,
@@ -103,6 +110,7 @@ export class SessionClient {
     return this.t.app.inject({
       method,
       url,
+      remoteAddress: this.remoteAddress,
       cookies: { [SESSION_COOKIE]: this.token },
       headers: { origin: this.t.env.WEB_ORIGIN, [CSRF_HEADER]: this.me.csrfToken, ...headers },
       ...(payload ? { payload } : {}),

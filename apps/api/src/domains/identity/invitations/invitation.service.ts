@@ -115,7 +115,7 @@ export class InvitationService {
   /**
    * First-admin invitation from outside the workspace (operator, reseller), replacing earlier ones
    * because a lost link cannot be shown again. The caller holds the workspace lock.
-   * `scope: 'all'` also closes links sent to other addresses.
+   * `scope: 'all'` also closes links created for other addresses.
    */
   async replaceAdminInvitation(
     tx: Prisma.TransactionClient,
@@ -231,6 +231,10 @@ export class InvitationService {
   ): Promise<void> {
     const workspace = await lockWorkspace(tx, row.workspaceId);
     if (workspace.status !== 'ACTIVE') throw invalidInvitation();
+    // Same lock order as the deletion of a user, which must not leave a membership behind.
+    const active = await tx.$queryRaw<unknown[]>`
+      SELECT 1 FROM users WHERE id = ${userId} AND status = 'ACTIVE' FOR SHARE`;
+    if (active.length === 0) throw AppError.unauthenticated();
     const now = this.clock.now();
     const { count } = await tx.invitation.updateMany({
       where: { id: row.id, ...OPEN, expiresAt: { gt: now } },

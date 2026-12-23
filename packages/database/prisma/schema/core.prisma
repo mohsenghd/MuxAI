@@ -298,3 +298,31 @@ model AccessRequest {
   @@index([status, createdAt])
   @@map("access_requests")
 }
+
+enum DeletionSubject {
+  WORKSPACE
+  USER
+}
+
+enum DeletionStatus {
+  REQUESTED
+  CANCELLED
+  COMPLETED
+}
+
+/// Deletion of a workspace (requested by an admin, confirmed by an operator) or a user (completed
+/// at once). The subject row stays, without personal fields, because billing refers to its ID.
+/// At most one record per subject is not CANCELLED (index data_deletions_one_open).
+model DataDeletion {
+  id                String          @id @default(cuid())
+  subject           DeletionSubject
+  subjectId         String          @map("subject_id")
+  status            DeletionStatus
+  requestedByUserId String          @map("requested_by_user_id")
+  requestedAt       DateTime        @map("requested_at") @db.Timestamptz(3)
+  closedByUserId    String?         @map("closed_by_user_id")
+  closedAt          DateTime?       @map("closed_at") @db.Timestamptz(3)
+
+  @@index([subject, status, requestedAt])
+  @@map("data_deletions")
+}

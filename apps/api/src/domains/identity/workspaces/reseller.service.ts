@@ -15,6 +15,7 @@ import type { Workspace } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AuditService } from '../audit/audit.service.ts';
 import { lockWorkspace } from '../database.ts';
+import { assertNotDeleted } from '../deletion/deletion.service.ts';
 import { InvitationService } from '../invitations/invitation.service.ts';
 
 function toCustomerDto(row: Workspace): ResellerCustomerDto {
@@ -71,6 +72,7 @@ export class ResellerService {
     return this.prisma.client.$transaction(async (tx) => {
       const customer = await lockWorkspace(tx, customerId);
       if (customer.reseller_workspace_id !== principal.workspaceId) throw AppError.notFound('Workspace not found');
+      await assertNotDeleted(tx, customerId);
       if ((await tx.membership.count({ where: { workspaceId: customerId } })) > 0) {
         throw AppError.conflict('CUSTOMER_ALREADY_ONBOARDED', 'The customer already has members');
       }

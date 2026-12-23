@@ -12,7 +12,7 @@ import type {} from '@fastify/multipart';
 import { LogController, type FastifyRequest } from 'fastify';
 import type { DestinationStream, Logger } from 'pino';
 import type { Env } from '@muxai/config';
-import { CSRF_HEADER, REQUEST_ID_HEADER } from '@muxai/contracts';
+import { AppError, CSRF_HEADER, REQUEST_ID_HEADER } from '@muxai/contracts';
 import { createLogger, PinoNestLogger } from '../logging/logger.ts';
 import { runWithRequestContext } from '../request-context.ts';
 
@@ -22,10 +22,28 @@ export const DEFAULT_BODY_LIMIT = 1 * MIB;
 export const MODEL_BODY_LIMIT = 20 * MIB;
 export const UPLOAD_FILE_LIMIT = 20 * MIB;
 
+/** Tool schemas of model requests stay far below this; recursive validators stay safe. */
+export const MAX_JSON_DEPTH = 64;
+
 const REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
 
 function isApiPath(url: string): boolean {
   return url === '/api' || url.startsWith('/api/') || url.startsWith('/api?');
+}
+
+/** Level by level and without recursion, so the check itself cannot overflow the stack. */
+function isTooDeep(body: unknown): boolean {
+  let level = [body];
+  for (let depth = 0; depth <= MAX_JSON_DEPTH; depth += 1) {
+    const next: unknown[] = [];
+    for (const value of level) {
+      if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) continue;
+      for (const child of Object.values(value)) if (typeof child === 'object' && child !== null) next.push(child);
+    }
+    if (next.length === 0) return false;
+    level = next;
+  }
+  return true;
 }
 
 export interface HttpStack {
@@ -83,6 +101,8 @@ export async function configureApp(app: NestFastifyApplication, env: Env, logger
       useDefaults: false,
       directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'none'"], formAction: ["'none'"] },
     },
+    xFrameOptions: { action: 'deny' },
+    referrerPolicy: { policy: 'no-referrer' },
     // The web app is same-site but cross-origin (different port).
     crossOriginResourcePolicy: { policy: 'same-site' },
     strictTransportSecurity: env.API_PUBLIC_URL.startsWith('https:'),
@@ -97,6 +117,10 @@ export async function configureApp(app: NestFastifyApplication, env: Env, logger
   });
   // After body parsing: async context entered earlier is lost on the socket's stream events.
   fastify.addHook('preValidation', (request, reply, done) => {
+    if (isTooDeep(request.body)) {
+      done(AppError.badRequest('JSON_TOO_DEEP', `The JSON body is nested deeper than ${MAX_JSON_DEPTH} levels`));
+      return;
+    }
     for (const [name, value] of Object.entries(reply.getHeaders())) {
       if (value !== undefined) reply.raw.setHeader(name, value);
     }

@@ -47,8 +47,9 @@ export class AccountService implements OnModuleDestroy {
   ) {}
 
   async updateProfile(principal: SessionPrincipal, input: UpdateProfileRequest): Promise<MeResponse> {
-    await this.prisma.client.user.update({
-      where: { id: principal.userId },
+    // The status predicate keeps a late update from restoring the name of a deleted account.
+    await this.prisma.client.user.updateMany({
+      where: { id: principal.userId, status: 'ACTIVE' },
       data: {
         ...(input.name === undefined ? {} : { name: input.name }),
         ...(input.locale === undefined ? {} : { locale: input.locale }),
@@ -121,6 +122,7 @@ export class AccountService implements OnModuleDestroy {
     return this.prisma.client.$transaction(async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId } });
       if (!user) throw AppError.notFound('User not found');
+      if (user.status !== 'ACTIVE') throw AppError.conflict('USER_NOT_ACTIVE', 'The user is not active');
       const link = await this.issue(tx, user, principal);
       await this.record(tx, principal, 'auth.password_reset_issued', 'user', userId);
       return link;
