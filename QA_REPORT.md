@@ -533,3 +533,135 @@ below is a run by ASTRA on `muxai_test_astra` (`REDIS_KEY_PREFIX=astra:`) after 
 Defects of this round: 22–26 in the defect log. Not re-run by ASTRA in this round and therefore still
 claims of their authors until final acceptance: ATLAS's Playwright run (59 passed, 3 skipped), LUNA's
 CSP walk in the browser (18 steps, no violation), SOL's browser checks of image attachment.
+
+### Operator notifications and the intermittent test (2026-12-23 03:55–04:19Z, ≈H4:09–H4:33)
+
+Defect 26: `platform-notifications.test.ts` failed once in ASTRA's three combined runs. ORION reproduced
+it by holding the window open: the test file started its own worker app, whose scheduled
+`gateway.provider-health` job re-announced a provider that the first test had left low and — correctly —
+wrote a row for every active operator, including one created by a later test (`toHaveLength(1)` got 2;
+the extra row appeared 2 ms after the scheduled job completed). Not a product defect: a new operator is
+meant to be told about an episode that is still going on. Fix in the test file only, no assertion
+weakened: the watch job is called in a second app without a schedule; a separate test starts a real
+worker; a new test withdraws and returns the operator role 20 times in an open session.
+
+ASTRA after reading the fix: `vitest run test/scaffold.test.ts test/identity test/isolation
+test/billing/alerts` on a fresh `muxai_test_astra`, four consecutive runs: 26 files, 258 passed, 0 failed
+each (ORION: six). `prisma validate` valid, `pnpm typecheck` clean, eslint clean. Migration 5
+(`20261223033620_platform_notifications`) read line by line: one `DROP NOT NULL` on
+`notifications.workspace_id`, a partial unique index for platform rows, the domain SQL verbatim.
+Committed 20ffff9; docs 004da72 (ATLAS, read by ASTRA).
+
+### Final acceptance by ASTRA (2026-12-23 04:19Z onward, HEAD 004da72 → 9cd478e)
+
+All runs below are ASTRA's own. Scripts under `.local/` are git-ignored helpers.
+
+**Quality gate (04:19–04:23Z).** `pnpm lint` exit 0. `pnpm test` on a fresh five-migration database
+(`muxai_test_astra`): contracts 6, ui 10, billing 47, gateway 216, web 43, api 727 passed + 1 skipped
+(66 files + 1 skipped file: `studio/demo-server.test.ts`, a developer aid that only runs with
+`STUDIO_DEMO_SERVER` set). `pnpm typecheck` clean (run before the commit of migration 5).
+
+**Test L — performance (04:24Z).** Separate stack `MUXAI_AGENT=perf` on `muxai_test_perf`, ports
+4145/3125, main stack stopped; `node tests/perf/run.mjs`, 30 workspaces, 20 s per level, demo provider,
+one API process, 16 logical CPUs, 4.1 GiB free.
+
+| Clients | Requests | Errors | Throughput | Chat p50 / p95 / p99 (ms) | First token p50 / p95 (ms) | Session API p95 (ms) | Web pages p95 (ms) | Settled / open holds | Reconciliation |
+|---|---|---|---|---|---|---|---|---|---|
+| 5 | 3033 | 0 | 151/s (gateway 76/s) | 57 / 82 / 100 | 30 / 45 | ≤ 9 | ≤ 7 | 1518 of 1518 / 0 | 0 differences |
+| 20 | 3172 | 0 | 157/s (gateway 79/s) | 96 / 768 / 949 | 45 / 442 | ≤ 14 | ≤ 6 | 1591 of 1591 / 0 | 0 differences |
+| 50 | 3208 | 0 | 157/s (gateway 79/s) | 401 / 1082 / 1253 | 272 / 645 | ≤ 131 | ≤ 6 | 1614 of 1614 / 0 | 0 differences |
+
+Reading: correct under load (no error, no lost or double settlement, nothing left reserved). Throughput
+is flat from 5 to 50 clients at about 79 gateway requests per second: one API process on this laptop is
+the limit, and latency grows with the queue. These are demo-provider numbers on a developer machine,
+not a capacity statement for production. A first start of that stack failed because a stale
+`.local/demo-credentials-perf.txt` from an earlier database was present (the seed refuses to overwrite
+keys it cannot find — by design); moved aside, second start clean.
+
+**Test A, part 1 — start from nothing (04:26Z).** `muxai_dev` emptied (schemas `public` and `pgboss`
+dropped), `stop.ps1 -Services`, `.env`, `storage/` and the demo credentials file moved aside, then plain
+`scripts/start.ps1` with no arguments: prerequisites ok, dependencies up to date, PostgreSQL and the
+Redis-compatible server started, `.env` written with 15 generated keys, five migrations applied, API and
+web built, demo data seeded (55 demo requests, 0 refused), API, worker and web ready. `verify.ps1`:
+11 passed, 0 failed, 0 skipped (incl. migrations up to date and ledger reconciliation 0 differences).
+
+**Playwright (04:27–04:29Z).** `pnpm --filter @muxai/e2e exec playwright test`: 59 passed, 3 skipped,
+0 failed in 1.8 min (desktop and mobile, fa and en). The 3 skips are `held-credit.spec.ts` outside
+`desktop-en`: the hold it creates stays in the database, so it runs in one project only.
+
+**API examples (04:29Z)** with the seeded key of `ws_demo_funded`: `chat.sh`, `chat.ps1`, `chat.py`,
+`fetch.mjs`, `openai-sdk.mjs` all exit 0 with the documented output (models, chat, streamed chat,
+embeddings 256 dimensions, `/v1/messages`, 404 `model_not_found`, 401 `invalid_api_key`).
+
+**Tests C, D, E, J (`.local/g2-manual.mjs`, 04:29Z).** C: 3,000,000 TOMAN approved by 8 parallel
+requests → credited 10,000,000,000 nano-USD once, one PAYMENT transaction. D: RESERVE 0.002507500,
+SETTLE released 0.000875500; charged 1,632,000 nano = wallet decrease; reserved 0. J: price doubled →
+new request charged 0.003264000 under the new version; the old record keeps its version and 0.001632000.
+E: wallet 0.038861200, 50 × 8 parallel requests → 1 accepted, 399 × 402, never negative, reserved 0,
+reconciliation 0 differences.
+
+**Tests F, G, H, I (`.local/g3-manual.mjs`, 04:30Z).** F: Studio stream as a seated member, allowance
++31,800 nano = charged, wallet unchanged; the member reading the workspace wallet → 403; a member without
+a seat → 402 `ALLOWANCE_EXHAUSTED`. G: transfer 1.00 sent twice with one idempotency key moved once;
+above balance 409; not its customer 404; customer upward 403; customer spend leaves the reseller
+unchanged; reseller sees aggregates only; reseller on the operator wallet endpoint 403. H: error before
+content → 502, wallet delta 0, RELEASE; error after content → partial, charged 17,600 nano on estimated
+usage, reserved 0. I: 5 requests/minute, 12 parallel over two keys → 5 × 200, 7 × 429 with `retry-after`;
+`/api/limits` 5/5; revoked key 401. Reconciliation 0 differences. (The script first failed where it read
+the wallet as a member — that endpoint has been admin-only since defect 11; the script was corrected,
+not the product.)
+
+**Test H failover (`.local/h-failover-run.mjs`, 04:30Z).** Two local mock upstreams: failure before
+content on route 1 → route 2 answers, one charge (40,000 nano), two recorded attempts; death after the
+first content → no failover, partial answer, charged 34,000 nano on estimated usage; reserved 0;
+reconciliation 0 differences.
+
+**Hostile input and isolation (`.local/adversarial.mjs`, 04:30Z).** 14 malformed amounts → 400
+`VALIDATION_ERROR` (`" 1"` is trimmed and accepted as 1 USD, as before); parallel transfers of the whole
+balance: one wins, money conserved, never negative; hostile top-ups 400; member and cross-workspace
+reads 403 / 404; workspace admin on operator endpoints 403; reconciliation 0 differences.
+
+**Official SDKs (04:30Z).** `@anthropic-ai/sdk` 1.25.0: 8 of 9 calls ok (`count_tokens` 404, documented).
+`@google/genai` 3.12.0 pinned to `v1beta`: 6 of 8 ok (`embedContent`, `countTokens` 404, documented).
+`openai` (Python) 3.76.1: 10 of 10. `anthropic` (Python) 2.25.0: 3 of 3.
+
+**API key with a spending limit (`.local/key-limit.mjs`, 04:31Z).** Key with limit 0.005 USD: 30 requests
+of 162,800 nano each accepted (0.004884), the 31st and later → 429 `spend_limit_exceeded`; wallet decrease
+4,884,000 nano, reserved 0. The limit was never exceeded.
+
+**Web security headers (04:32Z).** LUNA's `apps/web/test/real-api/csp.ts` run by ASTRA against the
+integration stack: 18 of 18 steps passed in light and dark, no CSP violation, no console problem
+(the operator notification requests that answered 403 before migration 5 are gone).
+
+**Test K — browser (04:33–04:48Z).**
+- Sweep (`.local/k/sweep.mjs`, headless Edge): operator, workspace admin, member and reseller admin ×
+  every navigation page × fa and en × 1440 and 375 px (× dark for fa): 228 page loads. Automatic checks
+  on each: no console error, no failed request, no horizontal overflow, an `h1`, right text direction,
+  no raw message key. Result: nothing but the expected 401 of `/api/me` on the sign-in page.
+  Screenshots inspected by eye: operator overview (fa, 375, dark), reseller credit (fa, 1440), member
+  billing with the held-credit panel (en, 375).
+- Defect 27 found by eye: in Persian a negative amount showed the unit on the wrong side of the number
+  (`Intl` prefixes a signed fa-IR number with U+200E). LUNA: 33 amounts per screen pair affected (1 on
+  the operator overview, 32 of 48 on `/fa/billing`); fixed in `formatUsd` / `formatToman` with an
+  isolate. ASTRA: ui 13 passed, web 43 passed, typechecks and eslint clean; commit 9cd478e.
+- Studio controls operated as the seated member (`.local/k/studio-ops*.mjs`, en, 1440): send with
+  Markdown and hostile HTML (bold and inline code rendered; no `img`, nothing executed); copy answer
+  (clipboard holds the text); regenerate; rename; reload and reopen from history; stop a running answer
+  ("Stopped early", output marked estimated, charged); image attached with `muxai-demo-large` (818 input
+  tokens); on `muxai-demo-small` the control offers only TXT, MD, PDF ("This model cannot read images")
+  and a forced upload is refused by the server with 415; temporary chat not kept; delete. Playground:
+  temperature, token limit, example tool → "Tool call requested … Not executed"; the cURL, PowerShell,
+  Python and JavaScript examples follow the settings and contain no key; copy works. Compare: two
+  answers with costs. Knowledge: upload → Ready → download (identical bytes) → delete. Assistant with
+  document search: answer with Sources. Image, video: generated, labelled DEMO, downloaded (17,907 and
+  278,592 bytes). Speech: `audio` element plays (2.00 s), WAV downloads; transcription of an uploaded
+  WAV answers with fixed text labelled as demo.
+- Member without a seat: banner "You have no active subscription seat … requests will be refused";
+  Assistants, Knowledge, Image, Audio, Video show "needs a subscription seat" with no enabled control.
+- Operator notifications: a provider with a confirmed balance under its threshold → the operator (no
+  workspace) has `provider.low_balance` within 5 s, the bell shows 1, `/fa/notifications` shows the
+  sentence with the provider name; one row after another watch run.
+- Not observable with the demo provider and therefore covered by automated tests only: a fenced code
+  block with syntax highlighting (the demo answer is one line), and a real calculation by the
+  calculator tool (the demo model calls it with a fixed argument; the tool answered "This is not an
+  arithmetic expression").
