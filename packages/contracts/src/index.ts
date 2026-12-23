@@ -13,6 +13,7 @@
 //        DomainEvent gains 'workspace.deleted' and 'user.deleted'.
 // 0.1.4  Media: CanonicalMediaRequest/Result, MediaSupport, ProviderAdapter.media?, ModelDescriptor.media,
 //        GatewayClient.media/estimateMedia; GatewayDispatchPort (token GATEWAY_DISPATCH).
+// 0.1.5  BillingPort.getWorkspaceCredit (used by identity before a workspace deletion).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

@@ -75,6 +75,13 @@ export interface BillingPort {
   release(reservationId: string, reason: string): Promise<void>;
   /** No side effects. Maximum cost that `authorize` would reserve. */
   estimateCost(input: Omit<AuthorizeInput, 'requestId'>): Promise<NanoUsd>;
+  /** Wallet credit by workspace. A workspace without a wallet is reported as zero. No side effects. */
+  getWorkspaceCredit(workspaceIds: string[]): Promise<Map<string, WorkspaceCredit>>;
+}
+
+export interface WorkspaceCredit {
+  available: NanoUsd;
+  reserved: NanoUsd;
 }
 
 export interface AllowanceInfo {

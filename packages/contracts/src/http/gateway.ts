@@ -58,7 +58,7 @@
 import { z } from 'zod';
 import { isoDateTime } from './common.ts';
 import { RATE_LIMIT_WINDOWS } from '../billing.ts';
-import { PROVIDER_KINDS } from '../gateway.ts';
+import { MEDIA_OPERATIONS, PROVIDER_KINDS } from '../gateway.ts';
 import { moneyStringSchema, nonNegativeMoneyStringSchema } from '../money.ts';
 
 const count = z.number().int().nonnegative();
@@ -95,6 +95,16 @@ export const modelCapabilitiesDtoSchema = z.object({
 });
 export type ModelCapabilitiesDto = z.infer<typeof modelCapabilitiesDtoSchema>;
 
+export const mediaSupportSchema = z.object({
+  operations: z.array(z.enum(MEDIA_OPERATIONS)).min(1),
+  imageEdit: z.boolean().optional(),
+  /** 'WxH' */
+  sizes: z.array(z.string().regex(/^[1-9]\d{1,4}x[1-9]\d{1,4}$/)).max(50).optional(),
+  voices: z.array(z.string().min(1).max(100)).max(200).optional(),
+  maxCount: z.number().int().min(1).max(10).optional(),
+  maxDurationSeconds: z.number().int().min(1).max(86_400).optional(),
+});
+
 export const modelKindSchema = z.enum(['CHAT', 'EMBEDDING', 'IMAGE', 'AUDIO', 'VIDEO']);
 export type ModelKind = z.infer<typeof modelKindSchema>;
 
@@ -108,6 +118,8 @@ export const modelDtoSchema = z.object({
   /** null = not priced for this workspace, so it cannot be used. */
   prices: unitPricesDtoSchema.nullable(),
   demo: z.boolean(),
+  /** Media operations; null for chat and embedding models. */
+  media: mediaSupportSchema.nullable(),
 });
 export type ModelDto = z.infer<typeof modelDtoSchema>;
 
@@ -395,6 +407,7 @@ export const adminModelDtoSchema = z.object({
   capabilities: modelCapabilitiesDtoSchema,
   contextWindow: count.nullable(),
   maxOutputTokens: count.nullable(),
+  media: mediaSupportSchema.nullable(),
   enabled: z.boolean(),
   demo: z.boolean(),
   routes: z.array(adminRouteDtoSchema),
@@ -408,6 +421,8 @@ const modelFields = {
   capabilities: modelCapabilitiesDtoSchema,
   contextWindow: positiveInt.nullable(),
   maxOutputTokens: positiveInt.nullable(),
+  /** Needed for IMAGE, AUDIO and VIDEO models. */
+  media: mediaSupportSchema.nullable().optional(),
 };
 export const createModelSchema = z.object({
   /** The ID customers send. Cannot be changed later. */
@@ -555,6 +570,9 @@ export const routeUsageDtoSchema = z.object({
   cachedInputTokens: count,
   cacheWriteTokens: count,
   outputTokens: count,
+  images: count,
+  audioSeconds: z.number().nonnegative(),
+  videoSeconds: z.number().nonnegative(),
   /** Metered at supplier prices, without procurement fees. */
   supplierCost: nonNegativeMoneyStringSchema,
   /** Attempts that reached the provider without a known cost. */
