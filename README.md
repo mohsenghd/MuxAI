@@ -96,7 +96,9 @@ Base URL `http://localhost:4000/v1`, with `Authorization: Bearer <API key>`. Cre
 in [docs/api-examples](docs/api-examples/README.md).
 
 The gateway serves `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`,
-`/v1/batches`, the Anthropic-style `/v1/messages` and the Gemini-style `/v1beta/models`.
+`/v1/batches`, the Anthropic-style `/v1/messages` and the Gemini-style `/v1beta/models`. Endpoints,
+accepted, ignored and refused fields, errors and compatibility gaps are in the
+[API reference](docs/api-reference.md).
 
 ## Configuring a real provider
 
@@ -117,6 +119,7 @@ Set a spending limit in the vendor's own console first. These steps were not run
 
 | Document | Content |
 |---|---|
+| [docs/api-reference.md](docs/api-reference.md) | Customer API reference: endpoints, fields, errors, compatibility gaps |
 | [docs/api-examples](docs/api-examples/README.md) | API calls with real output |
 | [docs/providers.md](docs/providers.md) | Provider matrix |
 | [docs/financial-rules.md](docs/financial-rules.md) | How credit, holds, charges and subscriptions work |

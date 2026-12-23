@@ -6,7 +6,7 @@ What has been exercised on the build machine is said so; the rest is untested.
 
 | Path | Content |
 |---|---|
-| `.data\postgres` | The database: accounts, ledger, usage, settings |
+| `.data\postgres` | The database: accounts, ledger, usage, settings, Studio conversations and documents, batch requests and results until they are deleted |
 | `.data\postgres.password` | Password of the local database |
 | `storage\` | Uploaded files (payment proofs, Studio attachments) |
 | `.env` | Secrets, including the two keys below |
@@ -28,7 +28,9 @@ Restoring from such a copy has **not** been exercised.
 
 ## Keys
 
-- `CREDENTIALS_ENCRYPTION_KEY` encrypts stored provider credentials. To rotate it: put the old value
+- `CREDENTIALS_ENCRYPTION_KEY` encrypts stored provider credentials and the contents of API batches
+  (results are deleted 72 hours after a batch completes, so keep an old key at least that long). To
+  rotate it: put the old value
   into `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS` (comma separated if there are several), set a new value
   (32 random bytes in base64), and restart. New credentials use the new key; old ones are still
   readable through the previous key. Nothing re-encrypts them automatically: open each provider and
