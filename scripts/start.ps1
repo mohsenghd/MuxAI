@@ -1,0 +1,249 @@
+<#
+.SYNOPSIS
+  Start MuxAI locally: data services, database, build, API, worker and web. Safe to re-run.
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+  (-ExecutionPolicy applies to that process only; no machine setting is changed.)
+.NOTES
+  Everything binds to 127.0.0.1. Nothing is installed system-wide. Owner: ATLAS.
+#>
+[CmdletBinding()]
+param(
+    [int]$ApiPort = 0,
+    [int]$WebPort = 0,
+    [ValidateSet('auto', 'local', 'docker')][string]$DataServices = 'auto',
+    [switch]$SkipInstall,
+    [switch]$SkipBuild
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib\common.ps1')
+. (Join-Path $PSScriptRoot 'lib\garnet.ps1')
+
+$startedByThisRun = @()
+
+function Show-Urls($State) {
+    Write-Host ''
+    Write-Host "MuxAI is running (localhost only)."
+    Write-Host "  Web:        http://localhost:$($State.webPort)"
+    Write-Host "  API:        http://localhost:$($State.apiPort)"
+    Write-Host "  Readiness:  http://localhost:$($State.apiPort)/health/ready"
+    Write-Host "  Logs:       $($Script:LogDir)"
+    $credentials = Join-Path $Script:Root '.local\demo-credentials.txt'
+    if (Test-Path -LiteralPath $credentials) { Write-Host "  Demo sign-in credentials: $credentials" }
+    else { Write-Host "  Demo sign-in credentials: not generated yet (demo seed not available)" }
+    Write-Host "  Stop with:  powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1"
+}
+
+function Install-IfNeeded($Pnpm) {
+    $lockFile = Join-Path $Script:Root 'pnpm-lock.yaml'
+    $modules = Join-Path $Script:Root 'node_modules\.modules.yaml'
+    $stamp = Join-Path $Script:DataDir 'install.hash'
+    $hash = (Get-FileHash -LiteralPath $lockFile -Algorithm SHA256).Hash
+    if (Test-Path -LiteralPath $modules) {
+        if ((Test-Path -LiteralPath $stamp) -and ([System.IO.File]::ReadAllText($stamp) -eq $hash)) {
+            Write-Host '    dependencies up to date'
+            return
+        }
+        if ((Get-Item -LiteralPath $modules).LastWriteTimeUtc -ge (Get-Item -LiteralPath $lockFile).LastWriteTimeUtc) {
+            [System.IO.File]::WriteAllText($stamp, $hash)
+            Write-Host '    dependencies up to date'
+            return
+        }
+    }
+    $locks = Join-Path $Script:Root '.locks'
+    New-Item -ItemType Directory -Force -Path $locks | Out-Null
+    $lock = Join-Path $locks 'install'
+    if (Test-Path -LiteralPath $lock) { throw "Another install is running ($lock). Retry when it finishes." }
+    New-Item -ItemType Directory -Path $lock | Out-Null
+    try { Invoke-Native $Pnpm @('install', '--frozen-lockfile') }
+    finally { Remove-Item -LiteralPath $lock -Force }
+    [System.IO.File]::WriteAllText($stamp, $hash)
+}
+
+function Start-DataServices([string]$Mode, [string]$Node) {
+    $services = Join-Path $Script:Root 'infra\local\services.mjs'
+    if ($Mode -eq 'auto') {
+        $Mode = 'local'
+        if (Get-Command docker -CommandType Application -ErrorAction SilentlyContinue) {
+            $previous = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            & docker info 2>&1 | Out-Null
+            if ($LASTEXITCODE -eq 0) { $Mode = 'docker' }
+            $ErrorActionPreference = $previous
+        }
+    }
+    if ($Mode -eq 'docker') {
+        Write-Warning 'The Docker Compose path has NOT been tested (no Docker on the build machine). Use -DataServices local to avoid it.'
+        Invoke-Native $Node @($services, 'env')
+        $env:POSTGRES_PASSWORD = [System.IO.File]::ReadAllText((Join-Path $Script:DataDir 'postgres.password')).Trim()
+        Invoke-Native 'docker' @('compose', 'up', '-d', '--wait', 'postgres', 'redis')
+        return $Mode
+    }
+    if (-not (Test-DotNet10)) {
+        throw 'The .NET 10 runtime is required to run the local Redis-compatible server (Garnet). It was not found (dotnet --list-runtimes). Install it yourself, or set REDIS_URL to an existing Redis and re-run.'
+    }
+    Install-Garnet (Join-Path $Script:Root '.tools\garnet')
+    Invoke-Native $Node @($services, 'start')
+    return $Mode
+}
+
+function Start-Background([string]$Name, [string]$WorkingDirectory, [string[]]$Command, [string]$Node) {
+    $launcher = Join-Path $Script:Root 'scripts\lib\run-logged.mjs'
+    $log = Join-Path $Script:LogDir "$Name.log"
+    $arguments = (@($launcher, $log) + $Command | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    # No -Redirect* here: that keeps Start-Process on ShellExecute, so no handles are inherited.
+    $process = Start-Process -FilePath $Node -ArgumentList $arguments -WorkingDirectory $WorkingDirectory -WindowStyle Hidden -PassThru
+    Save-ServicePid $Name $process
+    return $process
+}
+
+function Wait-Until([string]$Name, [System.Diagnostics.Process]$Process, [scriptblock]$Condition, [int]$Seconds) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        if ($Process.HasExited) { break }
+        if (& $Condition) { Write-Host "    ${Name}: ready"; return }
+        Start-Sleep -Milliseconds 500
+    }
+    $log = Join-Path $Script:LogDir "$Name.log"
+    if (Test-Path -LiteralPath $log) {
+        Write-Host "---- last lines of $log ----"
+        Get-Content -LiteralPath $log -Tail 30 | ForEach-Object { Write-Host "    $_" }
+    }
+    throw "$Name did not become ready within $Seconds seconds."
+}
+
+$environment = Get-EnvironmentSnapshot
+try {
+    New-Item -ItemType Directory -Force -Path $Script:PidDir, $Script:LogDir | Out-Null
+
+    Write-Step 'Checking prerequisites'
+    $nodeCommand = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $nodeCommand) { throw 'Node.js 24 or newer is required and "node" was not found on PATH.' }
+    $node = $nodeCommand.Source
+    $nodeVersion = (& $node --version).Trim()
+    if ([int]($nodeVersion.TrimStart('v').Split('.')[0]) -lt 24) { throw "Node.js 24 or newer is required, found $nodeVersion." }
+    $pnpmCommand = Get-Command pnpm -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $pnpmCommand) { throw 'pnpm is required and was not found on PATH (see https://pnpm.io/installation).' }
+    Write-Host "    node $nodeVersion, PowerShell $($PSVersionTable.PSVersion)"
+
+    # Already running: report and leave everything alone.
+    if (Test-Path -LiteralPath $Script:StateFile) {
+        $state = Get-Content -LiteralPath $Script:StateFile -Raw | ConvertFrom-Json
+        $alive = @($Script:ServiceNames | Where-Object { Get-ServiceProcess $_ })
+        if ($alive.Count -eq $Script:ServiceNames.Count -and (Get-HttpStatus "http://127.0.0.1:$($state.apiPort)/health/ready").Status -eq 200) {
+            Write-Step 'Already running; nothing to do'
+            Show-Urls $state
+            exit 0
+        }
+        if ($alive.Count -gt 0) {
+            Write-Step 'Restarting a partially running instance'
+            foreach ($name in $Script:ServiceNames) { Stop-MuxaiService $name }
+        }
+        Remove-Item -LiteralPath $Script:StateFile -Force
+    }
+
+    Write-Step 'Installing dependencies'
+    if ($SkipInstall) { Write-Host '    skipped (-SkipInstall)' } else { Install-IfNeeded $pnpmCommand.Source }
+
+    Write-Step 'Starting data services'
+    $mode = Start-DataServices $DataServices $node
+    Import-DotEnv
+
+    $preferredApi = $ApiPort
+    if ($preferredApi -eq 0) { $preferredApi = 4000; if ($env:API_PORT) { $preferredApi = [int]$env:API_PORT } }
+    $preferredWeb = $WebPort
+    if ($preferredWeb -eq 0) { $preferredWeb = 3000; if ($env:WEB_PORT) { $preferredWeb = [int]$env:WEB_PORT } }
+    $api = Get-FreePort $preferredApi
+    $web = Get-FreePort $preferredWeb @($api)
+    if ($api -ne $preferredApi) { Write-Host "    port $preferredApi is in use; API uses $api" }
+    if ($web -ne $preferredWeb) { Write-Host "    port $preferredWeb is in use; web uses $web" }
+    $env:API_PORT = "$api"
+    $env:WEB_PORT = "$web"
+    $env:WEB_ORIGIN = "http://localhost:$web"
+    $env:API_PUBLIC_URL = "http://localhost:$api"
+    $env:NEXT_PUBLIC_API_URL = "http://localhost:$api"
+
+    # MUXAI_AGENT keeps parallel developer builds apart (same convention as apps/api/scripts/dev.mjs).
+    $apiDist = 'dist'
+    if ($env:MUXAI_AGENT) { $apiDist = "dist-$($env:MUXAI_AGENT)"; if (-not $env:NEXT_DIST_DIR) { $env:NEXT_DIST_DIR = ".next-$($env:MUXAI_AGENT)" } }
+
+    $databaseDir = Join-Path $Script:Root 'packages\database'
+    $prisma = Join-Path $databaseDir 'node_modules\prisma\build\index.js'
+    $apiDir = Join-Path $Script:Root 'apps\api'
+    $webDir = Join-Path $Script:Root 'apps\web'
+
+    Write-Step 'Generating the database client'
+    $generated = Join-Path $databaseDir 'src\generated'
+    $newestSchema = (Get-ChildItem -LiteralPath (Join-Path $databaseDir 'prisma\schema') -Filter '*.prisma' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1).LastWriteTimeUtc
+    $newestClient = $null
+    if (Test-Path -LiteralPath $generated) { $newestClient = (Get-ChildItem -LiteralPath $generated -Recurse -File | Sort-Object LastWriteTimeUtc | Select-Object -Last 1).LastWriteTimeUtc }
+    if ($newestClient -and $newestClient -ge $newestSchema) {
+        Write-Host '    client up to date'
+    } else {
+        $locks = Join-Path $Script:Root '.locks'
+        New-Item -ItemType Directory -Force -Path $locks | Out-Null
+        $lock = Join-Path $locks 'prisma'
+        if (Test-Path -LiteralPath $lock) { throw "Another prisma generate is running ($lock). Retry when it finishes." }
+        New-Item -ItemType Directory -Path $lock | Out-Null
+        try { Invoke-Native $node @($prisma, 'generate') $databaseDir }
+        finally { Remove-Item -LiteralPath $lock -Force }
+    }
+
+    Write-Step 'Applying database migrations'
+    $migrations = Get-MigrationCount
+    if ($migrations -eq 0) {
+        Write-Warning 'No migrations exist yet: the database schema was NOT applied by this script.'
+    } else {
+        Invoke-Native $node @($prisma, 'migrate', 'deploy') $databaseDir
+    }
+
+    Write-Step 'Seeding demo data'
+    $seed = Join-Path $databaseDir 'seed\run.mjs'
+    if (Test-Path -LiteralPath $seed) { Invoke-Native $node @($seed) }
+    else { Write-Warning 'Demo seed is not available yet: nothing was seeded.' }
+
+    Write-Step 'Building the API and the web app'
+    if ($SkipBuild) {
+        Write-Host '    skipped (-SkipBuild)'
+    } else {
+        $swc = Join-Path $apiDir 'node_modules\@swc\cli\bin\swc.js'
+        Invoke-Native $node @($swc, 'src', '-d', $apiDist, '--strip-leading-paths', '--delete-dir-on-start') $apiDir
+        # .env says NODE_ENV=development for the API; a Next.js build and server are production.
+        $nodeEnv = $env:NODE_ENV
+        $env:NODE_ENV = 'production'
+        Invoke-Native $node @((Join-Path $webDir 'node_modules\next\dist\bin\next'), 'build') $webDir
+        $env:NODE_ENV = $nodeEnv
+    }
+
+    Write-Step 'Starting API, worker and web'
+    $env:NO_COLOR = '1' # plain text in the log files
+    $state = [pscustomobject]@{ apiPort = $api; webPort = $web; dataServices = $mode }
+    Set-Content -LiteralPath $Script:StateFile -Value ($state | ConvertTo-Json) -Encoding ASCII
+
+    $apiProcess = Start-Background 'api' $apiDir @('--enable-source-maps', (Join-Path $apiDir "$apiDist\main.js")) $node
+    $startedByThisRun += 'api'
+    Wait-Until 'api' $apiProcess { (Get-HttpStatus "http://127.0.0.1:$api/health/ready").Status -eq 200 } 90
+
+    $env:MUXAI_STOP_FILE = Join-Path $Script:PidDir 'worker.stop'
+    $workerProcess = Start-Background 'worker' $apiDir @('--enable-source-maps', (Join-Path $apiDir "$apiDist\worker.js")) $node
+    Remove-Item Env:MUXAI_STOP_FILE
+    $startedByThisRun += 'worker'
+    $workerLog = Join-Path $Script:LogDir 'worker.log'
+    Wait-Until 'worker' $workerProcess { (Test-Path -LiteralPath $workerLog) -and [bool](Select-String -LiteralPath $workerLog -SimpleMatch '"msg":"started"' -Quiet) } 90
+
+    $env:NODE_ENV = 'production'
+    $webProcess = Start-Background 'web' $webDir @((Join-Path $webDir 'node_modules\next\dist\bin\next'), 'start', '--port', "$web", '--hostname', '127.0.0.1') $node
+    $startedByThisRun += 'web'
+    Wait-Until 'web' $webProcess { $s = (Get-HttpStatus "http://127.0.0.1:$web/").Status; $s -ge 200 -and $s -lt 400 } 90
+
+    Show-Urls $state
+    exit 0
+} catch {
+    Write-Host ''
+    Write-Host "START FAILED: $($_.Exception.Message)" -ForegroundColor Red
+    foreach ($name in $startedByThisRun) { Stop-MuxaiService $name }
+    if ($startedByThisRun.Count -gt 0) { Remove-Item -LiteralPath $Script:StateFile -Force -ErrorAction SilentlyContinue }
+    exit 1
+} finally {
+    Restore-Environment $environment
+}

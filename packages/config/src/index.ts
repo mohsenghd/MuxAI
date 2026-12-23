@@ -9,6 +9,7 @@ const port = z.coerce.number().int().min(1).max(65535);
 export const envSchema = z.object({
   MUXAI_MODE: z.enum(['demo', 'live']).default('demo'),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  API_HOST: z.string().min(1).default('127.0.0.1'),
   API_PORT: port.default(4000),
   WEB_ORIGIN: z.string().url().default('http://localhost:3000'),
   API_PUBLIC_URL: z.string().url().default('http://localhost:4000'),

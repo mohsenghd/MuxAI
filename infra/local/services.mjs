@@ -122,12 +122,17 @@ async function startPostgres() {
 async function withAdminClient(fn) {
   const require = createRequire(import.meta.url);
   const { Client } = require('pg');
-  const client = new Client({ connectionString: databaseUrl('postgres') });
-  let lastError;
-  for (let i = 0; i < 40; i += 1) {
-    try { await client.connect(); lastError = undefined; break; } catch (e) { lastError = e; await new Promise((r) => setTimeout(r, 250)); }
+  // The port opens before PostgreSQL accepts queries ("the database system is starting up"),
+  // and a pg Client cannot be reconnected, so every attempt needs a new one.
+  let client;
+  for (let attempt = 1; ; attempt += 1) {
+    client = new Client({ connectionString: databaseUrl('postgres') });
+    try { await client.connect(); break; } catch (error) {
+      await client.end().catch(() => {});
+      if (attempt >= 120) throw error;
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
-  if (lastError) throw lastError;
   try { return await fn(client); } finally { await client.end(); }
 }
 

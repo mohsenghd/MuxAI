@@ -1,0 +1,58 @@
+# CI mirrors the local gates. NOT executed: this repository has no CI runner yet, and this file
+# has only been reviewed by reading it. Owner: ATLAS.
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: muxai
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: muxai_dev
+        ports: ['127.0.0.1:54320:5432']
+        options: >-
+          --health-cmd "pg_isready -U muxai -d muxai_dev" --health-interval 5s
+          --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:8
+        ports: ['127.0.0.1:63790:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      MUXAI_MODE: demo
+      NODE_ENV: test
+      DATABASE_URL: postgresql://muxai:ci-only-password@127.0.0.1:54320/muxai_dev
+      REDIS_URL: redis://127.0.0.1:63790
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Generate throwaway secrets
+        run: |
+          {
+            echo "API_KEY_PEPPER=$(openssl rand -hex 32)"
+            echo "CREDENTIALS_ENCRYPTION_KEY=$(openssl rand -base64 32)"
+          } >> "$GITHUB_ENV"
+      # Tests read the root .env for tools that do not inherit the job environment.
+      - name: Write .env
+        run: env | grep -E '^(MUXAI_MODE|DATABASE_URL|REDIS_URL|API_KEY_PEPPER|CREDENTIALS_ENCRYPTION_KEY)=' > .env
+      - run: pnpm db:generate
+      - run: pnpm db:migrate
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+        env:
+          NODE_ENV: production

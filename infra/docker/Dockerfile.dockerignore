@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/dist-*
+**/.next
+**/.next-*
+**/coverage
+**/test-results
+**/playwright-report
+.git
+.data
+.tools
+.local
+.locks
+storage
+.env
+.env.*
+!.env.example
