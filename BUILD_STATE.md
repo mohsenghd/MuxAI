@@ -107,7 +107,7 @@ Wave 3 (P1 breadth). G3 PASSED at ≈H1:45 (far ahead of the plan's H11). Next g
 - No `WORKSPACE_DELETED` billing error code: it would touch two other domains for a case users cannot reach.
 - `.local/**` (git-ignored scratch) is excluded from ESLint.
 
-## Test results \(latest run only; history lives in QA_REPORT.md\)
+## Test results (latest run only; history lives in QA_REPORT.md)
 
 - 01:25Z by ASTRA on fresh `muxai_test_astra` (three migrations, prefix `astra:`): scaffold + isolation + identity + billing → 29 files, 309 passed, 1 failed (route net, expected, see Known issues); test/ops → 25 passed.
 - 01:28Z: `pnpm lint` clean; `pnpm typecheck` 8/9 (one NOVA in-progress error).
