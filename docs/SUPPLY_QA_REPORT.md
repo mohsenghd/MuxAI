@@ -70,6 +70,8 @@ snapshot (`node .local/phase1-dump.mjs snapshot <db>`).
 | 11:16 | SOL margin warnings (2d34964) | web test, typecheck, eslint | 14 files, 91 passed; clean |
 | 11:25–11:28 | Phase 1 studio suite on a database built from the six migrations (no push), tree mid-edit | `vitest run test/studio`; `vitest run test/studio/media.test.ts` | 71 passed, 1 skipped, 1 FAILED twice: "keeps the hold for review when the route times out" (TestTimeoutError). Cause: NOVA's uncommitted 5 s cache of route settings (`ConfigCache` in `catalog.service.ts`) does not see the test's direct database edit of the route timeout. Sent to NOVA 11:29Z; the test stays as it is |
 | 11:39 | Migration `20261223113825_phase2_supply_credential_identity` (66b4d7f), upgrade proof of both migrations | `node .local/p2-upgrade.mjs 3`; `node .local/p2-upgrade-compare.mjs muxai_test_upgrade_3`; sha256 of both files | 7 migrations applied; 36 new tables; wallets and ledger identical (162 legs, 55,226,631,240 nUSD); 55 Phase 1 tables, 828 rows identical row by row; no column dropped or retyped; first migration file unchanged (e7279d6e…), second 5b36e46a… as ORION reported |
+| 11:46 | LUNA batch 3 (a2508cd) | web test, typecheck, eslint | 14 files, 92 passed; clean. Browser only against LUNA's mock; ATLAS's e2e specs not re-run yet |
+| 11:55–11:57 | TERRA follow-ups (5ec2ec8): D3, D4, D5, P2-5 cross-check, undispatched-hold sweep test | billing package; `vitest run test/billing`; `vitest run test/supply/economics` on databases built from the seven migrations; eslint | 78; 23 files, 250 passed; 11 files, 66 passed (Test 11 included); clean. Code read: guard list in the billing and economics controllers |
 
 ## 4. Acceptance tests 1–16
 
@@ -125,3 +127,5 @@ No Phase 1 test was deleted or weakened. Adaptations:
   `script-src 'self' 'unsafe-inline'` became `script-src 'self'` and an assertion for the
   per-page nonce policy was added. Stricter than before; nothing removed.
 - `apps/api/test/isolation` route lists (ORION): the new routes were added; no assertion changed.
+- `apps/api/test/billing/settlement/settlement.test.ts` (Phase 1): the helper `record()` reads attempts ordered by position, because the failover case failed once on unordered rows; no assertion changed (TERRA, 5ec2ec8).
+- Decided behaviour changes with their Phase 2 tests rewritten (not weakened): credential sharing between accounts is withdrawn (ORION's `credentials.test.ts`, `limits-in-force.test.ts` assert the refusal; VEGA's D6–D8 accept refusal at the door); a request killed before any dispatch mark ends with the customer hold RELEASED instead of RECONCILE (two kill points of VEGA's `crash.test.ts`); TERRA's step-up test uses an alert threshold instead of `taxBps` as its unguarded setting, because tax is now guarded.
