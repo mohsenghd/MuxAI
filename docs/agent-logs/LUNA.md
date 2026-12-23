@@ -161,3 +161,22 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - A real CSV import that is refused or cancelled at the code step keeps the dry-run result.
 - Checks: web tests, typecheck, eslint, production build; browser run against my mock. ATLAS's
   e2e specs were not run by me.
+
+## 2026-12-23 — Final batch: credential identity (claude-sonnet-5-6)
+
+- Sentences for the identity and limit refusals, `REFERENCE_TAKEN` and `supply_identity_unavailable`;
+  refusals that name a subscription link to it (`?account=` on the subscriptions screen).
+- Removed the shared-credential checkbox and wording; the drawer offers keys of archived
+  subscriptions only. Take-over step with a required reason on store and link.
+- Second factor on API-key create and rotate: covered by the generic step-up.
+- System Health: duplicate keys or references, "could not run" when null.
+- Checks: web 96 tests, typecheck, eslint, build; browser run against my mock only.
+
+## 2026-12-23 — Small follow-ups: capacity guards (claude-sonnet-5-6)
+
+- Second factor on the guarded capacity actions and account transitions: existing generic step-up,
+  no new code; checked over a confirm dialog in the browser.
+- `LIMIT_EXHAUSTED` as its own error code, with the reset time.
+- `labels.test.ts` walks `INVENTORY_REFUSAL_CODES` and `SUPPLY_IDENTITY_ERROR_CODES`.
+- Import and bulk result rows link the account they name.
+- Checks: web 98 tests, typecheck, eslint, build.

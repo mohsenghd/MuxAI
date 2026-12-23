@@ -1,6 +1,6 @@
 'use client';
 
-import type { GrossProfitBasis, SupplyProfitBasis, UsageConfidence, UsageSource } from '@muxai/contracts';
+import type { GrossProfitBasis, SupplyCapacityComparisonDto, SupplyProfitBasis, UsageConfidence, UsageSource } from '@muxai/contracts';
 import { Badge, Button, cn, formatDateTime, formatInteger, formatPercent, formatUsd, Input, Ltr, type UiLocale } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
@@ -85,10 +85,31 @@ export function ProfitBasis({ basis, pending = 0 }: { basis: ProfitBasisValue; p
 }
 
 /** Attempts whose usage nobody counted, next to the figure they affect. */
-export function UnknownAttempts({ count }: { count: number | string }) {
+export function UnknownAttempts({ count, billing = false }: { count: number | string; billing?: boolean }) {
   const t = useTranslations('supply-analytics.common');
   const locale = useUiLocale();
-  return <span className="block text-xs text-fg-muted">{t('unknownAttempts', { count: formatInteger(count, locale) })}</span>;
+  return <span className="block text-xs text-fg-muted">{t(billing ? 'unknownAttemptsBilling' : 'unknownAttempts', { count: formatInteger(count, locale) })}</span>;
+}
+
+const DIFFERENCES = ['unrecordedAttempts', 'unrecordedTokens', 'upperBoundAttempts', 'parkedHolds', 'operatorCorrections', 'acrossRangeEdge'] as const;
+
+/** Where billing and the capacity engine legitimately count differently. Information, not a fault. */
+export function CapacityDifferences({ comparison }: { comparison: SupplyCapacityComparisonDto | undefined }) {
+  const t = useTranslations('supply-analytics.differences');
+  const locale = useUiLocale();
+  // `unrecordedTokens` is a whole-number string: compared as text, never through a float.
+  const present = DIFFERENCES.filter((key) => comparison !== undefined && String(comparison[key]) !== '0');
+  if (!comparison || present.length === 0) return null;
+  return (
+    <section className="rounded-md border border-border px-3 py-2 text-sm" data-testid="capacity-differences">
+      <h3 className="font-medium">{t('title')}</h3>
+      <ul className="mt-1 grid gap-1 text-fg-muted">
+        {present.map((key) => (
+          <li key={key}>{t(key, { count: formatInteger(comparison[key], locale) })}</li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 /** Forecasts and planning figures sit apart from results, in a dashed box with a label. */

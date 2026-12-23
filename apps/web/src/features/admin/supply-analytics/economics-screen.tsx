@@ -13,9 +13,9 @@ import { useUiLocale } from '@/lib/locale';
 import { BASE, useAdminModels, useValueLabel } from '../supply/shared.tsx';
 import { AccountEconomics } from './account-economics.tsx';
 import { KEY, SUMMARY_GROUPS, useAccounts, useSummary, useSyntheticAccounts, type SummaryGroup } from './data.ts';
-import { Amount, EstimateBox, Percent, ProfitBasis, RangePicker, SourceMark, Stat, Stats, SyntheticBadge, SyntheticNotice, Unknown, UnknownAttempts, useRange } from './marks.tsx';
+import { Amount, CapacityDifferences, EstimateBox, Percent, ProfitBasis, RangePicker, SourceMark, Stat, Stats, SyntheticBadge, SyntheticNotice, Unknown, UnknownAttempts, useRange } from './marks.tsx';
 
-function Totals() {
+export function Totals() {
   const t = useTranslations('supply-analytics.economics');
   const tl = useTranslations('supply-analytics.lines');
   const locale = useUiLocale();
@@ -40,7 +40,7 @@ function Totals() {
         </label>
         {range.interval && (
           <QueryState query={query}>
-            {({ totals, rows }) => {
+            {({ totals, rows, capacityComparison }) => {
               const margin = <Percent bps={totals.grossMarginBps} reason={totals.pendingCostRecords > 0 ? t('whyPending') : t('whyNoRevenue')} />;
               return (
                 <div className="grid grid-cols-1 gap-4">
@@ -62,7 +62,7 @@ function Totals() {
                       {formatInteger(totals.consumedTokens, locale)}
                       <span className="block font-normal">
                         <SourceMark source={totals.usageSource} confidence={totals.confidence} />
-                        <UnknownAttempts count={totals.unknownUsageAttempts} />
+                        <UnknownAttempts billing count={totals.unknownUsageAttempts} />
                       </span>
                     </Stat>
                     <Stat label={t('pending')}>{formatInteger(totals.pendingCostRecords, locale)}</Stat>
@@ -70,6 +70,7 @@ function Totals() {
                     <Stat label={t('subscriptionValue')}><Amount value={totals.subscriptionUsageValue} /></Stat>
                   </Stats>
                   <p className="text-xs text-fg-muted">{t('costScope')}</p>
+                  <CapacityDifferences comparison={capacityComparison} />
                   <DataTable<SupplyEconomicsRowDto>
                     label={t('breakdown')}
                     rows={rows}
@@ -115,7 +116,7 @@ function Totals() {
                           <span className="grid justify-items-start gap-1">
                             <Ltr>{formatInteger(r.consumedTokens, locale)}</Ltr>
                             <SourceMark source={r.usageSource} confidence={r.confidence} />
-                            <UnknownAttempts count={r.unknownUsageAttempts} />
+                            <UnknownAttempts billing count={r.unknownUsageAttempts} />
                           </span>
                         ),
                       },

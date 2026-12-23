@@ -11,7 +11,7 @@ import { apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { BASE, useAdminModels, useValueLabel } from '../supply/shared.tsx';
 import { KEY, useAccountEconomics } from './data.ts';
-import { Amount, EstimateBox, Percent, ProfitBasis, SourceMark, Stat, Stats, Unknown } from './marks.tsx';
+import { Amount, CapacityDifferences, EstimateBox, Percent, ProfitBasis, SourceMark, Stat, Stats, Unknown } from './marks.tsx';
 
 type Prices = z.infer<typeof priceListDtoSchema>;
 const PRICE_KEYS = ['input', 'cachedInput', 'cacheWrite', 'output', 'perImage', 'perAudioSecond'] as const;
@@ -108,6 +108,7 @@ export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
         <Stat label={t('promo')}><Amount value={a.promoUsage} /></Stat>
         <Stat label={t('subscriptionValue')}><Amount value={a.subscriptionUsageValue} /></Stat>
       </Stats>
+      <CapacityDifferences comparison={data.capacityComparison} />
 
       <h3 className="font-medium">{t('targets')}</h3>
       <Stats>

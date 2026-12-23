@@ -11,7 +11,8 @@
       "BEFORE_FIXED_CAPACITY_COST": "Profit basis: before fixed capacity cost",
       "CONTRIBUTION_BEFORE_FIXED_CAPACITY_COST": "Profit basis: request contribution before fixed capacity cost"
     },
-    "unknownAttempts": "Attempts with unknown usage: {count}"
+    "unknownAttempts": "Attempts with unknown usage: {count}",
+    "unknownAttemptsBilling": "Attempts with unknown usage, including any missing from billing: {count}"
   },
   "range": {
     "label": "Time range",
@@ -150,7 +151,7 @@
     "revenuePerMillion": "Revenue per 1M tokens",
     "tokens": "Consumed tokens",
     "pending": "Pending cost records",
-    "unknownUsage": "Attempts with unknown usage",
+    "unknownUsage": "Attempts with unknown usage, including any missing from billing",
     "promo": "Promotional credit used (not revenue)",
     "subscriptionValue": "Customer-subscription usage value (not revenue)",
     "whyPending": "Not calculated while a cost is pending",
@@ -365,5 +366,14 @@
       "scope_refused": "Scope refused",
       "reservation_expired": "Reservation expired"
     }
+  },
+  "differences": {
+    "title": "Differences from the capacity record",
+    "unrecordedAttempts": "Attempts the capacity engine counted that billing never recorded: {count}. Nothing was charged for them.",
+    "unrecordedTokens": "Tokens of attempts missing from billing: {count}. They are not part of consumed tokens and carry no revenue.",
+    "upperBoundAttempts": "Attempts nobody counted: {count}. The capacity record holds the most they may have used; these figures hold less.",
+    "parkedHolds": "Requests whose customer credit is still held: {count}. An operator may yet charge them.",
+    "operatorCorrections": "Attempts whose usage an operator decided in the capacity record: {count}. Billing does not follow that decision.",
+    "acrossRangeEdge": "Attempts that one record counts inside this period and the other outside it: {count}."
   }
 }

@@ -9,7 +9,8 @@ import {
 import { Button, Card, CardBody, Checkbox, formatDate, formatInteger, formatUsd, Input, LoadMore, Ltr, Select } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import { DataTable } from '@/components/data-table';
 import { PageHeader, QueryState } from '@/components/page';
 import { RequireOperator } from '@/components/require';
@@ -74,6 +75,11 @@ function Accounts() {
   const [state, setState] = useState('');
   const [routing, setRouting] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  // A refusal elsewhere links to one subscription with `?account=`.
+  const linked = useSearchParams()?.get('account') ?? null;
+  useEffect(() => {
+    if (linked) setOpen(linked);
+  }, [linked]);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const tb = useTranslations('supply.bulk');
   const common = useTranslations('common');

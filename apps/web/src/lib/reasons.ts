@@ -21,8 +21,10 @@ export function useReason() {
           return [name, values.has(value) ? values(value) : value];
         }),
       );
-      const named = [...String(t.raw(reason.code)).matchAll(/\{(\w+)\}/g)];
-      return named.every(([, name]) => name! in params) ? t(reason.code, params) : null;
+      // LIMIT_IN_USE names a time only for limits that reset.
+      const key = reason.code === 'LIMIT_IN_USE' && params.until ? 'LIMIT_IN_USE_UNTIL' : reason.code;
+      const named = [...String(t.raw(key)).matchAll(/\{(\w+)\}/g)];
+      return named.every(([, name]) => name! in params) ? t(key, params) : null;
     },
     [t, values, locale],
   );

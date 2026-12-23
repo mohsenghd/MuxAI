@@ -86,6 +86,8 @@ function SupplyCard({ supply }: { supply: SupplyMetrics | null | undefined }) {
             [t('ledgerDiff'), differences(reconciliation.ledger)],
             [t('procurementDiff'), differences(reconciliation.procurement)],
             [t('capacityDiff'), differences(reconciliation.capacity)],
+            // Without the identity key the check cannot run; that is not the same as zero.
+            [t('inventoryDiff'), reconciliation.inventory === null || reconciliation.inventory === undefined ? t('couldNotRun') : differences(reconciliation.inventory)],
           ]}
         />
       </CardBody>

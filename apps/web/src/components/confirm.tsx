@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
 import { useErrorMessage } from '@/lib/errors';
+import { accountOfRefusal, RefusalAccountLink } from './refusal-account.tsx';
 
 /** Confirmation for destructive and financial actions. */
 export function ConfirmButton({
@@ -33,16 +34,20 @@ export function ConfirmButton({
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A refusal that names another subscription stays in the dialog, where its link can be followed.
+  const [refusal, setRefusal] = useState<unknown>(null);
 
   const run = async () => {
     setBusy(true);
+    setRefusal(null);
     try {
       await action();
       await client.invalidateQueries();
       if (success) toast.success(success);
       setOpen(false);
     } catch (error) {
-      toast.error(message(error));
+      if (accountOfRefusal(error)) setRefusal(error);
+      else toast.error(message(error));
     } finally {
       setBusy(false);
     }
@@ -53,8 +58,20 @@ export function ConfirmButton({
       <Button size="sm" variant="secondary" {...buttonProps} data-testid={testId} onClick={() => setOpen(true)}>
         {label}
       </Button>
-      <AlertDialog open={open} onOpenChange={setOpen}>
+      <AlertDialog
+        open={open}
+        onOpenChange={(next) => {
+          setRefusal(null);
+          setOpen(next);
+        }}
+      >
         <AlertDialogContent title={title} description={description}>
+          {refusal !== null && (
+            <div role="alert" className="grid w-full gap-1 rounded-md bg-danger-soft px-3 py-2 text-danger">
+              <span>{message(refusal)}</span>
+              <RefusalAccountLink error={refusal} />
+            </div>
+          )}
           <AlertDialogCancel asChild>
             <Button variant="secondary">{t('cancel')}</Button>
           </AlertDialogCancel>

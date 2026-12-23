@@ -24,7 +24,8 @@ import { useUiLocale } from '@/lib/locale';
 import { AccountActions } from './account-actions.tsx';
 import { analyticsTabs } from './account-drawer-tabs.ts';
 import { AccountQuotaAdmin } from './quota-admin.tsx';
-import { BASE, Facts, Gate, options, seg, SupplyStatus, SyntheticBadge, useAccountOptions, useAdminModels, useValueLabel, useWorkspaces } from './shared.tsx';
+import { BASE, Facts, Gate, options, seg, SupplyStatus, SyntheticBadge, useAdminModels, useValueLabel, useWorkspaces } from './shared.tsx';
+import { offersTakeOver, TakeOverStep } from './take-over.tsx';
 
 function Overview({ account: a }: { account: SupplyAccountDto }) {
   const t = useTranslations('supply.accounts');
@@ -72,7 +73,7 @@ function Connection({ account: a }: { account: SupplyAccountDto }) {
   return (
     <div className="grid gap-4">
       <p className="rounded-md bg-surface-muted px-3 py-2 text-sm">{t('notAuthorization')}</p>
-      <CredentialSharing account={a} />
+      <CredentialMoves account={a} />
       <Facts
         rows={[
           [t('lastCheck'), a.lastVerifiedAt ? formatDateTime(a.lastVerifiedAt, locale) : t('never')],
@@ -101,22 +102,18 @@ function Connection({ account: a }: { account: SupplyAccountDto }) {
   );
 }
 
-/** One credential may serve several accounts of the same agreement and connection. */
-function CredentialSharing({ account: a }: { account: SupplyAccountDto }) {
+/** Moving the key of an archived subscription here, or removing this one's. One key, one subscription. */
+function CredentialMoves({ account: a }: { account: SupplyAccountDto }) {
   const t = useTranslations('supply.connection');
-  const others = useAccountOptions();
+  const archived = useQuery({
+    queryKey: ['admin', 'supply', 'archived-options', a.agreementId, a.providerId],
+    queryFn: async () =>
+      (await apiPage(`${BASE}/accounts`, supplyAccountSchema, { limit: 100, includeArchived: 'true', agreementId: a.agreementId, providerId: a.providerId })).data,
+  });
   const url = `${BASE}/accounts/${seg(a.id)}/credential`;
-  const sources = (others.data ?? []).filter(
-    (o) => o.id !== a.id && o.credentialId && o.credentialId !== a.credentialId && o.agreementId === a.agreementId && o.providerId === a.providerId,
-  );
-  const sharedWith = (others.data ?? []).filter((o) => o.id !== a.id && a.credentialId && o.credentialId === a.credentialId);
+  const sources = (archived.data ?? []).filter((o) => o.id !== a.id && o.archivedAt !== null && o.credentialId);
   return (
     <div className="grid gap-2">
-      {sharedWith.length > 0 && (
-        <p>
-          {t('sharedWith')} <bdi>{sharedWith.map((o) => o.displayName).join(', ')}</bdi>
-        </p>
-      )}
       <Gate actions={a.allowedActions} action="set_credential" label={t('link')}>
         <div className="flex flex-wrap items-center gap-2">
           {sources.length > 0 ? (
@@ -131,6 +128,9 @@ function CredentialSharing({ account: a }: { account: SupplyAccountDto }) {
               toBody={(v) => ({ credentialId: text(v, 'credentialId'), expectedOrigin: a.providerOrigin })}
               schema={linkSupplyCredentialSchema}
               submit={(body) => apiData(`${url}/link`, supplyCredentialSchema, { method: 'POST', body })}
+              recover={(error, body, close) =>
+                offersTakeOver(error) ? <TakeOverStep refusal={error} body={body as object} url={`${url}/link`} method="POST" close={close} /> : null
+              }
               submitLabel={t('link')}
             />
           ) : (
@@ -265,7 +265,7 @@ export function AccountDetailDrawer({ accountId, onClose }: { accountId: string 
   const t = useTranslations('common');
   return (
     <Dialog open={accountId !== null} onOpenChange={(open) => !open && onClose()}>
-      {accountId !== null && <Panel accountId={accountId} closeLabel={t('close')} />}
+      {accountId !== null && <Panel key={accountId} accountId={accountId} closeLabel={t('close')} />}
     </Dialog>
   );
 }

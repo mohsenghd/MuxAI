@@ -562,7 +562,9 @@
       "incidents": "رخدادهای باز",
       "ledgerDiff": "اختلاف‌های دفتر کل",
       "procurementDiff": "اختلاف‌های خرید",
-      "capacityDiff": "اختلاف‌های ظرفیت"
+      "capacityDiff": "اختلاف‌های ظرفیت",
+      "inventoryDiff": "کلید یا شناسه تکراری",
+      "couldNotRun": "اجرا نشد"
     }
   },
   "platform": {

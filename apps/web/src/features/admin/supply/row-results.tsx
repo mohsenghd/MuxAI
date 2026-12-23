@@ -5,11 +5,12 @@ import { formatInteger } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { z } from 'zod';
+import { AccountLink } from '@/components/refusal-account';
 import { useUiLocale } from '@/lib/locale';
 import { useReason } from '@/lib/reasons';
 
 export const rowResultsSchema = z.array(
-  z.object({ row: z.number(), ok: z.boolean(), id: z.string().optional(), code: z.string().optional(), field: z.string().optional() }),
+  z.object({ row: z.number(), ok: z.boolean(), id: z.string().optional(), code: z.string().optional(), field: z.string().optional(), accountId: z.string().optional() }),
 );
 
 /** A row code is an error code or a refusal reason; an unknown one is shown as it is. */
@@ -42,6 +43,11 @@ export function RowResults({ rows, name }: { rows: RowResult[]; name?: (row: Row
             {r.code ? code(r.code) : t('ok')}
             {r.field && <bdi dir="ltr"> ({r.field})</bdi>}
           </span>
+          {r.accountId && (
+            <span className="basis-full">
+              <AccountLink id={r.accountId} />
+            </span>
+          )}
         </li>
       ))}
     </ul>

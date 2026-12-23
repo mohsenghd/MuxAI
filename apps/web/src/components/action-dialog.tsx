@@ -24,6 +24,7 @@ import { useTranslations } from 'next-intl';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import type { z } from 'zod';
 import { invalidPaths, useErrorMessage } from '@/lib/errors';
+import { RefusalAccountLink } from './refusal-account.tsx';
 import { useUiLocale } from '@/lib/locale';
 import { priceViolations, PriceViolations, type PriceViolation } from './price-violations.tsx';
 
@@ -108,6 +109,8 @@ export interface ActionDialogProps<R> {
   onDone?: (response: R) => void;
   /** Other fields to fill in when one changes, e.g. a documented default address. */
   derive?: (name: string, value: FieldValue) => Values;
+  /** A further step offered for a refusal; it replaces the form and gets the refused request. */
+  recover?: (error: unknown, body: unknown, close: () => void) => ReactNode | null;
   /** False when nothing on screen may be fetched again, e.g. the submit spends a one-time token. */
   refresh?: boolean;
 }
@@ -163,6 +166,8 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
   const [violations, setViolations] = useState<PriceViolation[]>([]);
   const [busy, setBusy] = useState(false);
   const [response, setResponse] = useState<{ value: R } | null>(null);
+  const [cause, setCause] = useState<unknown>(null);
+  const [recovery, setRecovery] = useState<ReactNode>(null);
   const set = (name: string, value: FieldValue) =>
     setValues((v) => ({ ...v, [name]: value, ...props.derive?.(name, value) }));
 
@@ -172,6 +177,7 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setFailure(null);
+    setCause(null);
     setViolations([]);
     setInvalid([]);
     const body = props.toBody(values, key);
@@ -193,6 +199,9 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
       if (props.result) setResponse({ value });
       else close();
     } catch (error) {
+      const step = props.recover?.(error, body, close);
+      if (step) return setRecovery(step);
+      setCause(error);
       setFailure(message(error));
       setViolations(priceViolations(error));
       setInvalid(fieldsAt(invalidPaths(error)));
@@ -209,6 +218,8 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
       </div>
     );
   }
+
+  if (recovery) return <>{recovery}</>;
 
   return (
     <form className="grid gap-4" noValidate onSubmit={submit}>
@@ -293,6 +304,7 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
           {failure}
         </p>
       )}
+      <RefusalAccountLink error={cause} />
       <PriceViolations violations={violations} />
       <Button type="submit" data-testid={props.testId && `${props.testId}-submit`} variant={props.danger ? 'danger' : 'primary'} loading={busy}>
         {props.submitLabel}

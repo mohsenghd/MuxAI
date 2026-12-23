@@ -22,6 +22,7 @@ import { z } from 'zod';
 import { ActionDialog, integer, isoOrNull, text, type FieldDef, type Values } from '@/components/action-dialog';
 import { apiData, apiPage } from '@/lib/api/client';
 import { BASE, decimal, list, options, orNull, seg, useAdminModels, useAgreements, useProviders, useValueLabel, useWorkspaces } from './shared.tsx';
+import { offersTakeOver, TakeOverStep } from './take-over.tsx';
 
 export function AccountDialog({ account }: { account?: SupplyAccountDto }) {
   const t = useTranslations('supply.accounts');
@@ -130,6 +131,7 @@ const SECRET_FIELDS = {
 export function CredentialDialog({ account }: { account: SupplyAccountDto }) {
   const t = useTranslations('supply.credential');
   const label = useValueLabel();
+  const url = `${BASE}/accounts/${seg(account.id)}/credential`;
   const fields: FieldDef[] = [
     { name: 'kind', label: t('kind'), type: 'select', options: SUPPLY_CREDENTIAL_KINDS.map((k) => ({ value: k, label: label(k) })) },
     ...SUPPLY_CREDENTIAL_KINDS.flatMap((kind) =>
@@ -143,7 +145,6 @@ export function CredentialDialog({ account }: { account: SupplyAccountDto }) {
         }),
       ),
     ),
-    { name: 'replaceShared', label: t('replaceShared'), type: 'checkbox', hint: t('replaceSharedHint') },
   ];
   return (
     <ActionDialog
@@ -167,13 +168,15 @@ export function CredentialDialog({ account }: { account: SupplyAccountDto }) {
         const kind = text(v, 'kind') as keyof typeof SECRET_FIELDS;
         return {
           credential: { kind, fields: Object.fromEntries(SECRET_FIELDS[kind].map((n) => [n, text(v, n)])) },
-          replaceShared: v.replaceShared === true,
           // The address shown here; the server stores nothing if the connection moved meanwhile.
           expectedOrigin: account.providerOrigin,
         };
       }}
       schema={setSupplyCredentialSchema}
-      submit={(body) => apiData(`${BASE}/accounts/${seg(account.id)}/credential`, supplyCredentialSchema, { method: 'PUT', body })}
+      submit={(body) => apiData(url, supplyCredentialSchema, { method: 'PUT', body })}
+      recover={(error, body, close) =>
+        offersTakeOver(error) ? <TakeOverStep refusal={error} body={body as object} url={url} method="PUT" close={close} /> : null
+      }
       submitLabel={t('save')}
       success={t('saved')}
     />

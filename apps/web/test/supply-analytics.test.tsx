@@ -17,7 +17,7 @@ import { HistoryTab } from '../src/features/admin/supply-analytics/account-tabs.
 import { ProfitBasis } from '../src/features/admin/supply-analytics/marks.tsx';
 import { UsageFigures } from '../src/features/admin/supply-analytics/usage-report.tsx';
 import { QuotaTable } from '../src/features/admin/supply-analytics/quota-table.tsx';
-import { MarginFindings } from '../src/features/admin/supply-analytics/economics-screen.tsx';
+import { MarginFindings, Totals } from '../src/features/admin/supply-analytics/economics-screen.tsx';
 import { intervalOf } from '../src/features/admin/supply-analytics/ranges.ts';
 
 afterEach(() => {
@@ -389,5 +389,72 @@ describe('margin breaches and warnings', () => {
     view(<MarginFindings />, answer({ breaches: [] }));
     expect(await screen.findByText(text.warning.notReported)).toBeTruthy();
     expect(screen.queryByText(text.warning.empty)).toBeNull();
+  });
+});
+
+describe('differences from the capacity record', () => {
+  const none = { unrecordedAttempts: 0, unrecordedTokens: '0', upperBoundAttempts: 0, parkedHolds: 0, operatorCorrections: 0, acrossRangeEdge: 0 };
+  const some = { ...none, unrecordedAttempts: 2, unrecordedTokens: '9007199254740993', parkedHolds: 1 };
+  const text = analytics.differences;
+  const sentence = (template: string, count: string) => template.replace('{count}', count);
+  const totals = {
+    procurementPaid: '0.000000000',
+    purchaseCost: '0.000000000',
+    landedCost: '0.000000000',
+    recognizedExpense: '0.000000000',
+    incrementalExpense: '0.000000000',
+    attributedNetRevenue: '0.000000000',
+    promoUsage: '0.000000000',
+    subscriptionUsageValue: '0.000000000',
+    grossProfit: '0.000000000',
+    grossProfitBasis: 'FULL',
+    grossMarginBps: null,
+    pendingCostRecords: 0,
+    consumedTokens: '100',
+    usageSource: 'ESTIMATED',
+    confidence: 'LOW',
+    unknownUsageAttempts: 2,
+    costPerMillionTokens: null,
+    revenuePerMillionTokens: null,
+  };
+  const summary = (extra: object) => async (url: string) =>
+    url.includes('economics/summary')
+      ? new Response(JSON.stringify({ data: { groupBy: 'supplier', from: '2026-12-01T00:00:00.000Z', to: '2026-12-23T00:00:00.000Z', totals, rows: [], ...extra } }))
+      : emptyList(url);
+  const account = (capacityComparison?: typeof none) => ({ ...economics({ unknownUsageAttempts: 2, confidence: 'LOW' }), capacityComparison });
+
+  it('lists one sentence per non-zero figure on the account view, keeping large token counts exact', () => {
+    view(<AccountFigures data={account(some)} />);
+    const block = within(screen.getByTestId('capacity-differences'));
+    expect(block.getAllByRole('listitem')).toHaveLength(3);
+    expect(block.getByText(sentence(text.unrecordedAttempts, '2'))).toBeTruthy();
+    expect(block.getByText(sentence(text.unrecordedTokens, '9,007,199,254,740,993'))).toBeTruthy();
+    expect(block.getByText(sentence(text.parkedHolds, '1'))).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(analytics.economics.unknownUsage)).toBeTruthy();
+  });
+
+  it('draws nothing on the account view when all figures are zero or the field is absent', () => {
+    view(<AccountFigures data={account(none)} />);
+    expect(screen.queryByTestId('capacity-differences')).toBeNull();
+    cleanup();
+    view(<AccountFigures data={account(undefined)} />);
+    expect(screen.queryByTestId('capacity-differences')).toBeNull();
+  });
+
+  it('shows the block and the wider unknown-usage label on the period summary', async () => {
+    view(<Totals />, summary({ capacityComparison: { ...none, acrossRangeEdge: 3 } }));
+    expect(await screen.findByText(sentence(text.acrossRangeEdge, '3'))).toBeTruthy();
+    expect(screen.getByText(sentence(analytics.common.unknownAttemptsBilling, '2'))).toBeTruthy();
+    expect(screen.getByTestId('source-mark').getAttribute('data-estimate')).toBe('true');
+  });
+
+  it('draws nothing on the period summary when all figures are zero or the field is absent', async () => {
+    for (const extra of [{ capacityComparison: none }, {}]) {
+      view(<Totals />, summary(extra));
+      expect(await screen.findByText(analytics.economics.costScope)).toBeTruthy();
+      expect(screen.queryByTestId('capacity-differences')).toBeNull();
+      cleanup();
+    }
   });
 });

@@ -237,6 +237,21 @@ describe('refusals', () => {
   });
 });
 
+describe('capacity refusals', () => {
+  it('says until when a used-up limit cannot be archived', () => {
+    function Message() {
+      return <p>{useErrorMessage()(new ApiError(409, 'LIMIT_EXHAUSTED', 'x', { until: '2026-12-24T10:00:00.000Z' }))}</p>;
+    }
+    view(<Message />);
+    expect(screen.getByText(/can be archived after .*2026/)).toBeTruthy();
+  });
+
+  it('links a refused result row to the subscription it names', () => {
+    view(<RowResults rows={[{ row: 1, ok: false, code: 'REFERENCE_TAKEN', accountId: 'acc_09' }]} />);
+    expect(screen.getByTestId('refusal-account').getAttribute('href')).toContain('account=acc_09');
+  });
+});
+
 describe('routing', () => {
   it('sends only the settings the chosen strategy uses', () => {
     const form = { weight_capacity: '30', weight_cost: '25', weight_reliability: '20', weight_latency: '15', weight_expiry: '10', tolerance: '5', allowFallback: true, minMarginBps: '', maxLatencyMs: '۵۰۰۰' };

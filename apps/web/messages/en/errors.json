@@ -97,15 +97,14 @@
   "AGREEMENT_IN_USE": "The agreement is in use.",
   "TERM_OVERLAP": "This period overlaps a recorded term.",
   "CAPACITY_HELD": "Requests are still holding capacity. Try again after they finish.",
-  "CREDENTIAL_SHARED": "Other accounts use this credential. Confirm replacing it for all of them.",
-  "CREDENTIAL_NOT_SHAREABLE": "This credential cannot be shared with this account.",
+  "CREDENTIAL_NOT_SHAREABLE": "This credential belongs to another agreement or connection and cannot be used here.",
   "CONNECTION_IN_USE": "The connection is in use.",
   "POOL_CLOSED": "The pool is archived.",
   "POOL_SUPPLIER": "The pool does not accept this supplier.",
   "POOL_WORKSPACE": "The account is dedicated to another workspace.",
   "supply_port_unavailable": "This function is not available on the server yet.",
   "SECRET_NOT_ALLOWED": "A secret was found where none is allowed.",
-  "REFERENCE_TAKEN": "This supplier account reference is already used.",
+  "REFERENCE_TAKEN": "Another supplier subscription already has, or had, this supplier account reference.",
   "NO_PREVIOUS_TERM": "There is no earlier term to renew; record a purchase first.",
   "SECOND_FACTOR_REQUIRED": "Enter your sign-in code.",
   "SECOND_FACTOR_INVALID": "The code is wrong or was already used. Wait for the next one.",
@@ -117,5 +116,8 @@
   "PROVIDER_ORIGIN_CHANGED": "The connection address changed while you were working. Nothing was stored; review the new address and try again.",
   "CREDENTIAL_CHANGED": "The credential changed meanwhile. Reload and try again.",
   "POOL_SERVES_NO_MODEL": "This pool serves no model, so there is nothing to preview.",
-  "CONFLICT_UNNAMED": "The server refused this because it conflicts with existing data ({code})."
+  "CONFLICT_UNNAMED": "The server refused this because it conflicts with existing data ({code}).",
+  "supply_identity_unavailable": "This installation cannot compare supplier keys because the encryption key of its database is not configured. The key you entered is not wrong; the installation has to be fixed.",
+  "LIMIT_EXHAUSTED": "The supplier says this limit is used up. It can be archived after it resets.",
+  "LIMIT_EXHAUSTED_UNTIL": "The supplier says this limit is used up. It can be archived after {until}."
 }

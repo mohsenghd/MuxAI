@@ -125,11 +125,15 @@
     "ALREADY_REVERSED": "This entry is already reversed.",
     "IS_REVERSAL": "A reversal cannot be reversed.",
     "POOL_NOT_AVAILABLE": "The pool no longer exists or is archived.",
-    "ENFORCEMENT_HOLD": "An enforcement hold applies.",
-    "LIMIT_EXHAUSTED": "A limit that applies now is used up until {until}.",
-    "LIMIT_IN_USE": "The change would take an account out from under a limit that applies now.",
-    "REQUESTS_IN_FLIGHT": "Requests are still running. Try again when they finish.",
-    "POOL_SERVES_NO_MODEL": "This pool serves no model, so there is nothing to preview."
+    "ENFORCEMENT_HOLD": "An enforcement hold applies. Resolve it with the supplier and lift the hold first.",
+    "LIMIT_EXHAUSTED": "A limit that applies now is used up. Try again after {until}.",
+    "LIMIT_IN_USE": "Usage is already counted against a limit that applies now, and this change would take the subscription out from under it. Try again when that window has ended.",
+    "REQUESTS_IN_FLIGHT": "Requests are still running on this subscription. Try again when they finish.",
+    "POOL_SERVES_NO_MODEL": "This pool serves no model, so there is nothing to preview.",
+    "CREDENTIAL_OF_OTHER_ACCOUNT": "This key already belongs to another supplier subscription. Open it and use that one, or enter this subscription’s own key.",
+    "CREDENTIAL_OF_ARCHIVED_ACCOUNT": "This key belongs to an archived supplier subscription. It can be moved here by taking it over.",
+    "REFERENCE_OF_OTHER_ACCOUNT": "Another supplier subscription has the same supplier account reference. Correct the reference before enabling routing.",
+    "LIMIT_IN_USE_UNTIL": "Usage is already counted against a limit that applies now, and this change would take the subscription out from under it. Try again after {until}."
   },
   "suppliers": {
     "title": "Suppliers",
@@ -300,8 +304,6 @@
     "clientSecret": "Client secret",
     "serviceAccountKey": "Service account key document",
     "accessToken": "Access token",
-    "replaceShared": "Replace it for every account sharing it",
-    "replaceSharedHint": "Needed only when other accounts use the same credential.",
     "save": "Save credential",
     "saved": "Credential saved.",
     "sentTo": "The credential will be sent to"
@@ -370,13 +372,12 @@
     "last4": "Ends with",
     "updated": "Updated",
     "noCredential": "No credential is stored.",
-    "sharedWith": "Credential shared with:",
-    "link": "Use another account’s credential",
-    "linkBody": "Only accounts of the same agreement and connection can share one.",
-    "linkFrom": "From account",
-    "nothingToLink": "No other account of this agreement and connection has a credential.",
+    "link": "Use the key of an archived subscription",
+    "linkBody": "Moves the stored key of an archived subscription of the same agreement and connection to this one.",
+    "linkFrom": "From subscription",
+    "nothingToLink": "No archived subscription of this agreement and connection has a key.",
     "unlink": "Remove credential",
-    "unlinkBody": "This account stops using it and routing is disabled. Other accounts keep theirs.",
+    "unlinkBody": "This subscription stops using the key and routing is disabled.",
     "address": "Connection address"
   },
   "assigned": {
@@ -1051,5 +1052,13 @@
       "videoMs": "Video milliseconds"
     },
     "reason": "Reason"
+  },
+  "takeOver": {
+    "open": "Open <name></name>",
+    "consequence": "Taking over moves this key to this subscription for good: the archived one loses it, and your reason is recorded with your name.",
+    "reason": "Reason",
+    "reasonRequired": "State why (at least 3 characters).",
+    "confirm": "Take the key over",
+    "done": "The key was moved."
   }
 }

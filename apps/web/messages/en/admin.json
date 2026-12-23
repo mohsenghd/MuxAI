@@ -562,7 +562,9 @@
       "incidents": "Open incidents",
       "ledgerDiff": "Ledger differences",
       "procurementDiff": "Procurement differences",
-      "capacityDiff": "Capacity differences"
+      "capacityDiff": "Capacity differences",
+      "inventoryDiff": "Duplicate keys or references",
+      "couldNotRun": "Could not run"
     }
   },
   "platform": {

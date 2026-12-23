@@ -265,3 +265,10 @@ Also: apps/web/src and messages were edited by others after my browser runs, so 
 - The margin card now lists breaches and warnings separately (heading, worded badge per row, tone), same columns,
   own empty states, fa/en. A response without `warnings` reads "not reported", not "none".
 - web vitest 91 passed; typecheck and eslint on own paths clean. No browser run (not requested).
+
+## SOL report — Phase 2: differences from the capacity record (2026-12-23)
+- `capacityComparison` shown on account economics and the period summary: one sentence per non-zero figure (fa/en),
+  nothing when all are zero or the field is absent; neutral block, not an alert.
+- Economics unknown-usage labels now include attempts missing from billing; the usage screen keeps its own label.
+- web vitest 102 passed (includes others' tests in the shared tree); typecheck and eslint on own paths clean. No
+  browser run (not requested).
