@@ -9,17 +9,17 @@ Implemented but unverified · Blocked · Deferred.
 
 | Test | Subject | Automated evidence | ASTRA manual check | Result | Date/time |
 |------|---------|--------------------|--------------------|--------|-----------|
-| A | Startup, persistence, no duplicate credit | | | not run | |
-| B | Workspace isolation | | | not run | |
-| C | Wallet funding 3,000,000 TOMAN → $10.00, double approval | | | not run | |
-| D | Settlement 10.00 / 3.00 / 1.25 → 8.75, reservation 0 | | | not run | |
-| E | Concurrent spending 1.00 vs 2 × 0.80 | | | not run | |
-| F | Subscriptions | | | not run | |
-| G | Reseller 100 / 30 / 4 → 70 / 26 / 96 | | | not run | |
-| H | Gateway | | | not run | |
-| I | Rate limits | | | not run | |
-| J | Pricing 0.30 @ 40% → 0.50, history immutable | | | not run | |
-| K | Browser experience fa + en, desktop + mobile | | | not run | |
+| A | Startup, persistence, no duplicate credit | Playwright `startup` project 6 passed; `verify.ps1` 11/0/0 | stop.ps1 → start.ps1: row counts of all 56 tables and content hashes of the money tables identical; session survived. Data services were NOT restarted in this check (engineers were using them) | interim pass (gate G3); full restart incl. data services due at final acceptance | 2026-12-23 01:23Z |
+| B | Workspace isolation | `test/isolation` endpoint matrix + route authorization net (9 tests; 1 red on 18 unreviewed Studio routes still being built) | cross-workspace payment 404, operator wallet endpoint 403 for reseller, API key 401 on session routes | interim pass (gate G3); re-run at final acceptance | 2026-12-23 01:25Z |
+| C | Wallet funding 3,000,000 TOMAN → $10.00, double approval | `test/billing/payments` | real HTTP: credit 10.000000000 once, also under 8 parallel approvals; self-approval 403 | pass (gate G2); re-run at final acceptance | 2026-12-23 01:00Z |
+| D | Settlement 10.00 / 3.00 / 1.25 → 8.75, reservation 0 | `test/billing/settlement` | real HTTP: charged = wallet decrease, reserved 0 | pass (gate G2); re-run at final acceptance | 2026-12-23 01:00Z |
+| E | Concurrent spending 1.00 vs 2 × 0.80 | `test/billing` concurrency ×100 | 50×8 parallel: 1 ok, 399 × 402, never negative | pass (gate G2); re-run at final acceptance | 2026-12-23 01:00Z |
+| F | Subscriptions | `test/billing/subscriptions`, `test/studio` (real billing) | Studio chat over HTTP and in the browser as a seated member: allowance −31,800 nano = charged, wallet unchanged; seatless member 402 `ALLOWANCE_EXHAUSTED` | interim pass (gate G3) | 2026-12-23 01:20Z |
+| G | Reseller 100 / 30 / 4 → 70 / 26 / 96 | `test/billing/reseller` (exact vector) | transfer 1.00 twice with one idempotency key → moved once; above balance 409; non-customer 404; upward 403; customer spend leaves reseller unchanged; aggregates only | interim pass (gate G3) | 2026-12-23 01:15Z |
+| H | Gateway | `packages/gateway` + `test/gateway` (failover before first content, no failover after) | `[[demo:error]]` → 502, wallet delta 0, RELEASE; `[[demo:partial_error]]` → partial charge on estimated usage, reserved 0. Failover between two routes was not exercised by hand | interim pass, core only (gate G3) | 2026-12-23 01:15Z |
+| I | Rate limits | `test/limits` | 5 req/1 min rule, 12 parallel over two keys → 5 ok, 7 × 429 with retry-after; `/api/limits` 5/5; revoked key 401 | interim pass (gate G3) | 2026-12-23 01:15Z |
+| J | Pricing 0.30 @ 40% → 0.50, history immutable | `packages/billing` pricing, `test/billing/pricing` | checked by hand at G2 | pass (gate G2); re-run at final acceptance | 2026-12-23 01:00Z |
+| K | Browser experience fa + en, desktop + mobile | ATLAS `tests/e2e/specs/workflows` (ATLAS's run: 46 of 54 passed; 4 invite failures open on a web defect) | ASTRA: fa desktop only so far | not run by ASTRA | |
 | L | Performance 5 / 20 / 50 clients, 30+ workspaces | | | not run | |
 
 ## Quality gates per module
@@ -175,3 +175,53 @@ Layout defects seen at ~1200 px width (sent to LUNA): API keys table header misa
 - Read directly: `common/downloads/download-links.service.ts` (HMAC with an HKDF-derived key, bound to user + object, live session required on redeem, 5–15 min), `send-file.ts` (attachment by default, inline only for raster images/audio/video, nosniff, no-store), head of `identity/deletion/deletion.service.ts`.
 - Accepted decisions: deletion state in a separate `data_deletions` table; deleted users anonymised, ledger/usage/audit rows kept; sole admin cannot delete their account; API keys cannot use download links.
 - Known gaps: workspace deletion does not check or refund remaining credit; audit entries written before a deletion keep the e-mail/IP they contain; no range requests on downloads; not exercised in a browser.
+
+### G3 — P0 complete, Tests A B F G H(core) I (2026-12-23 01:10–01:32Z, ≈H1:25–H1:45)
+
+Stack: `scripts/start.ps1 -SkipInstall` after migration `20261223011306_wave3` was applied to `muxai_dev`
+(API :4000, worker, web :3000; demo mode). All checks run by ASTRA.
+
+- `scripts/verify.ps1`: 11 passed, 0 failed, 0 skipped (health, data services, 3 migrations up to date,
+  reconciliation 0 differences).
+- Playwright `--project=startup` (Test A): 6 passed.
+- `.local/g3-manual.mjs` over real HTTP with seeded accounts:
+  - F: Studio chat as the seated member of `ws_demo_funded` → 200 SSE (started/delta/usage/finish), charged
+    0.000031800, allowance consumed +31,800 nano, wallet unchanged; seatless member → 402 `ALLOWANCE_EXHAUSTED`.
+  - G: reseller → customer transfer 1.00 sent twice with one idempotency key → 201/201, moved once
+    (−1.000000000 / +1.000000000); above balance 409 `INSUFFICIENT_TRANSFERABLE_CREDIT`; non-customer 404;
+    upward 403; customer spend 0.002432000 left the reseller unchanged; reseller sees aggregates only.
+  - H: `[[demo:error]]` → 502 `upstream_error`, wallet delta 0, hold released; `[[demo:partial_error]]` → 200
+    stream with content then an error event, charged 0.000017600 (partial, estimated usage), reserved 0.
+  - I: workspace rule 5 requests / 1 min, 12 parallel requests over two keys → 5 × 200, 7 × 429
+    (`rate_limit_exceeded`, `retry-after`), `/api/limits` shows 5/5; revoked key 401.
+  - Reconciliation after all of it: 0 differences.
+- Browser (built-in, fa, 1211 px): signed in as the seated member, Studio chat answer streamed in visible
+  increments with the DEMO label, token and cost line shown, no new console errors.
+- Restart: snapshot of all 56 tables (row counts; content hashes of ledger, wallet, reservation, usage,
+  payment, invoice, transfer and allowance tables) before `stop.ps1`, while stopped, and 20 s after
+  `start.ps1` → identical three times. Limitation: the data services stayed up.
+- Suites on a fresh database built from the three migrations (`REDIS_KEY_PREFIX=astra:`):
+  `test/scaffold.test.ts test/isolation test/identity test/billing` → 29 files, 309 passed, 1 failed.
+  The failure is `route-authorization.test.ts` "exposes only the reviewed routes…": 18 member-level Studio
+  routes (assistants, documents, media; SOL Wave 3, in progress) are not on the reviewed list yet.
+  `test/ops` → 3 files, 25 passed.
+- `pnpm lint`: clean for the whole repository. `pnpm typecheck`: 8 of 9 packages clean; `apps/api` had one
+  error in a Wave 3 test being written by NOVA (`test/gateway/real-modules.test.ts(536,51)`).
+- Not done at this gate: failover between two live routes by hand; restart of the data services; Tests K and L.
+
+### ORION route net + production check, TERRA Wave 3, ATLAS phase 3 reviews (≈H1:40)
+
+- ORION (commit ee759a2): read `common/security/production-config.ts` (refuses weak pepper/key/DB password
+  and non-https public URLs when `NODE_ENV=production`; messages name the variable, never the value) and
+  `test/isolation/route-{map,authorization.test}.ts` (enumerates every Nest route, asserts Fastify serves no
+  other, fixed reviewed lists for public/account/member, 401/403 matrix per role, CSRF on every
+  state-changing session route).
+- TERRA (commit 97ff299): read `ledger/wallet-closing.service.ts` (close under the wallet row lock, audit in
+  the same transaction, no money moves), `reservations.service.ts` sweeper (asks `GATEWAY_DISPATCH`;
+  undispatched → release, others parked `EXPIRED_HOLD`), NOVA's `claimUndispatched` (single atomic UPDATE …
+  RETURNING), `pricing/volume-discounts.service.ts` (bigint spend, tiers as decimal strings). Open: the
+  minimum-price check at publication has no `RouteCostPort` provider yet (contract 0.1.6 published, NOVA asked).
+- ATLAS (commit 96b5f92): `test/ops` 25 passed; acceptance screenshots checked: API key prefix only, invitation
+  links masked. Full Playwright run by ASTRA still due.
+- Decisions: plain members no longer see the workspace wallet balance (TERRA building); no `WORKSPACE_DELETED`
+  billing code (closed wallet answers `WORKSPACE_SUSPENDED` with `details.deleted`).

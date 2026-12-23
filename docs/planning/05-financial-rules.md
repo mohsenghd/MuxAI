@@ -143,6 +143,16 @@ Reasoning tokens are part of output and are never charged a second time.
   allocated versus unallocated.
 - Hard spending caps live in PostgreSQL. Request and token rate limits live in Redis.
 - Alerts at 70 %, 90 % and 100 % of balance-derived thresholds, configurable, deduplicated.
+  As built (Wave 3): the thresholds are fixed, not configurable. Each fires once per funding cycle
+  or budget period; when several are crossed at once only the highest is announced; any new credit
+  except a usage refund re-arms the wallet alert.
+- As built (Wave 3): a usage refund lowers the consumed budget only while the period of the
+  refunded usage is running; a past period is never changed. A request is accepted only if its
+  maximum cost fits every budget. A budget can be exceeded only when a provider reports more usage
+  than the reserved maximum, and only by requests already accepted. The excess is shown as
+  `overLimit`, and new requests are refused until the budget allows them.
+- As built (Wave 3): volume discounts use the calendar-month (UTC) wallet spend net of refunds,
+  apply to wallet funding only, and are fixed on the reservation when the request is authorized.
 
 ## 8. Subscriptions
 

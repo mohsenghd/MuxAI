@@ -16,6 +16,7 @@ export default tseslint.config(
       '**/generated/**',
       '.tools/**',
       '.data/**',
+      '.local/**', // git-ignored scratch: demo credentials and ASTRA's manual gate scripts
       'storage/**',
       '**/next-env.d.ts',
       'playwright-report/**',
