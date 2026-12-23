@@ -242,6 +242,7 @@ model SupplyAccount {
   terms       SupplyTerm[]
   memberships SupplyPoolMember[]
   events      SupplyAccountEvent[]
+  identities  SupplyAccountIdentity[]
 
   /// Makes an import repeatable.
   @@unique([agreementId, supplierAccountReference])
@@ -442,4 +443,40 @@ model SupplyInventorySettings {
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("supply_inventory_settings")
+}
+
+/// The HMAC key of the credential fingerprints, sealed by the credential vault and bound to
+/// `supply-identity-key:<id>`. The key itself never changes, so a fingerprint outlives both key
+/// rotations. One row; it is lost only together with every encryption key.
+model SupplyIdentityKey {
+  id           String   @id
+  encryptedKey Bytes    @map("encrypted_key")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("supply_identity_keys")
+}
+
+enum SupplyIdentityKind {
+  CREDENTIAL
+  REFERENCE
+
+  @@map("supply_identity_kind")
+}
+
+/// Append-only: what has ever identified an account at its supplier. A CREDENTIAL is a keyed
+/// fingerprint, never the secret; a REFERENCE is one the account no longer has. No unique rule
+/// across accounts: duplicates of an older installation are reported, see identity.service.ts.
+model SupplyAccountIdentity {
+  id         String             @id @default(cuid())
+  accountId  String             @map("account_id")
+  kind       SupplyIdentityKind
+  keyId      String?            @map("key_id")
+  value      String
+  recordedAt DateTime           @map("recorded_at") @db.Timestamptz(3)
+
+  account SupplyAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@unique([accountId, kind, value])
+  @@index([kind, value])
+  @@map("supply_account_identities")
 }

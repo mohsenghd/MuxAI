@@ -63,6 +63,11 @@ ALTER TABLE supply_accounts DROP CONSTRAINT IF EXISTS supply_accounts_warning_da
 ALTER TABLE supply_accounts ADD CONSTRAINT supply_accounts_warning_days
   CHECK (0 < ALL (warning_days) AND (own_warning_days OR cardinality(warning_days) = 0));
 
+ALTER TABLE supply_account_identities DROP CONSTRAINT IF EXISTS supply_account_identities_value;
+ALTER TABLE supply_account_identities ADD CONSTRAINT supply_account_identities_value
+  CHECK (CASE kind WHEN 'CREDENTIAL' THEN key_id IS NOT NULL AND value ~ '^[0-9a-f]{64}$'
+         ELSE key_id IS NULL AND btrim(value) <> '' END);
+
 -- History: approvals, terms and lifecycle events are never changed or removed; an account and an
 -- agreement are archived or terminated, never deleted.
 CREATE OR REPLACE FUNCTION supply_inventory_reject_mutation() RETURNS trigger
@@ -96,3 +101,9 @@ CREATE OR REPLACE TRIGGER supply_accounts_no_delete
 CREATE OR REPLACE TRIGGER supplier_agreements_no_delete
   BEFORE DELETE ON supplier_agreements
   FOR EACH ROW EXECUTE FUNCTION supply_inventory_reject_mutation();
+CREATE OR REPLACE TRIGGER supply_account_identities_append_only
+  BEFORE UPDATE OR DELETE ON supply_account_identities
+  FOR EACH ROW EXECUTE FUNCTION supply_inventory_reject_mutation();
+CREATE OR REPLACE TRIGGER supply_account_identities_no_truncate
+  BEFORE TRUNCATE ON supply_account_identities
+  FOR EACH STATEMENT EXECUTE FUNCTION supply_inventory_reject_mutation();
