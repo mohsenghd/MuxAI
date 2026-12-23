@@ -261,3 +261,11 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - Fix, in the test file only: the watch job is called in a second app without a schedule; a separate test starts a real worker, enqueues the job and closes it; low-balance tests end their episode. No assertion weakened. New test: 20 role changes in an open session, each effective on the next request.
 - `vitest run test/scaffold.test.ts test/identity test/isolation test/billing/alerts` on a migrations-built database, six consecutive runs: 26 files, 258 passed, 0 failed each.
 - Rule for later tests: a test app with role `worker` runs every scheduled job. Start one only where the test is about the worker.
+
+## ORION report — Transaction defaults in createPrismaClient
+
+- `packages/database/src/index.ts`: `transactionOptions: { maxWait: 10_000, timeout: 15_000 }` (Prisma defaults: 2 s and 5 s). Options of a call still win: billing `inTransaction` 15 s / 20 s and the gateway batch insert's 30 s timeout are unchanged.
+- Measured with the pg adapter, pool of one: with Prisma's defaults a 3 s wait failed with P2028 after 2 s, also for `$transaction([...])`; a 5.5 s transaction failed too. With the new values all three succeed.
+- No identity transaction relies on failing fast. `createOperator` now waits up to 15 s instead of 5 s for its table lock.
+- `test/identity/transaction-defaults.test.ts`: 2 tests. Not proven to be the cause of the demo seed's exit 1: that error was never captured.
+- `test/scaffold.test.ts test/identity test/isolation`: 25 files, 252 passed, 0 failed.

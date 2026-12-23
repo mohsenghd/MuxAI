@@ -20,5 +20,11 @@ export function createPrismaClient(options: DatabaseOptions): PrismaClient {
     // the server's or the machine's time zone is.
     options: '-c TimeZone=UTC',
   });
-  return new PrismaClient({ adapter });
+  return new PrismaClient({
+    adapter,
+    // Prisma gives up after 2 s without a free connection and 5 s in total. Waiting longer for a
+    // connection or a row lock is normal under load and must not fail the request. The wait also
+    // applies to `$transaction([...])`, where a caller cannot set it. Options of a call win.
+    transactionOptions: { maxWait: 10_000, timeout: 15_000 },
+  });
 }
