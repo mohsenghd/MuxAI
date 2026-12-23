@@ -51,7 +51,7 @@ Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; L
 | NOVA (opus) | a110756eda10c8b1a | Wave 2: routing engine, circuit breaker, health job, rate limits (Lua), tools/structured output, /v1/embeddings, /v1/messages, provider admin API with encrypted credentials, Tests H I | H0:45 | running (Wave 1 accepted H0:44) |
 | ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Phase 2: idempotent demo seed through services (+ tests), then verify.ps1 checks, Test A spec, docs | H0:52 | running (phase 1 accepted H0:50, commit b46e65e) |
 | SOL (sonnet) | af0582638dc4316ae | studio.prisma, chat backend (SSE, temp chats, attachments), chat UI, playground | H0:46 | running |
-| LUNA (sonnet) | a7d13c003291184d0 | Wave 1: brand, tokens, components, fa/en shell, sign-in, Overview, API Access, Usage & Billing, Admin Payments | H0:24 | running |
+| LUNA (sonnet) | a7d13c003291184d0 | Wave 2: wire remaining contracts (proof upload, invoice, key edit/rotate, password/sessions), People, budgets/subscriptions, admin screens, reseller area, landing + request access, mobile and a11y pass | H0:58 | running (Wave 1 accepted H0:57, commit dd00097) |
 
 ## Architecture decisions (deviations from docs/planning only)
 
@@ -100,5 +100,5 @@ Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; L
 2. `muxai_dev` has migration `20261223003106_init` applied (H0:50). A SECOND migration is required before G2: TERRA Wave 2 (budgets, plans, subscriptions, seats, allowance meters, new columns), SOL studio tables, NOVA `gateway/sql/02-administration.sql` are not in `init`. When TERRA, SOL and NOVA report their schemas settled, message ORION to cut it with `packages/database/scripts/cut-migration.mjs` (follow-up path unproven), then `pnpm db:migrate`.
 3. Review each incoming report per 03-agent-plan §9 (read critical code, re-run tests on a fresh `muxai_test_astra`, check ownership, commit only that engineer's paths): LUNA Wave 1, ORION Wave 2, TERRA Wave 2, NOVA Wave 2, SOL chat, ATLAS phase 2 seed.
 4. After ATLAS's seed report: run the seed on `muxai_dev`, start API :4000 and web :3000, run the slice script by hand; Tests C, D, E, J; gate G2. Tell ATLAS when TERRA Wave 2 is committed (seed step for plans/subscriptions/budgets).
-5. LUNA Wave 2 brief after Wave 1 review (People, Settings, Models, reseller area, admin Customers/Providers/Models & Pricing/System Health, landing, request access, mobile, a11y).
+5. LUNA Wave 2 is briefed (H0:58). When ATLAS's seed is accepted, tell LUNA to re-verify every screen against the real API (give it a port in 3100–3109 for web plus an API port and `muxai_test_luna`). TERRA was asked (H0:58) to add payee/seller details to the billing contract.
 6. OWNER DECISION PENDING: `.data/atlas space test/` (ATLAS's clean-install copy, ~0.5 GB+, git-ignored) — deletion by ATLAS was blocked by the permission system; ASTRA must not delete it without the owner's explicit approval.

@@ -116,3 +116,10 @@ Spikes:
 - NOT re-run by ASTRA: Playwright smoke (ATLAS claims 8 passed), start/verify/stop.ps1 cycle (ATLAS claims 9 pass / 0 fail / 2 skip on ports 4140/3120). They are re-run at G2 on 4000/3000.
 - Untestable here: Docker/compose, CI workflow, PowerShell 7, real Garnet download.
 - First migration `20261223003106_init` (ORION) applied to `muxai_dev` by ASTRA with `pnpm db:migrate` after dropping the only existing table `scaffold_probe`.
+
+### LUNA Wave 1 review (H0:57)
+
+- Re-run by ASTRA: `@muxai/ui` typecheck clean, 9 tests passed; `@muxai/web` typecheck clean, 9 tests passed; `eslint apps/web packages/ui --max-warnings=0` clean; `pnpm --filter @muxai/web build` succeeded (19 static pages, fa and en).
+- Read directly: `apps/web/src/lib/api/client.ts` (CSRF token in memory only, one retry on CSRF_INVALID, contract validation in development), `packages/ui/src/lib/format.ts` (money string → BigInt, never a JS number; balances truncate). No browser storage use, no mock imports in `src`, DEMO badge driven by `/api/me` and `/api/meta` mode.
+- Looked at 3 of 70 screenshots (fa desktop overview, fa mobile billing, en desktop admin payments). Defects sent back: clipped Invoice column on admin payments; action buttons off-screen on mobile tables.
+- LIMIT: all Wave 1 screens were exercised against LUNA's mock API only. No screen has been verified against the real API yet; that happens at G2.
