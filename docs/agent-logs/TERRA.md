@@ -208,3 +208,15 @@ allowance or before credit expires; only an operator links an existing workspace
 usage has no price of its own; ledger legs have no currency column (always USD).
 Tests run: billing 223, gateway (5 files) 77, limits/identity/studio/route net (6 files) 60,
 `packages/billing` 47. All passed.
+
+## TERRA report — plan tools, allowance alerts
+
+Work completed:
+- Plan input `tools` accepts only `PLAN_TOOLS`, each once. Unknown stored names are dropped by
+  `planToolsOf` in every DTO and in the entitlement. A change makes a new plan version; a running term
+  keeps the version it was sold on until the renewed term starts, exactly like `allowedModels`.
+- Alerts at 70, 90 and 100 percent of a seat's allowance (`allowance.threshold`), to the holder of the
+  seat. Derived from the meter by the existing alert job, without a schema change. Repeats are dropped
+  by the unique dedupe key of the notification, also after a restart.
+
+Tests: `test/billing` 229 passed on a migrations database, `packages/billing` 47 passed.

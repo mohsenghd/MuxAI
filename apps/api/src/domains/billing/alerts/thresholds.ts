@@ -2,6 +2,7 @@
 import type { NanoUsd } from '@muxai/contracts';
 
 export const ALERT_THRESHOLDS = [100, 90, 70] as const;
+export const LOWEST_THRESHOLD = ALERT_THRESHOLDS[2];
 export type AlertThreshold = (typeof ALERT_THRESHOLDS)[number];
 
 /** Highest threshold reached, or 0. Exact: no rounding up to a threshold. */

@@ -6,6 +6,7 @@ import {
   CLOCK,
   formatNanoUsd,
   parseNanoUsd,
+  planToolsOf,
   type AdminPlanDto,
   type AuditPort,
   type Clock,
@@ -160,7 +161,7 @@ export function toPlanDto(version: PlanVersion): PlanDto {
     allowedModels: version.allModels ? null : version.allowedModels,
     // Written only from validated plan input.
     rateLimits: version.rateLimits as unknown as PlanRateLimit[],
-    tools: version.tools,
+    tools: planToolsOf(version.tools),
     renewalRule: version.renewalRule,
     apiCreditGrant: formatNanoUsd(version.apiCreditGrant),
   };

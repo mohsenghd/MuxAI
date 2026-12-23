@@ -4,6 +4,7 @@ import {
   BillingError,
   CLOCK,
   formatNanoUsd,
+  planToolsOf,
   type AllowanceInfo,
   type Authorization,
   type AuthorizeInput,
@@ -120,6 +121,7 @@ export class EntitlementService implements EntitlementPort {
         consumed: formatNanoUsd(info.consumed),
         reserved: formatNanoUsd(info.reserved),
         remaining: formatNanoUsd(info.remaining),
+        tools: planToolsOf(info.tools),
       }
     );
   }
@@ -153,7 +155,7 @@ export class EntitlementService implements EntitlementPort {
       allowedModels: plan.allModels ? null : plan.allowedModels,
       // Written only from validated plan input.
       rateLimits: plan.rateLimits as unknown as PlanRateLimit[],
-      tools: plan.tools,
+      tools: planToolsOf(plan.tools),
     };
   }
 

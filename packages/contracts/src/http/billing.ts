@@ -128,7 +128,7 @@
 //   429 BUDGET_EXCEEDED (details.scope, resetAt), SPENDING_CAP_REACHED (details.scope 'api_key')
 import { z } from 'zod';
 import { isoDateTime, pageQuerySchema } from './common.ts';
-import { RATE_LIMIT_WINDOWS } from '../billing.ts';
+import { PLAN_TOOLS, RATE_LIMIT_WINDOWS, type PlanTool } from '../billing.ts';
 import {
   moneyStringSchema,
   nonNegativeMoneyStringSchema,
@@ -471,6 +471,12 @@ export const planRateLimitSchema = z.object({
 /** MANUAL: the customer requests each renewal. INVOICE: a renewal invoice is issued 7 days before the end. */
 export const renewalRuleSchema = z.enum(['MANUAL', 'INVOICE']);
 
+/** The Studio features among stored values. Names from before the fixed vocabulary are dropped. */
+export const planToolsOf = (stored: readonly string[]): PlanTool[] =>
+  PLAN_TOOLS.filter((tool) => stored.includes(tool));
+/** Tolerant on output: an unknown value is dropped, never an error. */
+const planToolsSchema = z.array(z.string()).transform(planToolsOf);
+
 const planFields = {
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(500),
@@ -483,7 +489,8 @@ const planFields = {
   /** `null` = every model. */
   allowedModels: z.array(z.string().min(1).max(200)).min(1).max(200).nullable(),
   rateLimits: z.array(planRateLimitSchema).max(6),
-  tools: z.array(z.string().min(1).max(60)).max(50),
+  /** Studio features beyond chat, playground and comparison, which belong to every plan. */
+  tools: planToolsSchema,
   renewalRule: renewalRuleSchema,
   /** Explicit API credit added to the wallet per paid term, expiring with the term. Zero = none. */
   apiCreditGrant: nonNegativeMoneyStringSchema,
@@ -495,6 +502,10 @@ export const planInputSchema = z
     annualPrice: positiveUsdAmountInputSchema.nullable(),
     allowancePerSeat: positiveUsdAmountInputSchema,
     apiCreditGrant: usdAmountInputSchema,
+    tools: z
+      .array(z.enum(PLAN_TOOLS))
+      .max(PLAN_TOOLS.length)
+      .refine((tools) => new Set(tools).size === tools.length, 'each tool once'),
   })
   .refine((p) => p.monthlyPrice !== null || p.annualPrice !== null, {
     message: 'a plan needs a monthly or an annual price',
@@ -604,7 +615,7 @@ export const subscriptionAllowanceDtoSchema = z.object({
   expiresAt: isoDateTime,
   allowedModels: z.array(z.string()).nullable(),
   rateLimits: z.array(planRateLimitSchema),
-  tools: z.array(z.string()),
+  tools: planToolsSchema,
 });
 export type SubscriptionAllowanceDto = z.infer<typeof subscriptionAllowanceDtoSchema>;
 

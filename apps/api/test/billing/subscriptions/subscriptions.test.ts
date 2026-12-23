@@ -1,11 +1,12 @@
 // Acceptance test F, plus the subscription lifecycle, on real PostgreSQL.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type {
-  AdminPlanDto,
-  FinancialSummaryDto,
-  SubscriptionAllowanceDto,
-  SubscriptionCheckoutDto,
-  SubscriptionDto,
+import {
+  PLAN_TOOLS,
+  type AdminPlanDto,
+  type FinancialSummaryDto,
+  type SubscriptionAllowanceDto,
+  type SubscriptionCheckoutDto,
+  type SubscriptionDto,
 } from '@muxai/contracts';
 import { BILLING_JOBS } from '../../../src/domains/billing/jobs/billing-jobs.ts';
 import {
@@ -56,7 +57,7 @@ async function createPlan(over: object = {}): Promise<AdminPlanDto> {
     seatCount: 2,
     allowancePerSeat: usd('1'),
     allowedModels: [modelId],
-    tools: ['web_search'],
+    tools: ['assistants', 'image'],
     rateLimits: [{ window: '1h', maxRequests: 100, maxTokens: null }],
     renewalRule: 'MANUAL',
     apiCreditGrant: usd('0'),
@@ -164,7 +165,7 @@ describe('acceptance F: annual subscription with a monthly allowance', () => {
       resetAt: '2027-02-28T10:00:00.000Z',
       expiresAt: '2028-01-31T10:00:00.000Z',
       allowedModels: [modelId],
-      tools: ['web_search'],
+      tools: ['assistants', 'image'],
       rateLimits: [{ window: '1h', maxRequests: 100, maxTokens: null }],
     });
 
@@ -279,6 +280,144 @@ describe('acceptance F: annual subscription with a monthly allowance', () => {
     });
     expect(settled).toMatchObject({ charged: USD, reconciliation: 'pending' });
     expect(await balance(h, ws)).toEqual({ available: 10n * USD, reserved: 0n });
+  });
+});
+
+describe('Studio features of a plan', () => {
+  const edit = async (plan: AdminPlanDto, over: object) => {
+    const result = await call<AdminPlanDto>(h, operator, 'PUT', `/api/admin/plans/${plan.id}`, {
+      ...plan,
+      ...over,
+    });
+    expect(result.status, result.body).toBe(200);
+    return result.data;
+  };
+
+  it('come from the vocabulary, each once', async () => {
+    const plan = await createPlan({ tools: [...PLAN_TOOLS] });
+    expect(plan.tools).toEqual([...PLAN_TOOLS]);
+    expect((await createPlan({ tools: [] })).tools).toEqual([]);
+    for (const tools of [['web_search'], ['image', 'image'], ['Image'], 'image', undefined]) {
+      const url = `/api/admin/plans/${plan.id}`;
+      const refused = await call(h, operator, 'PUT', url, { ...plan, tools });
+      expect(refused.status, JSON.stringify(tools)).toBe(400);
+    }
+    const versions = await h.prisma.planVersion.count({ where: { planId: plan.id } });
+    expect(versions).toBe(1);
+  });
+
+  it('stay as sold until the renewal, like the allowed models', async () => {
+    const ws = id('ws');
+    const plan = await createPlan();
+    const sub = await assign(ws, await subscribe(ws, plan.id, 'MONTHLY'), 'ann');
+    const changed = await edit(plan, { tools: ['knowledge'], allowedModels: [otherModel] });
+    expect(changed).toMatchObject({ version: 2, tools: ['knowledge'] });
+    expect(changed.versionId).not.toBe(plan.versionId);
+    const sold = { tools: ['assistants', 'image'], allowedModels: [modelId] };
+    const renewed = { tools: ['knowledge'], allowedModels: [otherModel] };
+
+    const entitled = () => h.entitlements.getAllowance(member(ws, 'ann'));
+    expect(await entitled()).toMatchObject(sold);
+    expect(await allowance(ws, 'ann')).toMatchObject(sold);
+    const renewal = await h.subscriptions.renew(session(ws), ws, sub.id, undefined);
+    await pay(ws, renewal.payment.id);
+    // Paid early: the running term keeps what it was sold with.
+    expect(await entitled()).toMatchObject(sold);
+    h.fakes.now = new Date('2027-02-28T10:00:00.000Z');
+    expect(await entitled()).toMatchObject(renewed);
+    expect(await allowance(ws, 'ann')).toMatchObject(renewed);
+
+    const other = id('ws');
+    await assign(other, await subscribe(other, plan.id), 'bob');
+    expect(await h.entitlements.getAllowance(member(other, 'bob'))).toMatchObject(renewed);
+  });
+
+  it('are there for every seat, also before its first request, and drop unknown stored names', async () => {
+    const ws = id('ws');
+    const plan = await createPlan();
+    // A row from before the vocabulary. Written past the trigger: versions cannot be edited.
+    await h.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+      await tx.planVersion.update({
+        where: { id: plan.versionId },
+        data: { tools: ['web_search', 'video', 'assistants'] },
+      });
+    });
+    let sub = await assign(ws, await subscribe(ws, plan.id), 'ann');
+    sub = await assign(ws, sub, 'bob', 1);
+    for (const user of ['ann', 'bob']) {
+      const info = await h.entitlements.getAllowance(member(ws, user));
+      expect(info?.tools).toEqual(['assistants', 'video']);
+      expect((await allowance(ws, user))?.tools).toEqual(['assistants', 'video']);
+    }
+    expect(sub.plan.tools).toEqual(['assistants', 'video']);
+    const plans = await call<AdminPlanDto[]>(h, operator, 'GET', '/api/admin/plans');
+    const read = plans.data.find((p) => p.id === plan.id);
+    expect(read?.tools).toEqual(['assistants', 'video']);
+    // So the operator can save a plan from before without a refusal.
+    expect((await edit(read as AdminPlanDto, { name: 'Renamed' })).tools).toEqual([
+      'assistants',
+      'video',
+    ]);
+  });
+});
+
+describe('allowance alerts', () => {
+  const run = async (ws: string) => {
+    await h.runJob(BILLING_JOBS.deliverAlerts);
+    return h.fakes.notifications
+      .filter((n) => n.workspaceId === ws && n.kind === 'allowance.threshold')
+      .map((n) => [n.userId, n.params?.thresholdPercent]);
+  };
+
+  it('tell the holder of the seat once per threshold and period', async () => {
+    const ws = id('ws');
+    const sub = await assign(ws, await subscribe(ws, (await createPlan()).id), 'ann');
+    await use(ws, 'ann', 69);
+    const { reservationId } = await authorize(ws, 'ann', 31);
+    expect(await run(ws)).toEqual([]); // a hold is not consumption
+    await h.entitlements.release(reservationId, 'test');
+    await use(ws, 'ann', 1);
+    expect(await run(ws)).toEqual([['ann', 70]]);
+    expect(await run(ws)).toEqual([['ann', 70]]);
+    expect(h.fakes.notifications.at(-1)?.params).toEqual({
+      thresholdPercent: 70,
+      totalUsd: '1.000000000',
+      usedUsd: '0.700000000',
+      remainingUsd: '0.300000000',
+      resetAt: '2027-02-28T10:00:00.000Z',
+    });
+    await use(ws, 'ann', 30); // past 90 and 100 at once
+    expect(await run(ws)).toEqual([
+      ['ann', 70],
+      ['ann', 100],
+    ]);
+
+    // The consumption stays with the seat, so its next holder is told as well.
+    await h.subscriptions.unassignSeat(session(ws), sub.id, seatId(sub));
+    expect(await run(ws)).toHaveLength(2);
+    await assign(ws, sub, 'bob');
+    expect((await run(ws)).slice(2)).toEqual([['bob', 100]]);
+
+    h.fakes.now = new Date('2027-02-28T10:00:00.000Z');
+    expect(await run(ws)).toHaveLength(3);
+    await use(ws, 'bob', 90);
+    expect((await run(ws)).slice(3)).toEqual([['bob', 90]]);
+  });
+
+  it('are tried again when the delivery failed, and not sent after the service ended', async () => {
+    const ws = id('ws');
+    const sub = await assign(ws, await subscribe(ws, (await createPlan()).id), 'ann');
+    await use(ws, 'ann', 70);
+    h.fakes.notificationFails = true;
+    expect(await run(ws)).toEqual([]);
+    h.fakes.notificationFails = false;
+    expect(await run(ws)).toEqual([['ann', 70]]);
+    await use(ws, 'ann', 20);
+    await call(h, operator, 'POST', `/api/admin/subscriptions/${sub.id}/cancel`, {
+      reason: 'test',
+    });
+    expect(await run(ws)).toHaveLength(1);
   });
 });
 

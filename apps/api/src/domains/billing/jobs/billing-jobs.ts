@@ -38,6 +38,7 @@ export class BillingJobs implements OnModuleInit {
 
   async deliverAlerts(): Promise<void> {
     await this.alerts.deliver();
+    await this.alerts.announceAllowances();
   }
 
   async sweepReservations(): Promise<void> {
