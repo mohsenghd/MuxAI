@@ -220,3 +220,39 @@ Work completed:
   by the unique dedupe key of the notification, also after a restart.
 
 Tests: `test/billing` 229 passed on a migrations database, `packages/billing` 47 passed.
+
+---
+
+# Phase 2 (new instance)
+
+## TERRA report — Phase 2 Wave 1: procurement book, planning rates, fixed-capacity settlement
+
+Work completed:
+- `packages/billing/src/supply/`: decimal amount x rate to nano-USD, landed cost, straight-line
+  recognition, planning rate, period allocation, ratios. Vectors A1-A7 as unit tests.
+- `supply-economics.prisma` + `domains/supply/sql/40-economics.sql`: `supply_expenses`,
+  `supply_cost_rates`, `supply_revenue_allocations` (unused until Wave 2); all append-only by trigger.
+  `usage_attempts` gains `supply_account_id`, `cost_basis`, `allocated_cost`, `cost_rate_id`.
+- `SupplyCostPort`, operator endpoints (`expenses`, `cost-rates`, `accounts/:id/economics`,
+  `economics/reconciliation`), procurement reconciliation (`ProcurementReconciliationService`).
+- Settlement by cost basis; financial summary, report and its CSV carry `grossProfitBasis`.
+
+Tests: `packages/billing` 71 passed; `test/supply/economics` 32 passed; `test/billing` 229 passed
+(same count as before); scaffold + route authorization 14 passed. `--push` database, both
+reconciliations zero.
+
+Decisions:
+- Payments round half away from zero, once; PostgreSQL re-checks the figure in a CHECK constraint.
+- Entries of one service period are added up before the recognition division (per entry, A3 is 1 nUSD short).
+- TWO margin rules, open for ASTRA: supply ratios round half up (S06, 4783), `grossMarginBps` of the
+  customer ledger still rounds down (it would give 4782). One rule would change stored Phase 1 results.
+- INCREMENTAL_USAGE is in no landed cost. Record it only for fees that are not metered per request.
+- FIXED_CAPACITY with fees all zero costs exactly 0, also for unknown usage. Fees null, or a fee with
+  unknown usage: cost unknown, as for metered supply. No planning rate: only `allocated_cost` is null.
+- A cost-rate version is the complete rate card of the account and replaces the earlier one. A refund or
+  new fee does not change a published rate: publish a new version.
+- A reversal copies date, period and method, so the pair is worth nothing at every date.
+- Attributed revenue is paid credit net of refunds; promotional and subscription usage are shown apart.
+
+Open: margin breaches, forecasts, renewals economics, planning, overview, period close, Tests 11, 12, 15
+(Wave 2); H5 (Wave 3). Not tested against the real inventory module, only with a fake directory.

@@ -9,6 +9,7 @@ const root = path.resolve(import.meta.dirname, '..', '..', '..');
 const sourceDirs = [
   path.join(root, 'packages', 'billing', 'src'),
   path.join(root, 'apps', 'api', 'src', 'domains', 'billing'),
+  path.join(root, 'apps', 'api', 'src', 'domains', 'supply', 'economics'),
 ];
 
 const MONEY_NAME =
@@ -97,9 +98,12 @@ describe('money is never a number', () => {
     ).toEqual([]);
   });
 
-  it('has no floating-point or decimal column in the billing schema', () => {
+  it.each([
+    ['billing', 'billing.prisma'],
+    ['supply economics', 'supply-economics.prisma'],
+  ])('has no floating-point or decimal column in the %s schema', (_name, file) => {
     const schema = readFileSync(
-      path.join(root, 'packages', 'database', 'prisma', 'schema', 'billing.prisma'),
+      path.join(root, 'packages', 'database', 'prisma', 'schema', file),
       'utf8',
     );
     expect(schema).not.toMatch(/\b(Float|Decimal)\b/);

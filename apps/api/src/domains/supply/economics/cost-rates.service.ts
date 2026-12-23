@@ -1,0 +1,204 @@
+// Planning rates of fixed-price capacity: immutable versions computed from the recorded cost.
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  AppError,
+  AUDIT_PORT,
+  CLOCK,
+  formatNanoUsd,
+  type AuditPort,
+  type Clock,
+  type CreateSupplyCostRate,
+  type QuotaUnit,
+  type SessionPrincipal,
+  type SupplyCostRateDto,
+  type SupplyCostRateQuery,
+  type UnitPrices,
+} from '@muxai/contracts';
+import { planningUnitCosts } from '@muxai/billing';
+import { Prisma, type SupplyCostRate } from '@muxai/database';
+import { afterCursor, toPage } from '../../../common/http/keyset.ts';
+import { PrismaService } from '../../../common/prisma.service.ts';
+import { ExpenseBook } from './expense-book.ts';
+import { SupplyDirectoryLookup, unknownReference } from './supply-directory.ts';
+import {
+  feeColumns,
+  feesOf,
+  formatUnitCosts,
+  parseUnitCosts,
+  planningCostsOf,
+} from './unit-costs.ts';
+
+const NO_FEES: UnitPrices = { input: 0n, cachedInput: 0n, cacheWrite: 0n, output: 0n };
+const MAX_BIGINT = 9_223_372_036_854_775_807n;
+
+@Injectable()
+export class CostRatesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly book: ExpenseBook,
+    private readonly directory: SupplyDirectoryLookup,
+    @Inject(AUDIT_PORT) private readonly audit: AuditPort,
+    @Inject(CLOCK) private readonly clock: Clock,
+  ) {}
+
+  async list(query: SupplyCostRateQuery) {
+    const { accountId, modelId } = query;
+    const current = await this.versionsInForce(accountId ? [accountId] : null);
+    const rows = await this.prisma.client.supplyCostRate.findMany({
+      where: {
+        ...(accountId ? { accountId } : {}),
+        ...(query.current ? { versionId: { in: [...current] } } : {}),
+        AND: [
+          afterCursor('createdAt', query.cursor),
+          modelId ? { OR: [{ modelId }, { modelId: null }] } : {},
+        ],
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: query.limit + 1,
+    });
+    return toPage(
+      rows,
+      query.limit,
+      (row) => row.createdAt,
+      (row) => toDto(row, current),
+    );
+  }
+
+  async create(
+    principal: SessionPrincipal,
+    body: CreateSupplyCostRate,
+  ): Promise<SupplyCostRateDto[]> {
+    const { accountId, termId, allowanceUnit, targetUtilizationBps } = body;
+    const now = this.clock.now();
+    const validFrom = body.validFrom ? new Date(body.validFrom) : now;
+    if (validFrom < now) {
+      throw AppError.badRequest('VALIDATION_ERROR', 'A rate cannot start in the past', {
+        field: 'validFrom',
+      });
+    }
+    if (!(await this.directory.account(accountId))) throw unknownReference('accountId');
+    const allowance = BigInt(body.allowance);
+    const fees = body.incrementalUnitCosts ? parseUnitCosts(body.incrementalUnitCosts) : NO_FEES;
+    const versionId = randomUUID();
+
+    await this.prisma.client.$transaction(async (tx) => {
+      const term = await this.book.term(tx, termId);
+      if (term?.accountId !== accountId) throw unknownReference('termId');
+      const landedCost = (await this.book.landedCosts(tx, [termId])).get(termId) ?? 0n;
+      // A rate of zero would make the capacity look free to the margin guard.
+      if (landedCost <= 0n) {
+        throw AppError.badRequest('TERM_HAS_NO_COST', 'The term has no recorded cost to plan with');
+      }
+      const computed = planningUnitCosts(
+        { landedCost, allowance, targetUtilizationBps },
+        allowanceUnit,
+      );
+      const row = (modelId: string | null, own?: UnitPrices, ownFees?: UnitPrices) => {
+        const costs = own ?? computed;
+        if (!costs) {
+          throw AppError.badRequest(
+            'ALLOWANCE_UNIT_NEEDS_RATES',
+            'No rate follows from this unit: state the unit costs of every model',
+          );
+        }
+        if (Object.values(costs).some((cost) => cost > MAX_BIGINT)) {
+          throw AppError.badRequest('VALIDATION_ERROR', 'The allowance is too small for the cost', {
+            field: 'allowance',
+          });
+        }
+        return {
+          versionId,
+          accountId,
+          modelId,
+          ...costs,
+          ...feeColumns(ownFees ?? fees),
+          overridden: own !== undefined,
+          termId,
+          landedCost,
+          allowance,
+          allowanceUnit,
+          targetUtilizationBps,
+          validFrom,
+          note: body.note ?? null,
+          createdByUserId: principal.userId,
+          createdAt: now,
+        } satisfies Prisma.SupplyCostRateCreateManyInput;
+      };
+      await tx.supplyCostRate.createMany({
+        data: [
+          ...(body.allModels ? [row(null)] : []),
+          ...body.models.map((model) =>
+            row(
+              model.modelId,
+              model.unitCosts && parseUnitCosts(model.unitCosts),
+              model.incrementalUnitCosts && parseUnitCosts(model.incrementalUnitCosts),
+            ),
+          ),
+        ],
+      });
+      await this.audit.record(
+        {
+          principal,
+          workspaceId: null,
+          action: 'supply.cost_rate_created',
+          targetType: 'supply_account',
+          targetId: accountId,
+          metadata: {
+            versionId,
+            termId,
+            landedCost: landedCost.toString(),
+            allowance: body.allowance,
+            allowanceUnit,
+            targetUtilizationBps,
+            validFrom: validFrom.toISOString(),
+            models: body.models.map((model) => model.modelId),
+          },
+        },
+        { transaction: tx },
+      );
+    });
+    const [rows, current] = await Promise.all([
+      this.prisma.client.supplyCostRate.findMany({
+        where: { versionId },
+        orderBy: { sequence: 'asc' },
+      }),
+      this.versionsInForce([accountId]),
+    ]);
+    return rows.map((row) => toDto(row, current));
+  }
+
+  /** The version in force now of each account; the same rule as `effectiveUnitCosts`. */
+  private async versionsInForce(accountIds: string[] | null): Promise<Set<string>> {
+    const only = accountIds ? Prisma.sql`AND account_id = ANY(${accountIds})` : Prisma.empty;
+    const rows = await this.prisma.client.$queryRaw<{ versionId: string }[]>`
+      SELECT DISTINCT ON (account_id) version_id AS "versionId"
+      FROM supply_cost_rates WHERE valid_from <= ${this.clock.now()} ${only}
+      ORDER BY account_id, valid_from DESC, sequence DESC`;
+    return new Set(rows.map((row) => row.versionId));
+  }
+}
+
+function toDto(row: SupplyCostRate, current: Set<string>): SupplyCostRateDto {
+  return {
+    id: row.id,
+    versionId: row.versionId,
+    accountId: row.accountId,
+    modelId: row.modelId,
+    unitCosts: formatUnitCosts(planningCostsOf(row)),
+    incrementalUnitCosts: formatUnitCosts(feesOf(row)),
+    overridden: row.overridden,
+    inputs: {
+      termId: row.termId,
+      landedCost: formatNanoUsd(row.landedCost),
+      allowance: row.allowance.toString(),
+      allowanceUnit: row.allowanceUnit as QuotaUnit,
+      targetUtilizationBps: row.targetUtilizationBps,
+    },
+    validFrom: row.validFrom.toISOString(),
+    current: current.has(row.versionId),
+    note: row.note,
+    createdByUserId: row.createdByUserId,
+    createdAt: row.createdAt.toISOString(),
+  };
+}

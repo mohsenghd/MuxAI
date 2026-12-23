@@ -18,7 +18,11 @@ import { PrismaService } from '../../../common/prisma.service.ts';
 import type { Column } from '../exports/csv.ts';
 import { reportRange } from './range.ts';
 import { readTokens, TOKEN_SUMS, type TokenRow } from './tokens.ts';
-import { FinancialSummaryService, type Recognizer } from './financial-summary.service.ts';
+import {
+  FinancialSummaryService,
+  profitBasis,
+  type Recognizer,
+} from './financial-summary.service.ts';
 
 interface Figures {
   requests: number;
@@ -29,6 +33,7 @@ interface Figures {
   writtenOff: NanoUsd;
   supplierCost: NanoUsd;
   pending: number;
+  fixedCapacity: number;
   /** Set when grouped by workspace. */
   owed: { wallet: NanoUsd; deferred: NanoUsd } | null;
 }
@@ -96,6 +101,7 @@ export class FinancialReportService {
           writtenOff: 0n,
           supplierCost: 0n,
           pending: 0,
+          fixedCapacity: 0,
           owed: groupBy === 'workspace' ? { wallet: 0n, deferred: 0n } : null,
         };
         rows.set(key, row);
@@ -107,6 +113,7 @@ export class FinancialReportService {
     const totals = await this.summary.summarize({ from, to, workspaceIds });
     await this.addUsage(at, groupBy, from, to, workspaceIds);
     if (byAttempt(groupBy)) await this.addAttemptCosts(at, groupBy, from, to, workspaceIds);
+    await this.markFixedCapacity(at, groupBy, from, to, workspaceIds);
     const recognizer = await this.summary.recognizer(to, workspaceIds);
     const unallocated = addSubscriptions(at, groupBy, from, to, recognizer);
     if (groupBy === 'workspace') {
@@ -242,6 +249,27 @@ export class FinancialReportService {
     for (const row of pending) at(row.key).pending += row.records;
   }
 
+  /** Rows whose cost leaves out the price of fixed capacity must say so. */
+  private async markFixedCapacity(
+    at: (key: string) => Figures,
+    groupBy: ReportGroup,
+    from: Date,
+    to: Date,
+    workspaceIds: string[] | undefined,
+  ): Promise<void> {
+    const only = workspaceIds
+      ? Prisma.sql`AND u.workspace_id = ANY(${workspaceIds})`
+      : Prisma.empty;
+    const key = byAttempt(groupBy) ? Prisma.sql`f.${ATTEMPT_COLUMN[groupBy]}` : KEY[groupBy].usage;
+    const rows = await this.prisma.client.$queryRaw<{ key: string; records: number }[]>`
+      SELECT ${key} AS key, COUNT(DISTINCT u.id)::int AS records
+      FROM usage_records u JOIN usage_attempts f ON f.usage_record_id = u.id
+      WHERE f.cost_basis::text = 'FIXED_CAPACITY'
+        AND u.created_at >= ${from} AND u.created_at < ${to} ${only}
+      GROUP BY 1`;
+    for (const row of rows) at(row.key).fixedCapacity = row.records;
+  }
+
   private async volume(from: Date, to: Date, workspaceIds: string[] | undefined) {
     const only = workspaceIds
       ? Prisma.sql`AND u.workspace_id = ANY(${workspaceIds})`
@@ -314,6 +342,7 @@ function toRow(key: string, label: string, figures: Figures): FinancialReportRow
     pendingCostRecords: figures.pending,
     grossProfit: formatNanoUsd(grossProfit(revenue, figures.supplierCost)),
     grossMarginBps: toMarginNumber(margin),
+    ...profitBasis(figures.fixedCapacity),
     walletLiability: figures.owed && formatNanoUsd(figures.owed.wallet),
     deferredRevenue: figures.owed && formatNanoUsd(figures.owed.deferred),
   };
@@ -344,4 +373,5 @@ export const FINANCIAL_COLUMNS: Column<FinancialReportRow>[] = [
   { header: 'gross_margin_bps', value: (r) => r.grossMarginBps },
   { header: 'wallet_liability_usd', value: (r) => r.walletLiability },
   { header: 'deferred_revenue_usd', value: (r) => r.deferredRevenue },
+  { header: 'gross_profit_basis', value: (r) => r.grossProfitBasis ?? null },
 ];

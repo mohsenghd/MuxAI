@@ -3,3 +3,143 @@
 // SubscriptionTerm, SubscriptionSeat). No relations to other domains or other supply schema files:
 // foreign IDs are plain columns. Additive only; constraints and triggers that Prisma cannot express
 // go in apps/api/src/domains/supply/sql/. Leave the schema valid after every edit.
+
+/// Values of SUPPLY_EXPENSE_KINDS in @muxai/contracts.
+enum SupplyExpenseKind {
+  PURCHASE
+  RENEWAL
+  PROCUREMENT_TAX
+  VERIFICATION
+  TRANSFER_FEE
+  OTHER_FEE
+  INCREMENTAL_USAGE
+  REFUND
+  SUPPLIER_CREDIT
+}
+
+enum SupplyExpenseRecognition {
+  STRAIGHT_LINE
+  IMMEDIATE
+}
+
+/// The procurement book: what suppliers are paid. Append-only (trigger). A correction is a
+/// reversing entry that repeats the original with opposite amounts. Not customer money: no ledger
+/// transaction ever refers to a row here, and no row refers to a customer request.
+model SupplyExpense {
+  id                 String                   @id @default(cuid())
+  kind               SupplyExpenseKind
+  /// What was paid, exact decimal digits in `currency`. Text, because it is not nano-USD.
+  /// Negative for REFUND and SUPPLIER_CREDIT; the sign is opposite in a reversal.
+  originalAmount     String                   @map("original_amount")
+  /// ISO 4217.
+  currency           String
+  /// USD per one unit of `currency` when it was paid, exact decimal digits. Null = the currency is USD.
+  rateToUsd          String?                  @map("rate_to_usd")
+  /// nUSD: original x rate, rounded half away from zero once (CHECK). Never recomputed.
+  amount             BigInt
+  /// When cash left.
+  paidAt             DateTime                 @map("paid_at") @db.Timestamptz(3)
+  accountId          String?                  @map("account_id")
+  termId             String?                  @map("term_id")
+  agreementId        String?                  @map("agreement_id")
+  /// What it pays for: start inclusive, end exclusive. Required for STRAIGHT_LINE.
+  servicePeriodStart DateTime?                @map("service_period_start") @db.Timestamptz(3)
+  servicePeriodEnd   DateTime?                @map("service_period_end") @db.Timestamptz(3)
+  recognition        SupplyExpenseRecognition
+  idempotencyKey     String                   @unique @map("idempotency_key")
+  /// Supplier invoice or payment reference.
+  reference          String?
+  note               String?
+  /// Set on a reversal. An entry is reversed at most once and a reversal never.
+  reversalOfId       String?                  @unique @map("reversal_of_id")
+  recordedByUserId   String                   @map("recorded_by_user_id")
+  createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  reversalOf SupplyExpense? @relation("SupplyExpenseReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversal   SupplyExpense? @relation("SupplyExpenseReversal")
+
+  @@index([accountId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@index([termId])
+  @@index([agreementId])
+  @@map("supply_expenses")
+}
+
+/// Planning rates of an account (immutable, trigger). Rows that share `versionId` were published
+/// together and are the account's complete rate card from `validFrom` on: one row per model, and
+/// one with `modelId` null for every other model. nUSD per 1M tokens, or per image, second, request.
+model SupplyCostRate {
+  id                   String   @id @default(cuid())
+  versionId            String   @map("version_id")
+  /// Publication order; breaks ties between equal `validFrom`.
+  sequence             BigInt   @unique @default(autoincrement())
+  accountId            String   @map("account_id")
+  modelId              String?  @map("model_id")
+  /// Landed cost / expected usable units. Analytic: eligibility, ranking, allocation.
+  input                BigInt
+  cachedInput          BigInt   @map("cached_input")
+  cacheWrite           BigInt   @map("cache_write")
+  output               BigInt
+  perImage             BigInt?  @map("per_image")
+  perAudioSecond       BigInt?  @map("per_audio_second")
+  perVideoSecond       BigInt?  @map("per_video_second")
+  perRequest           BigInt?  @map("per_request")
+  /// Fees the supplier really charges per use on top of the fixed price. Null = no such fee.
+  feeInput             BigInt   @default(0) @map("fee_input")
+  feeCachedInput       BigInt   @default(0) @map("fee_cached_input")
+  feeCacheWrite        BigInt   @default(0) @map("fee_cache_write")
+  feeOutput            BigInt   @default(0) @map("fee_output")
+  feePerImage          BigInt?  @map("fee_per_image")
+  feePerAudioSecond    BigInt?  @map("fee_per_audio_second")
+  feePerVideoSecond    BigInt?  @map("fee_per_video_second")
+  feePerRequest        BigInt?  @map("fee_per_request")
+  /// The rate was stated by the operator for this model instead of derived from the inputs.
+  overridden           Boolean  @default(false)
+  // Inputs of the derivation, as they were at publication.
+  termId               String   @map("term_id")
+  /// nUSD, from the expense rows of the term.
+  landedCost           BigInt   @map("landed_cost")
+  /// Units the supplier allows over the whole term, in `allowanceUnit` (QUOTA_UNITS).
+  allowance            BigInt
+  allowanceUnit        String   @map("allowance_unit")
+  targetUtilizationBps Int      @map("target_utilization_bps")
+  validFrom            DateTime @map("valid_from") @db.Timestamptz(3)
+  note                 String?
+  createdByUserId      String   @map("created_by_user_id")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([versionId, modelId])
+  @@index([accountId, validFrom(sort: Desc), sequence(sort: Desc)])
+  @@map("supply_cost_rates")
+}
+
+enum SupplyAllocationLine {
+  /// Recognized cost carried by the usage of one model and workspace.
+  USED
+  /// Recognized cost that no usage carries. Exactly one per account and period.
+  UNUSED
+}
+
+/// Period close: the recognized fixed cost of an account split over its usage (append-only,
+/// trigger). The rows of one account and period add up to the recognized cost exactly.
+model SupplyRevenueAllocation {
+  id                String               @id @default(cuid())
+  accountId         String               @map("account_id")
+  /// Start inclusive, end exclusive.
+  periodStart       DateTime             @map("period_start") @db.Timestamptz(3)
+  periodEnd         DateTime             @map("period_end") @db.Timestamptz(3)
+  line              SupplyAllocationLine
+  modelId           String?              @map("model_id")
+  workspaceId       String?              @map("workspace_id")
+  consumedUnits     BigInt               @default(0) @map("consumed_units")
+  /// nUSD of recognized fixed cost.
+  allocatedCost     BigInt               @map("allocated_cost")
+  /// nUSD of paid credit, net of refunds, at the time of the close.
+  attributedRevenue BigInt               @default(0) @map("attributed_revenue")
+  /// Null = closed by a job.
+  closedByUserId    String?              @map("closed_by_user_id")
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([accountId, periodStart])
+  @@map("supply_revenue_allocations")
+}

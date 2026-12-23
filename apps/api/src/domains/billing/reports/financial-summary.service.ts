@@ -3,7 +3,13 @@
 // Revenue counts only what customers paid for: write-offs, promotional credit and reseller
 // transfers are reported next to it, never inside it.
 import { Inject, Injectable } from '@nestjs/common';
-import { CLOCK, formatNanoUsd, type Clock, type FinancialSummaryDto } from '@muxai/contracts';
+import {
+  CLOCK,
+  formatNanoUsd,
+  type Clock,
+  type FinancialSummaryDto,
+  type GrossProfitBasis,
+} from '@muxai/contracts';
 import { grossMarginBps, grossProfit, recognizedRevenue } from '@muxai/billing';
 import { Prisma } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
@@ -19,6 +25,15 @@ export interface Recognizer {
   workspaceIds: string[];
   /** Revenue earned from `start` until `end`; negative when a refund outweighs it. */
   between(start: Date, end: Date, workspaceId?: string): bigint;
+}
+
+/** Labels a profit whose supplier cost leaves out the fixed price of the capacity used. */
+export function profitBasis(fixedCapacityRecords: number): {
+  grossProfitBasis: GrossProfitBasis;
+  fixedCapacityRecords: number;
+} {
+  const grossProfitBasis = fixedCapacityRecords > 0 ? 'BEFORE_FIXED_CAPACITY_COST' : 'FULL';
+  return { grossProfitBasis, fixedCapacityRecords };
 }
 
 @Injectable()
@@ -65,6 +80,7 @@ export class FinancialSummaryService {
       pendingCostRecords: usage.pending,
       grossProfit: formatNanoUsd(grossProfit(netRevenue, usage.cost)),
       grossMarginBps: margin === null ? null : Number(margin), // non-money: basis points
+      ...profitBasis(usage.fixedCapacity),
       walletLiability: formatNanoUsd(liability.wallets),
       deferredRevenue: formatNanoUsd(deferred),
       creditLiability: formatNanoUsd(liability.wallets + deferred),
@@ -108,13 +124,23 @@ export class FinancialSummaryService {
 
   private async usage(from: Date, to: Date, only: Prisma.Sql) {
     const [row] = await this.prisma.client.$queryRaw<
-      { paid: string; promo: string; writtenOff: string; cost: string; pending: number }[]
+      {
+        paid: string;
+        promo: string;
+        writtenOff: string;
+        cost: string;
+        pending: number;
+        fixedCapacity: number;
+      }[]
     >`
       SELECT COALESCE(SUM(charged_paid), 0)::text AS paid,
              COALESCE(SUM(charged_promo), 0)::text AS promo,
              COALESCE(SUM(written_off) FILTER (WHERE funding::text = 'WALLET'), 0)::text AS "writtenOff",
              COALESCE(SUM(COALESCE(supplier_cost, known_supplier_cost)), 0)::text AS cost,
-             (COUNT(*) FILTER (WHERE supplier_cost IS NULL))::int AS pending
+             (COUNT(*) FILTER (WHERE supplier_cost IS NULL))::int AS pending,
+             (COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM usage_attempts a
+                WHERE a.usage_record_id = usage_records.id
+                  AND a.cost_basis::text = 'FIXED_CAPACITY')))::int AS "fixedCapacity"
       FROM usage_records WHERE created_at >= ${from} AND created_at < ${to} ${only}`;
     return {
       paid: BigInt(row?.paid ?? '0'),
@@ -122,6 +148,7 @@ export class FinancialSummaryService {
       writtenOff: BigInt(row?.writtenOff ?? '0'),
       cost: BigInt(row?.cost ?? '0'),
       pending: row?.pending ?? 0,
+      fixedCapacity: row?.fixedCapacity ?? 0,
     };
   }
 

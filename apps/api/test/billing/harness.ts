@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
-import { Global, Module } from '@nestjs/common';
+import { Global, Module, type Provider, type Type } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import type { FastifyRequest } from 'fastify';
@@ -179,7 +179,13 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function startHarness(): Promise<Harness> {
+/** Modules and fake ports of areas that build on billing (supply economics). */
+export interface HarnessExtension {
+  modules?: Type[];
+  ports?: Extract<Provider, { provide: unknown }>[];
+}
+
+export async function startHarness(extension: HarnessExtension = {}): Promise<Harness> {
   const url = process.env.DATABASE_URL ?? '';
   if (!/\/muxai_test_[a-z0-9_]+(\?|$)/.test(url)) {
     throw new Error(
@@ -196,13 +202,14 @@ export async function startHarness(): Promise<Harness> {
     { provide: NOTIFICATION_PORT, useValue: fakes.notifier },
     { provide: GATEWAY_DISPATCH, useValue: fakes.dispatch },
     { provide: ROUTE_COST_PORT, useValue: fakes.routeCostPort },
+    ...(extension.ports ?? []),
   ];
   @Global()
   @Module({ providers: fakePorts, exports: fakePorts.map((p) => p.provide) })
   class FakePortsModule {}
 
   const moduleRef = await Test.createTestingModule({
-    imports: [CommonModule, FakePortsModule, BillingDomainModule],
+    imports: [CommonModule, FakePortsModule, BillingDomainModule, ...(extension.modules ?? [])],
   })
     .overrideProvider(EVENT_BUS)
     .useValue(fakes.bus)

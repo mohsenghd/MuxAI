@@ -98,6 +98,18 @@ export type RowResult = z.infer<typeof rowResultSchema>;
 //   PUT    accounts/:id/credential           setSupplyCredentialSchema -> SupplyCredentialDto
 //   POST   accounts/:id/credential/link      linkSupplyCredentialSchema -> SupplyCredentialDto
 //   DELETE accounts/:id/credential           -> SupplyAccountDto (also disables routing)
+//   POST   accounts/:id/renewals             createSupplyRenewalSchema -> SupplyTermDto (next term)
+//   POST   accounts/bulk                     supplyBulkSchema -> SupplyBulkResultDto
+//   POST   accounts/import                   supplyImportSchema -> SupplyImportResultDto
+//   GET    accounts/export                   filters of `GET accounts` -> CSV file, no credential
+//   GET    renewals/upcoming?days&supplierId page of SupplyRenewalDto (soonest end first)
+//   GET    renewals/summary?days&supplierId  -> SupplyRenewalSummaryDto
+//   GET    renewals/history?accountId        page of SupplyTermDto (renewals only, newest first)
+//   GET    renewals/settings                 -> SupplyInventorySettingsDto
+//   PUT    renewals/settings                 setInventorySettingsSchema -> SupplyInventorySettingsDto
+//          Nothing here buys or renews at a supplier: a renewal records what an operator has paid.
+//   More expenses, and a wrong purchase cost: `POST expenses` with accountId and termId, and
+//   `POST expenses/:id/reverse` (economics section). Terms show the corrected cost at once.
 //   GET    pools?status&search               page of SupplyPoolDto
 //   POST   pools                             createSupplyPoolSchema -> SupplyPoolDto
 //   GET    pools/:id                         -> SupplyPoolDto
@@ -119,9 +131,10 @@ export type RowResult = z.infer<typeof rowResultSchema>;
 //              DEDICATED_WORKSPACE_REQUIRED, ALREADY_ENABLED, ALREADY_DISABLED,
 //              TRANSITION_NOT_ALLOWED {from,to}, OPERATOR_REVIEW_REQUIRED {from,to}
 // Other codes: 400 UNKNOWN_REFERENCE {field}, INVALID_PERIOD, CREDENTIAL_NOT_PROGRAMMATIC,
+//   SECRET_NOT_ALLOWED {field}, CSV_* (see the import),
 //   QUOTA_GROUP_CYCLE; 409 NAME_TAKEN, AGREEMENT_CHANGED {version}, AGREEMENT_IN_USE, TERM_OVERLAP,
 //   CAPACITY_HELD {held}, CREDENTIAL_SHARED {accounts}, CREDENTIAL_NOT_SHAREABLE,
-//   CONNECTION_IN_USE, POOL_CLOSED, POOL_SUPPLIER, POOL_WORKSPACE; 503 supply_port_unavailable {port}
+//   REFERENCE_TAKEN, NO_PREVIOUS_TERM, CONNECTION_IN_USE, POOL_CLOSED, POOL_SUPPLIER, POOL_WORKSPACE; 503 supply_port_unavailable {port}
 import { CAPACITY_SHARING_MODES, CAPACITY_SUPPLY_TYPES } from '../supply.ts';
 import { AGREEMENT_STATUSES, DEDICATED_MODES, ROUTING_STRATEGIES } from '../supply.ts';
 import { SUPPLY_ACCOUNT_STATES, SUPPLY_CREDENTIAL_KINDS } from '../supply.ts';
@@ -328,6 +341,11 @@ export const supplyPlanSchema = z.object({
 export type SupplyPlanDto = z.infer<typeof supplyPlanSchema>;
 
 // Accounts
+/** Whole days before a term ends, stored without repeats, largest first. Empty = no warning. */
+export const warningDaysSchema = z
+  .array(z.number().int().min(1).max(365))
+  .max(10)
+  .transform((days) => [...new Set(days)].sort((a, b) => b - a));
 const accountFields = {
   planId: supplyId.nullable().optional(),
   supplierAccountReference: supplyText(200),
@@ -342,6 +360,8 @@ const accountFields = {
   /** The supplier-side setting as known to the operator. MuxAI never renews or buys. */
   autoRenewal: z.boolean().optional(),
   renewalDate: z.iso.date().nullable().optional(),
+  /** `null` = the general setting. */
+  warningDays: warningDaysSchema.nullable().optional(),
   notes: supplyText(4000),
 };
 export const createSupplyAccountSchema = z.strictObject({
@@ -413,6 +433,8 @@ export const supplyAccountSchema = z.object({
   modalities: z.array(z.string()),
   autoRenewal: z.boolean(),
   renewalDate: z.string().nullable(),
+  /** The account's own warning days; `null` = the general setting. */
+  warningDays: z.array(z.number().int()).nullable(),
   poolIds: z.array(z.string()),
   /** `null` = no term covers this moment. */
   currentTerm: z.object({ id: z.string(), startsAt: z.string(), endsAt: z.string() }).nullable(),
@@ -457,29 +479,37 @@ export interface SupplyQuotaRefreshDto {
 }
 
 // Terms. A correction is an expense or credit of the economics area, never an edit.
+const termFields = {
+  endsAt: isoDateTime,
+  /** When it was paid; not in the future. */
+  purchasedAt: isoDateTime,
+  currency: supplyCurrencySchema,
+  /** USD per one unit of `currency` when paid. Required unless the currency is USD. */
+  rateToUsd: supplyRateSchema.optional(),
+  price: supplyAmountSchema,
+  procurementTax: supplyAmountSchema.default('0'),
+  initialVerification: supplyAmountSchema.default('0'),
+  repeatedVerification: supplyAmountSchema.default('0'),
+  otherCosts: supplyAmountSchema.default('0'),
+  reference: supplyText(200),
+  note: supplyText(1000),
+};
+const rateMatchesCurrency = (term: { currency: string; rateToUsd?: string | undefined }) =>
+  (term.currency === 'USD') === (term.rateToUsd === undefined);
+const RATE_ISSUE = {
+  path: ['rateToUsd'],
+  message: 'required for a currency other than USD, and only then',
+};
+/** Inclusive start, exclusive end. */
 export const createSupplyTermSchema = z
-  .strictObject({
-    /** Inclusive start, exclusive end. */
-    startsAt: isoDateTime,
-    endsAt: isoDateTime,
-    /** When it was paid; not in the future. */
-    purchasedAt: isoDateTime,
-    currency: supplyCurrencySchema,
-    /** USD per one unit of `currency` when paid. Required unless the currency is USD. */
-    rateToUsd: supplyRateSchema.optional(),
-    price: supplyAmountSchema,
-    procurementTax: supplyAmountSchema.default('0'),
-    initialVerification: supplyAmountSchema.default('0'),
-    repeatedVerification: supplyAmountSchema.default('0'),
-    otherCosts: supplyAmountSchema.default('0'),
-    reference: supplyText(200),
-    note: supplyText(1000),
-  })
-  .refine((term) => (term.currency === 'USD') === (term.rateToUsd === undefined), {
-    path: ['rateToUsd'],
-    message: 'required for a currency other than USD, and only then',
-  });
+  .strictObject({ startsAt: isoDateTime, ...termFields })
+  .refine(rateMatchesCurrency, RATE_ISSUE);
 export type CreateSupplyTerm = z.infer<typeof createSupplyTermSchema>;
+/** Without `startsAt` the renewal continues where the last term ends. */
+export const createSupplyRenewalSchema = z
+  .strictObject({ startsAt: isoDateTime.optional(), ...termFields })
+  .refine(rateMatchesCurrency, RATE_ISSUE);
+export type CreateSupplyRenewal = z.infer<typeof createSupplyRenewalSchema>;
 export const supplyTermSchema = z.object({
   id: z.string(),
   accountId: z.string(),
@@ -496,14 +526,178 @@ export const supplyTermSchema = z.object({
   initialVerification: z.string(),
   repeatedVerification: z.string(),
   otherCosts: z.string(),
-  /** USD when the term was recorded. Later corrections are in the economics section. */
+  /** USD when the term was recorded. */
   landedCost: moneyStringSchema,
+  /** USD with every later expense, refund and correction; `null` = not available. */
+  currentLandedCost: moneyStringSchema.nullable(),
   reference: z.string().nullable(),
   note: z.string().nullable(),
   createdByUserId: z.string(),
   createdAt: z.string(),
 });
 export type SupplyTermDto = z.infer<typeof supplyTermSchema>;
+
+// Renewals
+export const supplyRenewalQuerySchema = pageQuerySchema.extend({
+  /** Terms ending within this many days, and terms already ended without a successor. */
+  days: z.coerce.number().int().min(1).max(365).default(30),
+  supplierId: supplyId.optional(),
+});
+export type SupplyRenewalQuery = z.infer<typeof supplyRenewalQuerySchema>;
+export const supplyRenewalHistoryQuerySchema = pageQuerySchema.extend({
+  accountId: supplyId.optional(),
+});
+export type SupplyRenewalHistoryQuery = z.infer<typeof supplyRenewalHistoryQuerySchema>;
+export const supplyRenewalSchema = z.object({
+  accountId: z.string(),
+  accountName: z.string(),
+  accountState: z.enum(SUPPLY_ACCOUNT_STATES),
+  supplierId: z.string(),
+  supplierName: z.string(),
+  planId: z.string().nullable(),
+  planName: z.string().nullable(),
+  termId: z.string(),
+  endsAt: z.string(),
+  /** Started days left; 0 = ended. */
+  daysLeft: z.number().int(),
+  /** The supplier-side setting as recorded, not something MuxAI does. */
+  autoRenewal: z.boolean(),
+  renewalDate: z.string().nullable(),
+  /** An estimate of the next payment. `usd` is `null` when it cannot be converted or is unknown. */
+  budget: z.object({
+    basis: z.enum(['LAST_LANDED_COST', 'PLAN_LIST_PRICE', 'UNKNOWN']),
+    usd: moneyStringSchema.nullable(),
+  }),
+  /** The plan's list price, in its own currency. */
+  listPrice: z.object({ amount: z.string(), currency: z.string() }).nullable(),
+});
+export type SupplyRenewalDto = z.infer<typeof supplyRenewalSchema>;
+export const supplyRenewalSummarySchema = z.object({
+  days: z.number().int(),
+  count: z.number().int(),
+  /** Already ended without a successor; part of `count`. */
+  ended: z.number().int(),
+  /** Sum of the known budgets. */
+  budgetUsd: moneyStringSchema,
+  /** Renewals whose budget is not in the sum. */
+  unknownBudgets: z.number().int(),
+});
+export type SupplyRenewalSummaryDto = z.infer<typeof supplyRenewalSummarySchema>;
+export const DEFAULT_EXPIRY_WARNING_DAYS = [14, 7, 3, 1] as const;
+export const setInventorySettingsSchema = z.strictObject({ warningDays: warningDaysSchema });
+export type SetInventorySettings = z.infer<typeof setInventorySettingsSchema>;
+export interface SupplyInventorySettingsDto {
+  warningDays: number[];
+  /** `null` = the defaults, never changed. */
+  updatedAt: string | null;
+}
+
+// Bulk: every row on its own, so one refusal does not undo the others
+const bulkIds = z
+  .array(supplyId)
+  .min(1)
+  .max(200)
+  .refine((ids) => new Set(ids).size === ids.length, 'an account is listed twice');
+const bulkReason = z.string().trim().min(3).max(500);
+export const supplyBulkSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('enable_routing'), accountIds: bulkIds }),
+  z.strictObject({ action: z.literal('disable_routing'), accountIds: bulkIds }),
+  z.strictObject({
+    action: z.literal('add_to_pool'),
+    accountIds: bulkIds,
+    poolId: supplyId,
+    weight: z.number().int().min(1).max(10_000).default(1),
+    priority: z.number().int().min(0).max(10_000).default(100),
+  }),
+  z.strictObject({
+    action: z.literal('remove_from_pool'),
+    accountIds: bulkIds,
+    poolId: supplyId,
+  }),
+  z.strictObject({
+    action: z.literal('transition'),
+    accountIds: bulkIds,
+    to: z.enum(SUPPLY_ACCOUNT_STATES),
+    reason: bulkReason,
+  }),
+  z.strictObject({ action: z.literal('archive'), accountIds: bulkIds, reason: bulkReason }),
+  z.strictObject({
+    action: z.literal('set_warning_days'),
+    accountIds: bulkIds,
+    warningDays: warningDaysSchema.nullable(),
+  }),
+]);
+export type SupplyBulk = z.infer<typeof supplyBulkSchema>;
+/** `row` is the position in `accountIds`, from 0. `code` is an error code or a refusal reason. */
+export interface SupplyBulkResultDto {
+  succeeded: number;
+  failed: number;
+  rows: RowResult[];
+}
+
+// CSV import of inventory metadata. No secret ever enters through a file.
+/** Columns the import knows. Any other column is refused, so nothing is silently dropped. */
+export const SUPPLY_IMPORT_COLUMNS = [
+  'supplierAccountReference',
+  'displayName',
+  'agreementId',
+  'providerId',
+  'supplyType',
+  'planId',
+  'accountEmail',
+  'dedicatedWorkspaceId',
+  'quotaGroupId',
+  'maxConcurrency',
+  'supportedModelIds',
+  'modalities',
+  'autoRenewal',
+  'renewalDate',
+  'notes',
+  'termStartsAt',
+  'termEndsAt',
+  'purchasedAt',
+  'currency',
+  'rateToUsd',
+  'price',
+  'procurementTax',
+  'initialVerification',
+  'repeatedVerification',
+  'otherCosts',
+  'termReference',
+] as const;
+export const SUPPLY_IMPORT_REQUIRED = [
+  'supplierAccountReference',
+  'displayName',
+  'agreementId',
+  'providerId',
+  'supplyType',
+] as const;
+export const MAX_IMPORT_ROWS = 500;
+/**
+ * Lists inside a cell are separated by `|`; dates are ISO (a date alone means 00:00 UTC). The term
+ * columns are all empty or make one complete purchase term.
+ * The whole file is refused (400) with CSV_INVALID { line }, CSV_SECRET_COLUMN { column },
+ * CSV_UNKNOWN_COLUMN { column }, CSV_DUPLICATE_COLUMN { column }, CSV_MISSING_COLUMN { column },
+ * CSV_EMPTY or CSV_TOO_MANY_ROWS { max }.
+ */
+export const supplyImportSchema = z.strictObject({
+  csv: z.string().min(1).max(900_000),
+  /** Checks every row against the real rules and stores nothing. */
+  dryRun: z.boolean(),
+});
+export type SupplyImport = z.infer<typeof supplyImportSchema>;
+/**
+ * `row` counts data rows from 1. Codes of failed rows: VALIDATION_ERROR, SECRET_NOT_ALLOWED,
+ * DUPLICATE_ROW, UNKNOWN_REFERENCE, REFERENCE_TAKEN or a refusal reason, with the column in `field`.
+ * An account the agreement already has under this reference is left as it is: ok, ALREADY_EXISTS.
+ */
+export interface SupplyImportResultDto {
+  dryRun: boolean;
+  created: number;
+  unchanged: number;
+  failed: number;
+  rows: RowResult[];
+}
 
 // Credentials: write-only
 const supplySecret = z.string().trim().min(8).max(20_000);
@@ -684,7 +878,11 @@ import { QUOTA_WINDOW_KINDS, STALE_POLICIES } from '../supply.ts';
 import { wholeAmountStringSchema as quotaFigureSchema } from '../money.ts';
 
 const quotaAmount = z.string().regex(/^\d{1,18}$/, 'must be a whole number');
-const quotaSeconds = z.number().int().min(1).max(366 * 86_400);
+const quotaSeconds = z
+  .number()
+  .int()
+  .min(1)
+  .max(366 * 86_400);
 /** In millionths. */
 const quotaRate = z.string().regex(/^\d{1,15}$/, 'must be a whole number of millionths');
 
@@ -772,14 +970,20 @@ export const createQuotaDefinitionSchema = z
         message: custom ? 'this unit needs coefficients' : 'this unit has no coefficients',
       });
     }
-    if (value.window.kind === 'ROLLING' && (value.window.bucketSeconds ?? 0) > value.window.seconds) {
+    if (
+      value.window.kind === 'ROLLING' &&
+      (value.window.bucketSeconds ?? 0) > value.window.seconds
+    ) {
       ctx.addIssue({
         code: 'custom',
         path: ['window', 'bucketSeconds'],
         message: 'must not be longer than the window',
       });
     }
-    if (value.window.kind === 'CALENDAR' && (value.window.anchorDay ?? 1) > ANCHOR_DAYS[value.window.unit]) {
+    if (
+      value.window.kind === 'CALENDAR' &&
+      (value.window.anchorDay ?? 1) > ANCHOR_DAYS[value.window.unit]
+    ) {
       ctx.addIssue({ code: 'custom', path: ['window', 'anchorDay'], message: 'is out of range' });
     }
   });

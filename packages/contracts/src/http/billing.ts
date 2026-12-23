@@ -817,7 +817,7 @@ export const priceListDtoSchema = z.object({
   perRequest: nonNegativeMoneyStringSchema.optional(),
 });
 export type PriceListDto = z.infer<typeof priceListDtoSchema>;
-const priceListInputSchema = z.object({
+export const priceListInputSchema = z.object({
   input: usdAmountInputSchema,
   cachedInput: usdAmountInputSchema,
   cacheWrite: usdAmountInputSchema,
@@ -1094,6 +1094,21 @@ export const financialSummaryQuerySchema = z.object({
   workspaceId: z.string().min(1).optional(),
 });
 export type FinancialSummaryQuery = z.infer<typeof financialSummaryQuerySchema>;
+/**
+ * What `grossProfit` and `grossMarginBps` have deducted. BEFORE_FIXED_CAPACITY_COST: some requests
+ * were served from capacity bought for a fixed price. Only their per-use fees are deducted, so the
+ * profit is a contribution before that price; show it under that name. The price itself is an
+ * expense of the supply account (/api/admin/supply/accounts/:id/economics).
+ */
+export const grossProfitBasisSchema = z.enum(['FULL', 'BEFORE_FIXED_CAPACITY_COST']);
+export type GrossProfitBasis = z.infer<typeof grossProfitBasisSchema>;
+const profitBasisFields = {
+  /** Always sent since Phase 2. */
+  grossProfitBasis: grossProfitBasisSchema.optional(),
+  /** Usage records with an attempt on fixed-price capacity. */
+  fixedCapacityRecords: z.number().int().optional(),
+};
+
 export const financialSummaryDtoSchema = z.object({
   /** External top-ups only. Reseller transfers and grants are not deposits. */
   deposits: nonNegativeMoneyStringSchema,
@@ -1122,6 +1137,7 @@ export const financialSummaryDtoSchema = z.object({
   grossProfit: moneyStringSchema,
   /** null without revenue. */
   grossMarginBps: z.number().int().nullable(),
+  ...profitBasisFields,
   /** Credit in customer wallets, as of now or `to`. */
   walletLiability: nonNegativeMoneyStringSchema,
   /** Subscription payments not yet recognized as revenue, as of now or `to`. */
@@ -1174,6 +1190,8 @@ export const financialReportRowSchema = z.object({
   grossProfit: moneyStringSchema,
   /** null without revenue, and while `pendingCostRecords` is not 0. */
   grossMarginBps: z.number().int().nullable(),
+  /** By provider or route: records with such an attempt on that provider or route. */
+  ...profitBasisFields,
   /** Credit owed at `to`. Only when grouped by workspace, otherwise null. */
   walletLiability: nonNegativeMoneyStringSchema.nullable(),
   /** Subscription service still owed at `to`. Only when grouped by workspace, otherwise null. */

@@ -28,8 +28,13 @@ export type ReconciliationReason =
 
 export interface AttemptCost {
   attempt: RouteAttempt;
-  /** `null` = unknown. */
+  /** What the supplier charges for this attempt. `null` = unknown. */
   cost: NanoUsd | null;
+  /**
+   * Fixed-price capacity only: usage at the planning rate. Analytic, never part of a cost total.
+   * `null` for metered attempts and when the usage or the rate is not known.
+   */
+  allocated: NanoUsd | null;
 }
 
 export interface Assessment {
@@ -79,6 +84,31 @@ function costOfAttempt(attempt: RouteAttempt): { cost: NanoUsd | null; estimated
   }
 }
 
+/**
+ * Capacity bought for a fixed price: the price is an expense of the account and was recorded when
+ * the term was bought. The attempt itself costs only the per-use fees in `landedUnitCosts`. A
+ * dimension without a fee has none. Without any fee the attempt costs exactly nothing more,
+ * whatever it used; with one, unknown usage is an unknown cost as for metered supply. A missing
+ * planning rate leaves only the analytic figure open.
+ */
+function costOfFixedAttempt(attempt: RouteAttempt): { cost: NanoUsd | null; estimated: boolean } {
+  const fees = attempt.landedUnitCosts;
+  if (!fees) return { cost: null, estimated: false };
+  const complete: UnitPrices = { ...fees };
+  complete.perImage ??= 0n;
+  complete.perAudioSecond ??= 0n;
+  complete.perVideoSecond ??= 0n;
+  complete.perRequest ??= 0n;
+  if (Object.values(complete).every((fee) => fee === 0n)) return { cost: 0n, estimated: false };
+  return costOfAttempt({ ...attempt, landedUnitCosts: complete });
+}
+
+/** Usage at the planning rate; `null` when either is not known. */
+function allocatedCost(attempt: RouteAttempt): NanoUsd | null {
+  if (!attempt.planningUnitCosts) return null;
+  return costOfAttempt({ ...attempt, landedUnitCosts: attempt.planningUnitCosts }).cost;
+}
+
 export function assess(input: Omit<SettleInput, 'reservationId'>, prices: UnitPrices): Assessment {
   const reasons = new Set<ReconciliationReason>();
   const usage = validUsage(input.usage) ?? emptyUsage('unknown');
@@ -88,11 +118,12 @@ export function assess(input: Omit<SettleInput, 'reservationId'>, prices: UnitPr
   const attempts: AttemptCost[] = [];
   let known = 0n;
   for (const attempt of input.attempts) {
-    const { cost, estimated } = costOfAttempt(attempt);
+    const fixed = attempt.costBasis === 'FIXED_CAPACITY';
+    const { cost, estimated } = fixed ? costOfFixedAttempt(attempt) : costOfAttempt(attempt);
     if (cost === null) reasons.add('SUPPLIER_COST_UNKNOWN');
     else known += cost;
     if (estimated) reasons.add('SUPPLIER_COST_ESTIMATED');
-    attempts.push({ attempt, cost });
+    attempts.push({ attempt, cost, allocated: fixed ? allocatedCost(attempt) : null });
   }
   const costUnknown = attempts.some((a) => a.cost === null);
 

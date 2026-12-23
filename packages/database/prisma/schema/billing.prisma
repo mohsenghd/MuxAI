@@ -63,6 +63,13 @@ enum UsageSource {
   UNKNOWN
 }
 
+enum UsageCostBasis {
+  /// The supplier bills per use.
+  METERED
+  /// Capacity bought for a fixed price that is already an expense (Phase 2).
+  FIXED_CAPACITY
+}
+
 enum ReconciliationStatus {
   NONE
   PENDING
@@ -359,27 +366,35 @@ model UsageRecord {
 
 /// Supplier cost of every upstream attempt, including failed ones. Operator-only.
 model UsageAttempt {
-  id              String  @id @default(cuid())
-  usageRecordId   String  @map("usage_record_id")
+  id              String         @id @default(cuid())
+  usageRecordId   String         @map("usage_record_id")
   position        Int
-  routeId         String  @map("route_id")
-  providerId      String  @map("provider_id")
-  upstreamModel   String  @map("upstream_model")
+  routeId         String         @map("route_id")
+  providerId      String         @map("provider_id")
+  upstreamModel   String         @map("upstream_model")
   result          String
-  reachedProvider Boolean @map("reached_provider")
-  costVersionId   String? @map("cost_version_id")
+  reachedProvider Boolean        @map("reached_provider")
+  costVersionId   String?        @map("cost_version_id")
   /// Snapshot of the landed unit costs, money as digit strings (nano-USD).
-  landedUnitCosts Json?   @map("landed_unit_costs")
+  landedUnitCosts Json?          @map("landed_unit_costs")
   /// Normalized usage reported by the provider.
   usage           Json?
-  /// Null = unknown.
-  supplierCost    BigInt? @map("supplier_cost")
+  /// Null = unknown. For FIXED_CAPACITY only the per-use fees; the fixed price is in supply_expenses.
+  supplierCost    BigInt?        @map("supplier_cost")
+  /// Supply account that served the attempt. Null = provider-level supply.
+  supplyAccountId String?        @map("supply_account_id")
+  costBasis       UsageCostBasis @default(METERED) @map("cost_basis")
+  /// FIXED_CAPACITY only: usage x planning rate. Analytic, never an expense and never summed into one.
+  allocatedCost   BigInt?        @map("allocated_cost")
+  /// Version of the planning rate behind `allocatedCost`.
+  costRateId      String?        @map("cost_rate_id")
 
   usageRecord UsageRecord @relation(fields: [usageRecordId], references: [id], onDelete: Restrict)
 
   @@unique([usageRecordId, position])
   @@index([routeId])
   @@index([providerId])
+  @@index([supplyAccountId])
   @@map("usage_attempts")
 }
 

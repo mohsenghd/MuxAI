@@ -497,7 +497,7 @@ export class ReservationsService {
         reconciliation: reasons.length > 0 ? 'PENDING' : 'NONE',
         createdAt: now,
         attempts: {
-          create: finding.attempts.map(({ attempt, cost }, position) => ({
+          create: finding.attempts.map(({ attempt, cost, allocated }, position) => ({
             position,
             routeId: attempt.routeId,
             providerId: attempt.providerId,
@@ -510,6 +510,10 @@ export class ReservationsService {
               : {}),
             ...(attempt.usage ? { usage: { ...attempt.usage } } : {}),
             supplierCost: cost,
+            supplyAccountId: attempt.supplyAccountId ?? null,
+            costBasis: attempt.costBasis ?? 'METERED',
+            allocatedCost: allocated,
+            costRateId: attempt.costRateId ?? null,
           })),
         },
       },
