@@ -3,17 +3,34 @@
 // are for the seed, jobs and tests, which run inside the application context.
 import { Global, Module } from '@nestjs/common';
 import { BILLING_PORT, ENTITLEMENT_PORT, PRICING_PORT } from '@muxai/contracts';
-import { notImplementedPort } from '../../common/not-implemented.ts';
 import { AdminPaymentsController } from './admin-payments.controller.ts';
+import { AdminBillingController } from './admin/admin-billing.controller.ts';
+import { AdminBillingService } from './admin/admin-billing.service.ts';
+import { AdminPlansController } from './admin/admin-plans.controller.ts';
+import { AdminPricingController } from './admin/admin-pricing.controller.ts';
 import { BillingController } from './billing.controller.ts';
+import { BudgetsController } from './budgets/budgets.controller.ts';
+import { BudgetsService } from './budgets/budgets.service.ts';
 import { BillingService } from './charging/billing.service.ts';
+import { QuoteService } from './charging/quote.service.ts';
+import { ReservationsService } from './charging/reservations.service.ts';
+import { CorrectionsService } from './corrections/corrections.service.ts';
+import { BillingJobs } from './jobs/billing-jobs.ts';
 import { CreditService } from './ledger/credit.service.ts';
 import { LedgerService } from './ledger/ledger.service.ts';
 import { ReconciliationService } from './ledger/reconciliation.service.ts';
+import { ManualBankTransfer, PAYMENT_PROVIDER } from './payments/payment-provider.ts';
 import { PaymentsService } from './payments/payments.service.ts';
 import { PricingService } from './pricing/pricing.service.ts';
+import { FinancialSummaryService } from './reports/financial-summary.service.ts';
 import { WalletReportsService } from './reports/wallet-reports.service.ts';
+import { ResellerCreditController } from './reseller/reseller-credit.controller.ts';
+import { ResellerCreditService } from './reseller/reseller-credit.service.ts';
 import { BillingSettingsService } from './settings.service.ts';
+import { EntitlementService } from './subscriptions/entitlement.service.ts';
+import { PlansService } from './subscriptions/plans.service.ts';
+import { SubscriptionsController } from './subscriptions/subscriptions.controller.ts';
+import { SubscriptionsService } from './subscriptions/subscriptions.service.ts';
 
 const services = [
   BillingSettingsService,
@@ -21,21 +38,40 @@ const services = [
   CreditService,
   ReconciliationService,
   PricingService,
+  BudgetsService,
+  QuoteService,
+  ReservationsService,
+  EntitlementService,
   BillingService,
+  PlansService,
+  SubscriptionsService,
   PaymentsService,
+  CorrectionsService,
+  ResellerCreditService,
   WalletReportsService,
+  FinancialSummaryService,
+  AdminBillingService,
+  BillingJobs,
 ];
 
 @Global()
 @Module({
-  controllers: [BillingController, AdminPaymentsController],
+  controllers: [
+    BudgetsController,
+    BillingController,
+    SubscriptionsController,
+    ResellerCreditController,
+    AdminPaymentsController,
+    AdminPlansController,
+    AdminPricingController,
+    AdminBillingController,
+  ],
   providers: [
     ...services,
+    { provide: PAYMENT_PROVIDER, useClass: ManualBankTransfer },
     { provide: BILLING_PORT, useExisting: BillingService },
     { provide: PRICING_PORT, useExisting: PricingService },
-    // Wave 2: seats, periods and the allowance meter. Until then BillingPort refuses
-    // subscription funding with NO_ACTIVE_SUBSCRIPTION before reaching this port.
-    { provide: ENTITLEMENT_PORT, useValue: notImplementedPort('EntitlementPort') },
+    { provide: ENTITLEMENT_PORT, useExisting: EntitlementService },
   ],
   exports: [...services, BILLING_PORT, PRICING_PORT, ENTITLEMENT_PORT],
 })

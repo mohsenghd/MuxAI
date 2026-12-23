@@ -8,7 +8,10 @@ import {
   DIRECTORY_PORT,
   EVENT_BUS,
   formatNanoUsd,
+  payeeDtoSchema,
+  sellerDtoSchema,
   NOTIFICATION_PORT,
+  STORAGE_PORT,
   type AdminPaymentDto,
   type AuditPort,
   type Clock,
@@ -16,15 +19,18 @@ import {
   type DirectoryPort,
   type DomainEvent,
   type EventBus,
+  type NanoUsd,
   type NotificationInput,
   type NotificationPort,
   type PageQuery,
+  type PaymentDetailsDto,
   type PaymentDto,
   type PaymentStatus,
+  type InvoiceDto,
   type SessionPrincipal,
+  type StoragePort,
 } from '@muxai/contracts';
-import { taxForAmount, tomanToNanoUsd } from '@muxai/billing';
-import type { Payment } from '@muxai/database';
+import type { LedgerTransaction, Payment } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import {
   afterCursor,
@@ -32,13 +38,19 @@ import {
   isUniqueViolation,
   NEWEST_FIRST,
   toPage,
+  type Tx,
 } from '../database.ts';
 import { CreditService } from '../ledger/credit.service.ts';
 import { LedgerService } from '../ledger/ledger.service.ts';
-import { BillingSettingsService } from '../settings.service.ts';
-import { normalizeBankReference } from './bank-reference.ts';
-
-const MAX_BIGINT = 9_223_372_036_854_775_807n;
+import {
+  BillingSettingsService,
+  invoiceParties,
+  type InvoiceParties,
+} from '../settings.service.ts';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service.ts';
+import { issuePayment, WITH_PLAN, type PaymentRow } from './payment-issue.ts';
+import { PAYMENT_PROVIDER, type PaymentProvider } from './payment-provider.ts';
+import { detectProofType } from './proof-file.ts';
 
 @Injectable()
 export class PaymentsService {
@@ -49,6 +61,9 @@ export class PaymentsService {
     private readonly ledger: LedgerService,
     private readonly credits: CreditService,
     private readonly settings: BillingSettingsService,
+    private readonly subscriptions: SubscriptionsService,
+    @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
+    @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     @Inject(DIRECTORY_PORT) private readonly directory: DirectoryPort,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(NOTIFICATION_PORT) private readonly notifications: NotificationPort,
@@ -58,51 +73,50 @@ export class PaymentsService {
 
   // ------------------------------------------------------------------ customer
 
-  async create(principal: SessionPrincipal, input: CreatePaymentRequest): Promise<PaymentDto> {
-    const { tomanPerUsd, taxBps } = await this.settings.get();
-    const amountToman = BigInt(input.amountToman);
-    const creditAmount = tomanToNanoUsd(amountToman, tomanPerUsd);
-    if (creditAmount <= 0n || creditAmount > MAX_BIGINT) {
-      throw AppError.badRequest('INVALID_AMOUNT', 'The amount is out of range');
-    }
-    const { taxToman, totalToman } = taxForAmount(amountToman, taxBps);
+  async create(
+    principal: SessionPrincipal,
+    input: CreatePaymentRequest,
+  ): Promise<PaymentDetailsDto> {
+    const settings = await this.settings.get();
     const payment = await inTransaction(this.prisma.client, async (tx) => {
-      const created = await tx.payment.create({
-        data: {
-          workspaceId: principal.workspaceId,
-          purpose: input.purpose,
-          amountToman,
-          taxBps,
-          taxToman,
-          totalToman,
-          tomanPerUsd,
-          creditAmount,
-          requestedByUserId: principal.userId,
-          createdAt: this.clock.now(),
-        },
+      const created = await issuePayment(tx, settings, {
+        purpose: 'TOPUP',
+        amountToman: BigInt(input.amountToman),
+        workspaceId: principal.workspaceId,
+        requestedByUserId: principal.userId,
+        at: this.clock.now(),
       });
       await this.recordAudit(principal, created, 'payment.requested');
       return created;
     });
-    return toPaymentDto(payment);
+    return this.withParties(payment);
   }
 
   async submit(principal: SessionPrincipal, id: string, rawReference: string): Promise<PaymentDto> {
-    const bankReference = normalizeBankReference(rawReference);
-    if (bankReference.length < 3) {
-      throw AppError.badRequest('INVALID_BANK_REFERENCE', 'The bank reference is too short');
-    }
+    const bankReference = this.provider.parseReference(rawReference);
     const { workspaceId } = principal;
+    const parties = invoiceParties(await this.settings.get());
     try {
       const payment = await inTransaction(this.prisma.client, async (tx) => {
         const { count } = await tx.payment.updateMany({
           where: { id, workspaceId, status: 'REQUESTED' },
-          data: { status: 'SUBMITTED', bankReference, submittedAt: this.clock.now() },
+          data: {
+            status: 'SUBMITTED',
+            bankReference,
+            submittedAt: this.clock.now(),
+            invoiceParties: { ...parties },
+          },
         });
-        const current = await tx.payment.findFirst({ where: { id, workspaceId } });
+        const current = await tx.payment.findFirst({
+          where: { id, workspaceId },
+          include: WITH_PLAN,
+        });
         if (!current) throw AppError.notFound('Payment not found');
-        if (count === 1) await this.recordAudit(principal, current, 'payment.submitted');
-        else if (current.bankReference !== bankReference) {
+        if (count === 1) {
+          if (current.subscriptionId)
+            await this.subscriptions.assertPayable(tx, current.subscriptionId);
+          await this.recordAudit(principal, current, 'payment.submitted');
+        } else if (current.bankReference !== bankReference) {
           throw AppError.conflict(
             'PAYMENT_ALREADY_SUBMITTED',
             'A bank reference was already submitted',
@@ -122,21 +136,126 @@ export class PaymentsService {
     }
   }
 
-  async get(principal: SessionPrincipal, id: string): Promise<PaymentDto> {
-    const payment = await this.prisma.client.payment.findFirst({
-      where: { id, workspaceId: principal.workspaceId },
-    });
-    if (!payment) throw AppError.notFound('Payment not found');
-    return toPaymentDto(payment);
+  async get(principal: SessionPrincipal, id: string): Promise<PaymentDetailsDto> {
+    return this.withParties(await this.find(principal.workspaceId, id));
   }
 
   async list(principal: SessionPrincipal, query: PageQuery) {
     const rows = await this.prisma.client.payment.findMany({
       where: { workspaceId: principal.workspaceId, ...afterCursor(query.cursor) },
+      include: WITH_PLAN,
       orderBy: NEWEST_FIRST,
       take: query.limit + 1,
     });
     return toPage(rows, query.limit, toPaymentDto);
+  }
+
+  // ------------------------------------------------------------------ invoice and proof
+
+  async withParties(payment: PaymentRow): Promise<PaymentDetailsDto> {
+    return { ...toPaymentDto(payment), ...(await this.partiesOf(payment)) };
+  }
+
+  private async partiesOf(payment: PaymentRow): Promise<InvoiceParties> {
+    if (payment.invoiceParties === null) return invoiceParties(await this.settings.get());
+    const { seller, payee } = payment.invoiceParties as Record<string, unknown>;
+    return { seller: sellerDtoSchema.parse(seller), payee: payeeDtoSchema.parse(payee) };
+  }
+
+  /** `workspaceId` null = operator, any workspace. */
+  async invoice(workspaceId: string | null, id: string): Promise<InvoiceDto> {
+    const payment = await this.find(workspaceId, id);
+    const workspace = await this.directory.getWorkspace(payment.workspaceId);
+    return {
+      kind: 'PRO_FORMA',
+      payment: toPaymentDto(payment),
+      ...(await this.partiesOf(payment)),
+      customer: { workspaceId: payment.workspaceId, name: workspace?.name ?? payment.workspaceId },
+      line: {
+        purpose: payment.purpose,
+        planName: payment.planVersion?.name ?? null,
+        interval: payment.interval,
+        seatCount: payment.planVersion?.seatCount ?? null,
+      },
+    };
+  }
+
+  async attachProof(
+    principal: SessionPrincipal,
+    id: string,
+    file: { name: string; body: Uint8Array },
+  ): Promise<PaymentDto> {
+    const { workspaceId } = principal;
+    const contentType = detectProofType(file.body);
+    const previous = await this.find(workspaceId, id);
+    if (!isEditable(previous)) throw notEditable();
+    const stored = await this.storage.put(
+      { workspaceId, area: 'payments', name: file.name },
+      file.body,
+      {
+        contentType,
+      },
+    );
+    const discard = (objectId: string) =>
+      this.storage
+        .delete({ workspaceId, area: 'payments', objectId }, principal)
+        .catch((error: unknown) => {
+          this.logger.error(`proof ${objectId} was not deleted: ${String(error)}`);
+        });
+    try {
+      const updated = await inTransaction(this.prisma.client, async (tx) => {
+        const { count } = await tx.payment.updateMany({
+          where: {
+            id,
+            workspaceId,
+            status: { in: ['REQUESTED', 'SUBMITTED'] },
+            proofObjectId: previous.proofObjectId,
+          },
+          data: {
+            proofObjectId: stored.objectId,
+            proofContentType: contentType,
+            proofFileName: stored.originalName,
+          },
+        });
+        if (count === 0) throw notEditable();
+        const current = await tx.payment.findUniqueOrThrow({ where: { id }, include: WITH_PLAN });
+        await this.recordAudit(principal, current, 'payment.proof_attached');
+        return current;
+      });
+      if (previous.proofObjectId) await discard(previous.proofObjectId);
+      return toPaymentDto(updated);
+    } catch (error) {
+      await discard(stored.objectId);
+      throw error;
+    }
+  }
+
+  async readProof(
+    workspaceId: string | null,
+    id: string,
+  ): Promise<{ stream: NodeJS.ReadableStream; contentType: string; fileName: string }> {
+    const payment = await this.find(workspaceId, id);
+    const { proofObjectId, proofContentType, proofFileName } = payment;
+    if (!proofObjectId || !proofContentType) throw AppError.notFound('No proof of payment');
+    const ref = {
+      workspaceId: payment.workspaceId,
+      area: 'payments' as const,
+      objectId: proofObjectId,
+    };
+    return {
+      stream: await this.storage.getForWorkspace(ref, payment.workspaceId),
+      contentType: proofContentType,
+      fileName: proofFileName ?? 'proof',
+    };
+  }
+
+  private async find(workspaceId: string | null, id: string): Promise<PaymentRow> {
+    const payment = await this.prisma.client.payment.findFirst({
+      where: { id, ...(workspaceId === null ? {} : { workspaceId }) },
+      include: WITH_PLAN,
+    });
+    if (!payment) throw AppError.notFound('Payment not found');
+    return payment;
   }
 
   // ------------------------------------------------------------------ operator
@@ -144,6 +263,7 @@ export class PaymentsService {
   async listForOperator(query: PageQuery & { status?: PaymentStatus | undefined }) {
     const rows = await this.prisma.client.payment.findMany({
       where: { ...(query.status ? { status: query.status } : {}), ...afterCursor(query.cursor) },
+      include: WITH_PLAN,
       orderBy: NEWEST_FIRST,
       take: query.limit + 1,
     });
@@ -163,35 +283,23 @@ export class PaymentsService {
       const now = this.clock.now();
       // A concurrent approval blocks here on the row lock and then matches zero rows.
       const { count } = await tx.payment.updateMany({
-        where: { id, status: 'SUBMITTED', purpose: 'TOPUP' },
+        where: { id, status: 'SUBMITTED' },
         data: { status: 'APPROVED', decidedAt: now, decidedByUserId: operator.userId },
       });
-      const current = await tx.payment.findUnique({ where: { id } });
+      const current = await tx.payment.findUnique({ where: { id }, include: WITH_PLAN });
       if (!current) throw AppError.notFound('Payment not found');
       if (count === 0) {
         if (current.status === 'APPROVED') return { payment: current, changed: false };
         throw this.notDecidable(current);
       }
-      const { wallets } = await this.ledger.lockWallet(tx, current.workspaceId);
-      const { transaction } = await this.credits.credit(tx, wallets, {
-        workspaceId: current.workspaceId,
-        amount: current.creditAmount,
-        lot: 'PAID',
-        idempotencyKey: `payment:${current.id}`,
-        at: now,
-        externalReference: current.bankReference,
-        original: {
-          amount: current.amountToman,
-          currency: 'TOMAN',
-          tomanPerUsd: current.tomanPerUsd,
-        },
-        actorUserId: operator.userId,
-        note: invoiceNumber(current),
-        metadata: { paymentId: current.id },
-      });
+      const transaction =
+        current.purpose === 'TOPUP'
+          ? await this.creditTopup(tx, current, operator, now)
+          : await this.subscriptions.activate(tx, current, operator, now, invoiceNumber(current));
       const approved = await tx.payment.update({
         where: { id },
         data: { ledgerTransactionId: transaction.id },
+        include: WITH_PLAN,
       });
       await this.recordAudit(operator, approved, 'payment.approved');
       return { payment: approved, changed: true };
@@ -201,8 +309,41 @@ export class PaymentsService {
         { type: 'payment.approved', workspaceId: payment.workspaceId, paymentId: payment.id },
         payment,
       );
+      if (payment.subscriptionId) {
+        await this.subscriptions.announce({
+          type: 'subscription.activated',
+          workspaceId: payment.workspaceId,
+          subscriptionId: payment.subscriptionId,
+        });
+      }
     }
     return this.toAdminDto(payment);
+  }
+
+  private async creditTopup(
+    tx: Tx,
+    payment: PaymentRow,
+    operator: SessionPrincipal,
+    now: Date,
+  ): Promise<LedgerTransaction> {
+    const { wallets } = await this.ledger.lockWallet(tx, payment.workspaceId);
+    const { transaction } = await this.credits.credit(tx, wallets, {
+      workspaceId: payment.workspaceId,
+      amount: payment.creditAmount,
+      lot: 'PAID',
+      idempotencyKey: `payment:${payment.id}`,
+      at: now,
+      externalReference: payment.bankReference,
+      original: {
+        amount: payment.amountToman,
+        currency: 'TOMAN',
+        tomanPerUsd: payment.tomanPerUsd,
+      },
+      actorUserId: operator.userId,
+      note: invoiceNumber(payment),
+      metadata: { paymentId: payment.id },
+    });
+    return transaction;
   }
 
   async reject(operator: SessionPrincipal, id: string, reason: string): Promise<AdminPaymentDto> {
@@ -216,10 +357,14 @@ export class PaymentsService {
           decidedByUserId: operator.userId,
         },
       });
-      const current = await tx.payment.findUnique({ where: { id } });
+      const current = await tx.payment.findUnique({ where: { id }, include: WITH_PLAN });
       if (!current) throw AppError.notFound('Payment not found');
-      if (count === 1) await this.recordAudit(operator, current, 'payment.rejected');
-      else if (current.status !== 'REJECTED') throw this.notDecidable(current);
+      if (count === 1) {
+        if (current.subscriptionId) {
+          await this.subscriptions.paymentRejected(tx, current.subscriptionId, this.clock.now());
+        }
+        await this.recordAudit(operator, current, 'payment.rejected');
+      } else if (current.status !== 'REJECTED') throw this.notDecidable(current);
       return { payment: current, changed: count === 1 };
     });
     if (changed) {
@@ -233,7 +378,7 @@ export class PaymentsService {
 
   // ------------------------------------------------------------------ helpers
 
-  private notDecidable(payment: Payment): AppError {
+  private notDecidable(payment: PaymentRow): AppError {
     return AppError.conflict(
       'PAYMENT_NOT_DECIDABLE',
       'The payment cannot be decided in its current state',
@@ -250,7 +395,7 @@ export class PaymentsService {
    */
   private recordAudit(
     principal: SessionPrincipal,
-    payment: Payment,
+    payment: PaymentRow,
     action: string,
   ): Promise<void> {
     return this.audit.record({
@@ -262,7 +407,8 @@ export class PaymentsService {
       metadata: {
         invoiceNumber: invoiceNumber(payment),
         amountToman: payment.amountToman.toString(),
-        creditUsd: formatNanoUsd(payment.creditAmount),
+        purpose: payment.purpose,
+        valueUsd: formatNanoUsd(payment.creditAmount),
         bankReference: payment.bankReference,
         ledgerTransactionId: payment.ledgerTransactionId,
       },
@@ -272,7 +418,7 @@ export class PaymentsService {
   /** After commit. No financial state depends on delivery, so failures are logged, not thrown. */
   private async announce(
     event: DomainEvent & { paymentId: string },
-    payment: Payment,
+    payment: PaymentRow,
   ): Promise<void> {
     const notification: NotificationInput = {
       workspaceId: payment.workspaceId,
@@ -280,7 +426,7 @@ export class PaymentsService {
       kind: event.type,
       params: {
         invoiceNumber: invoiceNumber(payment),
-        creditUsd: formatNanoUsd(payment.creditAmount),
+        creditUsd: formatNanoUsd(walletCredit(payment)),
       },
       dedupeKey: `${event.type}:${payment.id}`,
     };
@@ -300,13 +446,13 @@ export class PaymentsService {
     }
   }
 
-  private async toAdminDto(payment: Payment): Promise<AdminPaymentDto> {
+  private async toAdminDto(payment: PaymentRow): Promise<AdminPaymentDto> {
     const [dto] = await this.toAdminDtos([payment]);
     if (!dto) throw new Error('payment mapping failed');
     return dto;
   }
 
-  private async toAdminDtos(payments: Payment[]): Promise<AdminPaymentDto[]> {
+  private async toAdminDtos(payments: PaymentRow[]): Promise<AdminPaymentDto[]> {
     if (payments.length === 0) return [];
     const present = (values: (string | null)[]) => [...new Set(values.filter((v) => v !== null))];
     const references = present(payments.map((p) => p.bankReference));
@@ -339,13 +485,27 @@ export class PaymentsService {
   }
 }
 
+const isEditable = (payment: Payment) =>
+  payment.status === 'REQUESTED' || payment.status === 'SUBMITTED';
+
+function notEditable(): AppError {
+  return AppError.conflict('PAYMENT_NOT_EDITABLE', 'The payment can no longer be changed');
+}
+
 /** Derived from two immutable columns, so it never changes. */
 export function invoiceNumber(payment: Pick<Payment, 'createdAt' | 'invoiceSequence'>): string {
   const year = String(payment.createdAt.getUTCFullYear());
   return `MUX-${year}-${payment.invoiceSequence.toString().padStart(6, '0')}`;
 }
 
-export function toPaymentDto(payment: Payment): PaymentDto {
+/** What approval adds to the wallet. */
+function walletCredit(payment: PaymentRow): NanoUsd {
+  return payment.purpose === 'TOPUP'
+    ? payment.creditAmount
+    : (payment.planVersion?.apiCreditGrant ?? 0n);
+}
+
+export function toPaymentDto(payment: PaymentRow): PaymentDto {
   return {
     id: payment.id,
     invoiceNumber: invoiceNumber(payment),
@@ -359,7 +519,8 @@ export function toPaymentDto(payment: Payment): PaymentDto {
     taxToman: payment.taxToman.toString(),
     totalToman: payment.totalToman.toString(),
     tomanPerUsd: payment.tomanPerUsd.toString(),
-    creditUsd: formatNanoUsd(payment.creditAmount),
+    creditUsd: formatNanoUsd(walletCredit(payment)),
+    valueUsd: formatNanoUsd(payment.creditAmount),
     bankReference: payment.bankReference,
     hasProof: payment.proofObjectId !== null,
     rejectionReason: payment.rejectionReason,

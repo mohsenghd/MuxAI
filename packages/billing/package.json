@@ -3,12 +3,20 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --passWithNoTests",
     "build": "tsc --noEmit -p tsconfig.json"
   },
-  "dependencies": { "@muxai/contracts": "workspace:*" },
-  "devDependencies": { "typescript": "catalog:", "vitest": "catalog:", "@types/node": "catalog:" }
+  "dependencies": {
+    "@muxai/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@types/node": "catalog:"
+  }
 }

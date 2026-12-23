@@ -1,17 +1,22 @@
 // Boots the billing domain on real PostgreSQL with fakes for the other domains' ports.
 import { randomUUID } from 'node:crypto';
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
 import { Global, Module } from '@nestjs/common';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import type { FastifyRequest } from 'fastify';
 import { expect } from 'vitest';
+import { findRepoRoot, loadEnv } from '@muxai/config';
 import {
   AUDIT_PORT,
   BILLING_PORT,
   CLOCK,
   DIRECTORY_PORT,
   emptyUsage,
+  ENTITLEMENT_PORT,
   EVENT_BUS,
+  JOB_REGISTRY,
   NOTIFICATION_PORT,
   PRICING_PORT,
   type ApiKeyPrincipal,
@@ -20,6 +25,10 @@ import {
   type BillingPort,
   type DirectoryPort,
   type DomainEvent,
+  type EntitlementPort,
+  type JobEnvelope,
+  type MemberSummary,
+  type NanoUsd,
   type NormalizedUsage,
   type NotificationInput,
   type PricingPort,
@@ -31,16 +40,26 @@ import {
 import { createPrismaClient, type PrismaClient } from '@muxai/database';
 import { PrincipalResolver } from '../../src/common/auth/principal-resolver.ts';
 import { CommonModule } from '../../src/common/common.module.ts';
+import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
+import { PROCESS_ROLE } from '../../src/common/tokens.ts';
 import { PrismaService } from '../../src/common/prisma.service.ts';
 import { BillingDomainModule } from '../../src/domains/billing/billing.module.ts';
+import { CorrectionsService } from '../../src/domains/billing/corrections/corrections.service.ts';
 import { CreditService } from '../../src/domains/billing/ledger/credit.service.ts';
 import { LedgerService } from '../../src/domains/billing/ledger/ledger.service.ts';
 import { ReconciliationService } from '../../src/domains/billing/ledger/reconciliation.service.ts';
 import { PaymentsService } from '../../src/domains/billing/payments/payments.service.ts';
 import { PricingService } from '../../src/domains/billing/pricing/pricing.service.ts';
+import { ResellerCreditService } from '../../src/domains/billing/reseller/reseller-credit.service.ts';
+import { SubscriptionsService } from '../../src/domains/billing/subscriptions/subscriptions.service.ts';
 import { BillingSettingsService } from '../../src/domains/billing/settings.service.ts';
 
 export const USD = 1_000_000_000n;
+/** Wire format of a USD amount: exactly nine fraction digits. */
+export function usd(amount: string): string {
+  const [whole = '0', fraction = ''] = amount.split('.');
+  return `${whole}.${fraction.padEnd(9, '0')}`;
+}
 
 class FakeResolver extends PrincipalResolver {
   async resolveSession(request: FastifyRequest): Promise<SessionPrincipal | null> {
@@ -53,6 +72,15 @@ class FakeResolver extends PrincipalResolver {
 }
 
 export class Fakes {
+  /** Customer workspace -> its reseller. */
+  readonly resellerOf = new Map<string, string>();
+  readonly resellers = new Set<string>();
+  /** workspaceId:userId of people who are not active members. Everybody else is one. */
+  readonly strangers = new Set<string>();
+  /** Spending caps of API keys; keys without an entry have none. */
+  readonly keyLimits = new Map<string, NanoUsd>();
+  readonly jobs = new Map<string, (job: JobEnvelope<unknown>) => Promise<void>>();
+  readonly schedules = new Map<string, number>();
   readonly suspended = new Set<string>();
   readonly audits: AuditEntry[] = [];
   readonly notifications: NotificationInput[] = [];
@@ -77,12 +105,28 @@ export class Fakes {
   };
   readonly bus = {
     publish: (event: DomainEvent) => void this.events.push(event),
-    subscribe: () => undefined,
+    subscribe: (type: string, handler: (event: never) => void | Promise<void>) =>
+      void this.subscribers.set(type, handler),
+  };
+  readonly subscribers = new Map<string, (event: never) => void | Promise<void>>();
+  readonly jobRegistry = {
+    register: (name: string, handler: (job: JobEnvelope<unknown>) => Promise<void>) =>
+      void this.jobs.set(name, handler),
+    enqueue: async () => undefined,
+    schedule: (name: string, seconds: number) => void this.schedules.set(name, seconds),
   };
   readonly directory: Partial<DirectoryPort> = {
     getWorkspace: async (id) => this.workspace(id),
     getWorkspaces: async (ids) => ids.map((id) => this.workspace(id)),
     getUsers: async (ids) => ids.map((id) => ({ id, email: `${id}@example.test`, name: id })),
+    listResellerCustomers: async (id) =>
+      [...this.resellerOf]
+        .filter(([, reseller]) => reseller === id)
+        .map(([c]) => this.workspace(c)),
+    listMembers: async (): Promise<MemberSummary[]> => [],
+    isActiveMember: async (workspaceId, userId) => !this.strangers.has(`${workspaceId}:${userId}`),
+    getApiKeyNames: async (_workspaceId, ids) => new Map(ids.map((id) => [id, `Key ${id}`])),
+    getApiKeySpendingLimit: async (_workspaceId, id) => this.keyLimits.get(id) ?? null,
   };
   private workspace(id: string): WorkspaceSummary {
     return {
@@ -90,8 +134,8 @@ export class Fakes {
       name: `Workspace ${id}`,
       type: 'ORGANIZATION',
       status: this.suspended.has(id) ? 'SUSPENDED' : 'ACTIVE',
-      isReseller: false,
-      resellerWorkspaceId: null,
+      isReseller: this.resellers.has(id),
+      resellerWorkspaceId: this.resellerOf.get(id) ?? null,
       createdAt: '2026-01-01T00:00:00.000Z',
     };
   }
@@ -104,6 +148,10 @@ export interface Harness {
   /** A client with its own pool, for blocking and observing the application's connections. */
   observer: PrismaClient;
   billing: BillingPort;
+  entitlements: EntitlementPort;
+  subscriptions: SubscriptionsService;
+  corrections: CorrectionsService;
+  reseller: ResellerCreditService;
   pricingPort: PricingPort;
   pricing: PricingService;
   payments: PaymentsService;
@@ -111,6 +159,8 @@ export interface Harness {
   ledger: LedgerService;
   settings: BillingSettingsService;
   reconciliation: ReconciliationService;
+  /** Run a registered job the way the worker does. */
+  runJob(name: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -121,6 +171,8 @@ export async function startHarness(): Promise<Harness> {
       'billing integration tests need DATABASE_URL to point at a muxai_test_* database',
     );
   }
+  const storageDir = path.join(findRepoRoot(), '.data', `test-storage-${randomUUID()}`);
+  process.env.STORAGE_DIR = storageDir;
   const fakes = new Fakes();
   const fakePorts = [
     { provide: PrincipalResolver, useClass: FakeResolver },
@@ -139,8 +191,15 @@ export async function startHarness(): Promise<Harness> {
     .useValue(fakes.bus)
     .overrideProvider(CLOCK)
     .useValue(fakes.clock)
+    .overrideProvider(JOB_REGISTRY)
+    .useValue(fakes.jobRegistry)
+    .overrideProvider(PROCESS_ROLE)
+    .useValue('worker')
     .compile();
-  const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+  const env = { ...loadEnv(), LOG_LEVEL: 'silent' as const };
+  const { adapter, logger } = createHttpStack(env);
+  const app = moduleRef.createNestApplication<NestFastifyApplication>(adapter);
+  await configureApp(app, env, logger);
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
   const observer = createPrismaClient({ connectionString: url, max: 3 });
@@ -150,6 +209,10 @@ export async function startHarness(): Promise<Harness> {
     prisma: app.get(PrismaService).client,
     observer,
     billing: app.get<BillingPort>(BILLING_PORT),
+    entitlements: app.get<EntitlementPort>(ENTITLEMENT_PORT),
+    subscriptions: app.get(SubscriptionsService),
+    corrections: app.get(CorrectionsService),
+    reseller: app.get(ResellerCreditService),
     pricingPort: app.get<PricingPort>(PRICING_PORT),
     pricing: app.get(PricingService),
     payments: app.get(PaymentsService),
@@ -157,9 +220,15 @@ export async function startHarness(): Promise<Harness> {
     ledger: app.get(LedgerService),
     settings: app.get(BillingSettingsService),
     reconciliation: app.get(ReconciliationService),
+    runJob: async (name) => {
+      const handler = fakes.jobs.get(name);
+      if (!handler) throw new Error(`job ${name} is not registered`);
+      await handler({ workspaceId: null, payload: {} });
+    },
     close: async () => {
       await observer.$disconnect();
       await app.close();
+      await rm(storageDir, { recursive: true, force: true });
     },
   };
 }
@@ -291,4 +360,49 @@ export async function waitForBlockedBackends(h: Harness, count: number): Promise
     if (Date.now() > deadline) throw new Error(`only ${String(row?.blocked)} backends are blocked`);
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
+}
+
+/** Call an endpoint as a session principal through the real HTTP stack. */
+export async function call<T = unknown>(
+  h: Harness,
+  principal: SessionPrincipal,
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  url: string,
+  payload?: object,
+): Promise<{ status: number; data: T; code: string | undefined; body: string }> {
+  const response = await h.app.inject({
+    method,
+    url,
+    headers: { 'x-test-principal': JSON.stringify(principal) },
+    ...(payload ? { payload } : {}),
+  });
+  const json = (response.headers['content-type'] ?? '').toString().includes('json')
+    ? response.json<{ data: T; error?: { code?: string } }>()
+    : null;
+  return {
+    status: response.statusCode,
+    data: json?.data as T,
+    code: json?.error?.code,
+    body: response.body,
+  };
+}
+
+/** Charge exactly this many cents of usage at DOLLAR_PRICES. */
+export async function spend(
+  h: Harness,
+  workspaceId: string,
+  modelId: string,
+  usdCents: number,
+  over: Partial<AuthorizeInput> = {},
+) {
+  const auth = await h.billing.authorize(
+    authorizeInput(workspaceId, modelId, cents(usdCents), over),
+  );
+  const usage = providerUsage({ outputTokens: cents(usdCents) });
+  return h.billing.settle({
+    reservationId: auth.reservationId,
+    usage,
+    outcome: 'completed',
+    attempts: [attempt({ usage })],
+  });
 }

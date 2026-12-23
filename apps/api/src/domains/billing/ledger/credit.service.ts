@@ -36,10 +36,18 @@ export interface GrantInput {
   note?: string;
 }
 
-interface OpenLot {
+export interface OpenLot {
   id: string;
   kind: CreditLotKind;
   remaining: bigint;
+  expiresAt: Date | null;
+  sourceTransactionId: string;
+}
+
+export interface TakenCredit {
+  kind: CreditLotKind;
+  amount: NanoUsd;
+  expiresAt: Date | null;
 }
 
 @Injectable()
@@ -67,16 +75,13 @@ export class CreditService {
       ],
     });
     if (result.created) {
-      await tx.creditLot.create({
-        data: {
-          workspaceId: input.workspaceId,
-          kind: lot,
-          originalAmount: amount,
-          remaining: amount,
-          expiresAt: expiresAt ?? null,
-          sourceTransactionId: result.transaction.id,
-          createdAt: input.at,
-        },
+      await this.openLot(tx, {
+        workspaceId: input.workspaceId,
+        kind: lot,
+        amount,
+        expiresAt: expiresAt ?? null,
+        sourceTransactionId: result.transaction.id,
+        at: input.at,
       });
     }
     return result;
@@ -85,6 +90,9 @@ export class CreditService {
   /** Trial or promotional credit. Not a deposit and never reported as one. */
   async grant(principal: Principal | null, input: GrantInput): Promise<LedgerTransaction> {
     if (input.amount <= 0n) throw AppError.badRequest('INVALID_AMOUNT', 'Amount must be positive');
+    if (input.expiresAt && input.expiresAt <= this.clock.now()) {
+      throw AppError.badRequest('VALIDATION_ERROR', 'The expiry must be in the future');
+    }
     return inTransaction(this.prisma.client, async (tx) => {
       const { wallets } = await this.ledger.lockWallet(tx, input.workspaceId);
       const { transaction, created } = await this.credit(tx, wallets, {
@@ -112,7 +120,7 @@ export class CreditService {
   }
 
   /**
-   * Draw a settled charge from the lots: earliest expiry first, then TRIAL, PROMO, PAID.
+   * Draw a charge or a debit from the lots: earliest expiry first, then TRIAL, PROMO, PAID.
    * The caller holds the wallet lock, which also serializes access to the wallet's lots.
    */
   async consumeLots(
@@ -122,13 +130,27 @@ export class CreditService {
   ): Promise<{ paid: NanoUsd; promo: NanoUsd }> {
     const used = { paid: 0n, promo: 0n };
     if (amount === 0n) return used;
-    const lots = await tx.$queryRaw<OpenLot[]>`
-      SELECT id, kind::text AS kind, remaining
+    for (const part of await this.takeFrom(tx, await this.openLots(tx, workspaceId), amount)) {
+      used[part.kind === 'PAID' ? 'paid' : 'promo'] += part.amount;
+    }
+    return used;
+  }
+
+  /** Lots with credit left, in consumption order. */
+  openLots(tx: Tx, workspaceId: string): Promise<OpenLot[]> {
+    return tx.$queryRaw<OpenLot[]>`
+      SELECT id, kind::text AS kind, remaining, expires_at AS "expiresAt",
+             source_transaction_id AS "sourceTransactionId"
       FROM credit_lots
       WHERE workspace_id = ${workspaceId} AND remaining > 0
       ORDER BY expires_at ASC NULLS LAST,
                CASE kind::text WHEN 'TRIAL' THEN 0 WHEN 'PROMO' THEN 1 ELSE 2 END,
                created_at ASC, id ASC`;
+  }
+
+  /** Take exactly `amount` from the given lots, in order. */
+  async takeFrom(tx: Tx, lots: OpenLot[], amount: NanoUsd): Promise<TakenCredit[]> {
+    const taken: TakenCredit[] = [];
     let left = amount;
     for (const lot of lots) {
       if (left === 0n) break;
@@ -137,10 +159,83 @@ export class CreditService {
         where: { id: lot.id },
         data: { remaining: { decrement: take } },
       });
-      used[lot.kind === 'PAID' ? 'paid' : 'promo'] += take;
+      taken.push({ kind: lot.kind, amount: take, expiresAt: lot.expiresAt });
       left -= take;
     }
-    if (left > 0n) throw new Error('credit lots do not cover the wallet balance');
-    return used;
+    if (left > 0n) throw new Error('credit lots do not cover the amount');
+    return taken;
+  }
+
+  async openLot(
+    tx: Tx,
+    lot: { workspaceId: string; sourceTransactionId: string; at: Date } & TakenCredit,
+  ): Promise<void> {
+    await tx.creditLot.create({
+      data: {
+        workspaceId: lot.workspaceId,
+        kind: lot.kind,
+        originalAmount: lot.amount,
+        remaining: lot.amount,
+        expiresAt: lot.expiresAt,
+        sourceTransactionId: lot.sourceTransactionId,
+        createdAt: lot.at,
+      },
+    });
+  }
+
+  /**
+   * Post expired credit to BREAKAGE. Holds are honoured: they draw on the earliest expiry first,
+   * so that much of the expired credit stays until the holds close.
+   */
+  async expireLots(
+    tx: Tx,
+    wallets: LockedWallets,
+    workspaceId: string,
+    now: Date,
+  ): Promise<NanoUsd> {
+    const wallet = wallets.get(workspaceId);
+    if (!wallet) throw new Error('expiring lots of a wallet that is not locked');
+    const expired = (await this.openLots(tx, workspaceId)).filter(
+      (lot) => lot.expiresAt !== null && lot.expiresAt <= now,
+    );
+    let held = wallet.reserved;
+    let total = 0n;
+    for (const lot of expired) {
+      const kept = lot.remaining < held ? lot.remaining : held;
+      held -= kept;
+      const amount = lot.remaining - kept;
+      if (amount === 0n) continue;
+      await this.ledger.post(tx, wallets, {
+        type: 'EXPIRY',
+        workspaceId,
+        // `remaining` only ever shrinks, so each partial expiry of a lot has its own key.
+        idempotencyKey: `expiry:${lot.id}:${lot.remaining.toString()}`,
+        legs: [{ from: available(workspaceId), to: platform('BREAKAGE'), amount }],
+        at: now,
+        relatedTransactionId: lot.sourceTransactionId,
+      });
+      await tx.creditLot.update({ where: { id: lot.id }, data: { remaining: kept } });
+      total += amount;
+    }
+    return total;
+  }
+
+  /** Job: expire credit in every wallet that has some. Returns the number of wallets changed. */
+  async expireAll(): Promise<number> {
+    const now = this.clock.now();
+    const due = await this.prisma.client.creditLot.findMany({
+      where: { remaining: { gt: 0n }, expiresAt: { lte: now } },
+      distinct: ['workspaceId'],
+      select: { workspaceId: true },
+    });
+    let changed = 0;
+    for (const { workspaceId } of due) {
+      const amount = await inTransaction(this.prisma.client, async (tx) => {
+        const { wallets } = await this.ledger.lockWallet(tx, workspaceId);
+        return this.expireLots(tx, wallets, workspaceId, now);
+      });
+      if (amount > 0n) changed += 1;
+    }
+    return changed;
   }
 }

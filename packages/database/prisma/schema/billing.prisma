@@ -81,6 +81,34 @@ enum CreditLotKind {
   PAID
 }
 
+enum BudgetScope {
+  WORKSPACE
+  MEMBER
+  API_KEY
+}
+
+enum BudgetPeriod {
+  NONE
+  MONTHLY
+}
+
+enum BillingInterval {
+  MONTHLY
+  ANNUAL
+}
+
+enum RenewalRule {
+  MANUAL
+  INVOICE
+}
+
+enum SubscriptionStatus {
+  PENDING_PAYMENT
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
 enum PaymentPurpose {
   TOPUP
   SUBSCRIPTION
@@ -195,34 +223,40 @@ model CreditLot {
 }
 
 model Reservation {
-  id              String            @id @default(cuid())
+  id               String            @id @default(cuid())
   /// One reservation per logical request; idempotency key of authorize.
-  requestId       String            @unique @map("request_id")
-  workspaceId     String            @map("workspace_id")
-  userId          String?           @map("user_id")
-  apiKeyId        String?           @map("api_key_id")
-  modelId         String            @map("model_id")
-  surface         String
-  funding         BillingFunding
-  status          ReservationStatus @default(HELD)
+  requestId        String            @unique @map("request_id")
+  workspaceId      String            @map("workspace_id")
+  userId           String?           @map("user_id")
+  apiKeyId         String?           @map("api_key_id")
+  modelId          String            @map("model_id")
+  surface          String
+  funding          BillingFunding
+  status           ReservationStatus @default(HELD)
   /// Amount held (maximum authorized cost).
-  amount          BigInt
-  priceVersionId  String            @map("price_version_id")
+  amount           BigInt
+  priceVersionId   String            @map("price_version_id")
   /// Margin target in force at authorization.
-  targetMarginBps Int               @map("target_margin_bps")
+  targetMarginBps  Int               @map("target_margin_bps")
   /// UsageEstimate the hold was computed from.
-  estimate        Json
+  estimate         Json
+  /// Budgets whose `reserved` counter includes this hold.
+  budgetIds        String[]          @map("budget_ids")
+  /// Allowance meter the hold was taken from (SUBSCRIPTION funding only).
+  allowanceMeterId String?           @map("allowance_meter_id")
   /// Stored settlement result.
-  charged         BigInt?
-  released        BigInt?
-  statusReason    String?           @map("status_reason")
-  expiresAt       DateTime          @map("expires_at") @db.Timestamptz(3)
-  createdAt       DateTime          @map("created_at") @db.Timestamptz(3)
-  closedAt        DateTime?         @map("closed_at") @db.Timestamptz(3)
+  charged          BigInt?
+  released         BigInt?
+  statusReason     String?           @map("status_reason")
+  expiresAt        DateTime          @map("expires_at") @db.Timestamptz(3)
+  createdAt        DateTime          @map("created_at") @db.Timestamptz(3)
+  closedAt         DateTime?         @map("closed_at") @db.Timestamptz(3)
 
-  priceVersion PriceVersion @relation(fields: [priceVersionId], references: [id], onDelete: Restrict)
-  usageRecord  UsageRecord?
+  priceVersion   PriceVersion    @relation(fields: [priceVersionId], references: [id], onDelete: Restrict)
+  allowanceMeter AllowanceMeter? @relation(fields: [allowanceMeterId], references: [id], onDelete: Restrict)
+  usageRecord    UsageRecord?
 
+  @@index([allowanceMeterId, status])
   @@index([workspaceId, status])
   @@index([status, expiresAt])
   @@index([apiKeyId, status])
@@ -260,6 +294,9 @@ model UsageRecord {
   /// Split of `charged` by the credit lots that funded it.
   chargedPaid           BigInt               @default(0) @map("charged_paid")
   chargedPromo          BigInt               @default(0) @map("charged_promo")
+  /// Given back to the customer later (REFUND transactions); never above `charged`.
+  refunded              BigInt               @default(0)
+  refundedPaid          BigInt               @default(0) @map("refunded_paid")
   /// Null while any attempt's landed cost is unknown.
   supplierCost          BigInt?              @map("supplier_cost")
   /// Sum of the attempts whose cost is known; a lower bound while supplierCost is null.
@@ -285,21 +322,21 @@ model UsageRecord {
 
 /// Supplier cost of every upstream attempt, including failed ones. Operator-only.
 model UsageAttempt {
-  id               String  @id @default(cuid())
-  usageRecordId    String  @map("usage_record_id")
-  position         Int
-  routeId          String  @map("route_id")
-  providerId       String  @map("provider_id")
-  upstreamModel    String  @map("upstream_model")
-  result           String
-  reachedProvider  Boolean @map("reached_provider")
-  costVersionId    String? @map("cost_version_id")
+  id              String  @id @default(cuid())
+  usageRecordId   String  @map("usage_record_id")
+  position        Int
+  routeId         String  @map("route_id")
+  providerId      String  @map("provider_id")
+  upstreamModel   String  @map("upstream_model")
+  result          String
+  reachedProvider Boolean @map("reached_provider")
+  costVersionId   String? @map("cost_version_id")
   /// Snapshot of the landed unit costs, money as digit strings (nano-USD).
-  landedUnitCosts  Json?   @map("landed_unit_costs")
+  landedUnitCosts Json?   @map("landed_unit_costs")
   /// Normalized usage reported by the provider.
-  usage            Json?
+  usage           Json?
   /// Null = unknown.
-  supplierCost     BigInt? @map("supplier_cost")
+  supplierCost    BigInt? @map("supplier_cost")
 
   usageRecord UsageRecord @relation(fields: [usageRecordId], references: [id], onDelete: Restrict)
 
@@ -344,8 +381,10 @@ model PriceEntry {
   perAudioSecond  BigInt? @map("per_audio_second")
   perVideoSecond  BigInt? @map("per_video_second")
   perRequest      BigInt? @map("per_request")
-  /// Per-model gross margin target. Null = global default.
+  /// Per-model gross margin target. Null = the public price's target, then the global default.
   targetMarginBps Int?    @map("target_margin_bps")
+  /// This scope stops pricing the model from this version on; the next scope applies.
+  withdrawn       Boolean @default(false)
 
   priceVersion PriceVersion @relation(fields: [priceVersionId], references: [id], onDelete: Restrict)
 
@@ -362,6 +401,14 @@ model BillingSettings {
   taxBps                 Int      @default(0) @map("tax_bps")
   defaultTargetMarginBps Int      @default(4000) @map("default_target_margin_bps")
   reservationTtlSeconds  Int      @default(900) @map("reservation_ttl_seconds")
+  /// Seller and payee printed on invoices. Null = not configured; never invented.
+  sellerLegalName        String?  @map("seller_legal_name")
+  sellerAddress          String?  @map("seller_address")
+  sellerTaxId            String?  @map("seller_tax_id")
+  payeeBankName          String?  @map("payee_bank_name")
+  payeeAccountHolder     String?  @map("payee_account_holder")
+  payeeAccountNumber     String?  @map("payee_account_number")
+  payeeIban              String?  @map("payee_iban")
   updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   updatedByUserId        String?  @map("updated_by_user_id")
 
@@ -371,33 +418,201 @@ model BillingSettings {
 /// A payment request and its pro forma invoice. The financial snapshot (amount, tax, rate,
 /// credit) is immutable after creation (trigger).
 model Payment {
-  id                  String         @id @default(cuid())
+  id                  String           @id @default(cuid())
   /// Source of the human-readable invoice number.
-  invoiceSequence     Int            @unique @default(autoincrement()) @map("invoice_sequence")
-  workspaceId         String         @map("workspace_id")
-  provider            String         @default("manual_bank_transfer")
+  invoiceSequence     Int              @unique @default(autoincrement()) @map("invoice_sequence")
+  workspaceId         String           @map("workspace_id")
+  provider            String           @default("manual_bank_transfer")
   purpose             PaymentPurpose
-  status              PaymentStatus  @default(REQUESTED)
-  amountToman         BigInt         @map("amount_toman")
-  taxBps              Int            @map("tax_bps")
-  taxToman            BigInt         @map("tax_toman")
-  totalToman          BigInt         @map("total_toman")
-  tomanPerUsd         BigInt         @map("toman_per_usd")
-  creditAmount        BigInt         @map("credit_amount")
-  bankReference       String?        @map("bank_reference")
-  proofObjectId       String?        @map("proof_object_id")
-  rejectionReason     String?        @map("rejection_reason")
-  subscriptionId      String?        @map("subscription_id")
-  requestedByUserId   String?        @map("requested_by_user_id")
-  decidedByUserId     String?        @map("decided_by_user_id")
-  ledgerTransactionId String?        @unique @map("ledger_transaction_id")
-  createdAt           DateTime       @map("created_at") @db.Timestamptz(3)
-  submittedAt         DateTime?      @map("submitted_at") @db.Timestamptz(3)
-  decidedAt           DateTime?      @map("decided_at") @db.Timestamptz(3)
+  status              PaymentStatus    @default(REQUESTED)
+  amountToman         BigInt           @map("amount_toman")
+  taxBps              Int              @map("tax_bps")
+  taxToman            BigInt           @map("tax_toman")
+  totalToman          BigInt           @map("total_toman")
+  tomanPerUsd         BigInt           @map("toman_per_usd")
+  /// USD value of amountToman: the credit (TOPUP) or the subscription price (SUBSCRIPTION).
+  creditAmount        BigInt           @map("credit_amount")
+  bankReference       String?          @map("bank_reference")
+  /// Seller and payee as shown when the bank reference was submitted. Immutable once set (trigger).
+  invoiceParties      Json?            @map("invoice_parties")
+  proofObjectId       String?          @map("proof_object_id")
+  proofContentType    String?          @map("proof_content_type")
+  proofFileName       String?          @map("proof_file_name")
+  rejectionReason     String?          @map("rejection_reason")
+  subscriptionId      String?          @map("subscription_id")
+  /// Plan version and interval being bought (SUBSCRIPTION).
+  planVersionId       String?          @map("plan_version_id")
+  interval            BillingInterval?
+  requestedByUserId   String?          @map("requested_by_user_id")
+  decidedByUserId     String?          @map("decided_by_user_id")
+  ledgerTransactionId String?          @unique @map("ledger_transaction_id")
+  createdAt           DateTime         @map("created_at") @db.Timestamptz(3)
+  submittedAt         DateTime?        @map("submitted_at") @db.Timestamptz(3)
+  decidedAt           DateTime?        @map("decided_at") @db.Timestamptz(3)
+
+  subscription Subscription?     @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  planVersion  PlanVersion?      @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
+  term         SubscriptionTerm?
 
   @@unique([workspaceId, bankReference])
+  @@index([subscriptionId])
   @@index([workspaceId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([status, createdAt(sort: Desc), id(sort: Desc)])
   @@index([bankReference])
   @@map("payments")
+}
+
+/// Spending cap on the workspace wallet, never money. Changed only under the wallet row lock.
+/// API_KEY rows count every key; their limit lives on the key (identity domain).
+model Budget {
+  id          String       @id @default(cuid())
+  workspaceId String       @map("workspace_id")
+  scope       BudgetScope
+  /// Workspace, user or API key ID.
+  scopeId     String       @map("scope_id")
+  /// Null for API_KEY rows only.
+  limitAmount BigInt?      @map("limit_amount")
+  period      BudgetPeriod @default(NONE)
+  /// Start of the period `consumed` belongs to.
+  periodStart DateTime     @map("period_start") @db.Timestamptz(3)
+  consumed    BigInt       @default(0)
+  reserved    BigInt       @default(0)
+  createdAt   DateTime     @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([workspaceId, scope, scopeId])
+  @@map("budgets")
+}
+
+model Plan {
+  id             String   @id @default(cuid())
+  active         Boolean  @default(true)
+  currentVersion Int      @default(1) @map("current_version")
+  createdAt      DateTime @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  versions PlanVersion[]
+
+  @@map("plans")
+}
+
+/// Immutable (trigger). Subscriptions reference the version they bought.
+model PlanVersion {
+  id               String      @id @default(cuid())
+  planId           String      @map("plan_id")
+  version          Int
+  name             String
+  description      String
+  monthlyPrice     BigInt?     @map("monthly_price")
+  annualPrice      BigInt?     @map("annual_price")
+  seatCount        Int         @map("seat_count")
+  /// Per seat and monthly usage period, at customer prices.
+  allowancePerSeat BigInt      @map("allowance_per_seat")
+  allModels        Boolean     @map("all_models")
+  allowedModels    String[]    @map("allowed_models")
+  /// PlanRateLimit[]
+  rateLimits       Json        @map("rate_limits")
+  tools            String[]
+  renewalRule      RenewalRule @map("renewal_rule")
+  /// PROMO credit per paid term. Zero = none.
+  apiCreditGrant   BigInt      @default(0) @map("api_credit_grant")
+  createdAt        DateTime    @map("created_at") @db.Timestamptz(3)
+  createdByUserId  String?     @map("created_by_user_id")
+
+  plan          Plan               @relation(fields: [planId], references: [id], onDelete: Restrict)
+  subscriptions Subscription[]
+  terms         SubscriptionTerm[]
+  payments      Payment[]
+
+  @@unique([planId, version])
+  @@map("plan_versions")
+}
+
+model Subscription {
+  id                String             @id @default(cuid())
+  workspaceId       String             @map("workspace_id")
+  /// Version of the latest paid term (or of the first purchase while PENDING_PAYMENT).
+  planVersionId     String             @map("plan_version_id")
+  interval          BillingInterval
+  status            SubscriptionStatus @default(PENDING_PAYMENT)
+  startsAt          DateTime?          @map("starts_at") @db.Timestamptz(3)
+  /// End of the last paid term.
+  endsAt            DateTime?          @map("ends_at") @db.Timestamptz(3)
+  cancelAtPeriodEnd Boolean            @default(false) @map("cancel_at_period_end")
+  cancelledAt       DateTime?          @map("cancelled_at") @db.Timestamptz(3)
+  createdAt         DateTime           @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  planVersion PlanVersion        @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
+  terms       SubscriptionTerm[]
+  seats       SubscriptionSeat[]
+  payments    Payment[]
+
+  @@index([workspaceId, createdAt])
+  @@index([status, endsAt])
+  @@map("subscriptions")
+}
+
+/// One paid service period: the source of straight-line revenue. Immutable except `cancelledAt`
+/// (trigger). Boundaries are `anchorAt` plus whole months, so month lengths never drift.
+model SubscriptionTerm {
+  id             String          @id @default(cuid())
+  subscriptionId String          @map("subscription_id")
+  workspaceId    String          @map("workspace_id")
+  planVersionId  String          @map("plan_version_id")
+  paymentId      String          @unique @map("payment_id")
+  interval       BillingInterval
+  /// Price paid, deferred and recognized over the term.
+  amount         BigInt
+  anchorAt       DateTime        @map("anchor_at") @db.Timestamptz(3)
+  /// Months between the anchor and the start of this term.
+  startMonth     Int             @map("start_month")
+  months         Int
+  startsAt       DateTime        @map("starts_at") @db.Timestamptz(3)
+  endsAt         DateTime        @map("ends_at") @db.Timestamptz(3)
+  cancelledAt    DateTime?       @map("cancelled_at") @db.Timestamptz(3)
+  createdAt      DateTime        @map("created_at") @db.Timestamptz(3)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  planVersion  PlanVersion  @relation(fields: [planVersionId], references: [id], onDelete: Restrict)
+  payment      Payment      @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([subscriptionId, startsAt])
+  @@index([workspaceId])
+  @@map("subscription_terms")
+}
+
+/// Seats belong to the subscription, not to users. A user has at most one seat per workspace; a
+/// seat of an ended subscription is freed when its user is assigned elsewhere.
+model SubscriptionSeat {
+  id             String    @id @default(cuid())
+  subscriptionId String    @map("subscription_id")
+  workspaceId    String    @map("workspace_id")
+  position       Int
+  userId         String?   @map("user_id")
+  assignedAt     DateTime? @map("assigned_at") @db.Timestamptz(3)
+
+  subscription Subscription     @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  meters       AllowanceMeter[]
+
+  @@unique([subscriptionId, position])
+  @@unique([workspaceId, userId])
+  @@map("subscription_seats")
+}
+
+/// Allowance of one seat in one usage period. Keyed by seat, so reassignment keeps consumption.
+model AllowanceMeter {
+  id          String   @id @default(cuid())
+  seatId      String   @map("seat_id")
+  periodStart DateTime @map("period_start") @db.Timestamptz(3)
+  periodEnd   DateTime @map("period_end") @db.Timestamptz(3)
+  limitAmount BigInt   @map("limit_amount")
+  consumed    BigInt   @default(0)
+  reserved    BigInt   @default(0)
+
+  seat         SubscriptionSeat @relation(fields: [seatId], references: [id], onDelete: Restrict)
+  reservations Reservation[]
+
+  @@unique([seatId, periodStart])
+  @@map("allowance_meters")
 }

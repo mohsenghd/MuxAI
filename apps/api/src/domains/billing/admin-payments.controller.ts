@@ -1,24 +1,59 @@
 // Operator payment decisions.
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
 import {
   adminPaymentsQuerySchema,
+  parseNanoUsd,
+  refundRequestSchema,
   rejectPaymentRequestSchema,
   type AdminPaymentsQuery,
   type Principal,
+  type RefundRequest,
   type RejectPaymentRequest,
 } from '@muxai/contracts';
 import { asSession, CurrentPrincipal, RequireOperator } from '../../common/auth/decorators.ts';
 import { ZodPipe } from '../../common/http/zod.pipe.ts';
+import { AdminBillingService } from './admin/admin-billing.service.ts';
+import { CorrectionsService } from './corrections/corrections.service.ts';
+import { sendProof } from './payments/proof-file.ts';
 import { PaymentsService } from './payments/payments.service.ts';
 
 @RequireOperator()
 @Controller('api/admin/payments')
 export class AdminPaymentsController {
-  constructor(private readonly payments: PaymentsService) {}
+  constructor(
+    private readonly payments: PaymentsService,
+    private readonly corrections: CorrectionsService,
+    private readonly admin: AdminBillingService,
+  ) {}
 
   @Get()
   list(@Query(new ZodPipe(adminPaymentsQuerySchema)) query: AdminPaymentsQuery) {
     return this.payments.listForOperator(query);
+  }
+
+  @Get(':id/invoice')
+  async invoice(@Param('id') id: string) {
+    return { data: await this.payments.invoice(null, id) };
+  }
+
+  @Get(':id/proof')
+  async downloadProof(@Param('id') id: string, @Res() reply: FastifyReply) {
+    sendProof(reply, await this.payments.readProof(null, id));
+  }
+
+  @HttpCode(200)
+  @Post(':id/refund')
+  async refund(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Body(new ZodPipe(refundRequestSchema)) body: RefundRequest,
+  ) {
+    const { id: transactionId } = await this.corrections.refundPayment(asSession(principal), id, {
+      ...body,
+      amount: parseNanoUsd(body.amount),
+    });
+    return { data: await this.admin.transaction(transactionId) };
   }
 
   @HttpCode(200)

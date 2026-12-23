@@ -6,6 +6,8 @@ import {
   formatNanoUsd,
   type BillingOverviewDto,
   type Clock,
+  type CreditLotDto,
+  type NanoUsd,
   type LedgerTransactionDto,
   type LedgerTransactionType,
   type PageQuery,
@@ -46,36 +48,92 @@ export class WalletReportsService {
 
   /** The last 30 UTC days including today; days without usage are zero. */
   async overview(principal: SessionPrincipal): Promise<BillingOverviewDto> {
+    const own = principal.role === 'ADMIN' ? undefined : principal.userId;
+    const [wallet, spend] = await Promise.all([
+      this.wallet(principal),
+      this.daily(principal.workspaceId, own),
+    ]);
+    return { wallet, ...spend };
+  }
+
+  /** Usage of a workspace without users, keys or requests: what a reseller may see. */
+  async aggregate(workspaceId: string) {
+    const [spend, models] = await Promise.all([
+      this.daily(workspaceId),
+      this.prisma.client.$queryRaw<{ modelId: string; amount: string; requests: number }[]>`
+        SELECT model_id AS "modelId", SUM(charged)::text AS amount, COUNT(*)::int AS requests
+        FROM usage_records
+        WHERE workspace_id = ${workspaceId} AND funding::text = 'WALLET' AND created_at >= ${this.since()}
+        GROUP BY model_id ORDER BY SUM(charged) DESC, model_id`,
+    ]);
+    return {
+      ...spend,
+      byModel: models.map((row) => ({ ...row, amount: formatNanoUsd(BigInt(row.amount)) })),
+    };
+  }
+
+  /** Same window as the overview, for several workspaces at once. */
+  async spendByWorkspace(
+    ids: string[],
+  ): Promise<Map<string, { amount: NanoUsd; requests: number }>> {
+    const rows = await this.prisma.client.$queryRaw<
+      { id: string; amount: string; requests: number }[]
+    >`
+      SELECT workspace_id AS id, SUM(charged)::text AS amount, COUNT(*)::int AS requests
+      FROM usage_records
+      WHERE workspace_id = ANY(${ids}) AND funding::text = 'WALLET' AND created_at >= ${this.since()}
+      GROUP BY workspace_id`;
+    return new Map(
+      rows.map((row) => [row.id, { amount: BigInt(row.amount), requests: row.requests }]),
+    );
+  }
+
+  /** Credit left in the wallet, in the order it will be spent. */
+  async lots(workspaceId: string): Promise<CreditLotDto[]> {
+    const rows = await this.prisma.client.creditLot.findMany({
+      where: { workspaceId, remaining: { gt: 0n } },
+      orderBy: [{ expiresAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      originalAmount: formatNanoUsd(row.originalAmount),
+      remaining: formatNanoUsd(row.remaining),
+      expiresAt: row.expiresAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+    }));
+  }
+
+  private since(): Date {
     const now = this.clock.now();
     const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    const since = new Date(today - (OVERVIEW_DAYS - 1) * DAY_MS);
-    const own =
-      principal.role === 'ADMIN' ? Prisma.empty : Prisma.sql`AND user_id = ${principal.userId}`;
-    const [wallet, rows] = await Promise.all([
-      this.wallet(principal),
-      this.prisma.client.$queryRaw<{ day: string; amount: string; requests: number }[]>`
-        SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
-               SUM(charged)::text AS amount, COUNT(*)::int AS requests
-        FROM usage_records
-        WHERE workspace_id = ${principal.workspaceId} AND funding::text = 'WALLET'
-          AND created_at >= ${since} ${own}
-        GROUP BY 1`,
-    ]);
+    return new Date(today - (OVERVIEW_DAYS - 1) * DAY_MS);
+  }
+
+  private async daily(workspaceId: string, userId?: string) {
+    const since = this.since();
+    const own = userId === undefined ? Prisma.empty : Prisma.sql`AND user_id = ${userId}`;
+    const rows = await this.prisma.client.$queryRaw<
+      { day: string; amount: string; requests: number }[]
+    >`
+      SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day,
+             SUM(charged)::text AS amount, COUNT(*)::int AS requests
+      FROM usage_records
+      WHERE workspace_id = ${workspaceId} AND funding::text = 'WALLET' AND created_at >= ${since} ${own}
+      GROUP BY 1`;
     const byDay = new Map(rows.map((row) => [row.day, row]));
-    const dailySpend = Array.from({ length: OVERVIEW_DAYS }, (_, i) => {
-      const date = new Date(since.getTime() + i * DAY_MS).toISOString().slice(0, 10);
-      const row = byDay.get(date);
-      return {
-        date,
-        amount: formatNanoUsd(BigInt(row?.amount ?? '0')),
-        requests: row?.requests ?? 0,
-      };
-    });
     return {
-      wallet,
       spend30d: formatNanoUsd(rows.reduce((sum, row) => sum + BigInt(row.amount), 0n)),
       requests30d: rows.reduce((sum, row) => sum + row.requests, 0),
-      dailySpend,
+      dailySpend: Array.from({ length: OVERVIEW_DAYS }, (_, i) => {
+        const date = new Date(since.getTime() + i * DAY_MS).toISOString().slice(0, 10);
+        const row = byDay.get(date);
+        return {
+          date,
+          amount: formatNanoUsd(BigInt(row?.amount ?? '0')),
+          requests: row?.requests ?? 0,
+        };
+      }),
     };
   }
 

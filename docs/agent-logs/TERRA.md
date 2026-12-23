@@ -90,3 +90,39 @@ Integration requirements:
    `verify.ps1` can call `ReconciliationService.findDifferences()`.
 5. ASTRA: decide whether to hide the key spending limit in the UI until Wave 2 enforces it. No
    changes needed in ASTRA-owned contract files.
+
+---
+
+## TERRA report — Wave 2: subscriptions, budgets, reseller credit, corrections, reconciliation, pricing, payee details
+
+Schema: `billing.prisma` and `domains/billing/sql/01-billing-constraints.sql` are SETTLED. They need a
+second migration; code does not run on a database built from `init` alone.
+
+Work completed:
+- Subscriptions and `EntitlementPort`: versioned plans, seats, monthly allowance meter on annual terms,
+  renewal, expiry, cancellation, straight-line revenue. The wallet is never touched.
+- Budgets (workspace, member) and API key caps inside the reservation transaction.
+- Grants, lot expiry to BREAKAGE, reseller transfers, adjustments, reversals, payment and usage refunds.
+- Jobs (sweeper 60 s, credit expiry 300 s, subscription lifecycle 300 s) and operator resolution of
+  parked holds and pending usage.
+- Price scopes (workspace, reseller, public), history, margins, settings, financial summary. Write-offs
+  are excluded from revenue and shown separately.
+- Pro forma invoice, proof of payment (content-sniffed PDF/PNG/JPEG, 5 MB), `PaymentProvider`.
+- Seller and payee settings, audited with old and new values. Null when unset. The details are live
+  until the bank reference is submitted, then frozen on the payment by a trigger.
+
+Tests: `apps/api test/billing` 111 passed, 3 consecutive runs on fresh `--push` databases, reconciliation
+zero after every file; `packages/billing` 46 passed; `test/scaffold.test.ts` (real AppModule) 5 passed;
+temporary worker-role boot with real pg-boss: all three jobs completed (test removed).
+Typecheck clean: contracts, billing, api, web. Lint and Prettier clean on TERRA paths.
+
+Decisions:
+- Expired holds always go to RECONCILE: billing cannot prove that nothing was dispatched.
+- Transfers and reversals move only unspent, unreserved credit. A renewal uses the plan's current version.
+- Usage above a hold is charged even if it passes a budget; usage refunds do not lower budget counters.
+- Reassigning a seat keeps its meter. `member.removed` frees the seat.
+- Refunded promotional credit returns as PROMO expiring in 30 days.
+- A PAID adjustment credit counts as paid revenue when spent; use PROMO (the default) for goodwill.
+
+Not implemented: low-balance and threshold alerts, CSV export, volume discount tiers. Upgrading a
+populated database from `init` is untested.

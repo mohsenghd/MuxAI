@@ -10,15 +10,18 @@ export type ReconciliationCheck =
   | 'credit_lots'
   | 'payment_credit'
   | 'usage_revenue'
+  | 'budget_reserved'
+  | 'allowance_reserved'
+  | 'allowance_consumed'
   | 'empty_transaction';
 
 export interface ReconciliationDifference {
   check: ReconciliationCheck;
-  /** Workspace, payment or transaction the difference belongs to. */
+  /** Workspace, payment, budget, meter or transaction the difference belongs to. */
   subject: string;
-  /** Figure derived from the ledger (nano-USD). */
+  /** Figure derived from the ledger or the reservations (nano-USD). */
   expected: NanoUsd;
-  /** Figure stored outside the ledger (nano-USD). */
+  /** Stored counter or cache (nano-USD). */
   actual: NanoUsd;
 }
 
@@ -84,9 +87,28 @@ export class ReconciliationService {
                COALESCE((SELECT SUM(g.amount) FROM ledger_transactions t
                          JOIN ledger_legs g ON g.transaction_id = t.id
                          WHERE t.idempotency_key = 'payment:' || p.id
-                           AND g.to_account_id = 'wallet:' || p.workspace_id || ':available'), 0) AS posted,
+                           AND g.to_account_id = CASE WHEN p.purpose::text = 'TOPUP'
+                             THEN 'wallet:' || p.workspace_id || ':available'
+                             ELSE 'platform:SUBSCRIPTION_DEFERRED' END), 0) AS posted,
                p.status::text AS status
-        FROM payments p WHERE p.purpose::text = 'TOPUP'
+        FROM payments p
+      ),
+      budget_holds AS (
+        SELECT b.id, b.reserved,
+               COALESCE((SELECT SUM(r.amount) FROM reservations r
+                         WHERE r.workspace_id = b.workspace_id
+                           AND r.status::text IN ('HELD', 'RECONCILE')
+                           AND b.id = ANY(r.budget_ids)), 0) AS held
+        FROM budgets b
+      ),
+      meter_use AS (
+        SELECT m.id, m.reserved, m.consumed,
+               COALESCE(SUM(r.amount) FILTER (WHERE r.status::text IN ('HELD', 'RECONCILE')), 0) AS held,
+               COALESCE(SUM(u.charged), 0) AS charged
+        FROM allowance_meters m
+        LEFT JOIN reservations r ON r.allowance_meter_id = m.id
+        LEFT JOIN usage_records u ON u.reservation_id = r.id
+        GROUP BY m.id
       )
       SELECT 'wallet_available' AS "check", workspace_id AS subject,
              ledger_available::text AS expected, cached_available::text AS actual
@@ -113,6 +135,12 @@ export class ReconciliationService {
              COALESCE(r.amount, 0)::text, COALESCE(u.amount, 0)::text
       FROM revenue r FULL OUTER JOIN usage u ON u.workspace_id = r.workspace_id
       WHERE COALESCE(r.amount, 0) <> COALESCE(u.amount, 0)
+      UNION ALL
+      SELECT 'budget_reserved', id, held::text, reserved::text FROM budget_holds WHERE held <> reserved
+      UNION ALL
+      SELECT 'allowance_reserved', id, held::text, reserved::text FROM meter_use WHERE held <> reserved
+      UNION ALL
+      SELECT 'allowance_consumed', id, charged::text, consumed::text FROM meter_use WHERE charged <> consumed
       UNION ALL
       SELECT 'empty_transaction', t.id, '1', '0'
       FROM ledger_transactions t

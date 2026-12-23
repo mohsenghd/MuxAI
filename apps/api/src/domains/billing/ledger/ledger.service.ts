@@ -4,9 +4,10 @@
 // transaction and its legs, update the cached balances. Callers open the transaction, take the
 // locks with `lockWallets` and pass the locked wallets to `post`.
 import { Injectable } from '@nestjs/common';
-import { BillingError, type NanoUsd } from '@muxai/contracts';
+import { AppError, BillingError, type NanoUsd } from '@muxai/contracts';
 import type {
   BillingCurrency,
+  LedgerLeg,
   LedgerTransaction,
   LedgerTransactionKind,
   Prisma,
@@ -50,6 +51,18 @@ export interface PostResult {
   transaction: LedgerTransaction;
   /** false = the idempotency key was already posted; nothing changed. */
   created: boolean;
+}
+
+export type PostedTransaction = LedgerTransaction & { legs: LedgerLeg[] };
+
+export const totalOf = (row: PostedTransaction): NanoUsd =>
+  row.legs.reduce((sum, leg) => sum + leg.amount, 0n);
+
+function idempotencyConflict(): AppError {
+  return AppError.conflict(
+    'IDEMPOTENCY_KEY_REUSED',
+    'This idempotency key was already used for a different operation',
+  );
 }
 
 @Injectable()
@@ -172,7 +185,26 @@ export class LedgerService {
     return { transaction, created: true };
   }
 
-  /** A repeated key returns the original; the same key with different content is a bug. */
+  /**
+   * The transaction already posted under this key, for operations whose own checks would fail on
+   * a repeat (the credit has moved by then). Call it after taking the wallet locks.
+   */
+  async findPosted(
+    tx: Tx,
+    expected: Pick<Posting, 'idempotencyKey' | 'type'> & {
+      matches: (row: PostedTransaction) => boolean;
+    },
+  ): Promise<LedgerTransaction | null> {
+    const row = await tx.ledgerTransaction.findUnique({
+      where: { idempotencyKey: expected.idempotencyKey },
+      include: { legs: true },
+    });
+    if (!row) return null;
+    if (row.type !== expected.type || !expected.matches(row)) throw idempotencyConflict();
+    return row;
+  }
+
+  /** A repeated key returns the original; the same key with different content is refused. */
   private async existing(tx: Tx, posting: Posting): Promise<PostResult> {
     const { legs, ...transaction } = await tx.ledgerTransaction.findUniqueOrThrow({
       where: { idempotencyKey: posting.idempotencyKey },
@@ -191,8 +223,7 @@ export class LedgerService {
           leg.toAccountId === accountId(wanted.to)
         );
       });
-    if (!same)
-      throw new Error(`idempotency key reused with different content: ${posting.idempotencyKey}`);
+    if (!same) throw idempotencyConflict();
     return { transaction, created: false };
   }
 

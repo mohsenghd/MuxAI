@@ -1,5 +1,6 @@
 // Customer billing endpoints. The workspace always comes from the principal.
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Req, Res } from '@nestjs/common';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   createPaymentRequestSchema,
   pageQuerySchema,
@@ -12,6 +13,7 @@ import {
 import { asSession, CurrentPrincipal, RequireAdmin } from '../../common/auth/decorators.ts';
 import { ZodPipe } from '../../common/http/zod.pipe.ts';
 import { PaymentsService } from './payments/payments.service.ts';
+import { readProofUpload, sendProof } from './payments/proof-file.ts';
 import { WalletReportsService } from './reports/wallet-reports.service.ts';
 
 @Controller('api/billing')
@@ -70,6 +72,40 @@ export class BillingController {
   @Get('payments/:id')
   async getPayment(@CurrentPrincipal() principal: Principal, @Param('id') id: string) {
     return { data: await this.payments.get(asSession(principal), id) };
+  }
+
+  @RequireAdmin()
+  @Get('payments/:id/invoice')
+  async invoice(@CurrentPrincipal() principal: Principal, @Param('id') id: string) {
+    return { data: await this.payments.invoice(asSession(principal).workspaceId, id) };
+  }
+
+  @RequireAdmin()
+  @HttpCode(200)
+  @Post('payments/:id/proof')
+  async uploadProof(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Req() request: FastifyRequest,
+  ) {
+    const file = await readProofUpload(request);
+    return { data: await this.payments.attachProof(asSession(principal), id, file) };
+  }
+
+  @RequireAdmin()
+  @Get('payments/:id/proof')
+  async downloadProof(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Res() reply: FastifyReply,
+  ) {
+    sendProof(reply, await this.payments.readProof(asSession(principal).workspaceId, id));
+  }
+
+  @RequireAdmin()
+  @Get('lots')
+  async lots(@CurrentPrincipal() principal: Principal) {
+    return { data: await this.reports.lots(asSession(principal).workspaceId) };
   }
 
   @RequireAdmin()
