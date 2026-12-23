@@ -25,17 +25,21 @@ import { ConfirmButton } from '@/components/confirm';
 import { DataTable, PagedTable } from '@/components/data-table';
 import { PageHeader, QueryState } from '@/components/page';
 import { RequireOperator } from '@/components/require';
-import { SecretBox } from '@/components/secret-box';
+import { MailStatus } from '@/components/mail-status';
+import { LinkResult } from '@/components/secret-box';
 import { Stats } from '@/components/stat';
 import { Status, useEnumLabel } from '@/components/status';
 import { Link } from '@/i18n/navigation';
 import { apiData, apiPage } from '@/lib/api/client';
+import { useMailsLinks } from '@/lib/api/queries';
 import { useUiLocale } from '@/lib/locale';
 
 const BILLING = '/api/admin/billing';
 
 function Header({ workspace }: { workspace: AdminWorkspaceDetailDto }) {
   const t = useTranslations('admin.customers');
+  const common = useTranslations('common.mail');
+  const mails = useMailsLinks();
   const path = `/api/admin/workspaces/${workspace.id}`;
   const suspended = workspace.status === 'SUSPENDED';
   const post = (suffix: string, body?: unknown) => apiData(`${path}/${suffix}`, adminWorkspaceDtoSchema, { method: 'POST', body });
@@ -92,12 +96,12 @@ function Header({ workspace }: { workspace: AdminWorkspaceDetailDto }) {
             trigger={t('inviteAdmin')}
             triggerProps={{ size: 'sm', variant: 'secondary' }}
             title={t('inviteAdmin')}
-            submitLabel={t('createLink')}
+            submitLabel={mails ? common('sendInvitation') : t('createLink')}
             fields={[{ name: 'email', label: t('adminEmail'), type: 'email' }]}
             toBody={(v) => ({ email: text(v, 'email') })}
             schema={adminInvitationRequestSchema}
             submit={(body) => apiData(`${path}/admin-invitation`, createdInvitationSchema, { method: 'POST', body })}
-            result={(r) => <SecretBox testId="invite-link" value={r.inviteUrl} warning={t('inviteWarning')} />}
+            result={(r) => <LinkResult testId="invite-link" value={r.inviteUrl} email={r.invitation.email} warning={t('inviteWarning')} />}
           />
         </div>
       }
@@ -319,6 +323,8 @@ function Subscriptions({ id }: { id: string }) {
 
 function Workspace({ id }: { id: string }) {
   const t = useTranslations('admin.customers');
+  const common = useTranslations('common.mail');
+  const mails = useMailsLinks();
   const label = useEnumLabel();
   const detail = useQuery({
     queryKey: ['admin', 'workspaces', 'detail', id],
@@ -366,13 +372,46 @@ function Workspace({ id }: { id: string }) {
                 <DataTable
                   label={t('invitations')}
                   rows={w.openInvitations}
-                  rowKey={(i) => i.id}
+                  // One open invitation per address; sending again replaces it with a new one, and
+                  // the row (with its open result dialog) has to stay.
+                  rowKey={(i) => i.email}
                   empty=""
                   columns={[
                     { header: t('adminEmail'), cell: (i) => <Ltr className="break-all">{i.email}</Ltr> },
                     { header: t('role'), cell: (i) => label(i.role) },
-                    { header: t('status'), cell: (i) => <Status value={i.status} /> },
+                    {
+                      header: t('status'),
+                      cell: (i) => (
+                        <>
+                          <Status value={i.status} />
+                          <MailStatus mail={i.mail} />
+                        </>
+                      ),
+                    },
                   ]}
+                  // Only an admin invitation can be sent again from here; it replaces the open one.
+                  actions={(i) =>
+                    i.role !== 'ADMIN' ? null : (
+                      <ActionDialog
+                        trigger={t('resendInvitation')}
+                        triggerProps={{ size: 'sm', variant: 'secondary' }}
+                        title={t('resendInvitation')}
+                        description={t('resendInvitationBody', { email: i.email })}
+                        submitLabel={mails ? common('sendInvitation') : t('createLink')}
+                        fields={[]}
+                        toBody={() => undefined}
+                        submit={() =>
+                          apiData(`/api/admin/workspaces/${encodeURIComponent(w.id)}/admin-invitation`, createdInvitationSchema, {
+                            method: 'POST',
+                            body: { email: i.email },
+                          })
+                        }
+                        result={(r) => (
+                          <LinkResult testId="invite-link" value={r.inviteUrl} email={r.invitation.email} warning={t('inviteWarning')} />
+                        )}
+                      />
+                    )
+                  }
                 />
               </Card>
             )}

@@ -16,12 +16,13 @@ import { ConfirmButton } from '@/components/confirm';
 import { PagedTable, QueryTable } from '@/components/data-table';
 import { PageHeader } from '@/components/page';
 import { RequireWorkspace } from '@/components/require';
-import { SecretBox } from '@/components/secret-box';
+import { MailStatus } from '@/components/mail-status';
+import { LinkResult } from '@/components/secret-box';
 import { Status, useEnumLabel } from '@/components/status';
 import { Link } from '@/i18n/navigation';
 import { apiData, apiPage } from '@/lib/api/client';
 import { useMembers, useModels } from '@/lib/api/options';
-import { useMe } from '@/lib/api/queries';
+import { useMe, useMailsLinks } from '@/lib/api/queries';
 import { useUiLocale } from '@/lib/locale';
 
 const BASE = '/api/workspaces/current';
@@ -134,11 +135,13 @@ function Members({ workspaceId }: { workspaceId: string }) {
 
 function Invitations({ workspaceId }: { workspaceId: string }) {
   const t = useTranslations('people');
+  const common = useTranslations('common.mail');
+  const mails = useMailsLinks();
   const locale = useUiLocale();
   const label = useEnumLabel();
   return (
     <Card>
-      <CardHeader title={t('invitations')} description={t('noEmail')} />
+      <CardHeader title={t('invitations')} description={t(mails ? 'emailed' : 'noEmail')} />
       <PagedTable
         queryKey={['ws', workspaceId, 'invitations']}
         fetchPage={(cursor) => apiPage(`${BASE}/invitations`, invitationDtoSchema, { cursor })}
@@ -148,7 +151,12 @@ function Invitations({ workspaceId }: { workspaceId: string }) {
         columns={[
           { header: t('email'), cell: (i) => <Ltr>{i.email}</Ltr> },
           { header: t('role'), cell: (i) => label(i.role) },
-          { header: t('status'), cell: (i) => <Status value={i.status} /> },
+          { header: t('status'), cell: (i) => (
+            <>
+              <Status value={i.status} />
+              {i.status === 'PENDING' && <MailStatus mail={i.mail} />}
+            </>
+          ) },
           { header: t('invitedBy'), cell: (i) => i.invitedByName ?? '—' },
           { header: t('expires'), cell: (i) => formatDateTime(i.expiresAt, locale) },
         ]}
@@ -156,15 +164,15 @@ function Invitations({ workspaceId }: { workspaceId: string }) {
           i.status === 'ACCEPTED' || i.status === 'REVOKED' ? null : (
             <>
               <ActionDialog
-                trigger={t('resend')}
+                trigger={mails ? common('sendInvitation') : t('resend')}
                 triggerProps={{ variant: 'secondary', size: 'sm' }}
-                title={t('resend')}
+                title={mails ? common('sendInvitation') : t('resend')}
                 description={t('resendBody', { email: i.email })}
-                submitLabel={t('newLink')}
+                submitLabel={mails ? common('sendInvitation') : t('newLink')}
                 fields={[]}
                 toBody={() => undefined}
                 submit={() => apiData(`${BASE}/invitations/${i.id}/resend`, createdInvitationSchema, { method: 'POST' })}
-                result={(r) => <SecretBox value={r.inviteUrl} warning={t('linkWarning')} testId="invite-link" />}
+                result={(r) => <LinkResult testId="invite-link" value={r.inviteUrl} email={r.invitation.email} warning={t('linkWarning')} />}
               />
               <ConfirmButton
                 label={t('revoke')}
@@ -184,14 +192,16 @@ function Invitations({ workspaceId }: { workspaceId: string }) {
 
 function InviteButton() {
   const t = useTranslations('people');
+  const common = useTranslations('common.mail');
+  const mails = useMailsLinks();
   const roles = useRoleOptions();
   return (
     <ActionDialog
       testId="invite-member"
       trigger={t('invite')}
       title={t('invite')}
-      description={t('noEmail')}
-      submitLabel={t('createLink')}
+      description={t(mails ? 'emailed' : 'noEmail')}
+      submitLabel={mails ? common('sendInvitation') : t('createLink')}
       initial={{ role: 'MEMBER' }}
       fields={[
         { name: 'email', label: t('email'), type: 'email' },
@@ -200,7 +210,7 @@ function InviteButton() {
       toBody={(v) => ({ email: text(v, 'email'), role: v.role })}
       schema={createInvitationRequestSchema}
       submit={(body) => apiData(`${BASE}/invitations`, createdInvitationSchema, { method: 'POST', body })}
-      result={(r) => <SecretBox value={r.inviteUrl} warning={t('linkWarning')} testId="invite-link" />}
+      result={(r) => <LinkResult testId="invite-link" value={r.inviteUrl} email={r.invitation.email} warning={t('linkWarning')} />}
     />
   );
 }
@@ -208,6 +218,7 @@ function InviteButton() {
 export function PeopleScreen() {
   const t = useTranslations('people');
   const me = useMe();
+  const mails = useMailsLinks();
   return (
     <RequireWorkspace>
       {(ws) =>
@@ -218,7 +229,8 @@ export function PeopleScreen() {
               description={t('subtitle')}
               actions={
                 <div className="flex flex-wrap gap-2">
-                  {me.data?.mode === 'demo' && (
+                  {/* Mailed links do not reach the development mailbox. */}
+                  {me.data?.mode === 'demo' && !mails && (
                     <Link href="/dev-mailbox" className={buttonVariants({ variant: 'secondary' })}>
                       {t('devMailbox')}
                     </Link>

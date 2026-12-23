@@ -64,25 +64,28 @@ export function SpendChart({ days, caption }: { days: BillingOverviewDto['dailyS
           </BarChart>
         </ResponsiveContainer>
       </div>
-      <table className="sr-only">
-        <caption>{caption ?? t('dailySpend')}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{t('day')}</th>
-            <th scope="col">{t('amount')}</th>
-            <th scope="col">{t('requests')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((d) => (
-            <tr key={d.date}>
-              <th scope="row">{formatDay(d.date, locale)}</th>
-              <td>{formatUsd(d.amount, locale, { precision: 'cost' })}</td>
-              <td>{formatInteger(d.requests, locale)}</td>
+      {/* A table ignores the 1px height of sr-only and would lengthen the page; the wrapper clips it. */}
+      <div className="sr-only">
+        <table>
+          <caption>{caption ?? t('dailySpend')}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t('day')}</th>
+              <th scope="col">{t('amount')}</th>
+              <th scope="col">{t('requests')}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {days.map((d) => (
+              <tr key={d.date}>
+                <th scope="row">{formatDay(d.date, locale)}</th>
+                <td>{formatUsd(d.amount, locale, { precision: 'cost' })}</td>
+                <td>{formatInteger(d.requests, locale)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }

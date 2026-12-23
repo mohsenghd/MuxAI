@@ -23,11 +23,12 @@ import { ActionDialog, money, text } from '@/components/action-dialog';
 import { DataTable, PagedTable, QueryTable } from '@/components/data-table';
 import { PageHeader, QueryState } from '@/components/page';
 import { RequireWorkspace } from '@/components/require';
-import { SecretBox } from '@/components/secret-box';
+import { MailStatus } from '@/components/mail-status';
+import { LinkResult } from '@/components/secret-box';
 import { Stats } from '@/components/stat';
 import { Status } from '@/components/status';
 import { apiData, apiPage } from '@/lib/api/client';
-import { useActiveWorkspace } from '@/lib/api/queries';
+import { useActiveWorkspace, useMailsLinks } from '@/lib/api/queries';
 import { useUiLocale } from '@/lib/locale';
 import { SpendChart } from '../overview/spend-chart.tsx';
 
@@ -177,6 +178,8 @@ export function ResellerCreditScreen() {
 
 function Customers({ workspaceId }: { workspaceId: string }) {
   const t = useTranslations('reseller');
+  const common = useTranslations('common.mail');
+  const mails = useMailsLinks();
   const locale = useUiLocale();
   const customers = useQuery({
     queryKey: ['ws', workspaceId, 'reseller-customers'],
@@ -191,7 +194,7 @@ function Customers({ workspaceId }: { workspaceId: string }) {
             testId="add-customer"
             trigger={t('addCustomer')}
             title={t('addCustomer')}
-            description={t('addCustomerHint')}
+            description={t(mails ? 'addCustomerMailed' : 'addCustomerHint')}
             submitLabel={t('addCustomer')}
             fields={[
               { name: 'name', label: t('name') },
@@ -200,7 +203,7 @@ function Customers({ workspaceId }: { workspaceId: string }) {
             toBody={(v) => ({ name: text(v, 'name'), adminEmail: text(v, 'adminEmail') })}
             schema={createCustomerRequestSchema}
             submit={(body) => apiData(CUSTOMERS, createdCustomerSchema, { method: 'POST', body })}
-            result={(r) => <SecretBox testId="invite-link" value={r.adminInvitation.inviteUrl} warning={t('inviteWarning')} />}
+            result={(r) => <LinkResult testId="invite-link" value={r.adminInvitation.inviteUrl} email={r.adminInvitation.invitation.email} warning={t('inviteWarning')} />}
           />
         }
       />
@@ -219,21 +222,29 @@ function Customers({ workspaceId }: { workspaceId: string }) {
               </>
             ),
           },
-          { header: t('status'), cell: (c) => <Status value={c.status} /> },
+          {
+            header: t('status'),
+            cell: (c) => (
+              <>
+                <Status value={c.status} />
+                <MailStatus mail={c.adminMail} />
+              </>
+            ),
+          },
           { header: t('created'), cell: (c) => formatDateTime(c.createdAt, locale) },
         ]}
         actions={(c) => (
           <ActionDialog
-            trigger={t('adminLink')}
+            trigger={mails ? common('sendInvitation') : t('adminLink')}
             triggerProps={{ size: 'sm', variant: 'secondary' }}
-            title={t('adminLink')}
+            title={mails ? common('sendInvitation') : t('adminLink')}
             description={t('adminLinkHint')}
-            submitLabel={t('createLink')}
+            submitLabel={mails ? common('sendInvitation') : t('createLink')}
             fields={[{ name: 'email', label: t('adminEmail'), type: 'email' }]}
             toBody={(v) => ({ email: text(v, 'email') })}
             schema={adminInvitationRequestSchema}
             submit={(body) => apiData(`${CUSTOMERS}/${c.id}/admin-invitation`, createdInvitationSchema, { method: 'POST', body })}
-            result={(r) => <SecretBox testId="invite-link" value={r.inviteUrl} warning={t('inviteWarning')} />}
+            result={(r) => <LinkResult testId="invite-link" value={r.inviteUrl} email={r.invitation.email} warning={t('inviteWarning')} />}
           />
         )}
       />

@@ -23,7 +23,7 @@ import { z } from 'zod';
 import { SecretBox } from '@/components/secret-box';
 import { api } from '@/lib/api/endpoints';
 import { useMembers, useModels } from '@/lib/api/options';
-import { useErrorMessage } from '@/lib/errors';
+import { invalidPaths, useErrorMessage } from '@/lib/errors';
 import { useUiLocale } from '@/lib/locale';
 
 function isUsdLimit(value: string): boolean {
@@ -90,7 +90,9 @@ function CreateKeyForm({
       });
       onCreated(created);
     } catch (error) {
-      setFailure(message(error));
+      // The server's bound on the amount is reported on the field itself.
+      if (invalidPaths(error).includes('spendingLimit')) form.setError('spendingLimit', { type: 'server' });
+      else setFailure(message(error));
     }
   });
 

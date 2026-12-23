@@ -38,3 +38,8 @@ export function usePagedList<T>(queryKey: readonly unknown[], fetchPage: (cursor
 export function isUnauthenticated(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401;
 }
+
+/** True when the server mails invitation and reset links instead of returning them. */
+export function useMailsLinks(): boolean {
+  return useQuery({ queryKey: ['meta'], queryFn: api.meta, retry: false }).data?.mail === 'smtp';
+}

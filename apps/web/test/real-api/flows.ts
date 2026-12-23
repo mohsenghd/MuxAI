@@ -23,7 +23,8 @@ function watch(page: Page, who: string) {
   page.on('response', (r) => {
     if (!r.url().includes('/api/') || r.status() < 400 || r.status() === 401) return;
     const line = `${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`;
-    if (!expected.has(line)) problems.push(`${who} HTTP ${line}`);
+    if (expected.has(line.replace(/workspaces\/[^/]+\/delete$/, 'workspaces/ID/delete'))) return;
+    problems.push(`${who} HTTP ${line}`);
   });
 }
 
@@ -204,7 +205,7 @@ await step('member overview and billing without the workspace balance', admin, a
   await member.goto(`${BASE}/en/overview`);
   await member.waitForLoadState('networkidle');
   if (process.env.SHOTS) await member.screenshot({ path: `${process.env.SHOTS}/member-overview.png`, fullPage: true });
-  await member.getByText('Your spend, 30 days').waitFor();
+  await member.getByText('Your wallet spend, 30 days').waitFor();
   if (await member.getByText('Available balance').count()) problems.push('member sees a balance');
 });
 await step('notifications', admin, async () => {
@@ -263,6 +264,38 @@ await step('financial report and export', operator, async () => {
   await operator.getByTestId('export-report').click();
   await download;
 });
+await step('create an image model with its media support', operator, async () => {
+  await operator.goto(`${BASE}/en/admin/models`);
+  await operator.getByRole('button', { name: 'Add model' }).click();
+  const form = dialog(operator);
+  await form.getByLabel('Model ID').fill(`flow-image-${stamp}`);
+  await form.getByLabel('Kind').selectOption('IMAGE');
+  await form.getByLabel('Display name').fill('Flow image model');
+  await form.getByLabel('Image generation').check();
+  await form.getByLabel('Sizes').fill('1024x1024, 1536x1024');
+  await form.getByLabel('Maximum count per request').fill('4');
+  if (process.env.SHOTS) await operator.screenshot({ path: `${process.env.SHOTS}/model-media-form.png` });
+  await operator.getByTestId('model-form-submit').click();
+  await closed(operator);
+  await operator.getByText(`flow-image-${stamp}`).first().waitFor();
+});
+await step('add an unverified provider with a prefilled address, then see its history', operator, async () => {
+  await operator.goto(`${BASE}/en/admin/providers`);
+  await operator.getByTestId('add-provider').click();
+  const form = dialog(operator);
+  const option = form.locator('option', { hasText: 'implemented but unverified' }).first();
+  await form.getByLabel('Kind').selectOption((await option.getAttribute('value'))!);
+  await form.getByLabel('Name', { exact: true }).fill(`Flow provider ${stamp}`);
+  const address = form.getByLabel('Base URL');
+  if ((await address.inputValue()) === '') await address.fill('https://provider.example.test/v1');
+  if (process.env.SHOTS) await operator.screenshot({ path: `${process.env.SHOTS}/add-provider.png` });
+  await operator.getByTestId('add-provider-submit').click();
+  await closed(operator);
+  await operator.getByRole('row', { name: new RegExp(`Flow provider ${stamp}`) }).getByRole('link', { name: 'Manage' }).click();
+  await operator.getByTestId('health-history').waitFor();
+  await operator.getByTestId('unverified').first().waitFor();
+  if (process.env.SHOTS) await operator.screenshot({ path: `${process.env.SHOTS}/provider-detail.png`, fullPage: true });
+});
 const emptied = await signIn('admin@empty.');
 await step('request workspace deletion', emptied, async () => {
   await emptied.goto(`${BASE}/en/settings`);
@@ -288,6 +321,26 @@ await step('operator deletes the workspace only after acknowledging credit', ope
   await operator.waitForTimeout(1000);
   if (sent !== 0) problems.push('deletion was sent without acknowledging the credit');
   if (process.env.SHOTS) await operator.screenshot({ path: `${process.env.SHOTS}/delete-workspace.png` });
+  // The credit changes while the dialog is open: the server refuses and the new amounts are shown.
+  const other = await operator.context().newPage();
+  watch(other, 'operator@ (second tab)');
+  await other.goto(`${BASE}/en/admin/customers/ws_demo_empty`);
+  await other.getByTestId('grant-credit').click();
+  await dialog(other).locator('input[inputmode=decimal]').fill('2');
+  await other.getByTestId('grant-credit-submit').click();
+  await closed(other);
+  await other.close();
+  const before = await operator.getByTestId('deletion-credit').innerText();
+  expected.add('409 POST /api/admin/workspaces/ID/delete');
+  await dialog(operator).locator('input[type=checkbox]').check();
+  await operator.getByTestId('delete-workspace-submit').click();
+  await operator.getByText('The credit changed since it was shown').waitFor();
+  await operator.waitForFunction(
+    (text) => (document.querySelector('[data-testid=deletion-credit]') as HTMLElement | null)?.innerText !== text,
+    before,
+  );
+  if (process.env.SHOTS) await operator.screenshot({ path: `${process.env.SHOTS}/delete-credit-changed.png` });
+  if (await dialog(operator).locator('input[type=checkbox]').isChecked()) problems.push('new amounts stay acknowledged');
   await dialog(operator).locator('input[type=checkbox]').check();
   await operator.getByTestId('delete-workspace-submit').click();
   await closed(operator);

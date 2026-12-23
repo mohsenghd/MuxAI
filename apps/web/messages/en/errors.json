@@ -28,7 +28,6 @@
   "EXPIRY_IN_PAST": "The expiry date is in the past.",
   "INVALID_AMOUNT": "The amount is not valid.",
   "INVALID_BANK_REFERENCE": "The bank reference is not valid.",
-  "SPENDING_LIMIT_TOO_LARGE": "The spending limit is too large.",
   "SERVICE_UNAVAILABLE": "The service is temporarily unavailable.",
   "INVALID_INVITATION": "The invitation is unknown, expired or already used.",
   "INVALID_RESET_TOKEN": "The reset link is invalid or expired.",
@@ -86,5 +85,6 @@
   "CREDIT_REMAINING": "The workspace still has credit; acknowledge it to continue.",
   "WORKSPACE_DELETED": "This workspace has been deleted.",
   "CONCURRENT_CHANGE": "The data changed meanwhile; try again.",
-  "CONFIRMATION_MISMATCH": "The confirmation text does not match."
+  "CONFIRMATION_MISMATCH": "The confirmation text does not match.",
+  "CREDIT_CHANGED": "The credit changed since it was shown. Check the new amounts and confirm again."
 }

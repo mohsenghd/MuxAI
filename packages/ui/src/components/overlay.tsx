@@ -1,6 +1,6 @@
 'use client';
 
-import { X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import { AlertDialog as Alert, Dialog as Modal, DropdownMenu as Menu, Tooltip as Tip } from 'radix-ui';
 import type { ComponentProps, ReactNode } from 'react';
 import { cn } from '../lib/cn.ts';
@@ -92,6 +92,25 @@ export function DropdownMenuItem({ className, ...props }: ComponentProps<typeof 
       )}
       {...props}
     />
+  );
+}
+
+export const DropdownMenuRadioGroup = Menu.RadioGroup;
+
+export function DropdownMenuRadioItem({ className, children, ...props }: ComponentProps<typeof Menu.RadioItem>) {
+  return (
+    <Menu.RadioItem
+      className={cn(
+        'flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none data-[highlighted]:bg-surface-muted [&_svg]:size-4',
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      <Menu.ItemIndicator className="ms-auto">
+        <Check aria-hidden="true" />
+      </Menu.ItemIndicator>
+    </Menu.RadioItem>
   );
 }
 

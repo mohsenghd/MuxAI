@@ -1,6 +1,7 @@
 // @muxai/ui — design tokens, brand and components. Owner: LUNA.
 export * from './lib/cn.ts';
 export * from './lib/format.ts';
+export * from './lib/theme.ts';
 export * from './brand/logo.tsx';
 export * from './components/button.tsx';
 export * from './components/form.tsx';

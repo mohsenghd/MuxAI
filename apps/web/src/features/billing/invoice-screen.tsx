@@ -7,7 +7,7 @@ import {
   type InvoiceDto,
   type PaymentDto,
 } from '@muxai/contracts';
-import { Button, buttonVariants, Card, CardBody, CardHeader, Field, formatDateTime, Input, Logo, Ltr, toast } from '@muxai/ui';
+import { Button, buttonVariants, Card, CardBody, CardHeader, Field, formatDateTime, formatInteger, Input, Logo, Ltr, toast } from '@muxai/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Printer, Upload } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -99,7 +99,7 @@ function Party({ title, empty, rows }: { title: string; empty: string; rows: [st
           {filled.map(([label, value, ltr]) => (
             <div key={label}>
               <dt className="text-xs text-fg-muted">{label}</dt>
-              <dd className="break-all">{ltr ? <Ltr>{value}</Ltr> : <bdi>{value}</bdi>}</dd>
+              <dd className="[overflow-wrap:anywhere]">{ltr ? <Ltr>{value}</Ltr> : <bdi>{value}</bdi>}</dd>
             </div>
           ))}
         </dl>
@@ -135,7 +135,7 @@ function Document({ invoice }: { invoice: InvoiceDto }) {
                 : t('itemSubscription', {
                     plan: line.planName ?? '',
                     interval: line.interval === 'ANNUAL' ? t('annual') : t('monthly'),
-                    seats: line.seatCount ?? 0,
+                    seats: formatInteger(line.seatCount ?? 0, locale),
                   }),
             ],
             ...(payment.bankReference ? [[t('bankReference'), <Ltr key="r">{payment.bankReference}</Ltr>] as const] : []),

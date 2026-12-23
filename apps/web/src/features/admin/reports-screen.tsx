@@ -14,20 +14,21 @@ import {
   type ReconciliationHoldDto,
   type ReconciliationUsageDto,
 } from '@muxai/contracts';
-import { Badge, bpsToPercent, Button, Card, CardBody, CardHeader, Field, formatDateTime, formatInteger, formatUsd, Input, Ltr } from '@muxai/ui';
+import { Badge, bpsToPercent, Button, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatUsd, Ltr } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
 import { z } from 'zod';
 import { ActionDialog, digits, integer, money, text } from '@/components/action-dialog';
 import { PagedTable, QueryTable } from '@/components/data-table';
+import { DateRange, rangeParams, useDateRange } from '@/components/date-range';
 import { PageHeader, QueryState } from '@/components/page';
 import { RequireOperator } from '@/components/require';
 import { SectionTabs } from '@/components/section-tabs';
 import { Stats } from '@/components/stat';
 import { apiData, apiPage } from '@/lib/api/client';
 import { ClosedWallets, FinancialReport } from './financial-report.tsx';
+import { Margin } from './margin.tsx';
 import { useUiLocale } from '@/lib/locale';
 
 const BASE = '/api/admin/billing';
@@ -69,7 +70,7 @@ export function SummaryStats({ summary }: { summary: FinancialSummaryDto }) {
         ...SUMMARY_MONEY.map(
           (key) => [t(`metrics.${key}`), <bdi key={key}>{formatUsd(summary[key], locale)}</bdi>] as [string, React.ReactNode],
         ),
-        [t('metrics.grossMargin'), summary.grossMarginBps === null ? t('noRevenue') : <bdi key="m">{bpsToPercent(summary.grossMarginBps)}%</bdi>],
+        [t('metrics.grossMargin'), <Margin key="m" bps={summary.grossMarginBps} pending={summary.pendingCostRecords} />],
         [t('metrics.pendingCostRecords'), formatInteger(summary.pendingCostRecords, locale)],
       ]}
     />
@@ -78,12 +79,9 @@ export function SummaryStats({ summary }: { summary: FinancialSummaryDto }) {
 
 function Summary() {
   const t = useTranslations('admin.reports');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const params = new URLSearchParams();
-  if (from) params.set('from', `${from}T00:00:00.000Z`);
-  if (to) params.set('to', new Date(Date.parse(`${to}T00:00:00.000Z`) + 86_400_000).toISOString());
-  const query = params.toString();
+  const range = useDateRange();
+  const { from, to } = range;
+  const query = rangeParams(range);
   const summary = useQuery({
     queryKey: ['admin', 'summary', query],
     queryFn: () => apiData(`${BASE}/summary${query ? `?${query}` : ''}`, financialSummaryDtoSchema),
@@ -95,7 +93,7 @@ function Summary() {
       [t('from'), from || t('beginning')],
       [t('to'), to || t('now')],
       ...SUMMARY_MONEY.map((key): [string, string] => [`${t(`metrics.${key}`)} (USD)`, data[key]]),
-      [t('metrics.grossMargin'), data.grossMarginBps === null ? '' : `${bpsToPercent(data.grossMarginBps)}%`],
+      [t('metrics.grossMargin'), data.grossMarginBps === null || data.pendingCostRecords > 0 ? '' : `${bpsToPercent(data.grossMarginBps)}%`],
       [t('metrics.pendingCostRecords'), String(data.pendingCostRecords)],
     ];
     const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }));
@@ -109,12 +107,7 @@ function Summary() {
   return (
     <>
       <div className="flex flex-wrap items-end gap-3">
-        <Field id="from" label={t('from')}>
-          <Input id="from" type="date" dir="ltr" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </Field>
-        <Field id="to" label={t('to')}>
-          <Input id="to" type="date" dir="ltr" value={to} onChange={(e) => setTo(e.target.value)} />
-        </Field>
+        <DateRange {...range} open={t('allTime')} />
         <Button variant="secondary" className="ms-auto" disabled={!summary.data} onClick={() => summary.data && download(summary.data)}>
           <Download aria-hidden="true" />
           {t('exportCsv')}

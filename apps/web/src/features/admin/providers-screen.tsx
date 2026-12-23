@@ -11,9 +11,10 @@ import {
   setCredentialsSchema,
   updateProviderSchema,
   type ProviderCreditEntryDto,
+  type ProviderKindDto,
   type ProviderDto,
 } from '@muxai/contracts';
-import { buttonVariants, Card, CardHeader, formatDate, formatDateTime, formatInteger, formatUsd, Ltr, toast } from '@muxai/ui';
+import { Badge, buttonVariants, Card, CardHeader, formatCalendarDate, formatDate, formatDateTime, formatInteger, formatUsd, Ltr, toast } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
@@ -27,6 +28,7 @@ import { Status } from '@/components/status';
 import { Link } from '@/i18n/navigation';
 import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
+import { HealthHistory } from './health-history.tsx';
 
 const BASE = '/api/admin/providers';
 
@@ -35,6 +37,46 @@ function useKinds() {
     queryKey: ['admin', 'provider-kinds'],
     queryFn: () => apiData('/api/admin/provider-kinds', z.array(providerKindDtoSchema)),
   });
+}
+
+/** The vendor notes of a kind, as the server words them (English). */
+function KindNotes({ kind }: { kind: ProviderKindDto }) {
+  const t = useTranslations('admin.providers');
+  const locale = useUiLocale();
+  return (
+    <div className="grid gap-1 rounded-md border border-border p-3 text-xs" data-testid="kind-notes">
+      {kind.notes.length > 0 && (
+        <ul className="grid gap-1" dir="ltr" lang="en">
+          {kind.notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+      {kind.sources.length > 0 && (
+        <>
+          <p className="text-fg-muted">
+            {kind.checkedOn ? t('sourcesRead', { date: formatCalendarDate(kind.checkedOn, locale) }) : t('sources')}
+          </p>
+          <ul dir="ltr">
+            {kind.sources.map((source) => (
+              <li key={source} className="break-all text-fg-muted">
+                {source}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Unverified() {
+  const t = useTranslations('admin.providers');
+  return (
+    <Badge tone="warning" data-testid="unverified">
+      {t('unverifiedBadge')}
+    </Badge>
+  );
 }
 
 function Providers() {
@@ -62,25 +104,47 @@ function Providers() {
             description={t('addHint')}
             submitLabel={t('save')}
             success={t('saved')}
-            initial={{ kind: connectable[0]?.kind ?? '' }}
+            initial={{ kind: connectable[0]?.kind ?? '', baseUrl: connectable[0]?.defaultBaseUrl ?? '' }}
+            derive={(name, value): Record<string, string> => {
+              if (name !== 'kind') return {};
+              return { baseUrl: connectable.find((k) => k.kind === value)?.defaultBaseUrl ?? '' };
+            }}
             fields={[
-              { name: 'kind', label: t('kind'), type: 'select', options: connectable.map((k) => ({ value: k.kind, label: k.label })) },
-              { name: 'name', label: t('name') },
               {
-                name: 'baseUrl',
-                label: t('baseUrl'),
-                ltr: true,
-                hint: t('baseUrlHint', {
-                  list: connectable.filter((k) => k.defaultBaseUrl).map((k) => `${k.label}: ${k.defaultBaseUrl}`).join(' · '),
-                }),
+                name: 'kind',
+                label: t('kind'),
+                type: 'select',
+                options: connectable.map((k) => ({
+                  value: k.kind,
+                  label: k.verification === 'unverified' ? t('unverifiedOption', { name: k.label }) : k.label,
+                })),
+                hintFor: (v) => {
+                  const kind = connectable.find((k) => k.kind === v.kind);
+                  return kind?.notes.length ? (
+                    <span dir="ltr" lang="en" className="block">
+                      {kind.notes.join(' ')}
+                    </span>
+                  ) : undefined;
+                },
               },
+              { name: 'name', label: t('name') },
+              { name: 'baseUrl', label: t('baseUrl'), ltr: true, hint: t('baseUrlHint') },
+              // Only needed when the address does not say it (see the notes of the kind).
+              { name: 'region', label: t('region'), ltr: true, visible: (v) => v.kind === 'bedrock' },
+              { name: 'project', label: t('project'), ltr: true, visible: (v) => v.kind === 'vertex' },
+              { name: 'location', label: t('location'), ltr: true, visible: (v) => v.kind === 'vertex' },
               { name: 'renewalDate', label: t('renewalDate'), type: 'date' },
               { name: 'lowBalanceThreshold', label: t('threshold'), type: 'money' },
             ]}
             toBody={(v) => ({
               kind: v.kind,
               name: text(v, 'name'),
-              baseUrl: text(v, 'baseUrl') || connectable.find((k) => k.kind === v.kind)?.defaultBaseUrl || '',
+              baseUrl: text(v, 'baseUrl'),
+              options: Object.fromEntries(
+                (v.kind === 'bedrock' ? ['region'] : v.kind === 'vertex' ? ['project', 'location'] : [])
+                  .map((name) => [name, text(v, name)])
+                  .filter(([, value]) => value !== ''),
+              ),
               renewalDate: text(v, 'renewalDate') || null,
               lowBalanceThreshold: digits(v, 'lowBalanceThreshold') || null,
             })}
@@ -102,6 +166,11 @@ function Providers() {
               cell: (p) => (
                 <>
                   <span className="font-medium">{p.name}</span>
+                  {kinds.data?.find((k) => k.kind === p.kind)?.verification === 'unverified' && (
+                    <span className="block">
+                      <Unverified />
+                    </span>
+                  )}
                   <Ltr className="block text-xs break-all text-fg-muted">{p.baseUrl}</Ltr>
                 </>
               ),
@@ -130,9 +199,24 @@ function Providers() {
         />
       </Card>
       {connectable.some((k) => k.verification === 'unverified') && (
-        <p className="mt-3 rounded-md bg-warning-soft px-3 py-2 text-xs text-warning">
-          {t('unverified', { list: connectable.filter((k) => k.verification === 'unverified').map((k) => k.label).join(', ') })}
-        </p>
+        <Card className="mt-3">
+          <CardHeader title={t('kinds')} description={t('unverifiedHint')} />
+          <ul className="divide-y divide-border">
+            {connectable.map((k) => (
+              <li key={k.kind} className="px-4 py-3">
+                <details>
+                  <summary className="flex cursor-pointer flex-wrap items-center gap-2">
+                    <span className="font-medium">{k.label}</span>
+                    {k.verification === 'unverified' && <Unverified />}
+                  </summary>
+                  <div className="mt-2">
+                    <KindNotes kind={k} />
+                  </div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
       {planned.length > 0 && (
         <p className="mt-3 text-xs text-fg-muted">{t('planned', { list: planned.map((k) => k.label).join(', ') })}</p>
@@ -225,7 +309,15 @@ function Provider({ id }: { id: string }) {
                 }
               />
               {kind?.verification === 'unverified' && (
-                <p className="mb-3 rounded-md bg-warning-soft px-3 py-2 text-xs text-warning">{t('unverified', { list: kind.label })}</p>
+                <p className="mb-3 flex flex-wrap items-center gap-2 rounded-md bg-warning-soft px-3 py-2 text-xs text-warning">
+                  <Unverified />
+                  {t('unverifiedHint')}
+                </p>
+              )}
+              {kind && (
+                <div className="mb-3">
+                  <KindNotes kind={kind} />
+                </div>
               )}
               <Stats
                 items={[
@@ -236,7 +328,7 @@ function Provider({ id }: { id: string }) {
                 ]}
               />
               {p.balance.unmeteredAttempts > 0 && (
-                <p className="text-xs text-warning">{t('unmetered', { count: p.balance.unmeteredAttempts })}</p>
+                <p className="text-xs text-warning">{t('unmetered', { count: formatInteger(p.balance.unmeteredAttempts, locale) })}</p>
               )}
               {p.health.detail && (
                 <p className="text-xs text-fg-muted">
@@ -257,7 +349,11 @@ function Provider({ id }: { id: string }) {
                         description={t('setCredentialsHint')}
                         submitLabel={t('save')}
                         success={t('saved')}
-                        fields={fields.map((f) => ({ name: f.name, label: f.label, type: 'password' as const }))}
+                        fields={fields.map((f) => ({
+                          name: f.name,
+                          label: f.required ? f.label : `${f.label} (${t('optional')})`,
+                          type: 'password' as const,
+                        }))}
                         toBody={(v) => ({
                           credentials: Object.fromEntries(
                             fields.map((f) => [f.name, text(v, f.name)]).filter(([, value]) => value !== ''),
@@ -293,6 +389,7 @@ function Provider({ id }: { id: string }) {
                   ))}
                 </dl>
               </Card>
+              <HealthHistory providerId={id} />
               <Card>
                 <CardHeader
                   title={t('creditHistory')}

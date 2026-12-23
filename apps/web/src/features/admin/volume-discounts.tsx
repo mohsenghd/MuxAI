@@ -4,7 +4,7 @@ import {
   publishVolumeDiscountRequestSchema,
   volumeDiscountDtoSchema,
 } from '@muxai/contracts';
-import { bpsToPercent, Card, CardBody, CardHeader, Field, formatDateTime, Input, Money } from '@muxai/ui';
+import { Card, CardBody, CardHeader, Field, formatDateTime, Input, Money, formatPercent } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -82,7 +82,7 @@ export function VolumeDiscounts() {
                   {data.tiers.map((tier) => (
                     <li key={tier.minMonthlySpend}>
                       {t('tierFrom')} <Money value={tier.minMonthlySpend} locale={locale} />:{' '}
-                      <bdi>{bpsToPercent(tier.discountBps)}%</bdi>
+                      <bdi>{formatPercent(tier.discountBps, locale)}</bdi>
                     </li>
                   ))}
                   {data.createdAt && (

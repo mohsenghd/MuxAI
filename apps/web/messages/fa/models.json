@@ -19,5 +19,10 @@
     "audio": "صدا",
     "video": "ویدئو"
   },
-  "prices": "قیمت هر ۱ میلیون توکن"
+  "prices": "قیمت",
+  "perImage": "هر تصویر",
+  "perAudioSecond": "هر ثانیهٔ صدا",
+  "perVideoSecond": "هر ثانیهٔ ویدئو",
+  "perRequest": "هر درخواست",
+  "perMillion": "(هر یک میلیون توکن)"
 }

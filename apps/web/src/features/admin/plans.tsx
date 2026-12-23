@@ -141,7 +141,7 @@ export function Plans() {
             cell: (p) => (
               <>
                 <span className="font-medium">{p.name}</span>
-                <span className="block text-xs text-fg-muted">{t('version', { version: p.version })}</span>
+                <span className="block text-xs text-fg-muted">{t('version', { version: formatInteger(p.version, locale) })}</span>
               </>
             ),
           },

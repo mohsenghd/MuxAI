@@ -19,5 +19,10 @@
     "audio": "Audio",
     "video": "Video"
   },
-  "prices": "Price per 1M tokens"
+  "prices": "Price",
+  "perImage": "Per image",
+  "perAudioSecond": "Per second of audio",
+  "perVideoSecond": "Per second of video",
+  "perRequest": "Per request",
+  "perMillion": "(per 1M tokens)"
 }

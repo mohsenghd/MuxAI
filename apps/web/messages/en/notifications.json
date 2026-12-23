@@ -16,10 +16,10 @@
   },
   "kinds": {
     "wallet": {
-      "low_balance": "Wallet balance is running low: {thresholdPercent}% of the credit is used ({usedUsd} of {totalUsd}), {remainingUsd} remains."
+      "low_balance": "Wallet balance is running low: {thresholdPercent} of the credit is used ({usedUsd} of {totalUsd}), {remainingUsd} remains."
     },
     "budget": {
-      "threshold": "The budget of {scope} reached {thresholdPercent}%: {usedUsd} of {totalUsd} used."
+      "threshold": "The budget of {scope} reached {thresholdPercent}: {usedUsd} of {totalUsd} used."
     },
     "payment": {
       "approved": "The payment of invoice {invoiceNumber} was approved ({creditUsd}).",

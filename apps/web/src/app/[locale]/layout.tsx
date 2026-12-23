@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { themeScript } from '@muxai/ui';
 import { notFound } from 'next/navigation';
 import { hasLocale, NextIntlClientProvider } from 'next-intl';
 import { getMessages, getTranslations, setRequestLocale } from 'next-intl/server';
@@ -32,7 +33,11 @@ export default async function LocaleLayout({
   const dir = locale === 'fa' ? 'rtl' : 'ltr';
 
   return (
-    <html lang={locale} dir={dir}>
+    // The theme class is set by the script below before React takes over.
+    <html lang={locale} dir={dir} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <Providers dir={dir}>{children}</Providers>

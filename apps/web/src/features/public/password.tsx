@@ -7,15 +7,18 @@ import {
   passwordResetRequestSchema,
   type PasswordResetRequested,
 } from '@muxai/contracts';
-import { buttonVariants } from '@muxai/ui';
+import { buttonVariants, formatInteger } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { z } from 'zod';
 import { ActionDialog, text } from '@/components/action-dialog';
 import { Link } from '@/i18n/navigation';
 import { apiData } from '@/lib/api/client';
+import { useUiLocale } from '@/lib/locale';
 import { PublicFrame } from './public-frame.tsx';
 import { useFragmentToken } from './token.ts';
+
+const DELIVERY = { dev_mailbox: 'deliveryMailbox', mail: 'deliveryMail', none: 'deliveryNone' } as const;
 
 export function ForgotPasswordScreen() {
   const t = useTranslations('public.reset');
@@ -23,7 +26,7 @@ export function ForgotPasswordScreen() {
   return (
     <PublicFrame title={t('requestTitle')} description={t('requestHint')}>
       {sent ? (
-        <p role="status">{t(sent.delivery === 'dev_mailbox' ? 'deliveryMailbox' : 'deliveryNone')}</p>
+        <p role="status">{t(DELIVERY[sent.delivery])}</p>
       ) : (
         <ActionDialog
           trigger={t('request')}
@@ -47,6 +50,7 @@ export function ForgotPasswordScreen() {
 
 export function ResetPasswordScreen() {
   const t = useTranslations('public.reset');
+  const locale = useUiLocale();
   const token = useFragmentToken();
   const [done, setDone] = useState(false);
   return (
@@ -60,7 +64,7 @@ export function ResetPasswordScreen() {
           trigger={t('confirmTitle')}
           title={t('confirmTitle')}
           submitLabel={t('confirmTitle')}
-          fields={[{ name: 'password', label: t('newPassword'), type: 'password', hint: t('passwordRule', { count: PASSWORD_MIN_LENGTH }) }]}
+          fields={[{ name: 'password', label: t('newPassword'), type: 'password', hint: t('passwordRule', { count: formatInteger(PASSWORD_MIN_LENGTH, locale) }) }]}
           toBody={(v) => ({ token, password: v.password })}
           schema={passwordResetConfirmSchema}
           submit={(body) => apiData('/api/auth/password-reset/confirm', z.unknown(), { method: 'POST', body, csrf: false })}

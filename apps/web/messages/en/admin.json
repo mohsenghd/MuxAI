@@ -49,7 +49,11 @@
     "reviewPayments": "Review payments",
     "customers": "Customers",
     "reports": "Financial reports",
-    "health": "System health"
+    "health": "System health",
+    "activeWorkspaces": "Active workspaces (30 days)",
+    "activeUsers": "Active users (30 days)",
+    "recordedSince": "Activity is recorded since {date}. Earlier time is not recorded, which is not the same as inactive.",
+    "activityNotRecorded": "No activity has been recorded yet."
   },
   "customers": {
     "title": "Customers",
@@ -115,7 +119,9 @@
     "role": "Role",
     "invitations": "Open invitations",
     "resellerCustomers": "Customers of this reseller",
-    "deletions": "Deletion requests"
+    "deletions": "Deletion requests",
+    "resendInvitation": "Send again",
+    "resendInvitationBody": "A new invitation for {email} replaces the old link."
   },
   "wallet": {
     "title": "Wallet",
@@ -221,8 +227,18 @@
       "PURCHASE": "Purchase",
       "CONFIRMED_BALANCE": "Confirmed balance"
     },
-    "baseUrlHint": "Leave empty to use the default address. {list}",
-    "unverified": "Unverified: {list} was tested only against a local mock, never against the real service."
+    "baseUrlHint": "Filled with the documented address of the kind; enter it yourself where none is given.",
+    "unverified": "Unverified: {list} was tested only against a local mock, never against the real service.",
+    "unverifiedBadge": "Implemented but unverified",
+    "unverifiedOption": "{name} (implemented but unverified)",
+    "unverifiedHint": "Built from the vendor’s documentation and tested against a local mock only, never against the real service.",
+    "kinds": "Provider kinds",
+    "sources": "Sources",
+    "sourcesRead": "Sources, read on {date}",
+    "region": "Region",
+    "project": "Project",
+    "location": "Location",
+    "optional": "optional"
   },
   "models": {
     "title": "Models & Pricing",
@@ -274,17 +290,38 @@
     "costHistory": "Cost history",
     "noCosts": "No costs recorded",
     "current": "current",
-    "fee": "Fee {percent}%",
-    "tabDiscounts": "Volume discounts"
+    "fee": "Fee {percent}",
+    "tabDiscounts": "Volume discounts",
+    "kinds": {
+      "CHAT": "Chat",
+      "EMBEDDING": "Embedding",
+      "IMAGE": "Image",
+      "AUDIO": "Audio",
+      "VIDEO": "Video"
+    },
+    "operations": "Supported operations",
+    "operation": {
+      "image": "Image generation",
+      "speech": "Speech synthesis",
+      "transcription": "Transcription",
+      "video": "Video generation"
+    },
+    "imageEdit": "Accepts image editing",
+    "sizes": "Sizes",
+    "sizesHint": "WxH, comma separated, e.g. 1024x1024, 1536x1024",
+    "maxCount": "Maximum count per request",
+    "voices": "Voices",
+    "voicesHint": "Voice IDs, comma separated",
+    "maxDuration": "Maximum duration (seconds)"
   },
   "prices": {
-    "input": "Input / 1M tokens",
-    "cachedInput": "Cached input / 1M",
-    "cacheWrite": "Cache write / 1M",
-    "output": "Output / 1M",
+    "input": "Input, per 1M tokens",
+    "cachedInput": "Cached input, per 1M tokens",
+    "cacheWrite": "Cache write, per 1M tokens",
+    "output": "Output, per 1M tokens",
     "perImage": "Per image",
-    "perAudioSecond": "Per audio second",
-    "perVideoSecond": "Per video second",
+    "perAudioSecond": "Per second of audio",
+    "perVideoSecond": "Per second of video",
     "perRequest": "Per request"
   },
   "pricing": {
@@ -415,7 +452,9 @@
     "outputTokens": "Output tokens",
     "unmetered": "Cost unknown",
     "tabReport": "Financial report",
-    "tabClosed": "Closed wallets"
+    "tabClosed": "Closed wallets",
+    "allTime": "All time. Dates are UTC days.",
+    "incomplete": "Incomplete: supplier cost pending"
   },
   "reconciliation": {
     "ledger": "Ledger check",
@@ -548,7 +587,7 @@
     "activeWorkspaces": "Active workspaces",
     "inputTokens": "Input tokens",
     "outputTokens": "Output tokens",
-    "unallocated": "Subscription revenue not attributed to a model or provider:",
+    "unallocated": "Subscription revenue belongs to no single model, provider or route:",
     "noSupplier": "No supplier reached",
     "noData": "No usage in this range",
     "noDataBody": "Choose another range or filter.",
@@ -556,7 +595,8 @@
       "usageRevenue": "Usage revenue",
       "supplierCost": "Supplier cost"
     },
-    "rows": "Details"
+    "rows": "Details",
+    "noRoute": "No route was tried"
   },
   "closedWallets": {
     "title": "Wallets of deleted workspaces",
@@ -586,5 +626,14 @@
     "deleted": "Workspace deleted",
     "acknowledgeRequired": "Tick this box to continue.",
     "nameMismatch": "This does not match the workspace name."
+  },
+  "history": {
+    "title": "Health history (24 hours)",
+    "hint": "A period without checks is unknown, not healthy.",
+    "noChecks": "No check ran in this time, so the state is unknown.",
+    "availability": "{percent} of {checks} checks succeeded ({failures} failed).",
+    "ok": "Healthy",
+    "failed": "Failed",
+    "unknown": "Unknown"
   }
 }

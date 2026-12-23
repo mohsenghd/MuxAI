@@ -1,7 +1,7 @@
 'use client';
 
 import { billingSettingsDtoSchema, updateBillingSettingsRequestSchema, type BillingSettingsDto } from '@muxai/contracts';
-import { bpsToPercent, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatToman, Ltr } from '@muxai/ui';
+import { bpsToPercent, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatToman, Ltr, formatPercent } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { ActionDialog, bps, digits, integer, text, type Values } from '@/components/action-dialog';
@@ -56,8 +56,8 @@ function Sections({ settings }: { settings: BillingSettingsDto }) {
         hint={t('updated', { date: formatDateTime(settings.updatedAt, locale) })}
         rows={[
           [t('tomanPerUsd'), <bdi key="r">{formatToman(settings.tomanPerUsd, locale)}</bdi>],
-          [t('tax'), <bdi key="t">{bpsToPercent(settings.taxBps)}%</bdi>],
-          [t('margin'), <bdi key="m">{bpsToPercent(settings.defaultTargetMarginBps)}%</bdi>],
+          [t('tax'), <bdi key="t">{formatPercent(settings.taxBps, locale)}</bdi>],
+          [t('margin'), <bdi key="m">{formatPercent(settings.defaultTargetMarginBps, locale)}</bdi>],
           [t('ttl'), formatInteger(settings.reservationTtlSeconds, locale)],
         ]}
         edit={

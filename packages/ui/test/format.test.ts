@@ -4,16 +4,20 @@ import {
   formatDate,
   formatToman,
   formatUsd,
+  isDark,
+  readTheme,
   moneyToNano,
   nanoToMoneyString,
   normalizeDigits,
   usdToToman,
-} from '../src/lib/format.ts';
+} from '../src/index.ts';
 
 describe('money formatting', () => {
   it('never overstates a balance', () => {
     expect(formatUsd('9.999999999', 'en')).toBe('$9.99');
     expect(formatUsd('10.000000000', 'en')).toBe('$10.00');
+    // Under a cent, what is left is shown instead of reading as zero.
+    expect(formatUsd('0.002637900', 'en')).toBe('$0.002637');
   });
 
   it('shows up to six digits for request costs and marks smaller amounts', () => {
@@ -57,5 +61,15 @@ describe('input and dates', () => {
     const iso = '2026-12-23T08:00:00Z';
     expect(formatDate(iso, 'fa')).toContain('۱۴۰۵');
     expect(formatDate(iso, 'en')).toBe('Dec 23, 2026');
+  });
+});
+
+describe('theme', () => {
+  it('reads the saved choice and follows the system only when asked to', () => {
+    expect(readTheme('')).toBe('system');
+    expect(readTheme('NEXT_LOCALE=fa; muxai_theme=dark')).toBe('dark');
+    expect(readTheme('muxai_theme=other')).toBe('system');
+    expect(isDark('system', true)).toBe(true);
+    expect(isDark('light', true)).toBe(false);
   });
 });

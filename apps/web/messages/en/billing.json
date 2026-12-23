@@ -52,7 +52,7 @@
     "empty": "No usage yet",
     "emptyBody": "Every API request is recorded here.",
     "tokens": "Tokens",
-    "discount": "Volume discount {percent}%"
+    "discount": "Volume discount {percent}"
   },
   "payments": {
     "title": "Payment requests",
@@ -85,7 +85,7 @@
   },
   "summary": {
     "amount": "Amount",
-    "tax": "Tax ({percent}%)",
+    "tax": "Tax ({percent})",
     "total": "Total payable",
     "rate": "Rate per USD",
     "credit": "USD credit"
@@ -139,7 +139,7 @@
     "limitUsd": "Limit in USD",
     "zeroBlocks": "Zero blocks all spending.",
     "period": "Period",
-    "MONTHLY": "Monthly",
+    "MONTHLY": "Monthly (calendar month, UTC)",
     "NONE": "No reset",
     "limit": "Limit",
     "consumed": "Consumed",
@@ -217,9 +217,50 @@
   "volume": {
     "title": "Volume discount",
     "none": "No volume discount applies to this workspace.",
-    "current": "Your current discount: {percent}%",
-    "monthlySpend": "Spent this month:",
+    "current": "Your current discount: {percent}",
+    "monthlySpend": "Spend this calendar month (UTC):",
     "tierFrom": "From",
     "resets": "The count restarts on {date}."
+  },
+  "exportFullHistory": "The CSV file contains the full history.",
+  "reports": {
+    "title": "Reports",
+    "myUsage": "My usage",
+    "usage": "Usage report",
+    "groupBy": "Group by",
+    "groups": {
+      "day": "Day",
+      "member": "Member",
+      "api_key": "API key",
+      "model": "Model"
+    },
+    "last30": "Last 30 days (UTC)",
+    "noUser": "No user",
+    "noKey": "No key",
+    "requests": "Requests",
+    "walletCharged": "Charged to the wallet",
+    "refunded": "Refunded",
+    "allowanceUsed": "Used from allowances",
+    "tokens": "Tokens",
+    "inputTokens": "Input",
+    "outputTokens": "Output",
+    "empty": "No usage in this range.",
+    "allowance": "Subscription allowance use",
+    "noAllowanceUse": "No allowance was used in this range.",
+    "plan": "Plan",
+    "seat": "Seat {number}",
+    "period": "Period",
+    "limit": "Allowance",
+    "used": "Used",
+    "allocations": "Credit movements and allocations",
+    "myAllocation": "My allocation",
+    "noAllocation": "No spending cap is set.",
+    "opening": "Opening balance",
+    "closing": "Closing balance",
+    "movements": "Movement",
+    "noMovements": "No movements in this range.",
+    "amount": "Amount",
+    "count": "Transactions",
+    "you": "You"
   }
 }

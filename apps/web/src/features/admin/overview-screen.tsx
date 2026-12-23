@@ -1,7 +1,7 @@
 'use client';
 
-import { financialSummaryDtoSchema } from '@muxai/contracts';
-import { buttonVariants, formatInteger, formatUsd } from '@muxai/ui';
+import { financialSummaryDtoSchema, platformActivityDtoSchema } from '@muxai/contracts';
+import { buttonVariants, formatDateTime, formatInteger, formatUsd } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -13,6 +13,41 @@ import { Link } from '@/i18n/navigation';
 import { apiData } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { useGatewayHealth, useSystemHealth } from './health-screen.tsx';
+
+/** Who made at least one accepted request in the last 30 days, as recorded by the server. */
+function Activity() {
+  const t = useTranslations('admin.overview');
+  const locale = useUiLocale();
+  const activity = useQuery({
+    queryKey: ['admin', 'activity'],
+    queryFn: () => apiData('/api/admin/activity', platformActivityDtoSchema),
+  });
+  return (
+    <QueryState query={activity}>
+      {(a) =>
+        a.recordedSince === null ? (
+          <p className="text-fg-muted" data-testid="activity">
+            {t('activityNotRecorded')}
+          </p>
+        ) : (
+          <div className="grid gap-2" data-testid="activity">
+            <Stats
+              items={[
+                [t('activeWorkspaces'), formatInteger(a.activeWorkspaces, locale)],
+                [t('activeUsers'), formatInteger(a.activeUsers, locale)],
+              ]}
+            />
+            {Date.parse(a.recordedSince) > Date.parse(a.from) && (
+              <p className="text-xs text-fg-muted">
+                {t('recordedSince', { date: formatDateTime(a.recordedSince, locale) })}
+              </p>
+            )}
+          </div>
+        )
+      }
+    </QueryState>
+  );
+}
 
 function Overview() {
   const t = useTranslations('admin.overview');
@@ -42,6 +77,7 @@ function Overview() {
           />
         )}
       </QueryState>
+      <Activity />
       <QueryState query={system}>
         {(s) => (
           <Stats

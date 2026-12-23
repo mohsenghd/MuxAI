@@ -36,6 +36,7 @@ import { usePagedList } from '@/lib/api/queries';
 import { useUiLocale } from '@/lib/locale';
 import { PaymentStatusBadge } from './status.tsx';
 import { ExportLink } from './exports.tsx';
+import { Reports } from './reports.tsx';
 import { TopUpDialog } from './top-up-dialog.tsx';
 import { UsageTable } from './usage-table.tsx';
 import { VolumeDiscountCard } from './volume-discount.tsx';
@@ -267,9 +268,10 @@ function Billing({ workspaceId, isAdmin }: { workspaceId: string; isAdmin: boole
         )}
         {isAdmin && <VolumeDiscountCard workspaceId={workspaceId} />}
         <Card>
-          <Tabs defaultValue={isAdmin ? 'transactions' : 'usage'}>
+          <Tabs defaultValue={isAdmin ? 'transactions' : 'reports'}>
             <TabsList className="px-2">
               {isAdmin && <TabsTrigger value="transactions">{t('transactions.title')}</TabsTrigger>}
+              <TabsTrigger value="reports">{isAdmin ? t('reports.title') : t('reports.myUsage')}</TabsTrigger>
               <TabsTrigger value="usage">{t('usage.title')}</TabsTrigger>
               {isAdmin && <TabsTrigger value="payments">{t('payments.title')}</TabsTrigger>}
               {isAdmin && <TabsTrigger value="budgets">{t('budgets.title')}</TabsTrigger>}
@@ -279,6 +281,9 @@ function Billing({ workspaceId, isAdmin }: { workspaceId: string; isAdmin: boole
             <TabsContent value="transactions">
               <ExportLink kind="transactions" />
               <Transactions workspaceId={workspaceId} />
+            </TabsContent>
+            <TabsContent value="reports">
+              <Reports workspaceId={workspaceId} isAdmin={isAdmin} />
             </TabsContent>
             <TabsContent value="usage">
               {isAdmin && <ExportLink kind="usage" />}

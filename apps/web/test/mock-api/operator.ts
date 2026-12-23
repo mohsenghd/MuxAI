@@ -39,7 +39,7 @@ const prices = { input: usd('0.5'), cachedInput: usd('0.1'), cacheWrite: usd('0'
 const name = 'شرکت نمونه آزمایشی';
 
 const workspace = adminWorkspaceDtoSchema.parse({ id: 'w1', name, type: 'ORGANIZATION', status: 'ACTIVE', isReseller: true, reseller: null, memberCount: 2, createdAt: ago(900) });
-const customer = resellerCustomerDtoSchema.parse({ id: 'w3', name: 'Mock Customer Co', status: 'ACTIVE', createdAt: ago(500) });
+const customer = resellerCustomerDtoSchema.parse({ id: 'w3', name: 'Mock Customer Co', status: 'ACTIVE', createdAt: ago(500), adminMail: { status: 'FAILED', reason: 'RECIPIENT_REJECTED', at: ago(2) } });
 const detail = adminWorkspaceDetailDtoSchema.parse({
   ...workspace,
   members: [{ userId: 'u2', email: 'member.with.a.long.address@mock.test', name: 'Sara Member', role: 'MEMBER', status: 'ACTIVE', allowedModels: null, joinedAt: ago(300) }],
@@ -95,7 +95,7 @@ const list = (value: unknown[]) => ({ rows: value });
 const routes: [RegExp, unknown][] = [
   [/^\/api\/admin\/workspaces$/, list([workspace])],
   [/^\/api\/admin\/workspaces\/[^/]+$/, detail],
-  [/^\/api\/admin\/users$/, list([adminUserDtoSchema.parse({ id: 'u2', email: 'member.with.a.long.address@mock.test', name: 'Sara Member', status: 'ACTIVE', isPlatformOperator: false, createdAt: ago(300), memberships: [{ workspaceId: 'w1', workspaceName: name, role: 'MEMBER', status: 'ACTIVE' }] })])],
+  [/^\/api\/admin\/users$/, list([adminUserDtoSchema.parse({ id: 'u2', email: 'member.with.a.long.address@mock.test', name: 'Sara Member', status: 'ACTIVE', isPlatformOperator: false, createdAt: ago(300), resetMail: { status: 'SENT', reason: null, at: ago(2) }, memberships: [{ workspaceId: 'w1', workspaceName: name, role: 'MEMBER', status: 'ACTIVE' }] })])],
   [/^\/api\/admin\/access-requests$/, list([accessRequestDtoSchema.parse({ id: 'ar1', company: 'Mock Industries', name: 'Reza Mock', email: 'reza@mock.test', message: 'We would like to try the API.', status: 'NEW', createdAt: ago(8), handledAt: null })])],
   [/^\/api\/(admin|workspaces\/current)\/audit$/, list([audit])],
   [/^\/api\/admin\/billing\/wallets\/[^/]+$/, adminWalletDtoSchema.parse({ workspaceId: 'w1', workspaceName: name, available: usd('9.999877'), reserved: usd('0'), lots: [{ id: 'lot1', kind: 'PAID', originalAmount: usd('10'), remaining: usd('9.999877'), expiresAt: null, createdAt: ago(5) }] })],

@@ -111,5 +111,29 @@
       "7d": "7 days",
       "30d": "30 days"
     }
+  },
+  "range": {
+    "from": "From",
+    "to": "To",
+    "both": "{from} to the end of {to} (UTC)",
+    "since": "From {from} until now (UTC)",
+    "until": "Up to the end of {to} (UTC)"
+  },
+  "theme": {
+    "label": "Theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "System"
+  },
+  "linkMailed": "The message to <address></address> was queued. The link is not shown here.",
+  "mail": {
+    "sendInvitation": "Send invitation",
+    "sendReset": "Send reset e-mail",
+    "QUEUED": "Being sent",
+    "SENT": "Accepted by the mail server",
+    "FAILED": "Mail not delivered",
+    "RECIPIENT_REJECTED": "Check the address.",
+    "SERVER_UNAVAILABLE": "Mail server unavailable.",
+    "NOT_PROCESSED": "No result after an hour; it may still arrive."
   }
 }

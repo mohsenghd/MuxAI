@@ -9,7 +9,7 @@ import {
   type AdminPriceDto,
   type PriceScopeDto,
 } from '@muxai/contracts';
-import { bpsToPercent, Card, CardHeader, Field, formatDateTime, Input, Ltr, Select } from '@muxai/ui';
+import { bpsToPercent, Card, CardHeader, Field, formatDateTime, Input, Ltr, Select, formatPercent } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -72,7 +72,7 @@ function PublishDialog({ scope, workspaceId, price }: { scope: PriceScopeDto; wo
 function usePriceColumns(): Column<AdminPriceDto>[] {
   const t = useTranslations('admin.pricing');
   const locale = useUiLocale();
-  const margin = (value: number) => `${bpsToPercent(value)}%`;
+  const margin = (value: number) => formatPercent(value, locale);
   return [
     { header: t('model'), cell: (p) => <Ltr className="break-all">{p.modelId}</Ltr> },
     { header: t('prices'), cell: (p) => (p.withdrawn ? t('withdrawn') : <PriceLines prices={p.prices} />) },

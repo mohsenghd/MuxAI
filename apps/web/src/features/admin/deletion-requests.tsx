@@ -7,11 +7,12 @@ import {
   type WorkspaceDeletionDto,
 } from '@muxai/contracts';
 import { Card, CardHeader, formatDateTime, formatUsd, Ltr } from '@muxai/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { ActionDialog, text } from '@/components/action-dialog';
 import { PagedTable } from '@/components/data-table';
 import { Status } from '@/components/status';
-import { apiData, apiPage } from '@/lib/api/client';
+import { ApiError, apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 
 export const hasCredit = (credit: WorkspaceDeletionDto['credit']): boolean =>
@@ -23,6 +24,9 @@ function DeleteWorkspace({ request }: { request: WorkspaceDeletionDto }) {
   const credit = request.credit;
   const usd = (value: string) => formatUsd(value, locale, { precision: 'cost' });
   const needsAcknowledgement = hasCredit(credit);
+  const client = useQueryClient();
+  // Named after the amounts: when they change, the box is a new, unticked one.
+  const ack = `acknowledge:${credit?.available ?? ''}:${credit?.reserved ?? ''}`;
   return (
     <ActionDialog
       testId="delete-workspace"
@@ -52,7 +56,7 @@ function DeleteWorkspace({ request }: { request: WorkspaceDeletionDto }) {
         ...(needsAcknowledgement
           ? [
               {
-                name: 'acknowledgeCredit',
+                name: ack,
                 label: t('acknowledge'),
                 type: 'checkbox' as const,
                 invalidMessage: t('acknowledgeRequired'),
@@ -60,17 +64,31 @@ function DeleteWorkspace({ request }: { request: WorkspaceDeletionDto }) {
             ]
           : []),
       ]}
-      toBody={(v) => ({ confirmName: text(v, 'confirmName'), acknowledgeCredit: v.acknowledgeCredit === true })}
+      toBody={(v) => ({
+        confirmName: text(v, 'confirmName'),
+        acknowledgeCredit: v[ack] === true,
+        // What the operator was shown; the server refuses if the wallet moved since.
+        ...(credit ? { expectedCredit: credit } : {}),
+      })}
       // The request is not sent until the name matches and the remaining credit is acknowledged.
       schema={confirmWorkspaceDeletionSchema
         .refine((b) => b.confirmName === request.workspaceName, { path: ['confirmName'] })
-        .refine((b) => !needsAcknowledgement || b.acknowledgeCredit, { path: ['acknowledgeCredit'] })}
-      submit={(body) =>
-        apiData(`/api/admin/workspaces/${encodeURIComponent(request.workspaceId)}/delete`, workspaceDeletionDtoSchema, {
-          method: 'POST',
-          body,
-        })
-      }
+        .refine((b) => !needsAcknowledgement || b.acknowledgeCredit, { path: [ack] })}
+      submit={async (body) => {
+        try {
+          return await apiData(
+            `/api/admin/workspaces/${encodeURIComponent(request.workspaceId)}/delete`,
+            workspaceDeletionDtoSchema,
+            { method: 'POST', body },
+          );
+        } catch (error) {
+          // Show the current amounts before the operator decides again.
+          if (error instanceof ApiError && error.code === 'CREDIT_CHANGED') {
+            await client.invalidateQueries({ queryKey: ['admin', 'deletion-requests'] });
+          }
+          throw error;
+        }
+      }}
     />
   );
 }

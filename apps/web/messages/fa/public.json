@@ -36,7 +36,8 @@
     "noToken": "پیوند ناقص است.",
     "done": "گذرواژه تغییر کرد. اکنون وارد شوید.",
     "newPassword": "گذرواژه جدید",
-    "passwordRule": "حداقل {count} نویسه."
+    "passwordRule": "حداقل {count} نویسه.",
+    "deliveryMail": "اگر حسابی با این نشانی وجود داشته باشد، پیامی برای آن ارسال شده است."
   },
   "landing": {
     "apiTitle": "یک API سازگار با OpenAI",

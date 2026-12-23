@@ -16,10 +16,10 @@
   },
   "kinds": {
     "wallet": {
-      "low_balance": "موجودی کیف پول رو به پایان است: {thresholdPercent}٪ اعتبار مصرف شده ({usedUsd} از {totalUsd}) و {remainingUsd} باقی مانده است."
+      "low_balance": "موجودی کیف پول رو به پایان است: {thresholdPercent} اعتبار مصرف شده ({usedUsd} از {totalUsd}) و {remainingUsd} باقی مانده است."
     },
     "budget": {
-      "threshold": "مصرف سقف هزینهٔ {scope} به {thresholdPercent}٪ رسید: {usedUsd} از {totalUsd}."
+      "threshold": "مصرف سقف هزینهٔ {scope} به {thresholdPercent} رسید: {usedUsd} از {totalUsd}."
     },
     "payment": {
       "approved": "پرداخت فاکتور {invoiceNumber} تأیید شد ({creditUsd}).",

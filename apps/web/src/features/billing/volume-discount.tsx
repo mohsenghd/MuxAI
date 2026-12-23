@@ -1,7 +1,7 @@
 'use client';
 
 import { workspaceVolumeDiscountDtoSchema } from '@muxai/contracts';
-import { bpsToPercent, Card, CardBody, CardHeader, formatDate, Money } from '@muxai/ui';
+import { Card, CardBody, CardHeader, formatDate, Money, formatPercent } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { QueryState } from '@/components/page';
@@ -26,14 +26,14 @@ export function VolumeDiscountCard({ workspaceId }: { workspaceId: string }) {
           ) : (
             <CardBody className="grid gap-2">
               <p>
-                {t('current', { percent: bpsToPercent(data.currentDiscountBps) })} · {t('monthlySpend')}{' '}
+                {t('current', { percent: formatPercent(data.currentDiscountBps, locale) })} · {t('monthlySpend')}{' '}
                 <Money value={data.monthlySpend} locale={locale} precision="cost" />
               </p>
               <ul className="text-sm text-fg-muted">
                 {data.tiers.map((tier) => (
                   <li key={tier.minMonthlySpend}>
                     {t('tierFrom')} <Money value={tier.minMonthlySpend} locale={locale} />:{' '}
-                    <bdi>{bpsToPercent(tier.discountBps)}%</bdi>
+                    <bdi>{formatPercent(tier.discountBps, locale)}</bdi>
                   </li>
                 ))}
               </ul>

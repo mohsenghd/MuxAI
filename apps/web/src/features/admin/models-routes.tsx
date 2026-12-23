@@ -4,6 +4,8 @@ import {
   adminModelDtoSchema,
   adminRouteDtoSchema,
   createModelSchema,
+  MEDIA_OPERATIONS,
+  modelKindSchema,
   createRouteCostSchema,
   createRouteSchema,
   modelCapabilitiesDtoSchema,
@@ -16,7 +18,7 @@ import {
   type AdminRouteDto,
   type UnitPricesDto,
 } from '@muxai/contracts';
-import { bpsToPercent, Card, CardBody, CardHeader, EmptyState, formatDateTime, formatInteger, formatUsd, Ltr } from '@muxai/ui';
+import { Card, CardBody, CardHeader, EmptyState, formatDateTime, formatInteger, formatUsd, moneyToNano, Ltr, formatPercent } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
@@ -49,13 +51,17 @@ export function usePriceFields(): FieldDef[] {
 }
 
 /** Present price fields of a list, formatted. */
+const isZero = (value: string | undefined): boolean => value === undefined || moneyToNano(value) === 0n;
+
 export function PriceLines({ prices }: { prices: Partial<UnitPricesDto> }) {
   const t = useTranslations('admin.prices');
   const locale = useUiLocale();
+  // A model priced per image or per second has zero token prices; listing them is only noise.
+  const unitPriced = PRICE_KEYS.slice(4).some((key) => !isZero(prices[key]));
   return (
     <span className="block text-xs">
-      {PRICE_KEYS.map((key) =>
-        prices[key] === undefined ? null : (
+      {PRICE_KEYS.map((key, index) =>
+        prices[key] === undefined || (unitPriced && index < 4 && isZero(prices[key])) ? null : (
           <span key={key} className="block">
             {t(key)}: <bdi>{formatUsd(prices[key]!, locale, { precision: 'cost' })}</bdi>
           </span>
@@ -65,8 +71,33 @@ export function PriceLines({ prices }: { prices: Partial<UnitPricesDto> }) {
   );
 }
 
+const isMedia = (kind: unknown): boolean => kind === 'IMAGE' || kind === 'AUDIO' || kind === 'VIDEO';
+const has = (v: Values, operation: string): boolean => ((v.operations as string[] | undefined) ?? []).includes(operation);
+const list = (v: Values, name: string): string[] =>
+  text(v, name)
+    .split(/[,،]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+/** Only what was filled in for the chosen operations; the schema rejects an empty operation list. */
+function mediaBody(v: Values) {
+  const sizes = has(v, 'image') || has(v, 'video') ? list(v, 'sizes') : [];
+  const voices = has(v, 'speech') ? list(v, 'voices') : [];
+  const maxCount = has(v, 'image') ? integer(v, 'maxCount') : null;
+  const duration = has(v, 'video') || has(v, 'transcription') ? integer(v, 'maxDurationSeconds') : null;
+  return {
+    operations: (v.operations as string[] | undefined) ?? [],
+    ...(has(v, 'image') && v.imageEdit === true ? { imageEdit: true } : {}),
+    ...(sizes.length ? { sizes } : {}),
+    ...(voices.length ? { voices } : {}),
+    ...(maxCount === null ? {} : { maxCount }),
+    ...(duration === null ? {} : { maxDurationSeconds: duration }),
+  };
+}
+
 function ModelDialog({ model }: { model?: AdminModelDto }) {
   const t = useTranslations('admin.models');
+  const catalog = useTranslations('models');
   const capabilities = modelCapabilitiesDtoSchema.keyof().options;
   const title = model ? t('editNamed', { name: model.id }) : t('addModel');
   return (
@@ -84,9 +115,21 @@ function ModelDialog({ model }: { model?: AdminModelDto }) {
               capabilities: capabilities.filter((c) => model.capabilities[c]),
               contextWindow: String(model.contextWindow ?? ''),
               maxOutputTokens: String(model.maxOutputTokens ?? ''),
+              operations: model.media?.operations ?? [],
+              imageEdit: model.media?.imageEdit ?? false,
+              sizes: model.media?.sizes?.join(', ') ?? '',
+              maxCount: String(model.media?.maxCount ?? ''),
+              voices: model.media?.voices?.join(', ') ?? '',
+              maxDurationSeconds: String(model.media?.maxDurationSeconds ?? ''),
             }
           : { kind: 'CHAT', capabilities: ['streaming'] }
       }
+      // A new media model starts with the capability that matches its kind.
+      derive={(name, value): Record<string, string[]> => {
+        if (name !== 'kind') return {};
+        const own = { CHAT: 'streaming', EMBEDDING: 'embeddings', IMAGE: 'image', AUDIO: 'audio', VIDEO: 'video' }[String(value)];
+        return { capabilities: own ? [own] : [], operations: [] };
+      }}
       fields={[
         ...(model
           ? []
@@ -96,17 +139,34 @@ function ModelDialog({ model }: { model?: AdminModelDto }) {
                 name: 'kind',
                 label: t('kind'),
                 type: 'select' as const,
-                // Image, audio and video models also need a media operation list, which this form does not edit.
-                options: ['CHAT', 'EMBEDDING'].map((value) => ({ value, label: value })),
+                options: modelKindSchema.options.map((value) => ({ value, label: t(`kinds.${value}`) })),
               },
             ]),
         { name: 'displayName', label: t('displayName') },
-        { name: 'capabilities', label: t('capabilities'), type: 'multi', options: capabilities.map((c) => ({ value: c, label: c })) },
-        { name: 'contextWindow', label: t('contextWindow'), type: 'number' },
-        { name: 'maxOutputTokens', label: t('maxOutput'), type: 'number' },
+        { name: 'capabilities', label: t('capabilities'), type: 'multi', options: capabilities.map((c) => ({ value: c, label: catalog(`capability.${c}`) })) },
+        { name: 'contextWindow', label: t('contextWindow'), type: 'number', visible: (v) => !isMedia(model?.kind ?? v.kind) },
+        { name: 'maxOutputTokens', label: t('maxOutput'), type: 'number', visible: (v) => !isMedia(model?.kind ?? v.kind) },
+        {
+          name: 'operations',
+          label: t('operations'),
+          type: 'multi',
+          options: MEDIA_OPERATIONS.map((value) => ({ value, label: t(`operation.${value}`) })),
+          visible: (v) => isMedia(model?.kind ?? v.kind),
+        },
+        { name: 'imageEdit', label: t('imageEdit'), type: 'checkbox', visible: (v) => isMedia(model?.kind ?? v.kind) && has(v, 'image') },
+        { name: 'sizes', label: t('sizes'), hint: t('sizesHint'), ltr: true, visible: (v) => isMedia(model?.kind ?? v.kind) && (has(v, 'image') || has(v, 'video')) },
+        { name: 'maxCount', label: t('maxCount'), type: 'number', visible: (v) => isMedia(model?.kind ?? v.kind) && has(v, 'image') },
+        { name: 'voices', label: t('voices'), hint: t('voicesHint'), ltr: true, visible: (v) => isMedia(model?.kind ?? v.kind) && has(v, 'speech') },
+        {
+          name: 'maxDurationSeconds',
+          label: t('maxDuration'),
+          type: 'number',
+          visible: (v) => isMedia(model?.kind ?? v.kind) && (has(v, 'video') || has(v, 'transcription')),
+        },
       ]}
       toBody={(v) => ({
         ...(model ? {} : { id: text(v, 'id'), kind: v.kind }),
+        ...(isMedia(model?.kind ?? v.kind) ? { media: mediaBody(v) } : {}),
         displayName: text(v, 'displayName'),
         capabilities: Object.fromEntries(capabilities.map((c) => [c, (v.capabilities as string[]).includes(c)])),
         contextWindow: integer(v, 'contextWindow'),
@@ -142,7 +202,7 @@ function CostHistory({ routeId }: { routeId: string }) {
                   {formatDateTime(cost.effectiveFrom, locale)} {cost.current && `(${t('current')})`}
                 </p>
                 <p className="text-xs text-fg-muted">
-                  {t('fee', { percent: bpsToPercent(cost.procurementFeeBps) })}
+                  {t('fee', { percent: formatPercent(cost.procurementFeeBps, locale) })}
                   {cost.source ? ` · ${cost.source}` : ''}
                 </p>
                 <PriceLines prices={cost.supplierPrices} />
@@ -258,7 +318,7 @@ export function ModelsAndRoutes() {
                       {model.demo && <Status value="DEMO" />}
                     </span>
                   }
-                  description={`${model.displayName} · ${model.kind}`}
+                  description={`${model.displayName} · ${t(`kinds.${model.kind}`)}`}
                   actions={
                     <div className="flex flex-wrap gap-2">
                       <ModelDialog model={model} />

@@ -15,3 +15,13 @@ export function useErrorMessage() {
     [t],
   );
 }
+
+/** Field paths of a server VALIDATION_ERROR (`details.issues`), so forms can mark their own fields. */
+export function invalidPaths(error: unknown): string[] {
+  if (!(error instanceof ApiError) || error.code !== 'VALIDATION_ERROR') return [];
+  const issues = error.details?.issues;
+  if (!Array.isArray(issues)) return [];
+  return issues.flatMap((issue: unknown) =>
+    typeof issue === 'object' && issue !== null && 'path' in issue && typeof issue.path === 'string' ? [issue.path] : [],
+  );
+}

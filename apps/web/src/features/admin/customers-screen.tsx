@@ -20,12 +20,13 @@ import { ConfirmButton } from '@/components/confirm';
 import { PagedTable } from '@/components/data-table';
 import { PageHeader } from '@/components/page';
 import { RequireOperator } from '@/components/require';
-import { SecretBox } from '@/components/secret-box';
+import { MailStatus } from '@/components/mail-status';
+import { LinkResult } from '@/components/secret-box';
 import { SectionTabs } from '@/components/section-tabs';
 import { Status, useEnumLabel } from '@/components/status';
 import { Link } from '@/i18n/navigation';
 import { apiData, apiPage } from '@/lib/api/client';
-import { useMe } from '@/lib/api/queries';
+import { useMe, useMailsLinks } from '@/lib/api/queries';
 import { useUiLocale } from '@/lib/locale';
 import { DeletionRequests } from './deletion-requests.tsx';
 
@@ -66,7 +67,7 @@ function CreateWorkspace() {
       })}
       schema={adminCreateWorkspaceRequestSchema}
       submit={(body) => apiData('/api/admin/workspaces', adminCreatedWorkspaceSchema, { method: 'POST', body })}
-      result={(r) => <SecretBox testId="invite-link" value={r.adminInvitation.inviteUrl} warning={t('inviteWarning')} />}
+      result={(r) => <LinkResult testId="invite-link" value={r.adminInvitation.inviteUrl} email={r.adminInvitation.invitation.email} warning={t('inviteWarning')} />}
     />
   );
 }
@@ -132,6 +133,8 @@ function Workspaces() {
 
 function Users() {
   const t = useTranslations('admin.customers');
+  const common = useTranslations('common.mail');
+  const mails = useMailsLinks();
   const label = useEnumLabel();
   const me = useMe();
   const [search, setSearch] = useState('');
@@ -155,7 +158,15 @@ function Users() {
                 </>
               ),
             },
-            { header: t('status'), cell: (u) => <Status value={u.status} /> },
+            {
+              header: t('status'),
+              cell: (u) => (
+                <>
+                  <Status value={u.status} />
+                  <MailStatus mail={u.resetMail} />
+                </>
+              ),
+            },
             { header: t('operator'), cell: (u) => (u.isPlatformOperator ? t('yes') : t('no')) },
             {
               header: t('memberships'),
@@ -170,15 +181,15 @@ function Users() {
           actions={(u) => (
             <>
               <ActionDialog
-                trigger={t('resetLink')}
+                trigger={mails ? common('sendReset') : t('resetLink')}
                 triggerProps={{ size: 'sm', variant: 'secondary' }}
-                title={t('resetLink')}
+                title={mails ? common('sendReset') : t('resetLink')}
                 description={t('resetLinkBody', { email: u.email })}
                 fields={[]}
                 toBody={() => undefined}
-                submitLabel={t('createLink')}
+                submitLabel={mails ? common('sendReset') : t('createLink')}
                 submit={() => apiData(`/api/admin/users/${u.id}/password-reset`, createdPasswordResetSchema, { method: 'POST' })}
-                result={(r) => <SecretBox testId="reset-link" value={r.resetUrl} warning={t('resetWarning')} />}
+                result={(r) => <LinkResult testId="reset-link" value={r.resetUrl} email={u.email} warning={t('resetWarning')} />}
               />
               {u.id !== me.data?.user.id && (
                 <ConfirmButton

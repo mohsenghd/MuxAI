@@ -7,7 +7,7 @@ import {
   updateApiKeyRequestSchema,
   type ApiKeyDto,
 } from '@muxai/contracts';
-import { Badge, Card, CardHeader, EmptyState, formatDate, formatDateTime, formatInteger, Ltr, Money } from '@muxai/ui';
+import { Badge, Card, CardHeader, EmptyState, formatDate, formatDateTime, formatInteger, Ltr, Money, formatPercent } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
@@ -221,7 +221,7 @@ function MyLimits({ workspaceId }: { workspaceId: string }) {
           { header: t('used'), cell: (l) => <bdi>{`${n(l.current)} / ${n(l.limit)}`}</bdi> },
           {
             header: t('percent'),
-            cell: (l) => <Badge tone={l.warning === 100 ? 'danger' : l.warning ? 'warning' : 'neutral'}>{n(l.percent)}%</Badge>,
+            cell: (l) => <Badge tone={l.warning === 100 ? 'danger' : l.warning ? 'warning' : 'neutral'}>{formatPercent(l.percent * 100, locale)}</Badge>,
           },
         ]}
       />

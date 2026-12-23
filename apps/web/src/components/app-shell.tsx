@@ -10,10 +10,16 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   ErrorState,
   Logo,
+  readTheme,
+  setTheme,
+  THEMES,
+  type Theme,
   Select,
   Skeleton,
   toast,
@@ -21,7 +27,7 @@ import {
 } from '@muxai/ui';
 import type { MeResponse } from '@muxai/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CircleUser, LogOut, Menu } from 'lucide-react';
+import { CircleUser, LogOut, Menu, Monitor, Moon, Sun } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, usePathname, useRouter } from '@/i18n/navigation';
@@ -121,6 +127,36 @@ function WorkspaceSwitcher({ me }: { me: MeResponse }) {
   );
 }
 
+const THEME_ICONS = { light: Sun, dark: Moon, system: Monitor };
+
+/** Mounted with the menu, so it shows the saved choice every time the menu opens. */
+function ThemeChoice() {
+  const t = useTranslations('common.theme');
+  const [theme, setChoice] = useState<Theme>(() => readTheme(document.cookie));
+  return (
+    <>
+      <DropdownMenuLabel>{t('label')}</DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={theme}
+        onValueChange={(value) => {
+          setTheme(value as Theme);
+          setChoice(value as Theme);
+        }}
+      >
+        {THEMES.map((value) => {
+          const Icon = THEME_ICONS[value];
+          return (
+            <DropdownMenuRadioItem key={value} value={value} data-testid={`theme-${value}`}>
+              <Icon aria-hidden="true" />
+              {t(value)}
+            </DropdownMenuRadioItem>
+          );
+        })}
+      </DropdownMenuRadioGroup>
+    </>
+  );
+}
+
 function UserMenu({ me }: { me: MeResponse }) {
   const t = useTranslations('common');
   const client = useQueryClient();
@@ -147,6 +183,8 @@ function UserMenu({ me }: { me: MeResponse }) {
           <span className="block font-medium text-fg">{me.user.name}</span>
           <bdi dir="ltr">{me.user.email}</bdi>
         </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <ThemeChoice />
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => signOut.mutate()} disabled={signOut.isPending}>
           <LogOut aria-hidden="true" className="rtl:-scale-x-100" />
@@ -207,12 +245,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">
         {t('skipToContent')}
       </a>
-      <aside className="sticky top-0 hidden h-dvh overflow-y-auto border-e border-border bg-surface p-3 lg:block print:!hidden">
-        <Link href="/overview" className="mb-4 inline-flex rounded-md px-2 py-1">
-          <Logo />
-        </Link>
-        <Navigation me={me.data} />
-      </aside>
+      {/* The column carries the background and border down the whole page; its content stays in view. */}
+      <div className="hidden border-e border-border bg-surface lg:block print:!hidden">
+        <aside className="sticky top-0 h-dvh overflow-y-auto p-3">
+          <Link href="/overview" className="mb-4 inline-flex rounded-md px-2 py-1">
+            <Logo />
+          </Link>
+          <Navigation me={me.data} />
+        </aside>
+      </div>
       <div className="min-w-0">
         <header className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b border-border bg-surface px-3 sm:gap-2 sm:px-5 print:hidden">
           <Button

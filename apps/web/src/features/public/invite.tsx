@@ -8,7 +8,7 @@ import {
   type InvitationPreview,
   type MeResponse,
 } from '@muxai/contracts';
-import { Button, buttonVariants, ErrorState, formatDateTime, Ltr, SkeletonRows } from '@muxai/ui';
+import { Button, buttonVariants, ErrorState, formatDateTime, formatInteger, Ltr, SkeletonRows } from '@muxai/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -46,7 +46,7 @@ function Accept({ token, preview }: { token: string; preview: InvitationPreview 
         submitLabel={t('accept')}
         fields={[
           { name: 'name', label: t('name') },
-          { name: 'password', label: t('password'), type: 'password', hint: t('passwordRule', { count: PASSWORD_MIN_LENGTH }) },
+          { name: 'password', label: t('password'), type: 'password', hint: t('passwordRule', { count: formatInteger(PASSWORD_MIN_LENGTH, locale) }) },
         ]}
         toBody={(v) => ({ token, name: text(v, 'name'), password: v.password, locale })}
         schema={acceptInvitationRequestSchema}

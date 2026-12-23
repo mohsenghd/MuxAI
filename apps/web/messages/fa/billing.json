@@ -52,7 +52,7 @@
     "empty": "مصرفی ثبت نشده است",
     "emptyBody": "هر درخواست API اینجا ثبت می‌شود.",
     "tokens": "توکن‌ها",
-    "discount": "تخفیف حجمی {percent}٪"
+    "discount": "تخفیف حجمی {percent}"
   },
   "payments": {
     "title": "درخواست‌های پرداخت",
@@ -85,7 +85,7 @@
   },
   "summary": {
     "amount": "مبلغ",
-    "tax": "مالیات ({percent}٪)",
+    "tax": "مالیات ({percent})",
     "total": "مبلغ قابل پرداخت",
     "rate": "نرخ هر دلار",
     "credit": "اعتبار دلاری"
@@ -139,7 +139,7 @@
     "limitUsd": "سقف به دلار",
     "zeroBlocks": "صفر یعنی هیچ هزینه‌ای مجاز نیست.",
     "period": "دوره",
-    "MONTHLY": "ماهانه",
+    "MONTHLY": "ماهانه (ماه میلادی، UTC)",
     "NONE": "بدون تجدید",
     "limit": "سقف",
     "consumed": "مصرف شده",
@@ -217,9 +217,50 @@
   "volume": {
     "title": "تخفیف حجمی",
     "none": "برای این فضای کاری تخفیف حجمی تعریف نشده است.",
-    "current": "تخفیف فعلی شما: {percent}٪",
-    "monthlySpend": "مصرف این ماه:",
+    "current": "تخفیف فعلی شما: {percent}",
+    "monthlySpend": "مصرف این ماه میلادی (UTC):",
     "tierFrom": "از",
     "resets": "شمارش در {date} از نو آغاز می‌شود."
+  },
+  "exportFullHistory": "فایل CSV همهٔ تاریخچه را دارد.",
+  "reports": {
+    "title": "گزارش‌ها",
+    "myUsage": "مصرف من",
+    "usage": "گزارش مصرف",
+    "groupBy": "گروه‌بندی بر اساس",
+    "groups": {
+      "day": "روز",
+      "member": "عضو",
+      "api_key": "کلید API",
+      "model": "مدل"
+    },
+    "last30": "۳۰ روز اخیر (به وقت UTC)",
+    "noUser": "بدون کاربر",
+    "noKey": "بدون کلید",
+    "requests": "درخواست‌ها",
+    "walletCharged": "برداشت از کیف پول",
+    "refunded": "بازگردانده‌شده",
+    "allowanceUsed": "مصرف از سهمیه",
+    "tokens": "توکن‌ها",
+    "inputTokens": "ورودی",
+    "outputTokens": "خروجی",
+    "empty": "در این بازه مصرفی ثبت نشده است.",
+    "allowance": "مصرف سهمیهٔ اشتراک",
+    "noAllowanceUse": "در این بازه از سهمیه‌ای استفاده نشده است.",
+    "plan": "طرح",
+    "seat": "صندلی {number}",
+    "period": "دوره",
+    "limit": "سهمیه",
+    "used": "مصرف",
+    "allocations": "گردش اعتبار و تخصیص‌ها",
+    "myAllocation": "سقف هزینهٔ من",
+    "noAllocation": "سقف هزینه‌ای تعیین نشده است.",
+    "opening": "موجودی ابتدای بازه",
+    "closing": "موجودی انتهای بازه",
+    "movements": "گردش",
+    "noMovements": "در این بازه گردشی نبوده است.",
+    "amount": "مبلغ",
+    "count": "تعداد تراکنش",
+    "you": "شما"
   }
 }

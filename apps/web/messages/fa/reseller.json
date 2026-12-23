@@ -47,5 +47,6 @@
   "types": {
     "TRANSFER": "انتقال",
     "REVERSAL": "برگشت"
-  }
+  },
+  "addCustomerMailed": "دعوت‌نامهٔ مدیر برای او ایمیل می‌شود."
 }

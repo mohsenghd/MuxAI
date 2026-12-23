@@ -8,34 +8,21 @@ import {
   type FinancialReportDto,
   type ReportGroup,
 } from '@muxai/contracts';
-import {
-  bpsToPercent,
-  buttonVariants,
-  Card,
-  CardBody,
-  CardHeader,
-  EmptyState,
-  Field,
-  formatDateTime,
-  formatDay,
-  formatInteger,
-  formatUsd,
-  Input,
-  Ltr,
-  moneyToNano,
-  Select,
-} from '@muxai/ui';
+import { buttonVariants, Card, CardBody, CardHeader, EmptyState, Field, formatDateTime, formatDay, formatInteger, formatUsd, Ltr, moneyToNano, Select } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { ChartColumn, Download } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { z } from 'zod';
 import { QueryTable } from '@/components/data-table';
+import { DateRange, rangeParams, useDateRange } from '@/components/date-range';
 import { QueryState } from '@/components/page';
 import { Stats } from '@/components/stat';
 import { API_URL, apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { SpendChart } from '../overview/spend-chart.tsx';
+import { Margin, PendingCost } from './margin.tsx';
+import { useAdminModels } from './models-routes.tsx';
 
 const BASE = '/api/admin/billing';
 
@@ -71,8 +58,15 @@ function Result({ report }: { report: FinancialReportDto }) {
   const n = (value: number) => formatInteger(value, locale);
   const usd = (value: string) => <bdi>{formatUsd(value, locale, { precision: 'cost' })}</bdi>;
   const { rows, totals, volume } = report;
-  const label = (row: (typeof rows)[number]) =>
-    report.groupBy === 'day' ? formatDay(row.key, locale) : row.label || t('noSupplier');
+  const models = useAdminModels();
+  const routes = new Map(
+    (models.data ?? []).flatMap((m) => m.routes.map((r) => [r.id, `${m.id} · ${r.providerName} · ${r.upstreamModel}`])),
+  );
+  const label = (row: (typeof rows)[number]) => {
+    if (report.groupBy === 'day') return formatDay(row.key, locale);
+    if (report.groupBy === 'route') return row.key === '' ? t('noRoute') : (routes.get(row.key) ?? row.label);
+    return row.label || t('noSupplier');
+  };
   const hasAmounts = rows.some((r) => moneyToNano(r.usageRevenue) !== 0n || moneyToNano(r.supplierCost) !== 0n);
 
   // Days with nothing to report stay in the charts but would bury the table in zero rows.
@@ -90,7 +84,7 @@ function Result({ report }: { report: FinancialReportDto }) {
           [metrics('netServiceRevenue'), usd(totals.netServiceRevenue)],
           [metrics('supplierCost'), usd(totals.supplierCost)],
           [metrics('grossProfit'), usd(totals.grossProfit)],
-          [metrics('grossMargin'), totals.grossMarginBps === null ? '—' : <bdi key="m">{bpsToPercent(totals.grossMarginBps)}%</bdi>],
+          [metrics('grossMargin'), <Margin key="m" bps={totals.grossMarginBps} pending={totals.pendingCostRecords} />],
           [t('requests'), n(volume.requests)],
           [t('activeWorkspaces'), n(volume.activeWorkspaces)],
           [t('inputTokens'), n(volume.inputTokens)],
@@ -152,18 +146,11 @@ function Result({ report }: { report: FinancialReportDto }) {
               cell: (r) => (
                 <>
                   {usd(r.grossProfit)}
-                  {r.pendingCostRecords > 0 && (
-                    <span className="block text-xs text-warning">
-                      {metrics('pendingCostRecords')}: {n(r.pendingCostRecords)}
-                    </span>
-                  )}
+                  <PendingCost count={r.pendingCostRecords} />
                 </>
               ),
             },
-            {
-              header: metrics('grossMargin'),
-              cell: (r) => (r.grossMarginBps === null ? '—' : <bdi>{bpsToPercent(r.grossMarginBps)}%</bdi>),
-            },
+            { header: metrics('grossMargin'), cell: (r) => <Margin bps={r.grossMarginBps} pending={r.pendingCostRecords} /> },
           ]}
         />
       </Card>
@@ -175,14 +162,9 @@ export function FinancialReport() {
   const t = useTranslations('admin.report');
   const reports = useTranslations('admin.reports');
   const [groupBy, setGroupBy] = useState<ReportGroup>('day');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const range = useDateRange();
   const [workspaceId, setWorkspaceId] = useState('');
-  const params = new URLSearchParams({ groupBy });
-  if (from) params.set('from', `${from}T00:00:00.000Z`);
-  if (to) params.set('to', new Date(Date.parse(`${to}T00:00:00.000Z`) + 86_400_000).toISOString());
-  if (workspaceId) params.set('workspaceId', workspaceId);
-  const query = params.toString();
+  const query = rangeParams(range, { groupBy, ...(workspaceId ? { workspaceId } : {}) });
   const workspaces = useQuery({
     queryKey: ['admin', 'workspaces', 'options'],
     queryFn: () => apiPage('/api/admin/workspaces', adminWorkspaceDtoSchema, { limit: 100 }),
@@ -204,12 +186,6 @@ export function FinancialReport() {
             ))}
           </Select>
         </Field>
-        <Field id="report-from" label={reports('from')}>
-          <Input id="report-from" type="date" dir="ltr" value={from} onChange={(e) => setFrom(e.target.value)} />
-        </Field>
-        <Field id="report-to" label={reports('to')}>
-          <Input id="report-to" type="date" dir="ltr" value={to} onChange={(e) => setTo(e.target.value)} />
-        </Field>
         <Field id="report-workspace" label={t('workspace')}>
           <Select id="report-workspace" className="w-52" value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
             <option value="">{t('allWorkspaces')}</option>
@@ -220,6 +196,7 @@ export function FinancialReport() {
             ))}
           </Select>
         </Field>
+        <DateRange {...range} open={t('rangeHint')} />
         <a
           className={buttonVariants({ variant: 'secondary', className: 'ms-auto' })}
           href={`${API_URL}${BASE}/report/export?${query}`}
@@ -229,7 +206,6 @@ export function FinancialReport() {
           {reports('exportCsv')}
         </a>
       </div>
-      <p className="text-xs text-fg-muted">{t('rangeHint')}</p>
       <QueryState query={report} rows={8}>
         {(data) => <Result report={data} />}
       </QueryState>

@@ -37,5 +37,6 @@
   "revoked": "Invitation revoked.",
   "invite": "Invite member",
   "createLink": "Create invite link",
-  "devMailbox": "Demo mailbox"
+  "devMailbox": "Demo mailbox",
+  "emailed": "The invitation is e-mailed to the person."
 }

@@ -9,18 +9,22 @@ import {
   Dialog,
   DialogContent,
   Field,
+  formatCalendarDate,
+  formatDateTime,
   Input,
   normalizeDigits,
   Select,
   Textarea,
   toast,
   type ButtonProps,
+  type UiLocale,
 } from '@muxai/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import type { z } from 'zod';
-import { useErrorMessage } from '@/lib/errors';
+import { invalidPaths, useErrorMessage } from '@/lib/errors';
+import { useUiLocale } from '@/lib/locale';
 import { priceViolations, PriceViolations, type PriceViolation } from './price-violations.tsx';
 
 export type FieldValue = string | boolean | string[];
@@ -35,6 +39,8 @@ export interface FieldDef {
   /** Latin content (URLs, IDs, references) typed left to right. */
   ltr?: boolean;
   visible?: (values: Values) => boolean;
+  /** Hint that depends on what is chosen in the form. */
+  hintFor?: (values: Values) => ReactNode;
   /** Shown instead of the generic text when the value is rejected. */
   invalidMessage?: string;
 }
@@ -74,6 +80,14 @@ export function isoOrNull(values: Values, name: string): string | null {
   return Number.isNaN(date.getTime()) ? input : date.toISOString();
 }
 
+/** A selected date in the calendar of the language (the input itself is Gregorian). */
+function chosenDate(type: FieldDef['type'], value: string, locale: UiLocale): string | undefined {
+  if (!value) return undefined;
+  if (type === 'date') return formatCalendarDate(value, locale);
+  if (type === 'datetime-local' && !Number.isNaN(Date.parse(value))) return formatDateTime(new Date(value).toISOString(), locale);
+  return undefined;
+}
+
 export interface ActionDialogProps<R> {
   trigger: ReactNode;
   testId?: string;
@@ -92,6 +106,8 @@ export interface ActionDialogProps<R> {
   /** When given, the response stays on screen (one-time links and secrets) instead of closing. */
   result?: (response: R) => ReactNode;
   onDone?: (response: R) => void;
+  /** Other fields to fill in when one changes, e.g. a documented default address. */
+  derive?: (name: string, value: FieldValue) => Values;
   /** False when nothing on screen may be fetched again, e.g. the submit spends a one-time token. */
   refresh?: boolean;
 }
@@ -136,6 +152,7 @@ export function ActionDialog<R>(props: ActionDialogProps<R>) {
 
 function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () => void }) {
   const t = useTranslations('common');
+  const locale = useUiLocale();
   const message = useErrorMessage();
   const client = useQueryClient();
   const prefix = useId();
@@ -146,7 +163,11 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
   const [violations, setViolations] = useState<PriceViolation[]>([]);
   const [busy, setBusy] = useState(false);
   const [response, setResponse] = useState<{ value: R } | null>(null);
-  const set = (name: string, value: FieldValue) => setValues((v) => ({ ...v, [name]: value }));
+  const set = (name: string, value: FieldValue) =>
+    setValues((v) => ({ ...v, [name]: value, ...props.derive?.(name, value) }));
+
+  const fieldsAt = (paths: string[]) =>
+    props.fields.map((f) => f.name).filter((n) => paths.some((p) => p === n || p.endsWith(`.${n}`)));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -157,7 +178,7 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
     const parsed = props.schema?.safeParse(body);
     if (parsed && !parsed.success) {
       const names = parsed.error.issues.map((i) => i.path.join('.'));
-      const known = props.fields.map((f) => f.name).filter((n) => names.some((p) => p === n || p.endsWith(`.${n}`)));
+      const known = fieldsAt(names);
       setInvalid(known);
       if (known.length === 0) setFailure(t('invalidInput'));
       return;
@@ -174,6 +195,7 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
     } catch (error) {
       setFailure(message(error));
       setViolations(priceViolations(error));
+      setInvalid(fieldsAt(invalidPaths(error)));
     } finally {
       setBusy(false);
     }
@@ -235,7 +257,13 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
           }
           const onChange = (e: { target: { value: string } }) => set(field.name, e.target.value);
           return (
-            <Field key={field.name} id={id} label={field.label} hint={field.hint} error={error}>
+            <Field
+              key={field.name}
+              id={id}
+              label={field.label}
+              hint={chosenDate(field.type, value as string, locale) ?? field.hintFor?.(values) ?? field.hint}
+              error={error}
+            >
               {field.type === 'select' ? (
                 <Select {...common} value={value as string} onChange={onChange}>
                   {field.options?.map((o) => (

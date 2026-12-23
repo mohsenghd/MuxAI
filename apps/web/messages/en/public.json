@@ -36,7 +36,8 @@
     "noToken": "The link is incomplete.",
     "done": "Your password was changed. You can sign in now.",
     "newPassword": "New password",
-    "passwordRule": "At least {count} characters."
+    "passwordRule": "At least {count} characters.",
+    "deliveryMail": "If an account exists, a message was sent."
   },
   "landing": {
     "apiTitle": "One OpenAI-compatible API",

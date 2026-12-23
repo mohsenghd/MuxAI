@@ -67,15 +67,30 @@ function Models({ workspaceId }: { workspaceId: string }) {
                 },
                 {
                   header: t('prices'),
-                  cell: (model) => (
-                    <span className="text-xs">
-                      {(['input', 'cachedInput', 'output'] as const).map((key) => (
-                        <span key={key} className="block">
-                          {t(key)}: <Price value={model.prices?.[key]} />
-                        </span>
-                      ))}
-                    </span>
-                  ),
+                  cell: (model) => {
+                    // Media models are sold per unit; their token prices are shown only when they charge any.
+                    const tokens = (['input', 'cachedInput', 'output'] as const).filter(
+                      (key) => model.kind === 'CHAT' || model.kind === 'EMBEDDING' || /[1-9]/.test(model.prices?.[key] ?? ''),
+                    );
+                    const units = (['perImage', 'perAudioSecond', 'perVideoSecond', 'perRequest'] as const).filter(
+                      (key) => model.prices?.[key] !== undefined,
+                    );
+                    return (
+                      <span className="text-xs">
+                        {tokens.map((key) => (
+                          <span key={key} className="block">
+                            {t(key)} {t('perMillion')}: <Price value={model.prices?.[key]} />
+                          </span>
+                        ))}
+                        {units.map((key) => (
+                          <span key={key} className="block">
+                            {t(key)}: <Price value={model.prices?.[key]} />
+                          </span>
+                        ))}
+                        {tokens.length + units.length === 0 && '—'}
+                      </span>
+                    );
+                  },
                 },
               ]}
             />

@@ -154,7 +154,7 @@ const members = [
   memberDtoSchema.parse({ userId: 'u2', email: 'member.with.a.long.address@mock.test', name: 'Sara Member', role: 'MEMBER', status: 'ACTIVE', allowedModels: ['muxai/demo-fast'], joinedAt: ago(300) }),
 ];
 const invitations = [
-  invitationDtoSchema.parse({ id: 'i1', email: 'new.person@mock.test', role: 'MEMBER', status: 'PENDING', createdAt: ago(3), expiresAt: ago(-70), invitedByName: 'اپراتور آزمایشی' }),
+  invitationDtoSchema.parse({ id: 'i1', email: 'new.person@mock.test', role: 'MEMBER', status: 'PENDING', createdAt: ago(3), expiresAt: ago(-70), invitedByName: 'اپراتور آزمایشی', mail: { status: 'QUEUED', reason: null, at: ago(1) } }),
 ];
 const workspace = workspaceDtoSchema.parse({ id: 'w1', name: 'شرکت نمونه آزمایشی', isReseller: true, resellerName: null, allowedModels: null, createdAt: ago(1000) });
 const sessions = [
@@ -206,7 +206,8 @@ createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname;
 
-  if (path === '/api/meta') return data(res, { mode: 'demo', version: 'mock' });
+  // MOCK_MAIL=smtp shows the dialogs of a server that mails its links.
+  if (path === '/api/meta') return data(res, { mode: 'demo', version: 'mock', mail: process.env.MOCK_MAIL === 'smtp' ? 'smtp' : 'none' });
   if (path === '/api/auth/login') {
     const input = await body(req);
     if (input.password === 'wrong') return fail(res, 401, 'INVALID_CREDENTIALS');

@@ -23,7 +23,8 @@ function numberLocale(locale: UiLocale): string {
 }
 
 /**
- * Balances show two digits and truncate (an available balance is never overstated).
+ * Balances show two digits and truncate (an available balance is never overstated); under one
+ * cent they keep six, so that credit which is left never reads as zero.
  * Per-request costs show up to six; anything smaller is shown as "< 0.000001".
  */
 export function formatUsd(
@@ -35,11 +36,12 @@ export function formatUsd(
   const nano = moneyToNano(value);
   const abs = nano < 0n ? -nano : nano;
   const tiny = precision === 'cost' && abs > 0n && abs < 1000n;
+  const underCent = precision === 'balance' && abs > 0n && abs < 10_000_000n;
   const shown = tiny ? (nano < 0n ? '-0.000001' : '0.000001') : value;
 
   const format: Intl.NumberFormatOptions & { roundingMode?: string } = {
     minimumFractionDigits: 2,
-    maximumFractionDigits: precision === 'balance' ? 2 : 6,
+    maximumFractionDigits: precision === 'balance' && !underCent ? 2 : 6,
     roundingMode: precision === 'balance' ? 'trunc' : 'halfExpand',
     signDisplay: signed ? 'exceptZero' : 'auto',
   };
@@ -49,7 +51,8 @@ export function formatUsd(
   }
   const text = new Intl.NumberFormat(numberLocale(locale), format).format(shown as Intl.StringNumericLiteral);
   const withUnit = locale === 'fa' ? `${text} دلار` : text;
-  return tiny ? `< ${withUnit}` : withUnit;
+  // The "<" sign is mirrored and misplaced inside right-to-left text, so Persian says it in words.
+  return tiny ? `${locale === 'fa' ? 'کمتر از' : '<'} ${withUnit}` : withUnit;
 }
 
 /** Whole-number string (or bigint) with grouping separators. */
@@ -74,6 +77,16 @@ export function bpsToPercent(bps: number): string {
   return rest ? `${whole}.${rest}` : String(whole);
 }
 
+/**
+ * A percentage from basis points in the digits and sign placement of the locale. Intl reads the
+ * decimal string exactly, so nothing passes through floating point.
+ */
+export function formatPercent(bps: number, locale: UiLocale): string {
+  return new Intl.NumberFormat(numberLocale(locale), { style: 'percent', maximumFractionDigits: 2 }).format(
+    `${Math.trunc(bps)}e-4` as Intl.StringNumericLiteral,
+  );
+}
+
 function dateLocale(locale: UiLocale): string {
   return locale === 'fa' ? 'fa-IR-u-ca-persian' : 'en-US-u-ca-gregory';
 }
@@ -85,6 +98,13 @@ export function formatDate(iso: string, locale: UiLocale): string {
 export function formatDateTime(iso: string, locale: UiLocale): string {
   return new Intl.DateTimeFormat(dateLocale(locale), { dateStyle: 'medium', timeStyle: 'short' }).format(
     new Date(iso),
+  );
+}
+
+/** A UTC calendar day with its year, e.g. to confirm what a date input selected. */
+export function formatCalendarDate(day: string, locale: UiLocale): string {
+  return new Intl.DateTimeFormat(dateLocale(locale), { dateStyle: 'long', timeZone: 'UTC' }).format(
+    new Date(`${day.slice(0, 10)}T00:00:00Z`),
   );
 }
 

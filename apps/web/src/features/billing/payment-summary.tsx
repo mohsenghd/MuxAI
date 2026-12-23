@@ -1,7 +1,7 @@
 'use client';
 
 import type { PaymentDto } from '@muxai/contracts';
-import { bpsToPercent, formatToman, formatUsd } from '@muxai/ui';
+import { formatToman, formatUsd, formatPercent } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
 import { useUiLocale } from '@/lib/locale';
 
@@ -9,9 +9,7 @@ import { useUiLocale } from '@/lib/locale';
 export function PaymentSummary({ payment }: { payment: PaymentDto }) {
   const t = useTranslations('billing.summary');
   const locale = useUiLocale();
-  const percent = new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US').format(
-    bpsToPercent(payment.taxBps) as Intl.StringNumericLiteral,
-  );
+  const percent = formatPercent(payment.taxBps, locale);
   const rows = [
     [t('amount'), formatToman(payment.amountToman, locale)],
     [t('tax', { percent }), formatToman(payment.taxToman, locale)],

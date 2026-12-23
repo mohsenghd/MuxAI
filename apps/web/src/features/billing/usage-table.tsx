@@ -1,7 +1,7 @@
 'use client';
 
 import type { UsageRecordDto } from '@muxai/contracts';
-import { Badge, bpsToPercent, formatDateTime, formatInteger, Ltr, Money } from '@muxai/ui';
+import { Badge, formatDateTime, formatInteger, Ltr, Money, formatPercent } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
 import { DataTable } from '@/components/data-table';
 import { Reference } from '@/components/reference';
@@ -53,7 +53,7 @@ export function UsageTable({ rows }: { rows: UsageRecordDto[] }) {
             <>
               <Money value={row.charged} locale={locale} precision="cost" />
               {row.discountBps > 0 && (
-                <span className="block text-xs text-success">{t('discount', { percent: bpsToPercent(row.discountBps) })}</span>
+                <span className="block text-xs text-success">{t('discount', { percent: formatPercent(row.discountBps, locale) })}</span>
               )}
             </>
           ),

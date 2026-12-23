@@ -24,29 +24,46 @@
   --mx-success: #156337;
   --mx-success-soft: #e4f3ea;
   --mx-ring: #0f6f68;
+  --mx-danger-fg: #ffffff;
 }
 
-/* Dark variables exist for later; nothing toggles `.dark` in this wave. */
-.dark {
-  color-scheme: dark;
-  --mx-bg: #101214;
-  --mx-surface: #171a1d;
-  --mx-surface-muted: #1f2327;
-  --mx-fg: #eceef0;
-  --mx-fg-muted: #a3abb4;
-  --mx-border: #2b3035;
-  --mx-border-strong: #6b737c;
-  --mx-accent: #3fb8ac;
-  --mx-accent-hover: #5cc8bd;
-  --mx-accent-fg: #07211f;
-  --mx-accent-soft: #12302d;
-  --mx-danger: #f97066;
-  --mx-danger-soft: #36191a;
-  --mx-warning: #f0b44c;
-  --mx-warning-soft: #33270f;
-  --mx-success: #5fc88b;
-  --mx-success-soft: #12301f;
-  --mx-ring: #3fb8ac;
+/* Screen only, so that invoices and reports always print in the light theme. */
+@media screen {
+  .dark {
+    color-scheme: dark;
+    --mx-bg: #101214;
+    --mx-surface: #171a1d;
+    --mx-surface-muted: #1f2327;
+    --mx-fg: #eceef0;
+    --mx-fg-muted: #a3abb4;
+    --mx-border: #2b3035;
+    --mx-border-strong: #6b737c;
+    --mx-accent: #3fb8ac;
+    --mx-accent-hover: #5cc8bd;
+    --mx-accent-fg: #07211f;
+    --mx-accent-soft: #12302d;
+    --mx-danger: #f97066;
+    --mx-danger-soft: #36191a;
+    --mx-warning: #f0b44c;
+    --mx-warning-soft: #33270f;
+    --mx-success: #5fc88b;
+    --mx-success-soft: #12301f;
+    --mx-ring: #3fb8ac;
+    --mx-danger-fg: #2b0b09;
+  }
+
+  /* Code highlighting of model answers (AI Studio): the two fixed light colours. */
+  .dark .hljs-keyword,
+  .dark .hljs-selector-tag,
+  .dark .hljs-literal,
+  .dark .hljs-built_in {
+    color: #c9a0ee;
+  }
+  .dark .hljs-title,
+  .dark .hljs-section,
+  .dark .hljs-name {
+    color: #83bbf5;
+  }
 }
 
 @theme inline {
@@ -63,6 +80,7 @@
   --color-accent-soft: var(--mx-accent-soft);
   --color-danger: var(--mx-danger);
   --color-danger-soft: var(--mx-danger-soft);
+  --color-danger-fg: var(--mx-danger-fg);
   --color-warning: var(--mx-warning);
   --color-warning-soft: var(--mx-warning-soft);
   --color-success: var(--mx-success);

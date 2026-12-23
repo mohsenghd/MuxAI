@@ -47,5 +47,6 @@
   "types": {
     "TRANSFER": "Transfer",
     "REVERSAL": "Reversal"
-  }
+  },
+  "addCustomerMailed": "The admin invitation is e-mailed to the admin."
 }
