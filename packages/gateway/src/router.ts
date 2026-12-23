@@ -1,7 +1,8 @@
 // Route eligibility and execution: margin guard, admission through the shared route state, bounded
 // retries with backoff, and failover before the first content event only.
-import { GatewayError } from '@muxai/contracts';
+import { GatewayError, isCapacitySupplyType } from '@muxai/contracts';
 import type {
+  AgreementClause,
   CanonicalChatRequest,
   CanonicalEmbeddingRequest,
   CanonicalMediaRequest,
@@ -13,6 +14,8 @@ import type {
   ProviderAdapter,
   ProviderKind,
   RouteAttempt,
+  SupplyFailureClass,
+  SupplySourceRef,
   UnitPrices,
   UpstreamContext,
 } from '@muxai/contracts';
@@ -21,6 +24,11 @@ import { missingCapability } from './requirements.ts';
 import type { CapabilityName } from './requirements.ts';
 import { MemoryRouteStateStore } from './route-state.ts';
 import type { RouteLease, RouteOutcome, RouteStateStore } from './route-state.ts';
+import { supplyRejection } from './supply/eligibility.ts';
+import type { AttachedSupply, SupplyCriteria, SupplyRejection } from './supply/eligibility.ts';
+import { admitSource, RefusedScopes, settleCapacity, SHORTAGES } from './supply/execution.ts';
+import type { CapacitySource, SupplyExecution } from './supply/execution.ts';
+import { classifyAttemptFailure } from './supply/supply-adapter.ts';
 
 export interface RouteCandidate {
   routeId: string;
@@ -47,6 +55,38 @@ export interface RouteCandidate {
   totalTimeoutMs: number;
   landedUnitCosts: UnitPrices | null;
   costVersionId: string | null;
+  /** What the request is dispatched to. Absent = metered provider-level supply (Phase 1). */
+  source?: SupplySourceRef;
+  /** Agreement and inventory facts; required for capacity types, optional for metered supply. */
+  supply?: AttachedSupply;
+  /**
+   * Planning rate of a FIXED_CAPACITY source; `null` = unknown, never routes. `landedUnitCosts`
+   * then holds only the incremental fees per unit.
+   */
+  planningUnitCosts?: UnitPrices | null;
+  costRateId?: string | null;
+}
+
+/** Breaker, pauses and in-flight count belong to a source: the route, or the route on one account. */
+export function routeStateKey(route: Pick<RouteCandidate, 'routeId' | 'source'>): string {
+  return route.source?.accountId ? `${route.routeId}:${route.source.accountId}` : route.routeId;
+}
+
+function capacitySource(route: RouteCandidate): CapacitySource | null {
+  const { source } = route;
+  return source && source.accountId !== null && isCapacitySupplyType(source.supplyType)
+    ? (source as CapacitySource)
+    : null;
+}
+
+/** Cost per unit for the margin guard: for fixed capacity the planning rate plus the fees. */
+export function guardedUnitCosts(route: RouteCandidate): UnitPrices | null {
+  if (route.source?.costBasis !== 'FIXED_CAPACITY') return route.landedUnitCosts;
+  const { planningUnitCosts: planning, landedUnitCosts: fees } = route;
+  if (!planning || !fees) return null;
+  return Object.fromEntries(
+    UNIT_KEYS.map((key) => [key, (planning[key] ?? 0n) + (fees[key] ?? 0n)]),
+  ) as unknown as UnitPrices;
 }
 
 export type AdapterRegistry = ReadonlyMap<ProviderKind, ProviderAdapter>;
@@ -58,11 +98,19 @@ export type RouteRejection =
   | 'capability'
   | 'context_window'
   | 'margin'
-  | 'cost_unknown';
+  | 'cost_unknown'
+  | SupplyRejection['reason'];
 
 export interface RouteSelection {
   eligible: RouteCandidate[];
-  rejected: { routeId: string; reason: RouteRejection }[];
+  rejected: {
+    routeId: string;
+    accountId?: string;
+    poolId?: string;
+    reason: RouteRejection;
+    /** The agreement clause that failed. */
+    clause?: AgreementClause;
+  }[];
 }
 
 export interface SelectionCriteria {
@@ -72,6 +120,8 @@ export interface SelectionCriteria {
   maxLandedUnitCosts: UnitPrices | null;
   /** Prompt plus requested output. */
   contextTokens?: number;
+  /** Without it no capacity-type source is eligible. */
+  supply?: SupplyCriteria;
 }
 
 const UNIT_KEYS = [
@@ -101,20 +151,36 @@ export function selectRoutes(
   const eligible: RouteCandidate[] = [];
   const rejected: RouteSelection['rejected'] = [];
   for (const route of candidates) {
-    const reason = rejectionReason(route, criteria);
-    if (reason) rejected.push({ routeId: route.routeId, reason });
-    else eligible.push(route);
+    const rejection = rejectionOf(route, criteria);
+    if (rejection) {
+      rejected.push({
+        routeId: route.routeId,
+        ...(route.source?.accountId ? { accountId: route.source.accountId } : {}),
+        ...(route.source?.poolId ? { poolId: route.source.poolId } : {}),
+        ...rejection,
+      });
+    } else eligible.push(route);
   }
   return { eligible, rejected };
 }
 
 const MEDIA_CAPABILITIES = ['image', 'audio', 'video'] as const;
 
+type Rejection = Pick<RouteSelection['rejected'][number], 'reason' | 'clause'>;
+
+function rejectionOf(route: RouteCandidate, criteria: SelectionCriteria): Rejection | null {
+  if (!route.enabled) return { reason: 'disabled' };
+  // Before anything that could be weighed: whether the source may be used at all.
+  const forbidden = supplyRejection(route.source, route.supply, criteria.supply);
+  if (forbidden) return forbidden;
+  const reason = rejectionReason(route, criteria);
+  return reason && { reason };
+}
+
 function rejectionReason(
   route: RouteCandidate,
   criteria: SelectionCriteria,
 ): RouteRejection | null {
-  if (!route.enabled) return 'disabled';
   if (!route.healthy) return 'unhealthy';
   const adapter = criteria.adapters.get(route.providerKind);
   if (!adapter || (criteria.required.includes('embeddings') && !adapter.embed)) return 'no_adapter';
@@ -125,11 +191,13 @@ function rejectionReason(
   if (route.contextWindow !== null && (criteria.contextTokens ?? 0) > route.contextWindow) {
     return 'context_window';
   }
+  const costs = guardedUnitCosts(route);
   if (criteria.maxLandedUnitCosts) {
     // An unknown cost cannot be shown to respect the minimum margin.
-    if (!route.landedUnitCosts) return 'cost_unknown';
-    if (!withinMarginGuard(route.landedUnitCosts, criteria.maxLandedUnitCosts)) return 'margin';
+    if (!costs) return 'cost_unknown';
+    if (!withinMarginGuard(costs, criteria.maxLandedUnitCosts)) return 'margin';
   }
+  if (!costs && route.source?.costBasis === 'FIXED_CAPACITY') return 'cost_unknown';
   return null;
 }
 
@@ -172,6 +240,8 @@ export interface ExecuteOptions {
   signal?: AbortSignal;
   retry?: Partial<RetryPolicy>;
   state?: RouteStateStore;
+  /** Without it capacity-type sources are skipped: nothing is dispatched without a reservation. */
+  supply?: SupplyExecution;
   /** Operator diagnostics; receives the sanitized `UpstreamError.detail` and the cause. */
   onAttemptFailed?: (attempt: RouteAttempt, error: UpstreamError) => void;
 }
@@ -185,6 +255,8 @@ export interface Execution<E extends GatewayEvent> {
   events: AsyncGenerator<E, void, undefined>;
   /** Filled while `events` is consumed; complete once it has ended. */
   attempts: RouteAttempt[];
+  /** The candidate behind each attempt. */
+  routes: ReadonlyMap<RouteAttempt, RouteCandidate>;
 }
 
 /** After the finish reason, how long to wait for a usage report before completing without it. */
@@ -258,31 +330,54 @@ function execute(
   usageAfterAbort?: UsageAfterAbort,
 ): Execution<GatewayEvent> {
   const attempts: RouteAttempt[] = [];
-  return { attempts, events: run(options, open, attempts, usageAfterAbort) };
+  const routes = new Map<RouteAttempt, RouteCandidate>();
+  return { attempts, routes, events: run(options, open, attempts, routes, usageAfterAbort) };
 }
 
 async function* run(
   options: ExecuteOptions,
   open: Open,
   attempts: RouteAttempt[],
+  attemptRoutes: Map<RouteAttempt, RouteCandidate>,
   usageAfterAbort?: UsageAfterAbort,
 ): AsyncGenerator<GatewayEvent, void, undefined> {
-  const { adapters, signal } = options;
+  const { adapters, signal, supply } = options;
   const policy = { ...DEFAULT_RETRY_POLICY, ...options.retry };
   const state = options.state ?? new MemoryRouteStateStore();
   const tries = new Map<string, number>();
+  const refused = new RefusedScopes();
+  /** Attempts that got as far as the adapter; only these count against the retry policy. */
+  let dispatches = 0;
   let lastError: UpstreamError | null = null;
+  const reportFailure = async (
+    route: RouteCandidate,
+    failureClass: SupplyFailureClass,
+    failure: UpstreamError | null,
+  ): Promise<void> => {
+    try {
+      await supply?.onFailure?.(route, failureClass, failure);
+    } catch (error) {
+      supply?.onError?.(route, 'record the failure', error);
+    }
+  };
   let queue = [...options.routes];
 
   for (let round = 0; queue.length > 0; round += 1) {
     const again: { route: RouteCandidate; waitMs: number }[] = [];
     for (const route of queue) {
       if (signal?.aborted) return;
-      if (attempts.length >= policy.maxAttempts) break;
+      if (dispatches >= policy.maxAttempts) break;
       const adapter = adapters.get(route.providerKind);
       if (!adapter) continue;
+      const source = capacitySource(route);
+      // Capacity types run only on an account, with a reservation, and never where the supplier has
+      // already refused this request.
+      if (route.source && isCapacitySupplyType(route.source.supplyType)) {
+        if (!source || !supply || refused.blocks(route)) continue;
+      }
+      const key = routeStateKey(route);
       const lease: RouteLease = {
-        routeId: route.routeId,
+        routeId: key,
         leaseId: `${options.requestId}:${attempts.length}`,
         maxConcurrency: route.maxConcurrency,
         ttlMs: route.totalTimeoutMs + 10_000,
@@ -294,25 +389,48 @@ async function* run(
         return;
       }
 
+      let reservationId: string | null = null;
+      let credentials = route.credentials;
+      if (source && supply) {
+        const sequence = attempts.length;
+        const admission = await admitSource(route, source, supply, {
+          requestId: options.requestId,
+          sequence,
+          signal,
+        });
+        if (admission.kind !== 'admitted') {
+          // Nothing was sent: this says nothing about the supplier's reliability.
+          await state.release(lease, { kind: 'neutral' });
+          if (admission.kind === 'aborted') return;
+          if (admission.kind === 'failed') {
+            const attempt: RouteAttempt = {
+              ...attemptOn(route),
+              result: 'error',
+              reachedProvider: false,
+              capacityReservationId: admission.reservationId,
+              failureClass: admission.failureClass,
+            };
+            attempts.push(attempt);
+            attemptRoutes.set(attempt, route);
+            refused.record(route, admission.failureClass, null);
+            if (admission.failureClass === 'INVALID_CONFIGURATION')
+              await reportFailure(route, admission.failureClass, null);
+          }
+          continue;
+        }
+        ({ reservationId, credentials } = admission);
+      }
+
       const startedAt = performance.now();
       const elapsed = (): number => Math.round(performance.now() - startedAt);
       // Pushed before dispatch and pessimistic by default: if the consumer walks away at any
       // point, the record says "aborted, may have reached the provider".
-      const attempt: RouteAttempt = {
-        routeId: route.routeId,
-        providerId: route.providerId,
-        upstreamModel: route.upstreamModel,
-        startedAt: new Date().toISOString(),
-        firstByteMs: null,
-        totalMs: 0,
-        result: 'aborted',
-        reachedProvider: true,
-        usage: null,
-        landedUnitCosts: route.landedUnitCosts,
-        costVersionId: route.costVersionId,
-      };
+      const attempt = attemptOn(route);
+      if (reservationId !== null) attempt.capacityReservationId = reservationId;
       attempts.push(attempt);
-      tries.set(route.routeId, (tries.get(route.routeId) ?? 0) + 1);
+      attemptRoutes.set(attempt, route);
+      dispatches += 1;
+      tries.set(key, (tries.get(key) ?? 0) + 1);
 
       const controller = new AbortController();
       let outcome: RouteOutcome = { kind: 'neutral' };
@@ -327,7 +445,7 @@ async function* run(
           routeId: route.routeId,
           baseUrl: route.baseUrl,
           upstreamModel: route.upstreamModel,
-          credentials: route.credentials,
+          credentials,
           options: route.options,
           timeoutMs: route.totalTimeoutMs,
           signal: controller.signal,
@@ -417,6 +535,29 @@ async function* run(
           outcome = outcomeOf(failure);
         }
         await state.release(lease, outcome);
+        if (reservationId !== null && supply) {
+          // An answer from the supplier counts even when the caller has left meanwhile.
+          const failureClass =
+            failure && (!signal?.aborted || failure.answeredStatus !== null)
+              ? classifyAttemptFailure(adapter, failure)
+              : null;
+          if (failureClass) attempt.failureClass = failureClass;
+          await settleCapacity(route, supply, {
+            reservationId,
+            reachedProvider: attempt.reachedProvider,
+            definitiveError: !contentStarted && isDefinitive(failure),
+            usage: attempt.usage ?? (finish === null ? null : supply.countedUsage()),
+            ...(failureClass ? { failure: failureClass } : {}),
+            // A signal about parallel requests is not one about a quota window.
+            ...(failureClass === 'QUOTA_EXHAUSTED' && failure?.quotaSignal
+              ? { quotaSignal: failure.quotaSignal }
+              : {}),
+          });
+          if (failureClass) {
+            refused.record(route, failureClass, failure);
+            await reportFailure(route, failureClass, failure);
+          }
+        }
       }
 
       if (finish !== null) {
@@ -431,18 +572,20 @@ async function* run(
         yield { type: 'error', error: toCustomerError(failure) };
         return;
       }
-      lastError = failure;
+      // Missing capacity is not the provider's failure; the customer hears "no eligible route".
+      if (!attempt.failureClass || !SHORTAGES.includes(attempt.failureClass)) lastError = failure;
       // A timed-out request may still be running (and billed) upstream: not repeated there.
       if (
         attempt.result !== 'timeout' &&
-        (tries.get(route.routeId) ?? 0) < policy.maxAttemptsPerRoute
+        !(source && refused.blocks(route)) &&
+        (tries.get(key) ?? 0) < policy.maxAttemptsPerRoute
       ) {
         const waitMs = outcome.kind === 'rate_limited' ? outcome.pauseMs : 0;
         if (waitMs <= policy.maxWaitMs) again.push({ route, waitMs });
       }
     }
 
-    if (again.length === 0 || attempts.length >= policy.maxAttempts) break;
+    if (again.length === 0 || dispatches >= policy.maxAttempts) break;
     const backoff = policy.backoffMs * 2 ** round;
     const jittered = backoff / 2 + (Math.random() * backoff) / 2;
     const shortest = Math.min(...again.map((entry) => entry.waitMs));
@@ -463,6 +606,38 @@ async function* run(
         ),
   };
 }
+
+/** Pessimistic until the outcome is known: "aborted, may have reached the provider". */
+function attemptOn(route: RouteCandidate): RouteAttempt {
+  return {
+    routeId: route.routeId,
+    providerId: route.providerId,
+    upstreamModel: route.upstreamModel,
+    startedAt: new Date().toISOString(),
+    firstByteMs: null,
+    totalMs: 0,
+    result: 'aborted',
+    reachedProvider: true,
+    usage: null,
+    landedUnitCosts: route.landedUnitCosts,
+    costVersionId: route.costVersionId,
+    // A Phase 1 attempt looks exactly as before.
+    ...(route.source?.accountId
+      ? {
+          supplyAccountId: route.source.accountId,
+          costBasis: route.source.costBasis,
+          planningUnitCosts: route.planningUnitCosts ?? null,
+          costRateId: route.costRateId ?? null,
+          capacityReservationId: null,
+          failureClass: null,
+        }
+      : {}),
+  };
+}
+
+/** The supplier answered with an error, rather than not answering in time. */
+const isDefinitive = (failure: UpstreamError | null): boolean =>
+  failure !== null && failure.answeredStatus !== null && failure.attemptResult !== 'timeout';
 
 async function withinGrace<T>(value: Promise<T | null>): Promise<T | null> {
   let timer: NodeJS.Timeout | undefined;

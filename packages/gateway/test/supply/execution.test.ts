@@ -1,0 +1,508 @@
+import { emptyUsage, GatewayError } from '@muxai/contracts';
+import type {
+  CanonicalStreamEvent,
+  CapacityReserveInput,
+  CapacityReserveResult,
+  CapacitySettleInput,
+  ProviderAdapter,
+  ProviderKind,
+  SupplyFailureClass,
+} from '@muxai/contracts';
+import { describe, expect, it } from 'vitest';
+import {
+  executeChat,
+  MemoryRouteStateStore,
+  routeStateKey,
+  UpstreamError,
+} from '../../src/index.ts';
+import type { RouteCandidate, SupplyExecution, UpstreamErrorOptions } from '../../src/index.ts';
+import { drain, request, route, textOf } from '../helpers.ts';
+import { source } from './fixtures.ts';
+
+const usage = { ...emptyUsage('provider'), inputTokens: 3, outputTokens: 2, requests: 1 };
+const counted = { ...emptyUsage('estimated'), inputTokens: 4, outputTokens: 4, requests: 1 };
+
+type Script = (signal: AbortSignal | undefined) => AsyncIterable<CanonicalStreamEvent>;
+const answer: Script = async function* () {
+  yield { type: 'text_delta', text: 'Hi' };
+  yield { type: 'usage', usage };
+  yield { type: 'finish', reason: 'stop' };
+};
+const fail = (
+  failureClass: SupplyFailureClass | null,
+  options: UpstreamErrorOptions = {},
+): Script =>
+  async function* () {
+    yield {
+      type: 'error',
+      error: new UpstreamError('upstream_error', 'The model provider returned an error.', {
+        answeredStatus: 500,
+        ...(failureClass ? { failureClass } : {}),
+        ...options,
+      }),
+    };
+  };
+
+/** Counts how each reservation ends and lets a test script the engine and the supplier. */
+class Bench {
+  calls: string[] = [];
+  reserves: CapacityReserveInput[] = [];
+  settles: CapacitySettleInput[] = [];
+  releases: string[] = [];
+  failures: [string, SupplyFailureClass][] = [];
+  refusals: string[] = [];
+  dispatched: { account: string; credentials: Record<string, string> }[] = [];
+  scripts = new Map<string, Script[]>();
+  reserve: (input: CapacityReserveInput) => CapacityReserveResult | Error = (input) => ({
+    ok: true,
+    reservationId: `cap:${input.source.accountId}:${input.attempt}`,
+    expiresAt: '',
+  });
+  mark = async (): Promise<boolean> => true;
+  credentials = async (id: string): Promise<Record<string, string>> => ({ apiKey: `key-${id}` });
+  recheck: SupplyExecution['recheck'];
+  readonly state = new MemoryRouteStateStore();
+
+  readonly adapter: ProviderAdapter = {
+    kind: 'demo',
+    chat: (_req, ctx) => {
+      const account = ctx.credentials.apiKey?.replace('key-', '') ?? ctx.routeId;
+      this.calls.push(`call:${account}`);
+      this.dispatched.push({ account, credentials: ctx.credentials });
+      return (this.scripts.get(account)?.shift() ?? answer)(ctx.signal);
+    },
+    healthCheck: async () => ({ ok: true, latencyMs: 0 }),
+  };
+
+  execution(): SupplyExecution {
+    return {
+      capacity: {
+        reserve: async (input) => {
+          this.calls.push(`reserve:${input.source.accountId}`);
+          const result = this.reserve(input);
+          if (result instanceof Error) throw result;
+          if (result.ok) this.reserves.push(input);
+          return result;
+        },
+        markDispatched: async () => {
+          this.calls.push('mark');
+          return this.mark();
+        },
+        settle: async (input) => {
+          this.calls.push('settle');
+          this.settles.push(input);
+          return { state: 'SETTLED', usageSource: null, confidence: null };
+        },
+        release: async (id) => {
+          this.calls.push('release');
+          this.releases.push(id);
+        },
+      },
+      credentialsOf: async (id) => {
+        this.calls.push(`credentials:${id}`);
+        return this.credentials(id);
+      },
+      modelId: 'm',
+      workspaceId: 'ws_1',
+      estimate: { requests: 1, inputTokens: 10, maxOutputTokens: 20 },
+      countedUsage: () => counted,
+      onRefused: (_route, reason) => void this.refusals.push(reason),
+      onFailure: async (r, failureClass) =>
+        void this.failures.push([r.source?.accountId ?? '', failureClass]),
+      ...(this.recheck ? { recheck: this.recheck } : {}),
+    };
+  }
+
+  start(
+    routes: RouteCandidate[],
+    signal?: AbortSignal,
+    supply: SupplyExecution | null = this.execution(),
+  ) {
+    return executeChat({
+      routes,
+      adapters: new Map<ProviderKind, ProviderAdapter>([['demo', this.adapter]]),
+      request: request(),
+      requestId: 'req',
+      retry: { backoffMs: 1 },
+      state: this.state,
+      ...(supply ? { supply } : {}),
+      ...(signal ? { signal } : {}),
+    });
+  }
+  async run(routes: RouteCandidate[], signal?: AbortSignal) {
+    const execution = this.start(routes, signal);
+    const events = await drain(execution.events);
+    this.expectBalanced();
+    return { events, attempts: execution.attempts };
+  }
+  /** Exactly one settle or release for every reservation. */
+  expectBalanced(): void {
+    const ended = [...this.settles.map((s) => s.reservationId), ...this.releases].sort();
+    const reserved = this.reserves.map((r) => `cap:${r.source.accountId}:${r.attempt}`).sort();
+    expect(ended).toEqual(reserved);
+  }
+  accounts = () => this.dispatched.map((d) => d.account);
+}
+const errorOf = (events: CanonicalStreamEvent[]) => {
+  const last = events.at(-1);
+  return last?.type === 'error' ? last.error.code : null;
+};
+
+describe('attempts on capacity sources', () => {
+  it('reserves, fetches the credential, marks, calls and settles, in this order', async () => {
+    const bench = new Bench();
+    const { events, attempts } = await bench.run([source('a'), source('b')]);
+    expect(textOf(events)).toBe('Hi');
+    expect(bench.calls).toEqual(['reserve:a', 'credentials:a', 'mark', 'call:a', 'settle']);
+    expect(bench.reserves[0]).toMatchObject({
+      requestId: 'req',
+      attempt: 0,
+      modelId: 'm',
+      workspaceId: 'ws_1',
+      holdForMs: 5_000,
+      source: { accountId: 'a', poolId: 'pool_1' },
+    });
+    expect(bench.settles).toEqual([
+      { reservationId: 'cap:a:0', reachedProvider: true, definitiveError: false, usage },
+    ]);
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]).toMatchObject({
+      result: 'success',
+      supplyAccountId: 'a',
+      costBasis: 'FIXED_CAPACITY',
+      costRateId: 'rate-a',
+      capacityReservationId: 'cap:a:0',
+      failureClass: null,
+      planningUnitCosts: { output: 200n },
+      landedUnitCosts: { output: 0n },
+    });
+  });
+
+  it('settles with the gateway count when a complete answer has no usage', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [
+      async function* () {
+        yield { type: 'text_delta', text: 'Hi' };
+        yield { type: 'finish', reason: 'stop' };
+      },
+    ]);
+    await bench.run([source('a')]);
+    expect(bench.settles[0]?.usage).toEqual(counted);
+  });
+
+  it('goes to the next source on a refusal, without a penalty or an attempt', async () => {
+    const bench = new Bench();
+    bench.reserve = (input) =>
+      input.source.accountId === 'a'
+        ? { ok: false, reason: 'capacity', limitedBy: { kind: 'none' }, resetsAt: null }
+        : { ok: true, reservationId: `cap:b:${input.attempt}`, expiresAt: '' };
+    const { attempts } = await bench.run([source('a'), source('b')]);
+    expect(bench.refusals).toEqual(['capacity']);
+    expect(attempts.map((a) => a.supplyAccountId)).toEqual(['b']);
+    expect(bench.reserves[0]?.attempt).toBe(0);
+    const key = routeStateKey(source('a'));
+    expect((await bench.state.snapshot([key])).get(key)).toMatchObject({
+      samples: 0,
+      failures: 0,
+      inFlight: 0,
+    });
+  });
+
+  it('answers no_eligible_route when every source refuses', async () => {
+    const bench = new Bench();
+    bench.reserve = () => ({
+      ok: false,
+      reason: 'concurrency',
+      limitedBy: { kind: 'none' },
+      resetsAt: null,
+    });
+    const { events, attempts } = await bench.run([source('a'), source('b')]);
+    expect(errorOf(events)).toBe('no_eligible_route');
+    expect(attempts).toEqual([]);
+  });
+
+  it('fails over on a temporary error and settles both attempts', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [fail('TEMPORARY_UPSTREAM')]);
+    const { events, attempts } = await bench.run([source('a'), source('b')]);
+    expect(textOf(events)).toBe('Hi');
+    expect(attempts.map((a) => [a.supplyAccountId, a.result, a.failureClass])).toEqual([
+      ['a', 'error', 'TEMPORARY_UPSTREAM'],
+      ['b', 'success', null],
+    ]);
+    expect(bench.reserves.map((r) => r.attempt)).toEqual([0, 1]);
+    expect(bench.settles[0]).toMatchObject({
+      reachedProvider: true,
+      definitiveError: true,
+      usage: null,
+      failure: 'TEMPORARY_UPSTREAM',
+    });
+  });
+
+  it('retries the same source with a new reservation', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [fail('TEMPORARY_UPSTREAM')]);
+    const { events } = await bench.run([source('a')]);
+    expect(textOf(events)).toBe('Hi');
+    expect(bench.reserves.map((r) => r.attempt)).toEqual([0, 1]);
+  });
+
+  it('releases everything of a call that never left the gateway', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [
+      async function* () {
+        yield {
+          type: 'error',
+          error: new UpstreamError('upstream_error', 'unreachable', { reachedProvider: false }),
+        };
+      },
+    ]);
+    await bench.run([source('a'), source('b')]);
+    expect(bench.settles[0]).toMatchObject({ reachedProvider: false, definitiveError: false });
+  });
+
+  it('does not count a timeout as an answer', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [
+      async function* (signal) {
+        await new Promise((resolve) => signal?.addEventListener('abort', resolve));
+        yield { type: 'finish', reason: 'stop' };
+      },
+    ]);
+    const { attempts } = await bench.run([source('a', {}, { firstContentTimeoutMs: 30 })]);
+    expect(attempts[0]).toMatchObject({ result: 'timeout', failureClass: 'NETWORK_TIMEOUT' });
+    expect(bench.settles).toMatchObject([
+      { reachedProvider: true, definitiveError: false, usage: null },
+    ]);
+  });
+
+  it('settles a stream cut after content once, and does not fail over', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [
+      async function* () {
+        yield { type: 'text_delta', text: 'Hal' };
+        throw new Error('socket closed');
+      },
+    ]);
+    const { events } = await bench.run([source('a'), source('b')]);
+    expect(errorOf(events)).toBe('upstream_error');
+    expect(bench.accounts()).toEqual(['a']);
+    expect(bench.settles).toMatchObject([{ definitiveError: false, usage: null }]);
+  });
+
+  it('settles when the caller aborts and when the consumer walks away', async () => {
+    const slow: Script = async function* (signal) {
+      yield { type: 'text_delta', text: 'a' };
+      await new Promise((resolve) => signal?.addEventListener('abort', resolve));
+    };
+    const aborted = new Bench();
+    aborted.scripts.set('a', [slow]);
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 20);
+    await aborted.run([source('a')], controller.signal);
+    expect(aborted.settles).toMatchObject([{ reachedProvider: true, usage: null }]);
+    expect(aborted.failures).toEqual([]);
+
+    const abandoned = new Bench();
+    abandoned.scripts.set('a', [slow]);
+    for await (const event of abandoned.start([source('a')]).events) {
+      if (event.type === 'text_delta') break;
+    }
+    abandoned.expectBalanced();
+    expect(abandoned.settles).toHaveLength(1);
+  });
+
+  it('gives capacity back when the caller leaves between reservation and dispatch', async () => {
+    for (const step of ['credentials', 'mark'] as const) {
+      const bench = new Bench();
+      const controller = new AbortController();
+      if (step === 'credentials')
+        bench.credentials = async (id) => {
+          controller.abort();
+          return { apiKey: `key-${id}` };
+        };
+      else
+        bench.mark = async () => {
+          controller.abort();
+          return true;
+        };
+      const { attempts, events } = await bench.run([source('a')], controller.signal);
+      expect([attempts, events, bench.dispatched]).toEqual([[], [], []]);
+      if (step === 'credentials') expect(bench.releases).toHaveLength(1);
+      else expect(bench.settles).toMatchObject([{ reachedProvider: false }]);
+    }
+  });
+
+  it('never dispatches on a reservation that is no longer held', async () => {
+    const bench = new Bench();
+    let first = true;
+    bench.mark = async () => {
+      const held = !first;
+      first = false;
+      return held;
+    };
+    const { attempts } = await bench.run([source('a'), source('b')]);
+    expect(bench.accounts()).toEqual(['b']);
+    expect(bench.releases).toEqual(['cap:a:0']);
+    // The number of the lost reservation is not used again.
+    expect(attempts.map((a) => [a.supplyAccountId, a.reachedProvider])).toEqual([
+      ['a', false],
+      ['b', true],
+    ]);
+    expect(bench.reserves.map((r) => r.attempt)).toEqual([0, 1]);
+  });
+
+  it('releases and moves on when the credential cannot be read', async () => {
+    const bench = new Bench();
+    bench.credentials = async (id) => {
+      if (id === 'a') throw new Error('unknown key');
+      return { apiKey: `key-${id}` };
+    };
+    await bench.run([source('a'), source('b')]);
+    expect(bench.releases).toEqual(['cap:a:0']);
+    expect(bench.accounts()).toEqual(['b']);
+    expect(bench.failures).toEqual([['a', 'INVALID_CONFIGURATION']]);
+  });
+
+  it('survives an engine that is down, and still uses the metered route', async () => {
+    const bench = new Bench();
+    bench.reserve = () => new Error('not implemented');
+    const accounts = ['a', 'b', 'c', 'd', 'e'].map((id) => source(id));
+    const { events, attempts } = await bench.run([...accounts, route('metered')]);
+    expect(textOf(events)).toBe('Hi');
+    expect(bench.accounts()).toEqual(['metered']);
+    expect(attempts.filter((a) => a.reachedProvider)).toHaveLength(1);
+  });
+
+  it('uses no capacity source without an engine or without an account', async () => {
+    const bench = new Bench();
+    const bare = source('a');
+    const noAccount = { ...bare, source: { ...bare.source!, accountId: null } };
+    for (const run of [bench.start([bare], undefined, null), bench.start([noAccount])]) {
+      expect(errorOf(await drain(run.events))).toBe('no_eligible_route');
+    }
+    expect(bench.dispatched).toEqual([]);
+  });
+
+  it('repeats the gate before every attempt', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [fail('TEMPORARY_UPSTREAM')]);
+    let checks = 0;
+    bench.recheck = async () => ((checks += 1) > 1 ? { reason: 'agreement_inactive' } : null);
+    const { events } = await bench.run([source('a'), source('b')]);
+    expect(errorOf(events)).toBe('upstream_error');
+    expect(bench.accounts()).toEqual(['a']);
+    expect(bench.refusals).toContain('agreement_inactive');
+  });
+
+  it('leaves metered attempts exactly as they were', async () => {
+    const bench = new Bench();
+    const { attempts } = await bench.run([route('metered')]);
+    expect(bench.calls).toEqual(['call:metered']);
+    expect(Object.keys(attempts[0]!).sort()).toEqual([
+      'costVersionId',
+      'firstByteMs',
+      'landedUnitCosts',
+      'providerId',
+      'reachedProvider',
+      'result',
+      'routeId',
+      'startedAt',
+      'totalMs',
+      'upstreamModel',
+      'usage',
+    ]);
+    expect(routeStateKey(route('metered'))).toBe('metered');
+  });
+});
+
+describe('no way around a refusal of the supplier', () => {
+  const groupMember = (id: string, groups: string[], agreementId = 'agr_1') => {
+    const base = source(id, { quotaGroupIds: groups });
+    return { ...base, source: { ...base.source!, agreementId } };
+  };
+  const routes = () => [
+    groupMember('a', ['g1'], 'agr_1'),
+    groupMember('same-group', ['g1'], 'agr_2'),
+    groupMember('same-agreement', [], 'agr_1'),
+    groupMember('other', ['g9'], 'agr_9'),
+  ];
+
+  it.each(['POLICY_RESTRICTION', 'AUTHENTICATION'] as const)(
+    'after %s only a source outside the group and the agreement is tried',
+    async (failureClass) => {
+      const bench = new Bench();
+      bench.scripts.set('a', [fail(failureClass)]);
+      await bench.run(routes());
+      expect(bench.accounts()).toEqual(['a', 'other']);
+      expect(bench.reserves.map((r) => r.source.accountId)).toEqual(['a', 'other']);
+      expect(bench.failures).toEqual([['a', failureClass]]);
+    },
+  );
+
+  it('after an exhausted group limit no other member is tried', async () => {
+    const quotaSignal = { scope: 'group', resetsAt: null } as const;
+    const bench = new Bench();
+    bench.scripts.set('a', [fail('QUOTA_EXHAUSTED', { quotaSignal })]);
+    await bench.run(routes());
+    expect(bench.accounts()).toEqual(['a', 'same-agreement']);
+    expect(bench.settles[0]).toMatchObject({ failure: 'QUOTA_EXHAUSTED', quotaSignal });
+
+    // Without a recorded group the shared limit is the agreement's.
+    const ungrouped = new Bench();
+    ungrouped.scripts.set('a', [fail('QUOTA_EXHAUSTED', { quotaSignal })]);
+    await ungrouped.run([
+      groupMember('a', []),
+      groupMember('b', []),
+      groupMember('c', [], 'agr_9'),
+    ]);
+    expect(ungrouped.accounts()).toEqual(['a', 'c']);
+  });
+
+  it('after an exhausted account limit another account may serve', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [
+      fail('QUOTA_EXHAUSTED', { quotaSignal: { scope: 'account', resetsAt: null } }),
+    ]);
+    await bench.run(routes());
+    expect(bench.accounts()).toEqual(['a', 'same-group']);
+  });
+
+  it('does not reach a refused account through a second pool', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [fail('SUBSCRIPTION_EXPIRED')]);
+    const { events } = await bench.run([source('a'), source('a', { pool: { poolId: 'pool_2' } })]);
+    expect(bench.accounts()).toEqual(['a']);
+    expect(errorOf(events)).toBe('no_eligible_route');
+  });
+
+  it('blames neither the source nor its scope for an invalid request', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [
+      async function* () {
+        yield {
+          type: 'error',
+          error: new UpstreamError('invalid_request', 'rejected', {
+            failover: false,
+            answeredStatus: 400,
+          }),
+        };
+      },
+    ]);
+    const { events } = await bench.run(routes());
+    expect(errorOf(events)).toBe('invalid_request');
+    expect(bench.failures).toEqual([]);
+    expect(bench.settles[0]).not.toHaveProperty('failure');
+  });
+});
+
+it('a broken report of a failure does not break the request', async () => {
+  const bench = new Bench();
+  bench.scripts.set('a', [fail('AUTHENTICATION')]);
+  const supply: SupplyExecution = {
+    ...bench.execution(),
+    onFailure: () => Promise.reject(new GatewayError('internal_error', 'down')),
+  };
+  const run = bench.start([source('a'), route('metered')], undefined, supply);
+  expect(textOf(await drain(run.events))).toBe('Hi');
+});

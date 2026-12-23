@@ -56,6 +56,8 @@ import {
   type Execution,
   type GatewayEvent,
   type MediaEvent,
+  type RouteCandidate,
+  type RouteSelection,
 } from '@muxai/gateway';
 import { describeError } from '../../common/logging/redact.ts';
 import { ADAPTERS } from './adapters.provider.ts';
@@ -68,6 +70,9 @@ import {
 } from './request-log.service.ts';
 import { RoutingSettingsService } from './routing-settings.service.ts';
 import { RouteStateService } from './state/route-state.service.ts';
+import { SupplyAttemptsService } from './supply/supply-attempts.service.ts';
+import { SupplyOrderService } from './supply/supply-order.service.ts';
+import { SupplySourcesService, type ExpandedRoutes } from './supply/supply-sources.service.ts';
 
 /** Output bound for models whose maximum is not configured. */
 const DEFAULT_MAX_OUTPUT_TOKENS = 4_096;
@@ -135,6 +140,9 @@ export class OrchestratorService {
     private readonly rateLimits: RateLimitService,
     private readonly routing: RoutingSettingsService,
     private readonly state: RouteStateService,
+    private readonly sources: SupplySourcesService,
+    private readonly supplyOrder: SupplyOrderService,
+    private readonly supplyAttempts: SupplyAttemptsService,
   ) {}
 
   async estimate(
@@ -285,9 +293,14 @@ export class OrchestratorService {
     const releaseTokens = (): Promise<void> => this.rateLimits.reconcile(ticket, 0);
 
     let authorization: Authorization;
+    let expanded: ExpandedRoutes;
     try {
+      expanded = await this.sources.expand(model, {
+        workspaceId: principal.workspaceId,
+        surface: surface === 'api' || surface === 'batch' ? 'api' : 'studio',
+      });
       // Without any usable route there is no point in holding the customer's credit.
-      this.eligibleRoutes(plan, null);
+      this.eligibleRoutes(plan, expanded, null);
       await this.requests.open({
         requestId,
         principal,
@@ -321,6 +334,7 @@ export class OrchestratorService {
     // From here on the reservation must be settled or released on every path, including the
     // consumer abandoning this generator.
     let attempts: RouteAttempt[] = [];
+    let attemptRoutes: Execution<GatewayEvent>['routes'] = new Map();
     let finish: FinishReason | null = null;
     let failure: GatewayError | null = null;
     let firstContentMs: number | null = null;
@@ -354,6 +368,7 @@ export class OrchestratorService {
           {
             ...failures.get(attempt),
             supplierCost: meter(attempt, model.routes),
+            ...poolOf(attemptRoutes.get(attempt)),
           } satisfies AttemptNote,
         ]),
       );
@@ -385,18 +400,34 @@ export class OrchestratorService {
     };
 
     try {
-      const eligible = this.eligibleRoutes(plan, authorization.maxLandedUnitCosts);
-      const routes = rankRoutes(eligible, {
-        weights: await this.routing.get(),
-        snapshots: await this.state.snapshot(eligible.map((route) => route.routeId)),
-        estimate,
-      });
+      const eligible = this.eligibleRoutes(plan, expanded, authorization.maxLandedUnitCosts);
+      const metered = eligible.filter((route) => route.source?.costBasis !== 'FIXED_CAPACITY');
+      const capacity = eligible.filter((route) => route.source?.costBasis === 'FIXED_CAPACITY');
+      // Capacity that is already paid for comes before supply that costs money per request.
+      const routes = [
+        ...(await this.supplyOrder.order(capacity, principal.workspaceId)),
+        ...rankRoutes(metered, {
+          weights: await this.routing.get(),
+          snapshots: await this.state.snapshot(metered.map((route) => route.routeId)),
+          estimate,
+        }),
+      ];
+      const supply =
+        capacity.length === 0
+          ? null
+          : this.supplyAttempts.execution({
+              requestId,
+              criteria: expanded.criteria,
+              estimate,
+              countedUsage: () => plan.fallbackUsage(output.tokens),
+            });
       await this.requests.dispatching(requestId, authorization.reservationId);
       const execution = plan.execute({
         routes,
         adapters: this.adapters,
         requestId,
         state: this.state,
+        ...(supply ? { supply } : {}),
         ...(signal ? { signal } : {}),
         onAttemptFailed: (attempt, error) => {
           failures.set(attempt, {
@@ -409,6 +440,7 @@ export class OrchestratorService {
         },
       });
       attempts = execution.attempts;
+      attemptRoutes = execution.routes;
 
       for await (const event of execution.events) {
         switch (event.type) {
@@ -553,17 +585,19 @@ export class OrchestratorService {
 
   private eligibleRoutes(
     { model, required, contextTokens }: Plan,
+    { routes, criteria }: ExpandedRoutes,
     maxLandedUnitCosts: Authorization['maxLandedUnitCosts'],
   ): CatalogRoute[] {
-    const { eligible, rejected } = selectRoutes(model.routes, {
+    const { eligible, rejected } = selectRoutes(routes, {
       adapters: this.adapters,
       required,
       maxLandedUnitCosts,
       contextTokens,
+      supply: criteria,
     });
-    const usable = model.routes.filter(
-      (route) => route.configured && eligible.some(({ routeId }) => routeId === route.routeId),
-    );
+    // One route may be several candidates, so they are matched as objects.
+    const chosen = new Set<RouteCandidate>(eligible);
+    const usable = routes.filter((route) => route.configured && chosen.has(route));
     if (usable.length > 0) return usable;
     if (eligible.length > 0) {
       throw new GatewayError(
@@ -572,7 +606,7 @@ export class OrchestratorService {
       );
     }
     this.logger.warn(
-      `model=${model.id} no eligible route: ${rejected.map((r) => `${r.routeId}=${r.reason}`).join(' ') || 'none configured'}`,
+      `model=${model.id} no eligible route: ${rejected.map(describeRejection).join(' ') || 'none configured'}`,
     );
     throw new GatewayError(
       'no_eligible_route',
@@ -656,12 +690,20 @@ function limitError({ allowed: _allowed, ...details }: Refusal, tokens: number):
   );
 }
 
+/** For the operator's log only; the customer hears nothing about sources. */
+const describeRejection = (r: RouteSelection['rejected'][number]): string =>
+  `${r.routeId}${r.accountId ? `/${r.accountId}` : ''}=${r.reason}${r.clause ? `(${r.clause})` : ''}`;
+
+const poolOf = (route: RouteCandidate | undefined): { poolId?: string } =>
+  route?.source?.poolId ? { poolId: route.source.poolId } : {};
+
 /**
  * What the attempt used up of the supplier's credit, for the balance estimate shown to operators.
  * Customer accounting never reads this. `null` = the supplier may have charged, amount unknown.
  */
 function meter(attempt: RouteAttempt, routes: readonly CatalogRoute[]): bigint | null {
-  if (!attempt.reachedProvider) return 0n;
+  // Fixed-price capacity draws on no credit balance.
+  if (!attempt.reachedProvider || attempt.costBasis === 'FIXED_CAPACITY') return 0n;
   if (!attempt.usage) return attempt.result === 'rate_limited' ? 0n : null;
   const prices = routes.find((route) => route.routeId === attempt.routeId)?.supplierPrices;
   return prices ? supplierCost(attempt.usage, prices) : null;

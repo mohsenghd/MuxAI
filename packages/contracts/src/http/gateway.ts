@@ -27,6 +27,8 @@
 //   GET    /api/admin/providers/:id                     -> ProviderDto
 //   PATCH  /api/admin/providers/:id                     updateProviderSchema -> ProviderDto
 //          Changing the origin of baseUrl removes the stored credentials and disables the provider.
+//          409 PROVIDER_IN_USE_BY_SUPPLY while supply accounts have credentials for it;
+//          503 SUPPLY_USAGE_UNKNOWN when that cannot be checked.
 //   PUT    /api/admin/providers/:id/credentials         setCredentialsSchema -> ProviderDto (write-only secret)
 //   DELETE /api/admin/providers/:id/credentials         -> ProviderDto (also disables it)
 //   POST   /api/admin/providers/:id/check               -> ProviderCheckDto (calls the provider's model list now)
@@ -52,7 +54,7 @@
 //
 // Error codes (besides VALIDATION_ERROR, NOT_FOUND, FORBIDDEN)
 //   400 PROVIDER_KIND_UNAVAILABLE, DESTINATION_NOT_ALLOWED (details.reason), UNKNOWN_CREDENTIAL_FIELD,
-//       UNKNOWN_LIMIT_TARGET
+//       UNKNOWN_LIMIT_TARGET, AGREEMENT_PER_ACCOUNT (capacity types take the account's agreement)
 //   409 PROVIDER_NOT_CONFIGURED (enable without credentials), PROVIDER_NAME_TAKEN, MODEL_EXISTS,
 //       ROUTE_EXISTS, ROUTE_COST_MISSING (enable a route without a cost), DEMO_FIXTURE (a demo
 //       provider, model or route cannot be changed that way), LIMIT_EXISTS
@@ -60,6 +62,7 @@ import { z } from 'zod';
 import { isoDateTime } from './common.ts';
 import { RATE_LIMIT_WINDOWS } from '../billing.ts';
 import { MEDIA_OPERATIONS, PROVIDER_KINDS } from '../gateway.ts';
+import { SUPPLY_TYPES } from '../supply.ts';
 import { moneyStringSchema, nonNegativeMoneyStringSchema, usdAmountInputSchema } from '../money.ts';
 
 const count = z.number().int().nonnegative();
@@ -278,6 +281,11 @@ export const providerDtoSchema = z.object({
     detail: z.string().nullable(),
   }),
   balance: providerBalanceDtoSchema,
+  /** Capacity types route only through supply accounts and need no credentials here. */
+  supplyType: z.enum(SUPPLY_TYPES),
+  supplierId: z.string().nullable(),
+  /** Metered supply only: while attached, the agreement gates every request. */
+  supplyAgreementId: z.string().nullable(),
   routeCount: count,
   createdAt: isoDateTime,
   updatedAt: isoDateTime,
@@ -330,6 +338,8 @@ export type ProviderOptions = z.infer<typeof providerOptionsSchema>;
 
 const providerName = z.string().trim().min(1).max(100);
 const dateOnly = z.iso.date();
+const supplyReference = z.string().trim().min(1).max(64).nullable();
+
 export const createProviderSchema = z.object({
   kind: providerKindSchema,
   name: providerName,
@@ -337,6 +347,9 @@ export const createProviderSchema = z.object({
   options: providerOptionsSchema.default({}),
   renewalDate: dateOnly.nullable().default(null),
   lowBalanceThreshold: usdAmountInputSchema.nullable().default(null),
+  supplyType: z.enum(SUPPLY_TYPES).default('DIRECT_METERED'),
+  supplierId: supplyReference.default(null),
+  supplyAgreementId: supplyReference.default(null),
 });
 export type CreateProvider = z.infer<typeof createProviderSchema>;
 
@@ -347,6 +360,9 @@ export const updateProviderSchema = z.object({
   enabled: z.boolean().optional(),
   renewalDate: dateOnly.nullable().optional(),
   lowBalanceThreshold: usdAmountInputSchema.nullable().optional(),
+  supplyType: z.enum(SUPPLY_TYPES).optional(),
+  supplierId: supplyReference.optional(),
+  supplyAgreementId: supplyReference.optional(),
 });
 export type UpdateProvider = z.infer<typeof updateProviderSchema>;
 

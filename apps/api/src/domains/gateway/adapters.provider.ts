@@ -6,6 +6,7 @@ import {
   createDemoAdapter,
   createGeminiAdapter,
   createOpenAiCompatibleAdapter,
+  createSyntheticSubscriptionAdapter,
   createVertexAdapter,
   type AdapterRegistry,
 } from '@muxai/gateway';
@@ -23,7 +24,10 @@ const OPENAI_COMPATIBLE = [
 
 export const ADAPTERS = Symbol.for('muxai.gateway.Adapters');
 
-/** The demo adapter does not exist in LIVE mode, so no route can reach it whatever the data says. */
+/**
+ * The demo adapter and the synthetic supplier do not exist in LIVE mode, so no route can reach them
+ * whatever the data says.
+ */
 export function createAdapterRegistry(env: Pick<Env, 'MUXAI_MODE'>): AdapterRegistry {
   const mode = env.MUXAI_MODE;
   const adapters: ProviderAdapter[] = [
@@ -33,6 +37,8 @@ export function createAdapterRegistry(env: Pick<Env, 'MUXAI_MODE'>): AdapterRegi
     createBedrockAdapter({ mode }),
     createVertexAdapter({ mode }),
   ];
-  if (env.MUXAI_MODE === 'demo') adapters.push(createDemoAdapter());
+  if (env.MUXAI_MODE === 'demo') {
+    adapters.push(createDemoAdapter(), createSyntheticSubscriptionAdapter({ mode }));
+  }
   return new Map<ProviderKind, ProviderAdapter>(adapters.map((adapter) => [adapter.kind, adapter]));
 }

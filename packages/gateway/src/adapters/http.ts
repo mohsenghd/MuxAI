@@ -12,6 +12,8 @@ export interface HttpAdapterConfig {
   kind?: ProviderKind;
   /** Test seam for DNS. */
   lookup?: HostLookup;
+  /** Reads what a supplier's error answer says beyond its status, for example quota headers. */
+  readError?: (response: Response, error: UpstreamError) => UpstreamError;
 }
 
 const MAX_ERROR_BODY = 16 * 1024;
@@ -66,7 +68,10 @@ export function openCall(ctx: UpstreamContext, config: HttpAdapterConfig): Upstr
       const url = await endpoint(ctx, path, config);
       const request = typeof init === 'function' ? await init(new URL(url)) : init;
       const response = await fetch(url, { ...request, redirect: 'manual', signal });
-      if (!response.ok) throw await errorFromResponse(response);
+      if (!response.ok) {
+        const error = await errorFromResponse(response);
+        throw config.readError?.(response, error) ?? error;
+      }
       return response;
     },
   };
@@ -171,6 +176,7 @@ export async function errorFromResponse(response: Response): Promise<UpstreamErr
     const seconds = Number(response.headers.get('retry-after'));
     return new UpstreamError('upstream_error', 'The model provider is temporarily at capacity.', {
       attemptResult: 'rate_limited',
+      answeredStatus: status,
       detail,
       ...(Number.isFinite(seconds) && seconds > 0 ? { retryAfterSeconds: Math.ceil(seconds) } : {}),
     });
@@ -182,6 +188,7 @@ export async function errorFromResponse(response: Response): Promise<UpstreamErr
       'The model provider rejected the request as invalid.',
       {
         failover: false,
+        answeredStatus: status,
         detail,
       },
     );
@@ -189,10 +196,14 @@ export async function errorFromResponse(response: Response): Promise<UpstreamErr
   if (status === 408 || status === 504) {
     return new UpstreamError('upstream_timeout', 'The model provider did not respond in time.', {
       attemptResult: 'timeout',
+      answeredStatus: status,
       detail,
     });
   }
-  return new UpstreamError('upstream_error', 'The model provider returned an error.', { detail });
+  return new UpstreamError('upstream_error', 'The model provider returned an error.', {
+    answeredStatus: status,
+    detail,
+  });
 }
 
 /**

@@ -3,7 +3,9 @@ import type {
   GatewayErrorCode,
   GatewayErrorDetails,
   NormalizedUsage,
+  QuotaSignal,
   RouteAttempt,
+  SupplyFailureClass,
 } from '@muxai/contracts';
 
 export interface UpstreamErrorOptions {
@@ -23,6 +25,11 @@ export interface UpstreamErrorOptions {
    * documentation or its answer says so). Absent = unknown: the hold waits for review.
    */
   knownUsage?: NormalizedUsage;
+  /** Status of the supplier's own error answer; absent when the supplier did not answer. */
+  answeredStatus?: number;
+  /** What the supplier said, when its protocol says so precisely. Set by supply adapters. */
+  failureClass?: SupplyFailureClass;
+  quotaSignal?: QuotaSignal;
   cause?: unknown;
 }
 
@@ -37,6 +44,9 @@ export class UpstreamError extends GatewayError {
   readonly detail: string | undefined;
   readonly affectsHealth: boolean;
   readonly knownUsage: NormalizedUsage | null;
+  readonly answeredStatus: number | null;
+  readonly failureClass: SupplyFailureClass | null;
+  readonly quotaSignal: QuotaSignal | null;
 
   constructor(code: GatewayErrorCode, message: string, options: UpstreamErrorOptions = {}) {
     const details: GatewayErrorDetails = {};
@@ -50,6 +60,9 @@ export class UpstreamError extends GatewayError {
     this.detail = options.detail;
     this.affectsHealth = options.affectsHealth ?? this.failover;
     this.knownUsage = options.knownUsage ?? null;
+    this.answeredStatus = options.answeredStatus ?? null;
+    this.failureClass = options.failureClass ?? null;
+    this.quotaSignal = options.quotaSignal ?? null;
     if (options.cause !== undefined) this.cause = options.cause;
   }
 }

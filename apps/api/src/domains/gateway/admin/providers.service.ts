@@ -14,6 +14,7 @@ import type {
   ProviderDto,
   ProviderKind,
   ProviderStatus,
+  SupplyType,
   SetCredentials,
   UpdateProvider,
 } from '@muxai/contracts';
@@ -24,9 +25,11 @@ import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { ENV } from '../../../common/tokens.ts';
 import { ADAPTERS } from '../adapters.provider.ts';
+import { isCapacityProvider } from '../catalog.service.ts';
 import { credentialHint, type CredentialVault } from '../credential-vault.ts';
 import { DemoCatalogService } from '../demo-catalog.service.ts';
 import { hasRequiredCredentials, PROVIDER_KIND_LIST } from '../provider-kinds.ts';
+import { SupplyPorts } from '../supply/supply-ports.service.ts';
 import { CREDENTIAL_VAULT } from '../tokens.ts';
 import { AuditedChanges, type Note } from './audited-changes.service.ts';
 import { ProviderBalanceService } from './provider-balance.service.ts';
@@ -60,6 +63,7 @@ export class ProvidersService {
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(ADAPTERS) private readonly adapters: AdapterRegistry,
     @Inject(CREDENTIAL_VAULT) private readonly vault: CredentialVault,
+    private readonly supply: SupplyPorts,
   ) {}
 
   async list(): Promise<ProviderDto[]> {
@@ -83,6 +87,7 @@ export class ProvidersService {
       );
     }
     const baseUrl = await this.allowedUrl(input.baseUrl);
+    assertAgreementPlace(input);
     const provider = await uniqueOr(
       'PROVIDER_NAME_TAKEN',
       'A provider with this name exists.',
@@ -99,6 +104,9 @@ export class ProvidersService {
                 input.lowBalanceThreshold === null
                   ? null
                   : usdDecimalToNano(input.lowBalanceThreshold),
+              supplyType: input.supplyType,
+              supplierId: input.supplierId,
+              supplyAgreementId: input.supplyAgreementId,
             },
           });
           await note({
@@ -109,6 +117,9 @@ export class ProvidersService {
               kind: input.kind,
               name: input.name,
               baseUrl,
+              supplyType: input.supplyType,
+              supplierId: input.supplierId,
+              supplyAgreementId: input.supplyAgreementId,
             },
           });
           return created;
@@ -125,16 +136,34 @@ export class ProvidersService {
       'A provider with this name exists.',
       () =>
         this.change(principal, id, async (tx, current, note) => {
-          if (current.kind === 'demo' && (baseUrl !== undefined || input.options !== undefined))
+          const changesSupply =
+            input.supplyType !== undefined || input.supplyAgreementId !== undefined;
+          if (
+            current.kind === 'demo' &&
+            (baseUrl !== undefined || input.options !== undefined || changesSupply)
+          )
             throw demoFixture();
+          const supply = {
+            supplyType: input.supplyType ?? current.supplyType,
+            supplyAgreementId:
+              input.supplyAgreementId === undefined
+                ? current.supplyAgreementId
+                : input.supplyAgreementId,
+          };
+          if (changesSupply) assertAgreementPlace(supply);
           // A stored key must never be sent to a server it was not entered for.
           const moved =
             baseUrl !== undefined && new URL(baseUrl).origin !== new URL(current.baseUrl).origin;
+          if (moved) await this.assertNoSupplyCredentials(current);
           const options = input.options
             ? defined(input.options)
             : (current.options as Record<string, unknown>);
           const enabled = moved ? false : (input.enabled ?? current.enabled);
-          if (enabled && !hasRequiredCredentials(current.kind, options, storedFields(current))) {
+          if (
+            enabled &&
+            !isCapacityProvider(supply) &&
+            !hasRequiredCredentials(current.kind, options, storedFields(current))
+          ) {
             throw notConfigured();
           }
           const updated = await tx.gatewayProvider.update({
@@ -147,6 +176,9 @@ export class ProvidersService {
                 enabled: input.enabled,
                 renewalDate: mapSent(input.renewalDate, (date) => new Date(date)),
                 lowBalanceThreshold: mapSent(input.lowBalanceThreshold, usdDecimalToNano),
+                supplyType: input.supplyType,
+                supplierId: input.supplierId,
+                supplyAgreementId: input.supplyAgreementId,
               }),
               ...(baseUrl !== undefined || input.options ? UNKNOWN_HEALTH : {}),
               ...(moved ? NO_CREDENTIALS : {}),
@@ -297,7 +329,10 @@ export class ProvidersService {
   status(provider: GatewayProvider): ProviderStatus {
     if (!this.adapters.has(provider.kind as ProviderKind)) return 'unavailable';
     const options = provider.options as Record<string, unknown>;
-    if (!hasRequiredCredentials(provider.kind, options, storedFields(provider)))
+    if (
+      !isCapacityProvider(provider) &&
+      !hasRequiredCredentials(provider.kind, options, storedFields(provider))
+    )
       return 'not_configured';
     if (!provider.enabled) return 'disabled';
     return provider.healthStatus === 'UNHEALTHY' ? 'unhealthy' : 'ready';
@@ -349,6 +384,31 @@ export class ProvidersService {
     });
   }
 
+  /**
+   * The provider's own key is removed when it moves. The keys of supply accounts belong to the
+   * inventory, so the move is refused until they are gone there, and also when the inventory
+   * cannot say. Without an inventory there are no such keys, except perhaps for capacity supply.
+   */
+  private async assertNoSupplyCredentials(provider: GatewayProvider): Promise<void> {
+    const { directory } = this.supply;
+    if (!directory && !isCapacityProvider(provider)) return;
+    const usage = await directory?.providerUsage(provider.id).catch(() => null);
+    if (!usage) {
+      throw new AppError(
+        503,
+        'SUPPLY_USAGE_UNKNOWN',
+        'It cannot be checked whether supply credentials exist for this provider. Try again later.',
+      );
+    }
+    if (usage.credentials > 0) {
+      throw AppError.conflict(
+        'PROVIDER_IN_USE_BY_SUPPLY',
+        'Supply accounts have credentials for this address. Remove them before moving the provider.',
+        { accounts: usage.accounts, credentials: usage.credentials },
+      );
+    }
+  }
+
   private async allowedUrl(value: string, providerId?: string): Promise<string> {
     if (providerId && (await this.find(providerId)).kind === 'demo') throw demoFixture();
     try {
@@ -379,7 +439,7 @@ export class ProvidersService {
       name: provider.name,
       baseUrl: provider.baseUrl,
       enabled: provider.enabled,
-      demo: provider.kind === 'demo',
+      demo: provider.kind === 'demo' || provider.kind === 'synthetic_subscription',
       status: this.status(provider),
       credentials: {
         configured: provider.encryptedCredentials !== null,
@@ -395,6 +455,9 @@ export class ProvidersService {
         detail: provider.healthDetail,
       },
       balance,
+      supplyType: provider.supplyType as SupplyType,
+      supplierId: provider.supplierId,
+      supplyAgreementId: provider.supplyAgreementId,
       routeCount,
       createdAt: provider.createdAt.toISOString(),
       updatedAt: provider.updatedAt.toISOString(),
@@ -417,6 +480,19 @@ function mapSent<T, R>(value: T | null | undefined, map: (value: T) => R): R | n
 
 function userOf(principal: Principal): string | null {
   return principal.kind === 'session' ? principal.userId : null;
+}
+
+/** An agreement attached to a capacity provider would be ignored, so it is refused. */
+function assertAgreementPlace(input: {
+  supplyType: string;
+  supplyAgreementId: string | null;
+}): void {
+  if (input.supplyAgreementId !== null && isCapacityProvider(input)) {
+    throw AppError.badRequest(
+      'AGREEMENT_PER_ACCOUNT',
+      'Capacity supply takes its agreement from the supply account.',
+    );
+  }
 }
 
 const demoFixture = (): AppError =>

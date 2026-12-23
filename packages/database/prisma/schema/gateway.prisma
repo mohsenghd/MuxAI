@@ -97,6 +97,13 @@ model GatewayProvider {
   lowBalanceThreshold  BigInt?             @map("low_balance_threshold")
   /// Start of the current low-balance episode; null while the balance is sufficient.
   lowBalanceSince      DateTime?           @map("low_balance_since") @db.Timestamptz(3)
+  /// Supplier of the supply inventory; null for a provider without one. Plain ID, no relation.
+  supplierId           String?             @map("supplier_id")
+  /// SupplyType from @muxai/contracts; validated in code. Capacity types route only through accounts.
+  supplyType           String              @default("DIRECT_METERED") @map("supply_type")
+  /// Metered supply only: an attached agreement gates every request. Capacity types take the
+  /// agreement of the account.
+  supplyAgreementId    String?             @map("supply_agreement_id")
   createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -104,6 +111,7 @@ model GatewayProvider {
   creditEntries ProviderCreditEntry[]
   healthChecks  ProviderHealthCheck[]
 
+  @@index([supplierId])
   @@map("gateway_providers")
 }
 
@@ -307,32 +315,41 @@ model GatewayRequest {
 
 /// One upstream attempt of a request. Route and provider IDs are historical snapshots.
 model GatewayAttempt {
-  id              String               @id @default(cuid())
-  requestId       String               @map("request_id")
-  sequence        Int
-  routeId         String               @map("route_id")
-  providerId      String               @map("provider_id")
-  upstreamModel   String               @map("upstream_model")
-  costVersionId   String?              @map("cost_version_id")
-  startedAt       DateTime             @map("started_at") @db.Timestamptz(3)
-  firstByteMs     Int?                 @map("first_byte_ms")
-  totalMs         Int                  @map("total_ms")
-  result          GatewayAttemptResult
-  reachedProvider Boolean              @map("reached_provider")
+  id                    String               @id @default(cuid())
+  requestId             String               @map("request_id")
+  sequence              Int
+  routeId               String               @map("route_id")
+  providerId            String               @map("provider_id")
+  upstreamModel         String               @map("upstream_model")
+  costVersionId         String?              @map("cost_version_id")
+  startedAt             DateTime             @map("started_at") @db.Timestamptz(3)
+  firstByteMs           Int?                 @map("first_byte_ms")
+  totalMs               Int                  @map("total_ms")
+  result                GatewayAttemptResult
+  reachedProvider       Boolean              @map("reached_provider")
   /// NormalizedUsage as reported by the provider; null when none arrived.
-  usage           Json?
+  usage                 Json?
   /// Gateway error code and sanitized detail of a failed attempt.
-  errorCode       String?              @map("error_code")
-  errorDetail     String?              @map("error_detail")
+  errorCode             String?              @map("error_code")
+  errorDetail           String?              @map("error_detail")
   /// nUSD at supplier prices, for the supplier balance estimate only; null = not metered.
   /// Customer accounting uses billing's own records.
-  supplierCost    BigInt?              @map("supplier_cost")
+  supplierCost          BigInt?              @map("supplier_cost")
+  /// Supply account that served the attempt; null for provider-level supply.
+  supplyAccountId       String?              @map("supply_account_id")
+  poolId                String?              @map("pool_id")
+  /// CostBasis from @muxai/contracts.
+  costBasis             String               @default("METERED") @map("cost_basis")
+  capacityReservationId String?              @map("capacity_reservation_id")
+  /// SupplyFailureClass from @muxai/contracts; null for metered supply and successes.
+  failureClass          String?              @map("failure_class")
 
   request GatewayRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
 
   @@unique([requestId, sequence])
   @@index([routeId, startedAt])
   @@index([providerId, startedAt])
+  @@index([supplyAccountId, startedAt])
   @@map("gateway_attempts")
 }
 

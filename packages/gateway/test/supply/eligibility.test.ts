@@ -1,0 +1,172 @@
+import type { ProviderAdapter, SupplyWorkspaceProfile } from '@muxai/contracts';
+import { describe, expect, it } from 'vitest';
+import { createDemoAdapter, selectRoutes, supplyRejection } from '../../src/index.ts';
+import type { RouteCandidate, SupplyCriteria } from '../../src/index.ts';
+import { COSTS, route } from '../helpers.ts';
+import { agreement, criteria, NOW, source, view, workspace, ZERO } from './fixtures.ts';
+import type { ViewOptions } from './fixtures.ts';
+
+const reasonOf = (
+  options: ViewOptions = {},
+  profile: Partial<SupplyWorkspaceProfile> = {},
+  request: Partial<SupplyCriteria> = {},
+) => {
+  const candidate = source('a', options);
+  const facts = view('a', options);
+  return (
+    supplyRejection(
+      candidate.source,
+      { workspace: workspace(profile), agreement: facts.agreement, view: facts },
+      criteria(request),
+    )?.reason ?? 'ok'
+  );
+};
+
+describe('supply eligibility', () => {
+  it('leaves metered supply without an agreement alone', () => {
+    expect(supplyRejection(undefined, undefined, undefined)).toBeNull();
+    expect(supplyRejection(undefined, undefined, criteria())).toBeNull();
+  });
+
+  it('never lets a capacity type through without its facts', () => {
+    const { source: ref, supply } = source('a');
+    expect(supplyRejection(ref, undefined, criteria())?.reason).toBe('agreement_inactive');
+    expect(supplyRejection(ref, 'unavailable', criteria())?.reason).toBe('agreement_inactive');
+    expect(supplyRejection(ref, supply, undefined)?.reason).toBe('agreement_inactive');
+    expect(
+      supplyRejection(
+        ref,
+        { workspace: workspace(), agreement: agreement(), view: null },
+        criteria(),
+      )?.reason,
+    ).toBe('agreement_inactive');
+  });
+
+  it('gates metered supply that has an agreement attached', () => {
+    const metered = {
+      ...source('a').source!,
+      accountId: null,
+      supplyType: 'WHOLESALE_METERED' as const,
+    };
+    const gate = (status: 'APPROVED' | 'SUSPENDED') =>
+      supplyRejection(
+        metered,
+        { workspace: workspace(), agreement: agreement({ status }), view: null },
+        criteria(),
+      );
+    expect(gate('APPROVED')).toBeNull();
+    expect(gate('SUSPENDED')).toEqual({ reason: 'agreement_inactive', clause: 'status' });
+    expect(supplyRejection(metered, 'unavailable', criteria())?.reason).toBe('agreement_inactive');
+  });
+
+  it.each([
+    ['ACTIVE', 'ok'],
+    ['LIMITED', 'ok'],
+    ['EXPIRING', 'ok'],
+    ['DEGRADED', 'account_state'],
+    ['READY', 'account_state'],
+    ['PENDING_VERIFICATION', 'account_state'],
+    ['QUOTA_EXHAUSTED', 'account_state'],
+    ['SUSPENDED', 'account_state'],
+    ['ARCHIVED', 'account_state'],
+  ] as const)('account state %s', (accountState, expected) => {
+    expect(reasonOf({ accountState })).toBe(expected);
+  });
+
+  it('account switches and health', () => {
+    expect(reasonOf({ accountState: 'DEGRADED', pool: { allowDegraded: true } })).toBe('ok');
+    expect(reasonOf({ routingEnabled: false })).toBe('account_state');
+    expect(reasonOf({ hasCredential: false })).toBe('account_state');
+  });
+
+  it('needs a current paid term', () => {
+    expect(reasonOf({ termEndsAt: null })).toBe('expired');
+    expect(reasonOf({ termEndsAt: NOW.toISOString() })).toBe('expired');
+    expect(reasonOf({ termEndsAt: 'unreadable' })).toBe('expired');
+    expect(reasonOf({ termEndsAt: new Date(NOW.getTime() + 1).toISOString() })).toBe('ok');
+  });
+
+  it('pool rules', () => {
+    expect(reasonOf({ pool: { poolStatus: 'PAUSED' } })).toBe('pool_closed');
+    expect(reasonOf({ pool: { memberEnabled: false } })).toBe('pool_closed');
+    expect(reasonOf({ pool: { authorizedWorkspaceIds: ['ws_2'] } })).toBe('pool_workspace');
+    expect(reasonOf({ pool: { authorizedWorkspaceIds: ['ws_1'] } })).toBe('ok');
+    expect(reasonOf({ pool: { modelIds: ['other'] } })).toBe('capability');
+    expect(reasonOf({ supportedModelIds: [] })).toBe('capability');
+    expect(reasonOf({ supportedModelIds: ['synthetic-chat'] })).toBe('ok');
+  });
+
+  it('dedicated capacity never serves another workspace', () => {
+    const refused = 'not_dedicated_to_workspace';
+    const every = ['DEDICATED_ONLY', 'DEDICATED_WITH_SHARED_FALLBACK', 'SHARED_ONLY'] as const;
+    for (const dedicatedMode of every) {
+      expect(reasonOf({ dedicatedWorkspaceId: 'ws_2' }, { dedicatedMode })).toBe(refused);
+      expect(reasonOf({ pool: { dedicatedWorkspaceId: 'ws_2' } }, { dedicatedMode })).toBe(refused);
+      expect(
+        reasonOf(
+          { dedicatedWorkspaceId: 'ws_2', pool: { sharedOverflowAllowed: true } },
+          { dedicatedMode },
+        ),
+      ).toBe(refused);
+      // Bought for one workspace but assigned to nobody.
+      expect(reasonOf({ supplyType: 'DEDICATED_CAPACITY' }, { dedicatedMode })).toBe(refused);
+    }
+    const overflow = { pool: { dedicatedWorkspaceId: 'ws_2', sharedOverflowAllowed: true } };
+    expect(reasonOf(overflow)).toBe('ok');
+    expect(reasonOf({ ...overflow, supplyType: 'DEDICATED_CAPACITY' })).toBe('ok');
+  });
+
+  it('follows the dedicated mode of the workspace', () => {
+    const own = { dedicatedWorkspaceId: 'ws_1' };
+    const refused = 'not_dedicated_to_workspace';
+    expect(reasonOf(own, { dedicatedMode: 'DEDICATED_ONLY' })).toBe('ok');
+    expect(reasonOf({}, { dedicatedMode: 'DEDICATED_ONLY' })).toBe(refused);
+    expect(reasonOf(own, { dedicatedMode: 'DEDICATED_WITH_SHARED_FALLBACK' })).toBe('ok');
+    expect(reasonOf({}, { dedicatedMode: 'DEDICATED_WITH_SHARED_FALLBACK' })).toBe('ok');
+    expect(reasonOf(own, { dedicatedMode: 'SHARED_ONLY' })).toBe(refused);
+    expect(supplyRejection(undefined, undefined, criteria({ dedicatedOnly: true }))?.reason).toBe(
+      refused,
+    );
+  });
+});
+
+describe('selection of capacity sources', () => {
+  const adapters = new Map([['demo', createDemoAdapter() as ProviderAdapter]] as const);
+  const select = (routes: RouteCandidate[], max: typeof COSTS | null = COSTS) =>
+    selectRoutes(routes, {
+      adapters,
+      required: [],
+      maxLandedUnitCosts: max,
+      supply: criteria(),
+    });
+
+  it('names account, pool and clause of a refusal', () => {
+    const { rejected } = select([
+      source('a', { agreement: agreement({ apiDistributionAllowed: false }) }),
+    ]);
+    expect(rejected).toEqual([
+      {
+        routeId: 'r',
+        accountId: 'a',
+        poolId: 'pool_1',
+        reason: 'agreement_scope',
+        clause: 'api_distribution',
+      },
+    ]);
+  });
+
+  it('guards the margin on planning rate plus incremental fees', () => {
+    const planning = { ...COSTS, output: COSTS.output - 1n };
+    const at = (output: bigint) =>
+      source('a', {}, { planningUnitCosts: planning, landedUnitCosts: { ...ZERO, output } });
+    expect(select([at(1n)]).eligible).toHaveLength(1);
+    expect(select([at(2n)]).rejected[0]?.reason).toBe('margin');
+  });
+
+  it('refuses an unknown planning rate even when no guard applies', () => {
+    const unknown = source('a', {}, { planningUnitCosts: null, landedUnitCosts: null });
+    expect(select([unknown]).rejected[0]?.reason).toBe('cost_unknown');
+    expect(select([unknown], null).rejected[0]?.reason).toBe('cost_unknown');
+    expect(select([route('metered', { landedUnitCosts: null })], null).eligible).toHaveLength(1);
+  });
+});

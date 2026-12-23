@@ -4,9 +4,11 @@ import type { Env } from '@muxai/config';
 import {
   ACCESS_PORT,
   CLOCK,
+  isCapacitySupplyType,
   mediaSupportSchema,
   PRICING_PORT,
   PROVIDER_KINDS,
+  SUPPLY_TYPES,
 } from '@muxai/contracts';
 import type {
   AccessPort,
@@ -18,6 +20,7 @@ import type {
   Principal,
   RouteCost,
   RouteCostPort,
+  SupplySourceRef,
   UnitPrices,
 } from '@muxai/contracts';
 import type { AiModel, GatewayProvider, ProviderRoute, RouteCostVersion } from '@muxai/database';
@@ -49,6 +52,7 @@ export const overridesSchema = z.partialRecord(
 );
 const objectSchema = z.record(z.string(), z.unknown());
 const providerKindSchema = z.enum(PROVIDER_KINDS);
+const supplyTypeSchema = z.enum(SUPPLY_TYPES);
 
 export interface CatalogModel {
   id: string;
@@ -172,6 +176,7 @@ export class CatalogService implements RouteCostPort {
       },
       orderBy: [{ modelId: 'asc' }, { priority: 'asc' }, { id: 'asc' }],
       include: {
+        provider: { select: { supplyType: true } },
         costVersions: {
           where: { effectiveFrom: { lte: this.clock.now() } },
           orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
@@ -179,10 +184,11 @@ export class CatalogService implements RouteCostPort {
         },
       },
     });
-    return routes.map(({ id, modelId, costVersions: [cost] }) => ({
+    return routes.map(({ id, modelId, provider, costVersions: [cost] }) => ({
       routeId: id,
       modelId,
-      landedUnitCosts: cost ? toUnitCosts(cost) : null,
+      // Fixed-price capacity has a planning rate per account instead of a cost per route.
+      landedUnitCosts: cost && !isCapacityProvider(provider) ? toUnitCosts(cost) : null,
     }));
   }
 
@@ -204,6 +210,30 @@ export class CatalogService implements RouteCostPort {
   }
 }
 
+/** Capacity bought for a fixed price: routes only through supply accounts, never directly. */
+export function isCapacityProvider(provider: Pick<GatewayProvider, 'supplyType'>): boolean {
+  const type = supplyTypeSchema.safeParse(provider.supplyType);
+  return type.success && isCapacitySupplyType(type.data);
+}
+
+/** `undefined` = plain metered supply without an agreement, exactly as in Phase 1. */
+function sourceOf(route: RouteRow): SupplySourceRef | undefined {
+  const { provider } = route;
+  const type = supplyTypeSchema.safeParse(provider.supplyType);
+  if (!type.success) return undefined; // the route is disabled below
+  const capacity = isCapacitySupplyType(type.data);
+  if (!capacity && provider.supplyAgreementId === null) return undefined;
+  return {
+    routeId: route.id,
+    providerId: provider.id,
+    accountId: null,
+    poolId: null,
+    agreementId: capacity ? null : provider.supplyAgreementId,
+    supplyType: type.data,
+    costBasis: capacity ? 'FIXED_CAPACITY' : 'METERED',
+  };
+}
+
 function toCandidate(
   route: RouteRow,
   model: AiModel,
@@ -217,7 +247,8 @@ function toCandidate(
     if (overrides[key] === false) capabilities[key] = false;
   }
   const kind = providerKindSchema.safeParse(route.provider.kind);
-  const cost = route.costVersions[0];
+  const source = sourceOf(route);
+  const cost = isCapacityProvider(route.provider) ? undefined : route.costVersions[0];
   const options = effectiveOptions(
     route.provider.kind,
     objectSchema.parse(route.provider.options),
@@ -233,7 +264,11 @@ function toCandidate(
     configured: hasRequiredCredentials(route.provider.kind, options, credentials),
     options,
     priority: route.priority,
-    enabled: route.enabled && route.provider.enabled && kind.success,
+    enabled:
+      route.enabled &&
+      route.provider.enabled &&
+      kind.success &&
+      supplyTypeSchema.safeParse(route.provider.supplyType).success,
     healthy: route.provider.healthStatus !== 'UNHEALTHY',
     capabilities,
     contextWindow: route.contextWindow ?? model.contextWindow,
@@ -244,6 +279,7 @@ function toCandidate(
     landedUnitCosts: cost ? toUnitCosts(cost) : null,
     costVersionId: cost?.id ?? null,
     supplierPrices: cost ? supplierPricesOf(cost) : null,
+    ...(source ? { source } : {}),
   };
 }
 

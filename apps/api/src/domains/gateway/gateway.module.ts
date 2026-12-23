@@ -38,6 +38,11 @@ import { OpenAiController } from './openai.controller.ts';
 import { OrchestratorService } from './orchestrator.service.ts';
 import { RequestLogService } from './request-log.service.ts';
 import { RoutingSettingsService } from './routing-settings.service.ts';
+import { SupplyAttemptsService } from './supply/supply-attempts.service.ts';
+import { SupplyOrderService } from './supply/supply-order.service.ts';
+import { SupplyPorts } from './supply/supply-ports.service.ts';
+import { SupplySourcesService } from './supply/supply-sources.service.ts';
+import { SyntheticCatalogService } from './synthetic-catalog.service.ts';
 import { GeminiController } from './gemini.controller.ts';
 import { ConfigVersionService } from './state/config-version.service.ts';
 import { GatewayRedis } from './state/gateway-redis.ts';
@@ -66,7 +71,12 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
       useFactory: (env: Env) => CredentialVault.fromEnv(env),
     },
     DemoCatalogService,
+    SyntheticCatalogService,
     CatalogService,
+    SupplyPorts,
+    SupplySourcesService,
+    SupplyOrderService,
+    SupplyAttemptsService,
     RequestLogService,
     AuditedChanges,
     RoutingSettingsService,
@@ -89,8 +99,17 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
     { provide: ROUTE_COST_PORT, useExisting: CatalogService },
     { provide: RATE_LIMIT_PORT, useExisting: RateLimitService },
   ],
-  // CREDENTIAL_VAULT is exported for the supply inventory (contracts: CREDENTIAL_VAULT_PORT).
-  exports: [GATEWAY_CLIENT, GATEWAY_DISPATCH, RATE_LIMIT_PORT, ROUTE_COST_PORT, CREDENTIAL_VAULT],
+  exports: [
+    GATEWAY_CLIENT,
+    GATEWAY_DISPATCH,
+    RATE_LIMIT_PORT,
+    ROUTE_COST_PORT,
+    // For the supply inventory (contracts: CREDENTIAL_VAULT_PORT).
+    CREDENTIAL_VAULT,
+    // For supply/routing, the other half of this owner's work.
+    ADAPTERS,
+    RouteStateService,
+  ],
 })
 export class GatewayDomainModule implements OnModuleInit {
   onModuleInit(): void {

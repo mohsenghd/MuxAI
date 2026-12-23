@@ -196,3 +196,21 @@ Known limitations: no reasoning capability in the model record; the usage list d
 ## NOVA report — Persian demo image line
 
 - Type and size are worded in Persian with the Latin type and the number in directional isolates; checked by eye in an RTL page. Gateway tests: 216 passed.
+
+## NOVA report — Phase 2 Wave 1: supply sources in the router
+
+- `packages/gateway/src/supply/`: agreement gate, eligibility, RR/WRR/priority, pool ordering, admission and settlement
+  per attempt, synthetic adapter (demo only), adapter template, synthetic catalog. One router: candidates have a `source`.
+- API: `domains/gateway/supply/` (ports looked up lazily, source expansion, order, enforcement),
+  `SyntheticCatalogService.ensure()` (nothing calls it yet: seed), `domains/supply/routing/` (health, connection,
+  pool policies), `sql/30-routing.sql`, new columns in `gateway.prisma`, two tables in `supply-routing.prisma`.
+- Provider origin change refused while supply credentials exist or that cannot be checked.
+- Decisions: port missing or failing = capacity ineligible, metered untouched; attempt numbers whose reservation was
+  made but not dispatched are used up; capacity is ordered before metered; default strategy round robin; the router
+  feeds route state itself, `SupplyHealthPort.report` is only for outcomes seen elsewhere (else counted twice).
+- Slice proven with all real ports in process (`test/supply/routing/slice.test.ts`), not yet over ports 4000/4500.
+- Traps: new accounts have routing off; a uniform token rate must stay below the cached-input price or the margin guard
+  refuses; suites with a fake engine must delete their attempts (capacity invariant 4 reports them).
+- Tests: gateway 313 passed; API `test/supply/routing` 42, `test/gateway` 127, `test/limits` 22 passed.
+- Not done (Wave 2): incident screens, decision storage, simulator, nine more strategies, hybrid policies, policy API,
+  `permittedRoutingStrategies`.

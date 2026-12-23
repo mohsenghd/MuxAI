@@ -15,10 +15,12 @@ import type {
   UpdateRoute,
 } from '@muxai/contracts';
 import { Prisma } from '@muxai/database';
+import { SYNTHETIC_MODEL_PREFIX } from '@muxai/gateway';
 import type { AiModel, ProviderRoute, RouteCostVersion } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import {
   capabilitiesSchema,
+  isCapacityProvider,
   mediaOf,
   overridesSchema,
   supplierPricesOf,
@@ -93,7 +95,9 @@ export class CatalogAdminService {
     ]);
     if (!provider) throw AppError.notFound('Provider not found');
     // A real model name must not be answered by the demo provider, nor the other way round.
-    if (model.demo !== (provider.kind === 'demo')) throw demoFixture();
+    const synthetic = provider.kind === 'synthetic_subscription';
+    if (model.demo !== (provider.kind === 'demo' || synthetic)) throw demoFixture();
+    if (model.id.startsWith(SYNTHETIC_MODEL_PREFIX) !== synthetic) throw demoFixture();
     const { modelId, providerId, upstreamModel, disabledCapabilities, options, ...fields } = input;
     const id = await uniqueOr(
       'ROUTE_EXISTS',
@@ -125,7 +129,7 @@ export class CatalogAdminService {
 
   async updateRoute(principal: Principal, id: string, input: UpdateRoute): Promise<AdminRouteDto> {
     const current = await this.getRoute(id);
-    if (input.enabled && !current.currentCost) {
+    if (input.enabled && !current.currentCost && !(await this.isCapacityRoute(id))) {
       throw AppError.conflict(
         'ROUTE_COST_MISSING',
         'Record the cost of this route before enabling it.',
@@ -236,6 +240,15 @@ export class CatalogAdminService {
     });
     if (!route) throw AppError.notFound('Route not found');
     return toRouteDto(route);
+  }
+
+  /** Its cost is the planning rate of each supply account, not a cost of the route. */
+  private async isCapacityRoute(id: string): Promise<boolean> {
+    const route = await this.prisma.client.providerRoute.findUnique({
+      where: { id },
+      select: { provider: { select: { supplyType: true } } },
+    });
+    return route !== null && isCapacityProvider(route.provider);
   }
 
   /** Latest cost version already in effect. */

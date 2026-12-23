@@ -2,7 +2,7 @@
 // and the principal resolver other domains own.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Global, Module } from '@nestjs/common';
+import { Global, Module, type Type } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import type { Redis } from 'ioredis';
@@ -38,7 +38,7 @@ import type {
   UnitPrices,
   WorkspaceCredit,
 } from '@muxai/contracts';
-import { DEMO_MODELS } from '@muxai/gateway';
+import { DEMO_MODELS, SYNTHETIC_MODELS } from '@muxai/gateway';
 import { PrincipalResolver } from '../../src/common/auth/principal-resolver.ts';
 import { CommonModule } from '../../src/common/common.module.ts';
 import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
@@ -244,10 +244,9 @@ class FakePricing implements PricingPort {
     modelIds: string[],
   ): Promise<Map<string, UnitPrices>> {
     return new Map(
-      DEMO_MODELS.filter((m) => modelIds.includes(m.id) && !this.unpriced.has(m.id)).map((m) => [
-        m.id,
-        m.suggestedPrices,
-      ]),
+      [...DEMO_MODELS, ...SYNTHETIC_MODELS]
+        .filter((m) => modelIds.includes(m.id) && !this.unpriced.has(m.id))
+        .map((m) => [m.id, m.suggestedPrices]),
     );
   }
 }
@@ -284,7 +283,13 @@ export interface Harness {
 }
 
 export async function startHarness(
-  options: { mode?: Env['MUXAI_MODE']; keepData?: boolean } = {},
+  options: {
+    mode?: Env['MUXAI_MODE'];
+    keepData?: boolean;
+    env?: Partial<Env>;
+    /** Further modules, for example the supply areas. */
+    imports?: Type[];
+  } = {},
 ): Promise<Harness> {
   const billing = new FakeBilling();
   const access = new FakeAccess();
@@ -314,9 +319,9 @@ export async function startHarness(
   })
   class FakePortsModule {}
 
-  const env: Env = { ...loadEnv(), MUXAI_MODE: options.mode ?? 'demo' };
+  const env: Env = { ...loadEnv(), ...options.env, MUXAI_MODE: options.mode ?? 'demo' };
   const moduleRef = await Test.createTestingModule({
-    imports: [CommonModule, FakePortsModule, GatewayDomainModule],
+    imports: [CommonModule, FakePortsModule, GatewayDomainModule, ...(options.imports ?? [])],
   })
     .overrideProvider(ENV)
     .useValue(env)

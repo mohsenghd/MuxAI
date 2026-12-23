@@ -1183,8 +1183,16 @@ export type CapacityInvariantDto = z.infer<typeof capacityInvariantSchema>;
 //   POST   expenses/:id/reverse      reverseSupplyExpenseSchema -> SupplyExpenseDto (the reversal)
 //   GET    cost-rates?accountId&modelId&current   page of SupplyCostRateDto, newest first
 //   POST   cost-rates                createSupplyCostRateSchema -> SupplyCostRateDto[] (one version)
-//   GET    accounts/:id/economics?termId&asOf   -> SupplyAccountEconomicsDto
+//   GET    accounts/:id/economics?termId&asOf&targetMarginBps   -> SupplyAccountEconomicsDto
+//   GET    accounts/:id/allocations?period=YYYY-MM   -> SupplyPeriodAllocationDto (default: this month)
+//          Fixed cost of a UTC month split over models and customers. PROVISIONAL until a job closes it.
+//   GET    economics/summary?groupBy&from&to         -> SupplyEconomicsSummaryDto (default: this month)
 //   GET    economics/reconciliation  -> SupplyReconciliationDto (zero differences is the invariant)
+//   GET    overview                  -> SupplyOverviewDto
+//   GET    margin/breaches?accountId&modelId         -> SupplyMarginBreachesDto
+//          Sources whose cost is above what a price list allows. The router refuses them for it.
+//   GET    procurement/plan?horizonDays&reserveBps   -> SupplyProcurementPlanDto
+//          Advice only: nothing is bought or renewed.
 //
 // Nothing is ever edited: a wrong expense is reversed and recorded again; a cost rate is replaced
 // by a new version, and requests already served keep the version they were served with.
@@ -1381,15 +1389,32 @@ export const supplyAccountEconomicsQuerySchema = z.object({
   termId: supplyId.optional(),
   /** Now by default; not in the future, because a forecast is not a result. */
   asOf: isoDateTime.optional(),
+  /** For `targets`. Default: the platform's target margin. */
+  targetMarginBps: z.coerce.number().int().min(0).max(9_999).optional(),
 });
 export type SupplyAccountEconomicsQuery = z.infer<typeof supplyAccountEconomicsQuerySchema>;
+
+export const supplyCapacityFigureSchema = z.object({
+  definitionId: z.string(),
+  unit: z.enum(QUOTA_UNITS),
+  allowance: wholeAmountStringSchema,
+  consumed: wholeAmountStringSchema,
+  reserved: wholeAmountStringSchema,
+  remaining: wholeAmountStringSchema,
+  utilizationBps: z.number().int(),
+  resetsAt: isoDateTime.nullable(),
+  usageSource: z.enum(USAGE_SOURCES),
+  confidence: z.enum(USAGE_CONFIDENCE),
+  stale: z.boolean(),
+});
+export type SupplyCapacityFigureDto = z.infer<typeof supplyCapacityFigureSchema>;
 
 export const supplyAccountEconomicsSchema = z.object({
   accountId: z.string(),
   accountName: z.string().nullable(),
   termId: z.string().nullable(),
   asOf: z.string(),
-  /** Recorded results up to `asOf`. Forecasts will be a separate `forecast` object (Wave 2). */
+  /** Recorded results up to `asOf`. */
   actual: z.object({
     /** Purchases and renewals. */
     purchaseCost: moneyStringSchema,
@@ -1413,7 +1438,65 @@ export const supplyAccountEconomicsSchema = z.object({
     returnOnCostBps: z.number().int().nullable(),
     /** Requests whose usage fee on this account is still unknown. */
     pendingCostRecords: z.number().int(),
+    /** Input, cache and output tokens the account processed, failed attempts included. */
+    consumedTokens: wholeAmountStringSchema,
+    /** Attempts that reached the supplier without a usable usage figure: not in `consumedTokens`. */
+    unknownUsageAttempts: z.number().int(),
+    /** Recognized expense per 1M consumed tokens; `null` without tokens. */
+    costPerMillionTokens: moneyStringSchema.nullable(),
+    /** Attributed net revenue per 1M consumed tokens; `null` without tokens. */
+    revenuePerMillionTokens: moneyStringSchema.nullable(),
   }),
+  /** Net revenue the recorded cost asks for. Not a forecast of what will come in. */
+  targets: z.object({
+    /** Total landed cost. */
+    breakEvenRevenue: moneyStringSchema,
+    targetMarginBps: z.number().int(),
+    /** `null` when refunds exceed the cost. */
+    targetRevenue: moneyStringSchema.nullable(),
+  }),
+  /** Use of the term's allowance, from MuxAI's own metering. `null` without a term or rate card. */
+  utilization: z
+    .object({
+      termId: z.string(),
+      unit: z.enum(QUOTA_UNITS),
+      allowance: wholeAmountStringSchema,
+      /** The next three are `null` when this unit cannot be measured from usage. */
+      consumed: wholeAmountStringSchema.nullable(),
+      remaining: wholeAmountStringSchema.nullable(),
+      utilizationBps: z.number().int().nullable(),
+      usageSource: z.enum(USAGE_SOURCES),
+      confidence: z.enum(USAGE_CONFIDENCE),
+    })
+    .nullable(),
+  /** Quota windows of the capacity engine now. `null` for a past `asOf`, or without an answer. */
+  capacity: z
+    .object({
+      admits: z.boolean(),
+      confidence: z.enum(USAGE_CONFIDENCE),
+      /** The window with the least headroom; `null` when no quota is defined. */
+      governing: supplyCapacityFigureSchema.nullable(),
+    })
+    .nullable(),
+  /** Estimates at the pace of the trailing days. `null` when nothing can be said yet. */
+  forecast: z
+    .object({
+      basis: z.literal('TRAILING_DAILY_AVERAGE'),
+      termId: z.string(),
+      termEndsAt: isoDateTime,
+      observedFrom: isoDateTime,
+      daysRemaining: z.number().int(),
+      averageDailyTokens: wholeAmountStringSchema,
+      /** Allowance left over at the end of the term, in the unit of `utilization`. */
+      estimatedUnusedUnits: wholeAmountStringSchema.nullable(),
+      estimatedUnusedBps: z.number().int().nullable(),
+      projectedRevenue: moneyStringSchema,
+      projectedGrossProfit: moneyStringSchema,
+      projectedGrossMarginBps: z.number().int().nullable(),
+    })
+    .nullable(),
+  /** Why `forecast` is `null`. */
+  forecastUnavailable: z.enum(['NO_CURRENT_TERM', 'NOT_ENOUGH_DATA']).nullable(),
   /** Planning figures. Never part of an expense or of the profit above. */
   planning: z.object({
     /** Served usage at the planning rate. */
@@ -1431,6 +1514,7 @@ export const SUPPLY_RECONCILIATION_CHECKS = [
   'term_landed_cost',
   'expense_request_reference',
   'allocated_cost_as_expense',
+  'period_allocation',
 ] as const;
 export const supplyReconciliationSchema = z.object({
   ok: z.boolean(),
@@ -1446,3 +1530,301 @@ export const supplyReconciliationSchema = z.object({
   ),
 });
 export type SupplyReconciliationDto = z.infer<typeof supplyReconciliationSchema>;
+
+export const supplyAllocationQuerySchema = z.object({
+  /** UTC month; default: the current one. Not in the future. */
+  period: z
+    .string()
+    .regex(/^20\d{2}-(0[1-9]|1[0-2])$/, 'must be YYYY-MM')
+    .optional(),
+});
+export type SupplyAllocationQuery = z.infer<typeof supplyAllocationQuerySchema>;
+
+export const supplyPeriodAllocationSchema = z.object({
+  accountId: z.string(),
+  accountName: z.string().nullable(),
+  periodStart: isoDateTime,
+  /** Exclusive. */
+  periodEnd: isoDateTime,
+  /** PROVISIONAL = computed now, up to now; CLOSED = stored and final. */
+  state: z.enum(['PROVISIONAL', 'CLOSED']),
+  closedAt: isoDateTime.nullable(),
+  /**
+   * Fixed cost to split. A cost recorded for a month that was closed before belongs to the next
+   * open month. Always the sum of the lines and `unusedCapacityCost`.
+   */
+  recognizedExpense: moneyStringSchema,
+  /** Unit of `consumedUnits`. PLANNING_VALUE = nano-USD at the planning rate, for unmeasurable units. */
+  unit: z.enum([...QUOTA_UNITS, 'PLANNING_VALUE']),
+  lines: z.array(
+    z.object({
+      modelId: z.string(),
+      workspaceId: z.string(),
+      consumedUnits: wholeAmountStringSchema,
+      allocatedCost: nonNegativeMoneyStringSchema,
+      /** Paid credit net of refunds; as it was at the close for a closed month. */
+      attributedRevenue: moneyStringSchema,
+    }),
+  ),
+  /** What no usage carries. Never spread over requests. Negative when refunds exceed the cost. */
+  unusedCapacityCost: moneyStringSchema,
+});
+export type SupplyPeriodAllocationDto = z.infer<typeof supplyPeriodAllocationSchema>;
+
+export const SUPPLY_SUMMARY_GROUPS = ['supplier', 'agreement', 'pool', 'account', 'model'] as const;
+export const supplyEconomicsSummaryQuerySchema = z
+  .object({
+    groupBy: z.enum(SUPPLY_SUMMARY_GROUPS).default('supplier'),
+    /** Inclusive; default: the start of the current UTC month. */
+    from: isoDateTime.optional(),
+    /** Exclusive; default: now. Not in the future. */
+    to: isoDateTime.optional(),
+  })
+  .refine((q) => !q.from || !q.to || Date.parse(q.from) < Date.parse(q.to), {
+    message: 'from must precede to',
+    path: ['from'],
+  });
+export type SupplyEconomicsSummaryQuery = z.output<typeof supplyEconomicsSummaryQuerySchema>;
+
+const supplyResultFigures = {
+  /** Fixed payments made in the range, whatever they pay for. Cash, not expense. */
+  procurementPaid: moneyStringSchema,
+  /** Fixed cost recognized as an expense in the range. */
+  recognizedExpense: moneyStringSchema,
+  /** Per-use fees: invoiced ones and those metered on each request. */
+  incrementalExpense: moneyStringSchema,
+  attributedNetRevenue: moneyStringSchema,
+  /** Not revenue. */
+  promoUsage: moneyStringSchema,
+  /** Information only, not revenue. */
+  subscriptionUsageValue: moneyStringSchema,
+  /** After the fixed cost. An upper bound while `pendingCostRecords` is not 0. */
+  grossProfit: moneyStringSchema,
+  /** `null` without revenue, and while a cost is pending. */
+  grossMarginBps: z.number().int().nullable(),
+  pendingCostRecords: z.number().int(),
+  consumedTokens: wholeAmountStringSchema,
+};
+export const supplyEconomicsRowSchema = z.object({
+  /**
+   * GROUP: `key` names a supplier, agreement, pool, account or model. The other lines keep the total
+   * complete without counting anything twice: accounts in no pool or in several, fixed cost no usage
+   * carries (by model only), and cost recorded for an agreement or not tied to one row.
+   */
+  line: z.enum(['GROUP', 'NO_POOL', 'SEVERAL_POOLS', 'UNUSED_CAPACITY', 'NOT_ATTRIBUTED']),
+  key: z.string().nullable(),
+  /** `null` when no name is available. */
+  label: z.string().nullable(),
+  ...supplyResultFigures,
+});
+export type SupplyEconomicsRowDto = z.infer<typeof supplyEconomicsRowSchema>;
+export const supplyEconomicsSummarySchema = z.object({
+  groupBy: z.enum(SUPPLY_SUMMARY_GROUPS),
+  from: isoDateTime,
+  to: isoDateTime,
+  /** Always the sum of the rows. By model, `pendingCostRecords` may be spread over several rows. */
+  totals: z.object(supplyResultFigures),
+  rows: z.array(supplyEconomicsRowSchema),
+});
+export type SupplyEconomicsSummaryDto = z.infer<typeof supplyEconomicsSummarySchema>;
+
+export const supplyOverviewSchema = z.object({
+  asOf: isoDateTime,
+  accounts: z.object({
+    /** Capacity accounts in a routable state with a paid term running now. */
+    active: z.number().int(),
+    /** Of the active ones: ending within 14 days, or marked EXPIRING. */
+    expiring: z.number().int(),
+    /** Not archived, in state DEGRADED or under an open enforcement hold. */
+    degraded: z.number().int(),
+    degradedAccountIds: z.array(z.string()),
+  }),
+  /** `null` = the capacity engine gives no answer. */
+  capacity: z
+    .object({
+      /**
+       * Active accounts by the unit of their tightest quota window; a window several accounts share
+       * counts once. Units are never added to each other.
+       */
+      byUnit: z.array(
+        z.object({
+          unit: z.enum(QUOTA_UNITS),
+          accounts: z.number().int(),
+          allowance: wholeAmountStringSchema,
+          consumed: wholeAmountStringSchema,
+          reserved: wholeAmountStringSchema,
+          available: wholeAmountStringSchema,
+          utilizationBps: z.number().int().nullable(),
+          /** The weakest among the windows. */
+          usageSource: z.enum(USAGE_SOURCES),
+          confidence: z.enum(USAGE_CONFIDENCE),
+        }),
+      ),
+      /** Active accounts without any quota: their capacity is unknown, and they do not route. */
+      accountsWithoutQuota: z.number().int(),
+    })
+    .nullable(),
+  /** Results of the current UTC month to date. */
+  month: z.object({ from: isoDateTime, ...supplyResultFigures }),
+  forecast: z.object({
+    basis: z.literal('TRAILING_DAILY_AVERAGE'),
+    /** How long the available capacity lasts at the pace of the last days. */
+    capacityReserve: z.array(
+      z.object({
+        unit: z.enum(QUOTA_UNITS),
+        available: wholeAmountStringSchema,
+        /** `null` when the unit cannot be measured from usage. */
+        averageDailyUnits: wholeAmountStringSchema.nullable(),
+        /** Whole days; `null` without consumption. Ignores windows that reset before then. */
+        daysOfCover: z.number().int().nullable(),
+      }),
+    ),
+  }),
+});
+export type SupplyOverviewDto = z.infer<typeof supplyOverviewSchema>;
+
+export const supplyMarginBreachQuerySchema = z.object({
+  accountId: supplyId.optional(),
+  modelId: supplyId.optional(),
+});
+export type SupplyMarginBreachQuery = z.infer<typeof supplyMarginBreachQuerySchema>;
+export const supplyMarginBreachSchema = z.object({
+  accountId: z.string(),
+  accountName: z.string().nullable(),
+  modelId: z.string(),
+  agreementId: z.string(),
+  supplierId: z.string(),
+  costRateId: z.string(),
+  /** Enabled routes of the model through this account. `null` = the gateway does not say which. */
+  routeIds: z.array(z.string()).nullable(),
+  /** Price lists on which the source is refused; others still use it. */
+  prices: z
+    .array(
+      z.object({
+        scope: z.enum(['PUBLIC', 'RESELLER', 'WORKSPACE']),
+        workspaceId: z.string().nullable(),
+        targetMarginBps: z.number().int(),
+        /** Largest volume discount that can apply; it is already taken off the limits below. */
+        discountBps: z.number().int(),
+        dimensions: z
+          .array(
+            z.object({
+              dimension: z.string(),
+              /** Planning rate plus usage fee. */
+              unitCost: nonNegativeMoneyStringSchema,
+              /** Highest cost that still meets the target margin. */
+              maximumUnitCost: nonNegativeMoneyStringSchema,
+            }),
+          )
+          .min(1),
+      }),
+    )
+    .min(1),
+});
+export type SupplyMarginBreachDto = z.infer<typeof supplyMarginBreachSchema>;
+export const supplyMarginBreachesSchema = z.object({
+  checkedAt: isoDateTime,
+  breaches: z.array(supplyMarginBreachSchema),
+});
+export type SupplyMarginBreachesDto = z.infer<typeof supplyMarginBreachesSchema>;
+
+export const supplyProcurementPlanQuerySchema = z.object({
+  horizonDays: z.coerce.number().int().min(1).max(365).default(30),
+  /** Capacity to keep beyond the expected demand. */
+  reserveBps: z.coerce.number().int().min(0).max(10_000).default(2_000),
+});
+export type SupplyProcurementPlanQuery = z.output<typeof supplyProcurementPlanQuerySchema>;
+
+const planFactorStatus = z.enum(['APPLIED', 'NOT_ENOUGH_DATA', 'NOT_AVAILABLE']);
+export const supplyProcurementGroupSchema = z.object({
+  /** Interchangeable subscriptions: one supplier, one plan, one allowance unit. */
+  supplierId: z.string(),
+  supplierName: z.string(),
+  planId: z.string().nullable(),
+  planName: z.string().nullable(),
+  accountIds: z.array(z.string()),
+  /** `null` = no rate card states an allowance: nothing can be recommended. */
+  unit: z.enum(QUOTA_UNITS).nullable(),
+  /** Result of the recorded history of these accounts, to date. */
+  history: z.object({
+    recognizedExpense: moneyStringSchema,
+    incrementalExpense: moneyStringSchema,
+    attributedNetRevenue: moneyStringSchema,
+    grossProfit: moneyStringSchema,
+    grossMarginBps: z.number().int().nullable(),
+    pendingCostRecords: z.number().int(),
+  }),
+  /** Estimates. */
+  forecast: z.object({
+    averageDailyUnits: wholeAmountStringSchema.nullable(),
+    demandUnits: wholeAmountStringSchema.nullable(),
+    /** Paid and authorized allowance inside the horizon, times the target utilization. */
+    availableUnits: wholeAmountStringSchema.nullable(),
+    requiredUnits: wholeAmountStringSchema.nullable(),
+    shortageUnits: wholeAmountStringSchema.nullable(),
+    /** Available and not expected to be used. */
+    unusedUnits: wholeAmountStringSchema.nullable(),
+  }),
+  recommendation: z.object({
+    /** Subscriptions to buy or renew for the horizon; `null` = cannot be computed. */
+    quantity: z.number().int().nullable(),
+    expectedCost: nonNegativeMoneyStringSchema.nullable(),
+    unavailable: z.enum(['NO_RATE_CARD', 'UNIT_NOT_MEASURABLE', 'NOT_ENOUGH_DATA']).nullable(),
+    inputs: z.object({
+      observedFrom: isoDateTime.nullable(),
+      observedDays: z.number().int(),
+      /** Demand of requests that were served; refused ones are not known. */
+      observedUnits: wholeAmountStringSchema.nullable(),
+      horizonDays: z.number().int(),
+      reserveBps: z.number().int(),
+      /** Accounts with an approved agreement, a routable state and a running or paid future term. */
+      authorizedAccounts: z.number().int(),
+      /** Of those: last paid term ends inside the horizon. */
+      expiringAccounts: z.number().int(),
+      /** What one more subscription brings inside the horizon, at its target utilization. */
+      unitsPerSubscription: wholeAmountStringSchema.nullable(),
+      costPerSubscription: nonNegativeMoneyStringSchema.nullable(),
+      seasonality: z.object({
+        status: planFactorStatus,
+        /** Same days a year ago against the days before them; 10000 = no season. */
+        factorBps: z.number().int().nullable(),
+      }),
+      reliability: z.object({ status: planFactorStatus }),
+    }),
+  }),
+  /** The usage of the observed days at both prices. */
+  comparison: z.object({
+    from: isoDateTime,
+    to: isoDateTime,
+    /** Recognized fixed cost plus usage fees of the same days. */
+    subscriptionCost: moneyStringSchema,
+    /** The cheapest metered route of each model; `null` when a model has none, or without usage. */
+    meteredCost: nonNegativeMoneyStringSchema.nullable(),
+    modelsWithoutMeteredCost: z.array(z.string()),
+  }),
+});
+export type SupplyProcurementGroupDto = z.infer<typeof supplyProcurementGroupSchema>;
+export const supplyProcurementPlanSchema = z.object({
+  asOf: isoDateTime,
+  horizonDays: z.number().int(),
+  advisory: z.literal(true),
+  renewals: z.object({
+    /** Accounts whose last paid term ends inside the horizon, soonest first. */
+    items: z.array(
+      z.object({
+        accountId: z.string(),
+        accountName: z.string(),
+        termId: z.string(),
+        endsAt: isoDateTime,
+        daysRemaining: z.number().int(),
+        /** Landed cost of the ending term; `null` when none is recorded. */
+        expectedCost: moneyStringSchema.nullable(),
+      }),
+    ),
+    /** Sum of the known costs. */
+    requiredBudget: moneyStringSchema,
+    unknownCosts: z.number().int(),
+  }),
+  groups: z.array(supplyProcurementGroupSchema),
+});
+export type SupplyProcurementPlanDto = z.infer<typeof supplyProcurementPlanSchema>;

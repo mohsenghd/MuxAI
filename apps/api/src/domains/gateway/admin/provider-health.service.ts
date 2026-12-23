@@ -5,7 +5,7 @@ import type { GatewayProvider } from '@muxai/database';
 import type { AdapterRegistry } from '@muxai/gateway';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { ADAPTERS } from '../adapters.provider.ts';
-import { CatalogService } from '../catalog.service.ts';
+import { CatalogService, isCapacityProvider } from '../catalog.service.ts';
 import { effectiveOptions, hasRequiredCredentials } from '../provider-kinds.ts';
 
 const CHECK_TIMEOUT_MS = 10_000;
@@ -38,6 +38,8 @@ export class ProviderHealthService {
     const options = effectiveOptions(provider.kind, provider.options as Record<string, unknown>);
     const credentials = this.catalog.credentialsOf(provider);
     if (!adapter || options.healthCheck === false) return null;
+    // Its credentials belong to supply accounts, which are checked one by one.
+    if (isCapacityProvider(provider)) return null;
     if (!hasRequiredCredentials(provider.kind, options, credentials)) return null;
     const { ok, latencyMs, detail } = await adapter.healthCheck({
       providerId: provider.id,

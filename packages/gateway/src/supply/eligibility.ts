@@ -1,0 +1,137 @@
+// Whether one supply source may serve one request, before any score, strategy or cost is looked at.
+// The directory reports facts; the reasons are decided here, for routing and the simulator alike.
+import { isCapacitySupplyType, ROUTABLE_ACCOUNT_STATES } from '@muxai/contracts';
+import type {
+  AgreementClause,
+  AgreementView,
+  SupplyRejectionReason,
+  SupplySourceRef,
+  SupplySourceView,
+  SupplySurface,
+  SupplyWorkspaceProfile,
+} from '@muxai/contracts';
+import { AgreementGate } from './agreement-gate.ts';
+
+export interface SupplyFacts {
+  workspace: SupplyWorkspaceProfile;
+  agreement: AgreementView;
+  /** `null` for metered supply that only has an agreement attached. */
+  view: SupplySourceView | null;
+}
+
+export interface SupplyCriteria {
+  at: Date;
+  surface: SupplySurface;
+  workspaceId: string;
+  modelId: string;
+  /** The workspace takes dedicated capacity only, so metered supply of this model is refused too. */
+  dedicatedOnly?: boolean;
+}
+
+export interface SupplyRejection {
+  /** `capability`: the account or the pool does not offer the model. */
+  reason: SupplyRejectionReason | 'capability';
+  /** The agreement clause that failed. */
+  clause?: AgreementClause;
+}
+
+/** Marks supply whose agreement is attached but could not be read; it is refused, not waved through. */
+export type AttachedSupply = SupplyFacts | 'unavailable';
+
+/** `null` = nothing on the supply side forbids it. */
+export function supplyRejection(
+  source: SupplySourceRef | undefined,
+  supply: AttachedSupply | undefined,
+  criteria: SupplyCriteria | undefined,
+): SupplyRejection | null {
+  const capacityType = source !== undefined && isCapacitySupplyType(source.supplyType);
+  if (!capacityType && criteria?.dedicatedOnly) return { reason: 'not_dedicated_to_workspace' };
+  // Metered supply under public API terms needs no agreement (every Phase 1 route).
+  if (supply === undefined && !capacityType) return null;
+  if (supply === undefined || supply === 'unavailable' || criteria === undefined) {
+    return { reason: 'agreement_inactive' };
+  }
+  const { view, workspace, agreement } = supply;
+  if (capacityType && view === null) return { reason: 'agreement_inactive' };
+
+  const verdict = AgreementGate.check(agreement, {
+    at: criteria.at,
+    surface: criteria.surface,
+    workspaceId: criteria.workspaceId,
+    workspaceSegment: workspace.segment,
+    workspaceDataTags: workspace.dataTags,
+    accountDedicatedWorkspaceId: view?.dedicatedWorkspaceId ?? null,
+    poolAuthorizedWorkspaceIds: view?.pool.authorizedWorkspaceIds ?? null,
+  });
+  if (!verdict.ok) return { reason: verdict.reason, clause: verdict.clause };
+  if (view === null) return null;
+
+  const { pool } = view;
+  const routable = (ROUTABLE_ACCOUNT_STATES as readonly string[]).includes(view.accountState);
+  if (
+    // The provider's type decides how it is routed; an account of another type is a set-up error.
+    view.supplyType !== source?.supplyType ||
+    !view.routingEnabled ||
+    !view.hasCredential ||
+    !routable ||
+    (view.accountState === 'DEGRADED' && !pool.allowDegraded)
+  ) {
+    return { reason: 'account_state' };
+  }
+  // No current term, an unreadable one and a finished one are the same: nothing is paid for.
+  if (!(criteria.at.getTime() < Date.parse(view.termEndsAt ?? ''))) return { reason: 'expired' };
+
+  if (!dedicationAllows(view, workspace, criteria.workspaceId)) {
+    return { reason: 'not_dedicated_to_workspace' };
+  }
+  if (pool.poolStatus !== 'ACTIVE' || !pool.memberEnabled) return { reason: 'pool_closed' };
+  if (
+    pool.authorizedWorkspaceIds !== null &&
+    !pool.authorizedWorkspaceIds.includes(criteria.workspaceId)
+  ) {
+    return { reason: 'pool_workspace' };
+  }
+  for (const modelIds of [pool.modelIds, view.supportedModelIds]) {
+    if (modelIds !== null && !modelIds.includes(criteria.modelId)) return { reason: 'capability' };
+  }
+  return null;
+}
+
+/** The account or the pool is reserved for this workspace. */
+export function isDedicatedTo(view: SupplySourceView, workspaceId: string): boolean {
+  return (
+    view.dedicatedWorkspaceId === workspaceId ||
+    (view.dedicatedWorkspaceId === null && view.pool.dedicatedWorkspaceId === workspaceId)
+  );
+}
+
+function dedicationAllows(
+  view: SupplySourceView,
+  workspace: SupplyWorkspaceProfile,
+  workspaceId: string,
+): boolean {
+  // An account reserved for someone else is never shared, whatever the pool says.
+  if (view.dedicatedWorkspaceId !== null && view.dedicatedWorkspaceId !== workspaceId) return false;
+  const { dedicatedWorkspaceId: poolOwner, sharedOverflowAllowed } = view.pool;
+  if (poolOwner !== null && poolOwner !== workspaceId && !sharedOverflowAllowed) return false;
+
+  // This kind of capacity is bought for one workspace; without an assignment nobody may use it.
+  if (
+    view.supplyType === 'DEDICATED_CAPACITY' &&
+    view.dedicatedWorkspaceId === null &&
+    poolOwner === null
+  ) {
+    return false;
+  }
+  const dedicated = isDedicatedTo(view, workspaceId);
+  switch (workspace.dedicatedMode) {
+    case 'DEDICATED_ONLY':
+      return dedicated;
+    case 'SHARED_ONLY':
+      return !dedicated;
+    case 'DEDICATED_WITH_SHARED_FALLBACK':
+      return true;
+    default:
+      return false;
+  }
+}

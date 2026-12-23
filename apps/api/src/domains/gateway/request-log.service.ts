@@ -38,6 +38,8 @@ export interface AttemptNote {
   errorDetail?: string;
   /** nUSD at supplier prices; null = could not be metered. */
   supplierCost: bigint | null;
+  /** Supply pool the source was reached through. */
+  poolId?: string;
 }
 
 export interface RequestResult {
@@ -148,6 +150,11 @@ export class RequestLogService implements GatewayDispatchPort {
           errorCode: result.notes.get(attempt)?.errorCode ?? null,
           errorDetail: result.notes.get(attempt)?.errorDetail?.slice(0, 500) ?? null,
           supplierCost: result.notes.get(attempt)?.supplierCost ?? null,
+          supplyAccountId: attempt.supplyAccountId ?? null,
+          poolId: result.notes.get(attempt)?.poolId ?? null,
+          costBasis: attempt.costBasis ?? 'METERED',
+          capacityReservationId: attempt.capacityReservationId ?? null,
+          failureClass: attempt.failureClass ?? null,
         })),
       }),
       client.gatewayRequest.update({

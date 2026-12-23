@@ -3,3 +3,67 @@
 // SubscriptionTerm, SubscriptionSeat). No relations to other domains or other supply schema files:
 // foreign IDs are plain columns. Additive only; constraints and triggers that Prisma cannot express
 // go in apps/api/src/domains/supply/sql/. Leave the schema valid after every edit.
+
+enum SupplyIncidentStatus {
+  OPEN
+  RESOLVED
+
+  @@map("supply_incident_status")
+}
+
+enum SupplyRoutingPolicyStatus {
+  DRAFT
+  ACTIVE
+  RETIRED
+
+  @@map("supply_routing_policy_status")
+}
+
+/// Operator-visible history of failures that need a review. Never holds a credential, a prompt or
+/// customer content.
+model SupplyIncident {
+  id               String               @id @default(cuid())
+  accountId        String?              @map("account_id")
+  agreementId      String?              @map("agreement_id")
+  providerId       String?              @map("provider_id")
+  /// SupplyFailureClass from @muxai/contracts.
+  failureClass     String               @map("failure_class")
+  /// Stable code for localization.
+  code             String
+  detail           String
+  /// Request that caused it last.
+  requestId        String?              @map("request_id")
+  status           SupplyIncidentStatus @default(OPEN)
+  /// Subject and code while open, null afterwards: at most one open incident per subject and code.
+  openKey          String?              @unique @map("open_key")
+  occurrences      Int                  @default(1)
+  openedAt         DateTime             @map("opened_at") @db.Timestamptz(3)
+  lastSeenAt       DateTime             @map("last_seen_at") @db.Timestamptz(3)
+  resolvedAt       DateTime?            @map("resolved_at") @db.Timestamptz(3)
+  resolvedByUserId String?              @map("resolved_by_user_id")
+  resolution       String?
+
+  @@index([status, openedAt(sort: Desc)])
+  @@index([accountId, openedAt(sort: Desc)])
+  @@map("supply_incidents")
+}
+
+/// Routing policy of a pool, one row per version. Without an active one the pool uses round robin.
+model SupplyRoutingPolicy {
+  id              String                    @id @default(cuid())
+  poolId          String                    @map("pool_id")
+  version         Int
+  /// RoutingStrategy from @muxai/contracts.
+  strategy        String
+  /// Weights and tolerances of the strategies that have them.
+  config          Json                      @default("{}")
+  status          SupplyRoutingPolicyStatus @default(DRAFT)
+  /// The pool ID while active, null otherwise: at most one active version per pool.
+  activePoolId    String?                   @unique @map("active_pool_id")
+  createdByUserId String?                   @map("created_by_user_id")
+  createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  activatedAt     DateTime?                 @map("activated_at") @db.Timestamptz(3)
+
+  @@unique([poolId, version])
+  @@map("supply_routing_policies")
+}
