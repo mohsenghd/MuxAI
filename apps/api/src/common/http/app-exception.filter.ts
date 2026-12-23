@@ -58,6 +58,12 @@ export class AppExceptionFilter implements ExceptionFilter {
     }
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
+      // A framework 5xx is a fault like any other: its text is for the log, not for the client.
+      if (status >= 500) {
+        this.logger.error(describeError(exception));
+        void reply.status(status).send({ error: { code: `HTTP_${status}`, message: 'Internal server error' } });
+        return;
+      }
       void reply.status(status).send({
         error: { code: status === 404 ? 'NOT_FOUND' : `HTTP_${status}`, message: redactUrl(exception.message) },
       });

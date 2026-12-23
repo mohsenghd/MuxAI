@@ -21,7 +21,8 @@ export class SessionCookies {
       path: '/',
       httpOnly: true,
       sameSite: 'lax' as const,
-      secure: this.env.WEB_ORIGIN.startsWith('https:'),
+      // Browsers treat http://localhost as secure, so a local production build still signs in.
+      secure: this.env.NODE_ENV === 'production' || this.env.WEB_ORIGIN.startsWith('https:'),
     };
   }
 }

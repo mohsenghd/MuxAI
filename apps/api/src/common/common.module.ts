@@ -12,6 +12,7 @@ import { InProcessEventBus } from './events/in-process-event-bus.ts';
 import { AppExceptionFilter } from './http/app-exception.filter.ts';
 import { jobRegistryProvider } from './jobs/index.ts';
 import { PrismaService } from './prisma.service.ts';
+import { assertProductionConfig } from './security/production-config.ts';
 import { LocalStorage } from './storage/local-storage.ts';
 import { SystemClock } from './system-clock.ts';
 import { ENV, PROCESS_ROLE, REDIS, type ProcessRole } from './tokens.ts';
@@ -45,7 +46,8 @@ function createRedis(env: Env): Redis {
 @Module({
   controllers: [DownloadController],
   providers: [
-    { provide: ENV, useFactory: (): Env => loadEnv() },
+    // The API and the worker both refuse to start on an unsafe production configuration.
+    { provide: ENV, useFactory: (): Env => assertProductionConfig(loadEnv()) },
     {
       provide: PROCESS_ROLE,
       useFactory: (): ProcessRole => (process.env.MUXAI_PROCESS_ROLE === 'worker' ? 'worker' : 'api'),

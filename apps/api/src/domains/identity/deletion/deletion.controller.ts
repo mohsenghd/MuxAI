@@ -9,6 +9,7 @@ import {
   type ApiData,
   type ApiPage,
   type ConfirmUserDeletion,
+  type ConfirmWorkspaceDeletion,
   type DeleteAccountRequest,
   type DeletionRequestsQuery,
   type Principal,
@@ -91,9 +92,9 @@ export class AdminDeletionController {
   async deleteWorkspace(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(confirmWorkspaceDeletionSchema)) body: RequestWorkspaceDeletion,
+    @Body(new ZodPipe(confirmWorkspaceDeletionSchema)) body: ConfirmWorkspaceDeletion,
   ): Promise<ApiData<WorkspaceDeletionDto>> {
-    return { data: await this.deletion.deleteWorkspace(asSession(principal), id, body.confirmName) };
+    return { data: await this.deletion.deleteWorkspace(asSession(principal), id, body) };
   }
 
   @Post('users/:id/delete')

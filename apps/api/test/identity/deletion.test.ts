@@ -1,12 +1,14 @@
 // Data deletion: workspaces (admin request, operator confirmation) and accounts (anonymization).
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AUDIT_PORT,
+  BILLING_PORT,
   DIRECTORY_PORT,
   EVENT_BUS,
   STORAGE_PORT,
   type AuditPort,
+  type BillingPort,
   type DirectoryPort,
   type DomainEvent,
   type StorageArea,
@@ -104,7 +106,9 @@ describe('data deletion', () => {
       const foreign = await storage.put({ workspaceId: other.ws, area: 'documents', name: 'f' }, Buffer.from('x'), {
         contentType: 'text/plain',
       });
-      const trail = await t.db.auditLogEntry.count({ where: { workspaceId: ws } });
+      const trail = async () =>
+        (await t.db.auditLogEntry.findMany({ where: { workspaceId: ws } })).map((e) => e.action).sort();
+      const before = await trail();
 
       await admin.request('POST', DELETION, { confirmName: name });
       const res = await confirm(ws, name);
@@ -131,10 +135,12 @@ describe('data deletion', () => {
       // What billing refers to is still there.
       expect(await t.app.get<DirectoryPort>(DIRECTORY_PORT).getWorkspace(ws)).toMatchObject({ name, status: 'SUSPENDED' });
       expect(await t.db.apiKey.count({ where: { id: apiKey.id, status: 'REVOKED' } })).toBe(1);
-      expect(await t.db.auditLogEntry.count({ where: { workspaceId: ws } })).toBe(trail + 2);
       expect(await t.db.user.count({ where: { id: owner.userId, status: 'ACTIVE' } })).toBe(1);
 
       await bus.drain();
+      // Nothing of the trail is lost; billing adds its own entry when it closes the wallet.
+      const added = ['workspace.deletion_requested', 'workspace.deleted', 'wallet.closed'];
+      expect(await trail()).toEqual([...before, ...added].sort());
       expect(events).toEqual([
         { type: 'workspace.suspended', workspaceId: ws },
         { type: 'apikey.revoked', workspaceId: ws, apiKeyId: apiKey.id },
@@ -163,6 +169,75 @@ describe('data deletion', () => {
       const reinvite = `/api/reseller/customers/${customer.ws}/admin-invitation`;
       expect(code(await reseller.admin.request('POST', reinvite, { email: uniqueEmail() }))).toBe('WORKSPACE_DELETED');
       expect((await confirm(reseller.ws, reseller.name)).statusCode).toBe(200);
+    });
+  });
+
+  describe('workspace with credit', () => {
+    const url = (ws: string) => `/api/admin/workspaces/${ws}/delete`;
+    const listed = async (ws: string) => {
+      const res = await op.request('GET', '/api/admin/deletion-requests?limit=100');
+      return (res.json().data as { workspaceId: string }[]).find((r) => r.workspaceId === ws);
+    };
+
+    it('shows the balance and needs an acknowledgement; billing then closes the wallet', async () => {
+      const { ws, admin, name } = await setup();
+      const granted = await op.request('POST', '/api/admin/billing/grants', {
+        workspaceId: ws,
+        amount: '12.500000000',
+        kind: 'PROMO',
+        expiresAt: null,
+        idempotencyKey: randomUUID(),
+      });
+      expect(granted.statusCode, granted.body).toBe(201);
+      const credit = { available: '12.500000000', reserved: '0.000000000' };
+      expect((await admin.request('POST', DELETION, { confirmName: name })).json().data.credit).toEqual(credit);
+      expect(await listed(ws)).toMatchObject({ status: 'REQUESTED', credit });
+
+      for (const body of [{ confirmName: name }, { confirmName: name, acknowledgeCredit: false }]) {
+        const refused = await op.request('POST', url(ws), body);
+        expect(refused.statusCode).toBe(409);
+        expect(refused.json().error).toMatchObject({ code: 'CREDIT_REMAINING', details: credit });
+      }
+      // Refused means nothing happened, and a truthy value that is not `true` is no decision.
+      expect((await op.request('POST', url(ws), { confirmName: name, acknowledgeCredit: 'yes' })).statusCode).toBe(400);
+      expect((await admin.request('GET', DELETION)).json().data).toMatchObject({ status: 'REQUESTED', credit });
+      expect(events).toEqual([]);
+      const billing = t.app.get<BillingPort>(BILLING_PORT);
+      // An acknowledgement does not replace the typed name.
+      const mismatch = await op.request('POST', url(ws), { confirmName: 'other', acknowledgeCredit: true });
+      expect(code(mismatch)).toBe('CONFIRMATION_MISMATCH');
+
+      const done = await op.request('POST', url(ws), { confirmName: name, acknowledgeCredit: true });
+      expect(done.json().data).toMatchObject({ status: 'COMPLETED', credit: null });
+      const entry = await t.db.auditLogEntry.findFirstOrThrow({ where: { workspaceId: ws, action: 'workspace.deleted' } });
+      expect(entry.metadata).toMatchObject({ credit, creditAcknowledged: true });
+
+      await bus.drain();
+      expect(events).toContainEqual({ type: 'workspace.deleted', workspaceId: ws });
+      expect(await t.db.auditLogEntry.count({ where: { workspaceId: ws, action: 'wallet.closed' } })).toBe(1);
+      // The money is not erased with the workspace.
+      expect((await billing.getWorkspaceCredit([ws])).get(ws)).toEqual({ available: 12_500_000_000n, reserved: 0n });
+      expect(await listed(ws)).toMatchObject({ status: 'COMPLETED', credit: null });
+    });
+
+    it('counts credit that is only reserved, and reads it at confirmation time', async () => {
+      const { ws, admin, name } = await setup();
+      const requested = (await admin.request('POST', DELETION, { confirmName: name })).json().data;
+      expect(requested.credit).toEqual({ available: '0.000000000', reserved: '0.000000000' });
+      const spy = vi
+        .spyOn(t.app.get<BillingPort>(BILLING_PORT), 'getWorkspaceCredit')
+        .mockResolvedValue(new Map([[ws, { available: 0n, reserved: 1n }]]));
+      try {
+        const refused = await confirm(ws, name);
+        expect(refused.json().error).toMatchObject({
+          code: 'CREDIT_REMAINING',
+          details: { available: '0.000000000', reserved: '0.000000001' },
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      // Without credit no acknowledgement is needed.
+      expect((await confirm(ws, name)).statusCode).toBe(200);
     });
   });
 

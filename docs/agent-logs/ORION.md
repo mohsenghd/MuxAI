@@ -138,3 +138,35 @@ Integration requirements (what others must change or call):
 - SOL, NOVA, TERRA: subscribe to `workspace.deleted` and `user.deleted`, idempotently. Stored files in documents, media and exports are removed by ORION; rows are yours. Keep ledger, usage and payment rows.
 - LUNA: deletion screens; `Deleted user` arrives as a plain English name.
 - ASTRA: call for migration 3.
+
+## ORION report — Migration 3, route authorization net, production checks, deletion and credit
+
+Work completed:
+- Migration `20261223011306_wave3` cut (additive only). Upgrade proven on init + wave2 with 1182 rows copied from `muxai_dev` plus hand-made rows; not applied to `muxai_dev` by ORION.
+- Route net: `test/isolation/route-authorization.test.ts` enumerates every route of `AppModule`. Public, account and member routes are on reviewed lists; admin, reseller, operator and API-key routes follow their URL space. A new public or member route fails until it is added to a list.
+- Production: `assertProductionConfig` runs in the ENV factory of CommonModule, so API and worker both refuse weak or placeholder secrets and http origins that are not loopback. Session cookie is always `Secure` when `NODE_ENV=production`. A framework 5xx no longer shows its message on `/api`.
+- Deletion: open requests show `credit {available, reserved}`; confirming with credit left is 409 `CREDIT_REMAINING` unless `acknowledgeCredit: true`. Amounts and acknowledgement go into the audit entry.
+
+Files modified: `apps/api/src/common/{common.module.ts,http/app-exception.filter.ts,security/production-config.ts}`, `apps/api/src/domains/identity/{auth/session-cookies.ts,deletion/*}`, `packages/contracts/src/http/identity.ts`, `packages/database/prisma/migrations/20261223011306_wave3/`, `apps/api/test/isolation/{route-map,route-authorization.test}.ts`, `apps/api/test/identity/{helpers,production.test,deletion.test}.ts`
+
+Dependencies added: none
+
+Tests executed (exact commands):
+- `node packages/database/scripts/cut-migration.mjs wave3 --dry-run`, then without `--dry-run`; `prisma migrate deploy`; `prisma migrate diff --from-config-datasource --to-schema prisma/schema --exit-code`
+- `node packages/database/scripts/test-db.mjs orion` (migrations, not push)
+- `DATABASE_URL=<muxai_test_orion> REDIS_KEY_PREFIX=orion: pnpm --filter @muxai/api exec vitest run test/identity test/isolation test/scaffold.test.ts`
+- `pnpm exec eslint` on the owned paths; `pnpm --filter @muxai/api typecheck`
+
+Actual results:
+- 16 files, 151 passed, 0 failed. Lint clean. Typecheck: 3 errors, all in studio files being edited (`documents.service.ts`, `knowledge.service.ts`).
+- No route of any domain failed the authorization checks.
+
+Known limitations:
+- The credit check and the deletion are not atomic with billing: credit added between them is not caught, but stays on record in the closed wallet.
+- The boot check recognizes placeholders and low-entropy values; it cannot prove that a secret is random.
+- Safari may drop a `Secure` cookie on http://localhost (production build, e.g. compose). Not tested in a browser.
+
+Integration requirements (what others must change or call):
+- Everybody: a new public or member route must be added to the list in `route-authorization.test.ts` (ORION).
+- LUNA: deletion confirmation shows `credit` and sends `acknowledgeCredit: true` only from an explicit checkbox.
+- ATLAS: compose needs a random `POSTGRES_PASSWORD`; `CHANGE_ME` is refused in production.

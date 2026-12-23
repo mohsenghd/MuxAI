@@ -29,6 +29,8 @@ export interface TestApp {
   app: NestFastifyApplication;
   clock: TestClock;
   env: Env;
+  /** Every route Fastify registered, as `METHOD /path/:param`. */
+  routes: string[];
   /** Every log line written so far. */
   logs: () => string;
   db: PrismaService['client'];
@@ -59,6 +61,10 @@ export async function startTestApp(
     .useValue(clock)
     .compile();
   const { adapter, logger } = createHttpStack(env, sink);
+  const routes: string[] = [];
+  adapter.getInstance().addHook('onRoute', ({ method, url }) => {
+    for (const m of [method].flat()) routes.push(`${m} ${url}`);
+  });
   const app = moduleRef.createNestApplication<NestFastifyApplication>(adapter);
   await configureApp(app, env, logger);
   await app.init();
@@ -67,6 +73,7 @@ export async function startTestApp(
     app,
     clock,
     env,
+    routes,
     logs: () => chunks.join(''),
     db: app.get(PrismaService).client,
     identity: app.get(IdentityProvisioningService),

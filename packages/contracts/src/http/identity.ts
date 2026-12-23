@@ -71,7 +71,8 @@
 //   POST   /api/admin/workspaces/:id/admin-invitation  adminInvitationRequestSchema -> CreatedInvitation
 //   GET    /api/admin/deletion-requests                deletionRequestsQuerySchema, page of WorkspaceDeletionDto
 //   POST   /api/admin/workspaces/:id/delete            confirmWorkspaceDeletionSchema -> WorkspaceDeletionDto
-//          Irreversible. Needs an open request. Billing and audit records are kept.
+//          Irreversible. Needs an open request, and `acknowledgeCredit` when credit is left.
+//          Billing and audit records are kept.
 //   GET    /api/admin/users                            adminUsersQuerySchema, page of AdminUserDto
 //   POST   /api/admin/users/:id/operator               toggleRequestSchema -> AdminUserDto
 //   POST   /api/admin/users/:id/delete                 confirmUserDeletionSchema -> {ok} (irreversible)
@@ -102,7 +103,7 @@
 //   409 ALREADY_MEMBER, INVITATION_OPEN, INVITATION_CLOSED, ACCOUNT_EXISTS, LAST_ADMIN,
 //       LAST_OPERATOR, API_KEY_NOT_ACTIVE, CUSTOMER_ALREADY_ONBOARDED, NOT_A_RESELLER,
 //       RESELLER_NESTING, RESELLER_HAS_CUSTOMERS, ALREADY_LINKED, USER_NOT_ACTIVE,
-//       DELETION_NOT_REQUESTED, WORKSPACE_DELETED, CONCURRENT_CHANGE (try again)
+//       DELETION_NOT_REQUESTED, CREDIT_REMAINING, WORKSPACE_DELETED, CONCURRENT_CHANGE (try again)
 //   410 LINK_EXPIRED (download link)
 //   429 TOO_MANY_ATTEMPTS (details.retryAfterSeconds)
 //   503 SERVICE_UNAVAILABLE
@@ -489,7 +490,14 @@ export type DeleteAccountRequest = z.infer<typeof deleteAccountRequestSchema>;
 /** The exact workspace name, typed by the person. */
 export const requestWorkspaceDeletionSchema = z.object({ confirmName: z.string().max(200) });
 export type RequestWorkspaceDeletion = z.infer<typeof requestWorkspaceDeletionSchema>;
-export const confirmWorkspaceDeletionSchema = requestWorkspaceDeletionSchema;
+/**
+ * `acknowledgeCredit: true` is the operator's explicit decision to delete a workspace that still has
+ * credit. Without it such a deletion answers 409 CREDIT_REMAINING with details {available, reserved}.
+ */
+export const confirmWorkspaceDeletionSchema = requestWorkspaceDeletionSchema.extend({
+  acknowledgeCredit: z.boolean().default(false),
+});
+export type ConfirmWorkspaceDeletion = z.infer<typeof confirmWorkspaceDeletionSchema>;
 /** The exact email of the user, typed by the operator. */
 export const confirmUserDeletionSchema = z.object({ confirmEmail: emailSchema });
 export type ConfirmUserDeletion = z.infer<typeof confirmUserDeletionSchema>;
@@ -503,6 +511,10 @@ export const workspaceDeletionDtoSchema = z.object({
   requestedAt: isoDateTime,
   /** When it was withdrawn or carried out. */
   closedAt: isoDateTime.nullable(),
+  /** Credit in the wallet right now, USD. Null unless the request is open. */
+  credit: z
+    .object({ available: nonNegativeMoneyStringSchema, reserved: nonNegativeMoneyStringSchema })
+    .nullable(),
 });
 export type WorkspaceDeletionDto = z.infer<typeof workspaceDeletionDtoSchema>;
 

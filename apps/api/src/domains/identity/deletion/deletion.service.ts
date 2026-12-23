@@ -5,11 +5,15 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   AppError,
+  BILLING_PORT,
   CLOCK,
   EVENT_BUS,
   STORAGE_PORT,
+  formatNanoUsd,
   type ApiPage,
+  type BillingPort,
   type Clock,
+  type ConfirmWorkspaceDeletion,
   type DeletionRequestsQuery,
   type EventBus,
   type SessionPrincipal,
@@ -51,6 +55,7 @@ export class DeletionService {
     private readonly limiter: AttemptLimiter,
     private readonly passwords: PasswordService,
     @Inject(STORAGE_PORT) private readonly storage: LocalStorage,
+    @Inject(BILLING_PORT) private readonly billing: BillingPort,
     @Inject(EVENT_BUS) private readonly events: EventBus,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -109,7 +114,7 @@ export class DeletionService {
   async deleteWorkspace(
     principal: SessionPrincipal,
     workspaceId: string,
-    confirmName: string,
+    { confirmName, acknowledgeCredit }: ConfirmWorkspaceDeletion,
   ): Promise<WorkspaceDeletionDto> {
     const { wasActive, revokedKeys } = await this.prisma.client.$transaction(async (tx) => {
       const workspace = await lockWorkspace(tx, workspaceId);
@@ -117,6 +122,13 @@ export class DeletionService {
       await this.closeRequest(tx, principal, workspaceId, 'COMPLETED');
       assertConfirmed(confirmName, workspace.name);
       await this.assertNoCustomers(tx, workspaceId);
+      // Billing closes the wallet on `workspace.deleted`; what is left in it stays on record there.
+      const credit = (await this.creditOf([workspaceId])).get(workspaceId);
+      if (credit?.left && !acknowledgeCredit) {
+        throw AppError.conflict('CREDIT_REMAINING', 'The workspace still has credit, acknowledge it to continue', {
+          ...credit.amounts,
+        });
+      }
 
       const keys = await this.revokeKeys(tx, { workspaceId });
       await tx.session.updateMany({ where: { activeWorkspaceId: workspaceId }, data: { activeWorkspaceId: null } });
@@ -126,7 +138,11 @@ export class DeletionService {
       await tx.devMail.deleteMany({ where: { workspaceId } });
       // The name stays: invoices and the ledger need the counterparty.
       await tx.workspace.update({ where: { id: workspaceId }, data: { status: 'SUSPENDED' } });
-      await this.recordWorkspace(tx, principal, workspaceId, 'workspace.deleted', { revokedApiKeyIds: keys });
+      await this.recordWorkspace(tx, principal, workspaceId, 'workspace.deleted', {
+        revokedApiKeyIds: keys,
+        credit: credit?.amounts,
+        creditAcknowledged: acknowledgeCredit,
+      });
       return { wasActive: workspace.status === 'ACTIVE', revokedKeys: keys };
     });
     if (wasActive) this.events.publish({ type: 'workspace.suspended', workspaceId });
@@ -268,6 +284,19 @@ export class DeletionService {
 
   // ---------- Helpers ----------
 
+  private async creditOf(workspaceIds: string[]) {
+    const credit = workspaceIds.length > 0 ? await this.billing.getWorkspaceCredit(workspaceIds) : new Map<string, never>();
+    return new Map(
+      [...credit].map(([id, { available, reserved }]) => [
+        id,
+        {
+          left: available > 0n || reserved > 0n,
+          amounts: { available: formatNanoUsd(available), reserved: formatNanoUsd(reserved) },
+        },
+      ]),
+    );
+  }
+
   private async closeRequest(
     tx: Prisma.TransactionClient,
     principal: SessionPrincipal,
@@ -339,7 +368,9 @@ export class DeletionService {
   }
 
   private async toDtos(rows: DataDeletion[]): Promise<WorkspaceDeletionDto[]> {
-    const [workspaces, users] = await Promise.all([
+    const open = rows.filter((r) => r.status === 'REQUESTED').map((r) => r.subjectId);
+    const [credit, workspaces, users] = await Promise.all([
+      this.creditOf(open),
       this.prisma.client.workspace.findMany({
         where: { id: { in: rows.map((r) => r.subjectId) } },
         select: { id: true, name: true },
@@ -358,6 +389,7 @@ export class DeletionService {
       requestedByName: names.get(row.requestedByUserId) ?? null,
       requestedAt: row.requestedAt.toISOString(),
       closedAt: row.closedAt?.toISOString() ?? null,
+      credit: row.status === 'REQUESTED' ? (credit.get(row.subjectId)?.amounts ?? null) : null,
     }));
   }
 }
