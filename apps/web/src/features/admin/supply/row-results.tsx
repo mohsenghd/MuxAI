@@ -3,6 +3,7 @@
 import type { RowResult } from '@muxai/contracts';
 import { formatInteger } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
+import { useEffect, useState } from 'react';
 import { z } from 'zod';
 import { useUiLocale } from '@/lib/locale';
 
@@ -20,7 +21,16 @@ export function RowResults({ rows, name }: { rows: RowResult[]; name?: (row: Row
   const t = useTranslations('supply.rowCodes');
   const code = useRowCode();
   const locale = useUiLocale();
+  // A live region announces only what changes after it exists, so it is filled after mounting.
+  const [summary, setSummary] = useState('');
+  const failed = rows.filter((r) => !r.ok).length;
+  const text = t('summary', { ok: formatInteger(rows.length - failed, locale), failed: formatInteger(failed, locale) });
+  useEffect(() => setSummary(text), [text]);
   return (
+    <div className="grid gap-2">
+    <p role="status" className="text-sm font-medium">
+      {summary}
+    </p>
     <ul className="max-h-60 divide-y divide-border overflow-y-auto rounded-md border border-border text-sm" data-testid="row-results">
       {rows.map((r) => (
         <li key={r.row} className="flex flex-wrap justify-between gap-2 px-3 py-1.5">
@@ -32,5 +42,6 @@ export function RowResults({ rows, name }: { rows: RowResult[]; name?: (row: Row
         </li>
       ))}
     </ul>
+    </div>
   );
 }

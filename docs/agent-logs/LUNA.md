@@ -112,3 +112,17 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - Browser: Edge against a throwaway mock only (not the real API), fa/en at 1440 and 375.
 - Open: verify forms against the real API at S-G2; per-row quota calls remain (`quota-summaries` returns only the
   tightest window, the table shows three); Wave 3 is H3 screens, H8 CSP nonces and accessibility pass.
+
+## 2026-12-23 — Phase 2 Wave 3 (Claude Sonnet 5.6, claude-sonnet-5-6)
+
+- Built: NOVA labels, demo/capacity-account marks, financial report `supply` section, "fixed-price capacity" on
+  routes, margin breaches, procurement plan, quota definitions/readings/reconciliations, source health, routing
+  decisions; second factor (login code, global step-up in the API client, enrolment as text, recovery codes, disable,
+  admin reset, audit labels); `providerOrigin`/`expectedOrigin` on credential set and link.
+- H8: nonce CSP from `src/proxy.ts`; script-src has no `unsafe-inline`. Only relaxation: `style-src 'unsafe-inline'`.
+  Every page now renders per request. `test/headers.test.ts` expectation tightened accordingly.
+- Accessibility: dialogs now return focus to the opener (fix in `packages/ui` overlay); row results announced.
+- Checks (14:04): web and ui typecheck, eslint, web tests 71/71, `next build` passed. Edge against a mock only
+  (dev and production): no CSP violation, contract mismatch (dev), unnamed control or low text contrast on the pages
+  visited.
+- Open: verify against the real API at the gate.

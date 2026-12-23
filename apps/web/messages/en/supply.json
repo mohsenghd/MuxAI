@@ -297,7 +297,8 @@
     "replaceShared": "Replace it for every account sharing it",
     "replaceSharedHint": "Needed only when other accounts use the same credential.",
     "save": "Save credential",
-    "saved": "Credential saved."
+    "saved": "Credential saved.",
+    "sentTo": "The credential will be sent to"
   },
   "terms": {
     "record": "Record purchase or renewal",
@@ -364,7 +365,8 @@
     "linkFrom": "From account",
     "nothingToLink": "No other account of this agreement and connection has a credential.",
     "unlink": "Remove credential",
-    "unlinkBody": "This account stops using it and routing is disabled. Other accounts keep theirs."
+    "unlinkBody": "This account stops using it and routing is disabled. Other accounts keep theirs.",
+    "address": "Connection address"
   },
   "assigned": {
     "dedicated": "Dedicated to",
@@ -443,7 +445,8 @@
     "CAPACITY_HELD": "Requests still hold capacity",
     "POOL_CLOSED": "Pool is archived",
     "POOL_SUPPLIER": "Pool does not accept the supplier",
-    "POOL_WORKSPACE": "Dedicated to another workspace"
+    "POOL_WORKSPACE": "Dedicated to another workspace",
+    "summary": "{ok} succeeded, {failed} failed"
   },
   "overview": {
     "title": "Supply overview",

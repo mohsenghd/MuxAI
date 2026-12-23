@@ -79,6 +79,7 @@ function Connection({ account: a }: { account: SupplyAccountDto }) {
           [t('result'), a.lastVerificationOk === null ? t('never') : a.lastVerificationOk ? t('ok') : t('failed')],
           [t('quotaSync'), a.lastQuotaSyncAt ? formatDateTime(a.lastQuotaSyncAt, locale) : t('never')],
           [t('routing'), a.routingEnabled ? tc('enabled') : tc('disabled')],
+          [t('address'), a.providerOrigin && <Ltr key="o" className="break-all">{a.providerOrigin}</Ltr>],
         ]}
       />
       <QueryState query={credential}>
@@ -127,7 +128,7 @@ function CredentialSharing({ account: a }: { account: SupplyAccountDto }) {
               description={t('linkBody')}
               fields={[{ name: 'credentialId', label: t('linkFrom'), type: 'select', options: options(sources, (o) => o.credentialId!, (o) => o.displayName) }]}
               initial={{ credentialId: sources[0]!.credentialId! }}
-              toBody={(v) => ({ credentialId: text(v, 'credentialId') })}
+              toBody={(v) => ({ credentialId: text(v, 'credentialId'), expectedOrigin: a.providerOrigin })}
               schema={linkSupplyCredentialSchema}
               submit={(body) => apiData(`${url}/link`, supplyCredentialSchema, { method: 'POST', body })}
               submitLabel={t('link')}

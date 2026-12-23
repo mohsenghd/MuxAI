@@ -2,12 +2,30 @@
 
 import { Check, X } from 'lucide-react';
 import { AlertDialog as Alert, Dialog as Modal, DropdownMenu as Menu, Tooltip as Tip } from 'radix-ui';
-import type { ComponentProps, ReactNode } from 'react';
+import { useRef, type ComponentProps, type ReactNode } from 'react';
 import { cn } from '../lib/cn.ts';
 
 const overlay = 'fixed inset-0 z-40 bg-black/40';
 const panel =
   'fixed start-1/2 top-1/2 z-50 max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-surface p-5 shadow-md ltr:-translate-x-1/2 rtl:translate-x-1/2';
+
+/**
+ * Radix returns focus to a dialog's Trigger. These dialogs are mostly opened from state, without
+ * one, so the element that had focus when the dialog took it is remembered and given it back.
+ */
+function useReturnFocus() {
+  const opener = useRef<HTMLElement | null>(null);
+  return {
+    onOpenAutoFocus: () => {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    },
+    onCloseAutoFocus: (event: Event) => {
+      if (!opener.current?.isConnected || opener.current === document.body) return;
+      event.preventDefault();
+      opener.current.focus();
+    },
+  };
+}
 
 export const Dialog = Modal.Root;
 export const DialogTrigger = Modal.Trigger;
@@ -21,10 +39,11 @@ export function DialogContent({
   children,
   ...props
 }: Omit<ComponentProps<typeof Modal.Content>, 'title'> & { title: ReactNode; description?: ReactNode; closeLabel: string }) {
+  const focus = useReturnFocus();
   return (
     <Modal.Portal>
       <Modal.Overlay className={overlay} />
-      <Modal.Content className={cn(panel, className)} {...(description ? {} : { 'aria-describedby': undefined })} {...props}>
+      <Modal.Content className={cn(panel, className)} {...(description ? {} : { 'aria-describedby': undefined })} {...focus} {...props}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <Modal.Title className="text-base font-semibold">{title}</Modal.Title>
@@ -54,10 +73,11 @@ export function AlertDialogContent({
   description: ReactNode;
   children: ReactNode;
 }) {
+  const focus = useReturnFocus();
   return (
     <Alert.Portal>
       <Alert.Overlay className={overlay} />
-      <Alert.Content className={panel}>
+      <Alert.Content className={panel} {...focus}>
         <Alert.Title className="text-base font-semibold">{title}</Alert.Title>
         <Alert.Description asChild>
           <div className="mt-1 text-sm text-fg-muted">{description}</div>

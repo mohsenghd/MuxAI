@@ -113,5 +113,6 @@
   "SECOND_FACTOR_ENABLED": "Two-step sign-in is already on.",
   "SECOND_FACTOR_NOT_ENABLED": "Two-step sign-in is not on.",
   "SECOND_FACTOR_NOT_STARTED": "The setup expired or was not started. Start again.",
-  "SECOND_FACTOR_OWN": "Use \"Turn off\" in your own settings."
+  "SECOND_FACTOR_OWN": "Use \"Turn off\" in your own settings.",
+  "PROVIDER_ORIGIN_CHANGED": "The connection address changed while you were working. Nothing was stored; review the new address and try again."
 }

@@ -117,7 +117,6 @@ export function OverviewView({ data: d }: { data: SupplyOverviewDto }) {
 }
 
 function Overview() {
-  const t = useTranslations('supply.overview');
   const query = useQuery({
     queryKey: ['admin', 'supply', 'overview'],
     queryFn: () => apiData(`${BASE}/overview`, supplyOverviewSchema),

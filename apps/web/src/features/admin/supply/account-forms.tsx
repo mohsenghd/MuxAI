@@ -151,7 +151,16 @@ export function CredentialDialog({ account }: { account: SupplyAccountDto }) {
       trigger={account.credentialId ? t('replace') : t('set')}
       triggerProps={{ size: 'sm', variant: 'secondary' }}
       title={account.credentialId ? t('replace') : t('set')}
-      description={t('writeOnly')}
+      description={
+        <>
+          {t('writeOnly')}
+          {account.providerOrigin && (
+            <span className="block">
+              {t('sentTo')} <bdi dir="ltr">{account.providerOrigin}</bdi>
+            </span>
+          )}
+        </>
+      }
       fields={fields}
       initial={{ kind: 'API_KEY' }}
       toBody={(v) => {
@@ -159,6 +168,8 @@ export function CredentialDialog({ account }: { account: SupplyAccountDto }) {
         return {
           credential: { kind, fields: Object.fromEntries(SECRET_FIELDS[kind].map((n) => [n, text(v, n)])) },
           replaceShared: v.replaceShared === true,
+          // The address shown here; the server stores nothing if the connection moved meanwhile.
+          expectedOrigin: account.providerOrigin,
         };
       }}
       schema={setSupplyCredentialSchema}
