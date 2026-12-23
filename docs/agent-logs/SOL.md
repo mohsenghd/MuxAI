@@ -288,3 +288,11 @@ Also: apps/web/src and messages were edited by others after my browser runs, so 
   lenient schema reused); the browser-side serviceability derivation and its strings are removed.
 - Unknown-usage label is the same on economics and usage. The differences-from-capacity-record block stays.
 - web vitest 107 passed; typecheck and eslint on own paths clean. No browser run (port 3000 is the old build).
+
+## SOL report — Phase 2: planning-rate form (model Sonnet 5.6, claude-sonnet-5-6)
+Work completed: "Set planning rate" in the account economics view (new supply-analytics/planning-rate.tsx):
+missing-rate warning with the action, form on createSupplyCostRateSchema, server refusals, shared step-up dialog,
+read-only rate history; `?account=<id>` opens one account on the economics page; fa/en.
+Tests: web 115/115, web typecheck and eslint clean. Browser pass on own stack (3111/4131/4132) in fa/en at 1440/375.
+Integration stack: rejection `cost_unknown` present before publishing and gone after (then `margin`, sample figures).
+My "SOL walk" accounts there have routing disabled and their pools paused.

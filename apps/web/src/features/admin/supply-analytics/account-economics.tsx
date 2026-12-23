@@ -1,68 +1,14 @@
 'use client';
 
-import { priceListDtoSchema, supplyCostRateSchema, type SupplyAccountEconomicsDto, type SupplyCostRateDto } from '@muxai/contracts';
+import type { SupplyAccountEconomicsDto } from '@muxai/contracts';
 import { formatCalendarDate, formatDateTime, formatInteger } from '@muxai/ui';
-import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
-import type { z } from 'zod';
-import { DataTable } from '@/components/data-table';
 import { QueryState } from '@/components/page';
-import { apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
-import { BASE, useAdminModels, useValueLabel } from '../supply/shared.tsx';
-import { KEY, useAccountEconomics } from './data.ts';
+import { useValueLabel } from '../supply/shared.tsx';
+import { useAccountEconomics } from './data.ts';
 import { Amount, CapacityDifferences, EstimateBox, NotYetRecognized, Percent, ProfitBasis, SourceMark, Stat, Stats, Unknown } from './marks.tsx';
-
-type Prices = z.infer<typeof priceListDtoSchema>;
-const PRICE_KEYS = ['input', 'cachedInput', 'cacheWrite', 'output', 'perImage', 'perAudioSecond'] as const;
-
-function PriceList({ prices }: { prices: Prices }) {
-  const t = useTranslations('supply-analytics.prices');
-  return (
-    <ul className="text-xs">
-      {PRICE_KEYS.map((key) => {
-        const value = prices[key];
-        return value === undefined ? null : (
-          <li key={key}>
-            {t(key)}: <Amount value={value} />
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function PlanningRates({ accountId }: { accountId: string }) {
-  const t = useTranslations('supply-analytics.economics');
-  const locale = useUiLocale();
-  const models = useAdminModels();
-  const query = useQuery({
-    queryKey: [...KEY, 'rates', accountId],
-    queryFn: async () => (await apiPage(`${BASE}/cost-rates`, supplyCostRateSchema, { accountId, current: 'true', limit: 100 })).data,
-    retry: false,
-  });
-  return (
-    <QueryState query={query}>
-      {(rows) => (
-        <DataTable<SupplyCostRateDto>
-          label={t('rates')}
-          rows={rows}
-          rowKey={(r) => r.id}
-          empty={t('noRates')}
-          columns={[
-            {
-              header: t('model'),
-              cell: (r) => <bdi>{r.modelId === null ? t('otherModels') : (models.data?.find((m) => m.id === r.modelId)?.displayName ?? r.modelId)}</bdi>,
-            },
-            { header: t('planningRate'), cell: (r) => <PriceList prices={r.unitCosts} /> },
-            { header: t('rateBasis'), cell: (r) => (r.overridden ? t('stated') : t('computed')) },
-            { header: t('validFrom'), cell: (r) => formatDateTime(r.validFrom, locale) },
-          ]}
-        />
-      )}
-    </QueryState>
-  );
-}
+import { MissingRate, PlanningRates } from './planning-rate.tsx';
 
 export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
   const t = useTranslations('supply-analytics.economics');
@@ -81,6 +27,7 @@ export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
   return (
     <div className="grid grid-cols-1 gap-4">
       <p className="text-xs text-fg-muted">{t('asOf', { time: formatDateTime(data.asOf, locale) })}</p>
+      <MissingRate accountId={data.accountId} />
       {unrecorded && <p className="text-sm font-medium">{t('nothingRecorded')}</p>}
       <h3 className="font-medium">{t('actual')}</h3>
       <Stats>

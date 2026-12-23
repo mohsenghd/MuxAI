@@ -37,7 +37,16 @@ export function AuditTable({ path, queryKey }: { path: string; queryKey: readonl
         { header: t('actor'), cell: (row) => <bdi>{row.actor.name ?? label(row.actor.type)}</bdi> },
         {
           header: t('target'),
-          cell: (row) => <Ltr className="text-xs break-all">{`${row.targetType} ${row.targetId ?? ''}`}</Ltr>,
+          cell: (row) => {
+            // A type this build has no name for is called that, with its code kept beside the ID.
+            const known = t.has(`targets.${row.targetType}`);
+            return (
+              <>
+                <span className="block">{t(`targets.${known ? row.targetType : 'other'}`)}</span>
+                <Ltr className="text-xs break-all">{[known ? null : row.targetType, row.targetId].filter(Boolean).join(' ')}</Ltr>
+              </>
+            );
+          },
         },
       ]}
     />

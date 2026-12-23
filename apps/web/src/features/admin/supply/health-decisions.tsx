@@ -16,6 +16,7 @@ import { PagedTable, QueryTable } from '@/components/data-table';
 import { ViewDialog } from '@/components/view-dialog';
 import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
+import { PlanningRateLink } from './planning-rate-link.tsx';
 import { useRefusalText } from './plan-view.tsx';
 import { BASE, SupplyStatus, useAccountOptions, useAdminModels, useValueLabel } from './shared.tsx';
 import { orUnavailable } from './unavailable.tsx';
@@ -152,6 +153,7 @@ export function Decisions() {
                       {c.eligible ? t('eligible', { rank: formatInteger(c.rank ?? 0, locale) }) : c.reason ? refusal(c.reason, c.clause) : t('notEligible')}
                     </span>
                     {c.skipped && <span className="text-fg-muted">{t('skipped', { reason: refusal(c.skipped, null) })}</span>}
+                    {(c.reason === 'cost_unknown' || c.skipped === 'cost_unknown') && c.accountId && <PlanningRateLink accountId={c.accountId} />}
                   </li>
                 ))}
               </ul>

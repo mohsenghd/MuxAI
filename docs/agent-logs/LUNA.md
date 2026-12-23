@@ -197,3 +197,10 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - Not-in-service: `supply.overview.notInServiceReasons.<CODE>` plus `.other`; shown with the account
   figures, the capacity figures and days of cover.
 - Checks: web 108 tests, typecheck, eslint.
+
+## LUNA report — link "cost unknown" to the planning-rate form (claude-sonnet-5-6)
+- Account drawer: notice with a "Set planning rate" link when the account has no rate in force.
+  Simulator/preview and decision candidates refused with `cost_unknown` carry the same link.
+- Removed `supply.accounts.shortUsage|weeklyUsage|monthlyUsage`.
+- Workspace audit table names resource types (`common.audit.targets.*`), unknown ones say so.
+- Checks: web tests, typecheck, eslint on my paths. No build, no real-API walk.

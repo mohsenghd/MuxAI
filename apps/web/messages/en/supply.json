@@ -295,10 +295,7 @@
       "short": "Short",
       "weekly": "Weekly",
       "monthly": "Monthly"
-    },
-    "shortUsage": "Short-window usage",
-    "weeklyUsage": "Weekly usage",
-    "monthlyUsage": "Monthly usage"
+    }
   },
   "credential": {
     "set": "Set credential",
@@ -1101,5 +1098,9 @@
     "reasonRequired": "State why (at least 3 characters).",
     "confirm": "Take the key over",
     "done": "The key was moved."
+  },
+  "planningRate": {
+    "missing": "No planning rate: this subscription cannot be routed until one is set.",
+    "set": "Set planning rate"
   }
 }

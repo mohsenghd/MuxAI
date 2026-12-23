@@ -3,6 +3,7 @@ import { createRoutingPolicySchema, quotaWindowSchema, routingPlanSchema, supply
   resolveCapacityReservationSchema,
 } from '@muxai/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { SupplyAccountDto } from '@muxai/contracts';
 import { cleanup, render, screen } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +17,7 @@ import supplyFa from '../messages/fa/supply.json';
 import { reservationResolution } from '../src/features/admin/supply/capacity-operations.tsx';
 import { RowResults } from '../src/features/admin/supply/row-results.tsx';
 import { PlanView } from '../src/features/admin/supply/plan-view.tsx';
+import { PlanningRateNotice } from '../src/features/admin/supply/planning-rate-link.tsx';
 import { policyConfig } from '../src/features/admin/supply/routing-screen.tsx';
 import { useNotificationText } from '../src/features/notifications/notification-text.ts';
 import { ApiError } from '../src/lib/api/client.ts';
@@ -301,6 +303,11 @@ describe('routing', () => {
     expect(text).toContain('agreement clause: API distribution');
     expect(text).toContain(supply.plan.synthetic);
     expect(text).toContain(supply.plan.marginUnknown);
+
+    // An account refused for lack of a planning rate carries the way to set one.
+    cleanup();
+    view(<PlanView plan={{ ...plan, candidates: [{ ...plan.candidates[0]!, reason: 'cost_unknown', clause: null }] }} />);
+    expect(screen.getAllByRole('link', { name: supply.planningRate.set })[0]!.getAttribute('href')).toBe('/en/admin/supply/economics?account=a1');
   });
 });
 
@@ -354,5 +361,26 @@ describe('quota form', () => {
     const refused = quotaFormSchema.safeParse(body);
     expect(refused.success ? [] : refused.error.issues.map((i) => i.path.join('.'))).toEqual(['staleAfterSeconds']);
     expect(quotaFormSchema.safeParse({ ...body, staleAfterSeconds: 600 }).success).toBe(true);
+  });
+});
+
+describe('an account without a planning rate', () => {
+  const rates = (data: unknown[]) => vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ data, nextCursor: null })));
+  const account = { id: 'acc_1', archivedAt: null } as SupplyAccountDto;
+
+  it('says what to do next and links to the economics page of that account', async () => {
+    rates([]);
+    view(<PlanningRateNotice account={account} />);
+    const notice = await screen.findByTestId('planning-rate-missing');
+    expect(notice.textContent).toContain(supply.planningRate.missing);
+    expect(screen.getByRole('link', { name: supply.planningRate.set }).getAttribute('href')).toBe('/en/admin/supply/economics?account=acc_1');
+  });
+
+  it('claims nothing when the rates could not be read', async () => {
+    const failing = vi.fn(async () => new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'x' } }), { status: 500 }));
+    vi.stubGlobal('fetch', failing);
+    view(<PlanningRateNotice account={account} />);
+    await vi.waitFor(() => expect(failing).toHaveBeenCalled());
+    expect(screen.queryByTestId('planning-rate-missing')).toBeNull();
   });
 });

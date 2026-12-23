@@ -3,8 +3,9 @@
 import { supplyMarginBreachesSchema, type SupplyEconomicsRowDto, type SupplyMarginBreachDto } from '@muxai/contracts';
 import { Badge, Card, CardBody, CardHeader, formatDateTime, formatInteger, Ltr, Select } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DataTable } from '@/components/data-table';
 import { PageHeader, QueryState } from '@/components/page';
 import { RequireOperator } from '@/components/require';
@@ -207,35 +208,44 @@ function PerAccount() {
   const tc = useTranslations('supply-analytics.common');
   const accounts = useAccounts();
   const synthetic = useSyntheticAccounts();
-  const [picked, setPicked] = useState('');
+  // `?account=<id>` opens that account here, so other screens can link to its planning rate.
+  const linked = useSearchParams()?.get('account') ?? '';
+  const [picked, setPicked] = useState(linked);
+  const card = useRef<HTMLDivElement>(null);
+  const found = accounts.data !== undefined;
+  useEffect(() => {
+    if (linked && found) card.current?.scrollIntoView?.();
+  }, [linked, found]);
   return (
-    <Card>
-      <CardHeader title={t('perAccount')} description={t('perAccountHint')} />
-      <CardBody className="grid grid-cols-1 gap-4">
-        <QueryState query={accounts}>
-          {({ rows, more }) => {
-            const id = picked || rows[0]?.id;
-            if (!id) return <p className="text-fg-muted">{t('noAccounts')}</p>;
-            return (
-              <div className="grid grid-cols-1 gap-4">
-                <label className="grid max-w-sm gap-1 text-sm">
-                  {t('account')}
-                  <Select value={id} onChange={(e) => setPicked(e.target.value)}>
-                    {rows.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {synthetic.has(a.id) ? `${a.displayName} (${tc('synthetic')})` : a.displayName}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-                {more && <p className="text-sm">{t('truncated')}</p>}
-                <AccountEconomics key={id} accountId={id} />
-              </div>
-            );
-          }}
-        </QueryState>
-      </CardBody>
-    </Card>
+    <div ref={card}>
+      <Card>
+        <CardHeader title={t('perAccount')} description={t('perAccountHint')} />
+        <CardBody className="grid grid-cols-1 gap-4">
+          <QueryState query={accounts}>
+            {({ rows, more }) => {
+              const id = picked || rows[0]?.id;
+              if (!id) return <p className="text-fg-muted">{t('noAccounts')}</p>;
+              return (
+                <div className="grid grid-cols-1 gap-4">
+                  <label className="grid max-w-sm gap-1 text-sm">
+                    {t('account')}
+                    <Select value={id} onChange={(e) => setPicked(e.target.value)}>
+                      {rows.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {synthetic.has(a.id) ? `${a.displayName} (${tc('synthetic')})` : a.displayName}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                  {more && <p className="text-sm">{t('truncated')}</p>}
+                  <AccountEconomics key={id} accountId={id} />
+                </div>
+              );
+            }}
+          </QueryState>
+        </CardBody>
+      </Card>
+    </div>
   );
 }
 

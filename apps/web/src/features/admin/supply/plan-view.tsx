@@ -5,6 +5,7 @@ import { Badge, formatDateTime, formatInteger, formatPercent } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
 import { DataTable } from '@/components/data-table';
 import { useUiLocale } from '@/lib/locale';
+import { PlanningRateLink } from './planning-rate-link.tsx';
 import { useValueLabel } from './shared.tsx';
 
 /** Why a source is not used, with the agreement clause behind it. */
@@ -63,7 +64,10 @@ export function PlanView({ plan }: { plan: RoutingPlanDto }) {
                   {c.score !== null && <span className="text-xs text-fg-muted">{t('score', { score: n(Math.round(c.score)) })}</span>}
                 </span>
               ) : (
-                <span className="text-danger">{refusal(c.reason ?? 'disabled', c.clause)}</span>
+                <span className="grid justify-items-start gap-1">
+                  <span className="text-danger">{refusal(c.reason ?? 'disabled', c.clause)}</span>
+                  {c.reason === 'cost_unknown' && c.accountId && <PlanningRateLink accountId={c.accountId} />}
+                </span>
               ),
           },
           {

@@ -22,6 +22,7 @@ import { QueryState } from '@/components/page';
 import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { AccountActions } from './account-actions.tsx';
+import { PlanningRateNotice } from './planning-rate-link.tsx';
 import { analyticsTabs } from './account-drawer-tabs.ts';
 import { AccountQuotaAdmin } from './quota-admin.tsx';
 import { BASE, Facts, Gate, options, seg, SupplyStatus, SyntheticBadge, useAdminModels, useValueLabel, useWorkspaces } from './shared.tsx';
@@ -56,6 +57,7 @@ function Overview({ account: a }: { account: SupplyAccountDto }) {
           [tc('notes'), a.notes],
         ]}
       />
+      <PlanningRateNotice account={a} />
       <AccountActions account={a} />
     </div>
   );

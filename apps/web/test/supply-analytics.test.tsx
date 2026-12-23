@@ -2,7 +2,7 @@
 // All API answers here are stubs; nothing in this file talks to the real API.
 import { quotaWindowSchema, routingDistributionSchema, supplyAccountEconomicsSchema, supplyUsageSchema, type QuotaWindowDto, type SupplyAccountDto, type SupplyAccountEconomicsDto, SUPPLY_NOT_IN_SERVICE_REASONS } from '@muxai/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within, fireEvent } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import common from '../messages/en/common.json';
@@ -18,6 +18,8 @@ import { ProfitBasis } from '../src/features/admin/supply-analytics/marks.tsx';
 import { UsageFigures } from '../src/features/admin/supply-analytics/usage-report.tsx';
 import { QuotaTable } from '../src/features/admin/supply-analytics/quota-table.tsx';
 import { Capacity, MarginFindings, Totals } from '../src/features/admin/supply-analytics/economics-screen.tsx';
+import { StepUpDialog } from '../src/components/step-up-dialog.tsx';
+import { MissingRate } from '../src/features/admin/supply-analytics/planning-rate.tsx';
 import { intervalOf } from '../src/features/admin/supply-analytics/ranges.ts';
 
 afterEach(() => {
@@ -500,5 +502,123 @@ describe('integration pass: capacity that cannot serve, and cost not recognised 
     cleanup();
     view(<AccountFigures data={economics({ recognizedExpense: zero, landedCost: null, purchaseCost: null })} />);
     expect(screen.queryByText(analytics.common.notYetRecognized)).toBeNull();
+  });
+});
+
+describe('planning rate form', () => {
+  const rate = analytics.rate;
+  const term = {
+    id: 't1', accountId: 'a1', agreementId: 'g1', sequence: 1, startsAt: '2020-01-01T00:00:00.000Z', endsAt: '2099-01-01T00:00:00.000Z',
+    purchasedAt: '2020-01-01T00:00:00.000Z', currency: 'USD', rateToUsd: '1', price: '20', procurementTax: '0', initialVerification: '0',
+    repeatedVerification: '0', otherCosts: '0', landedCost: '20.000000000', currentLandedCost: '20.000000000', reference: null, note: null,
+    createdByUserId: 'u', createdAt: '2020-01-01T00:00:00.000Z',
+  };
+  const me = { user: { id: 'u', email: 'o@mock.test', name: 'Op', locale: 'en', isPlatformOperator: true }, memberships: [], activeWorkspaceId: null, csrfToken: 'x', mode: 'demo' };
+  const server = (post: () => Response, posted: unknown[], terms: unknown[] = [term]) => async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/api/me')) return new Response(JSON.stringify({ data: me }));
+    if (url.includes('/terms')) return new Response(JSON.stringify({ data: terms }));
+    if (url.includes('supply/cost-rates') && init?.method === 'POST') {
+      posted.push(JSON.parse(String(init.body)));
+      return post();
+    }
+    return emptyList(url);
+  };
+  const created = () => new Response(JSON.stringify({ data: [] }));
+  const open = async () => {
+    await vi.waitFor(() => expect((screen.getByTestId('set-rate') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('set-rate'));
+  };
+  const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const publish = () => fireEvent.submit(screen.getByTestId('rate-form'));
+
+  it('says plainly that an account without a rate cannot be routed, with the action beside it', async () => {
+    view(<MissingRate accountId="a1" />, server(created, []));
+    expect(await screen.findByText(rate.missing)).toBeTruthy();
+    expect(await screen.findByTestId('set-rate')).toBeTruthy();
+  });
+
+  it('offers no form without a recorded term, and says why', async () => {
+    view(<MissingRate accountId="a1" />, server(created, [], []));
+    expect(await screen.findByText(rate.needsTerm)).toBeTruthy();
+    expect(screen.queryByTestId('set-rate')).toBeNull();
+  });
+
+  it('starts from the newest term when none is running', async () => {
+    const older = { ...term, id: 't-old', sequence: 1, startsAt: '2020-01-01T00:00:00.000Z', endsAt: '2020-02-01T00:00:00.000Z' };
+    const newest = { ...term, id: 't-new', sequence: 2, startsAt: '2021-01-01T00:00:00.000Z', endsAt: '2021-02-01T00:00:00.000Z' };
+    view(<MissingRate accountId="a1" />, server(created, [], [newest, older]));
+    await open();
+    expect((screen.getByLabelText(rate.term) as HTMLSelectElement).value).toBe('t-new');
+  });
+
+  it('marks what is missing or malformed and sends nothing', async () => {
+    const posted: unknown[] = [];
+    view(<MissingRate accountId="a1" />, server(created, posted));
+    await open();
+    type(rate.allowance, '0');
+    type(rate.target, '120');
+    publish();
+    expect(await screen.findByText(rate.badAllowance)).toBeTruthy();
+    expect(screen.getByText(rate.badTarget)).toBeTruthy();
+    expect(screen.getByText(rate.checkFields)).toBeTruthy();
+    expect(posted).toHaveLength(0);
+  });
+
+  it('sends the term, whole numbers, basis points and exact money strings', async () => {
+    const posted: unknown[] = [];
+    view(<MissingRate accountId="a1" />, server(created, posted));
+    await open();
+    type(rate.allowance, '۱۰۰۰۰۰۰۰۰۰');
+    type(rate.target, '92.5');
+    fireEvent.click(screen.getByLabelText(rate.hasFees));
+    type(analytics.prices.input, '0.1');
+    type(analytics.prices.cachedInput, '0');
+    type(analytics.prices.cacheWrite, '0');
+    type(analytics.prices.output, '1234.000000001');
+    publish();
+    await vi.waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toEqual({
+      accountId: 'a1',
+      termId: 't1',
+      allowance: '1000000000',
+      allowanceUnit: 'TOKENS_TOTAL',
+      targetUtilizationBps: 9250,
+      incrementalUnitCosts: { input: '0.100000000', cachedInput: '0.000000000', cacheWrite: '0.000000000', output: '1234.000000001' },
+      allModels: true,
+      models: [],
+    });
+  });
+
+  it("shows the server's refusal and keeps the form open", async () => {
+    const refuse = () => new Response(JSON.stringify({ error: { code: 'TERM_HAS_NO_COST', message: 'x' } }), { status: 400 });
+    view(<MissingRate accountId="a1" />, server(refuse, []));
+    await open();
+    type(rate.allowance, '100');
+    type(rate.target, '80');
+    publish();
+    expect(await screen.findByText(rate.errors.TERM_HAS_NO_COST)).toBeTruthy();
+    expect(screen.getByTestId('rate-form')).toBeTruthy();
+  });
+
+  it('changes nothing when the second-factor step is cancelled', async () => {
+    const posted: unknown[] = [];
+    const stepUp = () => new Response(JSON.stringify({ error: { code: 'SECOND_FACTOR_STEP_UP', message: 'x' } }), { status: 403 });
+    view(
+      <>
+        <StepUpDialog />
+        <MissingRate accountId="a1" />
+      </>,
+      server(stepUp, posted),
+    );
+    await open();
+    type(rate.allowance, '100');
+    type(rate.target, '80');
+    publish();
+    await screen.findByTestId('step-up-code');
+    const dialogs = screen.getAllByRole('dialog', { hidden: true });
+    fireEvent.click(within(dialogs.find((d) => d.contains(screen.getByTestId('step-up-code')))!).getByRole('button', { name: common.close, hidden: true }));
+    expect(await screen.findByText(errors.SECOND_FACTOR_STEP_UP)).toBeTruthy();
+    expect(posted).toHaveLength(1);
+    expect((screen.getByLabelText(rate.allowance) as HTMLInputElement).value).toBe('100');
   });
 });
