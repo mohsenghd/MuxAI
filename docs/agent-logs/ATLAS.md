@@ -161,3 +161,11 @@ Audit: 0 critical, 2 high (`effect`, `mysql2` under the Prisma CLI, not reachabl
 (`minimatch` under `@swc/cli`); `--prod` clean; overrides proposed, not applied. 407 production
 packages, 4 flagged; PostgreSQL package ships LGPL-type libraries and no licence texts. SBOM:
 CycloneDX 1.7, 811 components. No dependency added.
+
+## Phase 2 — chaos and soak harness (`tests/chaos/`)
+
+(a) kill API mid-stream PASS, (b) kill worker PASS, soak 1 min / 4 clients PASS (570 requests,
+0 errors, p95 198 ms), probes 5 passed 0 failed 1 skipped (procurement). (c) written, not run
+(needs the isolated copy and ASTRA's signal). Observation for NOVA/TERRA: a request killed in
+flight stays `PENDING` / `HELD` in `gateway_requests` even after its reservation is released.
+Open: supply variant of (a) after NOVA's routing; procurement probe; 30 minute soak.
