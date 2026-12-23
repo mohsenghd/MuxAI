@@ -113,6 +113,7 @@ import {
   RequireSecondFactor,
 } from '../../../common/auth/decorators.ts';
 import { sendFile } from '../../../common/downloads/send-file.ts';
+import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { AccountsService } from './accounts.service.ts';
 import { AgreementsService } from './agreements.service.ts';
@@ -141,7 +142,7 @@ export class SuppliersController {
   @Post()
   async create(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createSupplierSchema)) input: CreateSupplier,
+    @Body(new OperatorTextPipe(createSupplierSchema)) input: CreateSupplier,
   ): Promise<ApiData<SupplierDto>> {
     return { data: await this.suppliers.create(principal, input) };
   }
@@ -155,7 +156,7 @@ export class SuppliersController {
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateSupplierSchema)) input: UpdateSupplier,
+    @Body(new OperatorTextPipe(updateSupplierSchema)) input: UpdateSupplier,
   ): Promise<ApiData<SupplierDto>> {
     return { data: await this.suppliers.update(principal, id, input) };
   }
@@ -177,7 +178,7 @@ export class SupplyPlansController {
   @Post()
   async create(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createSupplyPlanSchema)) input: CreateSupplyPlan,
+    @Body(new OperatorTextPipe(createSupplyPlanSchema)) input: CreateSupplyPlan,
   ): Promise<ApiData<SupplyPlanDto>> {
     return { data: await this.suppliers.createPlan(principal, input) };
   }
@@ -186,7 +187,7 @@ export class SupplyPlansController {
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateSupplyPlanSchema)) input: UpdateSupplyPlan,
+    @Body(new OperatorTextPipe(updateSupplyPlanSchema)) input: UpdateSupplyPlan,
   ): Promise<ApiData<SupplyPlanDto>> {
     return { data: await this.suppliers.updatePlan(principal, id, input) };
   }
@@ -208,7 +209,7 @@ export class SupplyAgreementsController {
   @Post()
   async create(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createAgreementSchema)) input: CreateAgreement,
+    @Body(new OperatorTextPipe(createAgreementSchema)) input: CreateAgreement,
   ): Promise<ApiData<SupplierAgreementDto>> {
     return { data: await this.agreements.create(principal, input) };
   }
@@ -222,7 +223,7 @@ export class SupplyAgreementsController {
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateAgreementSchema)) input: UpdateAgreement,
+    @Body(new OperatorTextPipe(updateAgreementSchema)) input: UpdateAgreement,
   ): Promise<ApiData<SupplierAgreementDto>> {
     return { data: await this.agreements.update(principal, id, input) };
   }
@@ -247,7 +248,7 @@ export class SupplyAgreementsController {
   async approve(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(approveAgreementSchema)) input: ApproveAgreement,
+    @Body(new OperatorTextPipe(approveAgreementSchema)) input: ApproveAgreement,
   ): Promise<ApiData<SupplierAgreementDto>> {
     return { data: await this.agreements.approve(principal, id, input) };
   }
@@ -257,7 +258,7 @@ export class SupplyAgreementsController {
   async suspend(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(supplyReasonSchema)) input: SupplyReason,
+    @Body(new OperatorTextPipe(supplyReasonSchema)) input: SupplyReason,
   ): Promise<ApiData<SupplierAgreementDto>> {
     return { data: await this.agreements.suspend(principal, id, input.reason) };
   }
@@ -267,7 +268,7 @@ export class SupplyAgreementsController {
   async terminate(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(supplyReasonSchema)) input: SupplyReason,
+    @Body(new OperatorTextPipe(supplyReasonSchema)) input: SupplyReason,
   ): Promise<ApiData<SupplierAgreementDto>> {
     return { data: await this.agreements.terminate(principal, id, input.reason) };
   }
@@ -295,7 +296,7 @@ export class SupplyAccountsController {
   @Post()
   async create(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createSupplyAccountSchema)) input: CreateSupplyAccount,
+    @Body(new OperatorTextPipe(createSupplyAccountSchema)) input: CreateSupplyAccount,
   ): Promise<ApiData<SupplyAccountDto>> {
     return { data: await this.accounts.create(principal, input) };
   }
@@ -307,7 +308,7 @@ export class SupplyAccountsController {
   @HttpCode(200)
   async runBulk(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(supplyBulkSchema)) input: SupplyBulk,
+    @Body(new OperatorTextPipe(supplyBulkSchema)) input: SupplyBulk,
   ): Promise<ApiData<SupplyBulkResultDto>> {
     return { data: await this.bulk.run(principal, input) };
   }
@@ -345,7 +346,7 @@ export class SupplyAccountsController {
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateSupplyAccountSchema)) input: UpdateSupplyAccount,
+    @Body(new OperatorTextPipe(updateSupplyAccountSchema)) input: UpdateSupplyAccount,
   ): Promise<ApiData<SupplyAccountDto>> {
     return { data: await this.accounts.update(principal, id, input) };
   }
@@ -357,7 +358,7 @@ export class SupplyAccountsController {
   async setRouting(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(setAccountRoutingSchema)) input: SetAccountRouting,
+    @Body(new OperatorTextPipe(setAccountRoutingSchema)) input: SetAccountRouting,
   ): Promise<ApiData<SupplyAccountDto>> {
     return { data: await this.accounts.setRouting(principal, id, input.enabled) };
   }
@@ -367,7 +368,7 @@ export class SupplyAccountsController {
   async transition(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(transitionAccountSchema)) input: TransitionAccount,
+    @Body(new OperatorTextPipe(transitionAccountSchema)) input: TransitionAccount,
   ): Promise<ApiData<SupplyAccountDto>> {
     return { data: await this.accounts.transition(principal, id, input) };
   }
@@ -395,7 +396,7 @@ export class SupplyAccountsController {
   async archive(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(supplyReasonSchema)) input: SupplyReason,
+    @Body(new OperatorTextPipe(supplyReasonSchema)) input: SupplyReason,
   ): Promise<ApiData<SupplyAccountDto>> {
     return { data: await this.accounts.archive(principal, id, input.reason) };
   }
@@ -419,7 +420,7 @@ export class SupplyAccountsController {
   async createTerm(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(createSupplyTermSchema)) input: CreateSupplyTerm,
+    @Body(new OperatorTextPipe(createSupplyTermSchema)) input: CreateSupplyTerm,
   ): Promise<ApiData<SupplyTermDto>> {
     return { data: await this.terms.create(principal, id, input) };
   }
@@ -429,7 +430,7 @@ export class SupplyAccountsController {
   async renew(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(createSupplyRenewalSchema)) input: CreateSupplyRenewal,
+    @Body(new OperatorTextPipe(createSupplyRenewalSchema)) input: CreateSupplyRenewal,
   ): Promise<ApiData<SupplyTermDto>> {
     return { data: await this.terms.renew(principal, id, input) };
   }
@@ -455,7 +456,7 @@ export class SupplyAccountsController {
   async linkCredential(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(linkSupplyCredentialSchema)) input: LinkSupplyCredential,
+    @Body(new OperatorTextPipe(linkSupplyCredentialSchema)) input: LinkSupplyCredential,
   ): Promise<ApiData<SupplyCredentialDto>> {
     return { data: await this.credentials.link(principal, id, input) };
   }
@@ -486,7 +487,7 @@ export class SupplyPoolsController {
   @Post()
   async create(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createSupplyPoolSchema)) input: CreateSupplyPool,
+    @Body(new OperatorTextPipe(createSupplyPoolSchema)) input: CreateSupplyPool,
   ): Promise<ApiData<SupplyPoolDto>> {
     return { data: await this.pools.create(principal, input) };
   }
@@ -500,7 +501,7 @@ export class SupplyPoolsController {
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateSupplyPoolSchema)) input: UpdateSupplyPool,
+    @Body(new OperatorTextPipe(updateSupplyPoolSchema)) input: UpdateSupplyPool,
   ): Promise<ApiData<SupplyPoolDto>> {
     return { data: await this.pools.update(principal, id, input) };
   }
@@ -515,7 +516,7 @@ export class SupplyPoolsController {
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
     @Param('accountId') accountId: string,
-    @Body(new ZodPipe(setPoolMemberSchema)) input: SetPoolMember,
+    @Body(new OperatorTextPipe(setPoolMemberSchema)) input: SetPoolMember,
   ): Promise<ApiData<SupplyPoolMemberDto>> {
     return { data: await this.pools.setMember(principal, id, accountId, input) };
   }
@@ -547,7 +548,7 @@ export class SupplyQuotaGroupsController {
   @Post()
   async create(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createQuotaGroupSchema)) input: CreateQuotaGroup,
+    @Body(new OperatorTextPipe(createQuotaGroupSchema)) input: CreateQuotaGroup,
   ): Promise<ApiData<SupplyQuotaGroupDto>> {
     return { data: await this.pools.createQuotaGroup(principal, input) };
   }
@@ -556,7 +557,7 @@ export class SupplyQuotaGroupsController {
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateQuotaGroupSchema)) input: UpdateQuotaGroup,
+    @Body(new OperatorTextPipe(updateQuotaGroupSchema)) input: UpdateQuotaGroup,
   ): Promise<ApiData<SupplyQuotaGroupDto>> {
     return { data: await this.pools.updateQuotaGroup(principal, id, input) };
   }
@@ -586,7 +587,7 @@ export class SupplyWorkspaceProfilesController {
   async set(
     @CurrentPrincipal() principal: Principal,
     @Param('workspaceId') workspaceId: string,
-    @Body(new ZodPipe(setWorkspaceProfileSchema)) input: SetWorkspaceProfile,
+    @Body(new OperatorTextPipe(setWorkspaceProfileSchema)) input: SetWorkspaceProfile,
   ): Promise<ApiData<SupplyWorkspaceProfileDto>> {
     return { data: await this.pools.setProfile(principal, workspaceId, input) };
   }
@@ -630,7 +631,7 @@ export class SupplyRenewalsController {
   @Put('settings')
   async setSettings(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(setInventorySettingsSchema)) input: SetInventorySettings,
+    @Body(new OperatorTextPipe(setInventorySettingsSchema)) input: SetInventorySettings,
   ): Promise<ApiData<SupplyInventorySettingsDto>> {
     return { data: await this.expiry.setSettings(principal, input) };
   }

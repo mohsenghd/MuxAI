@@ -178,11 +178,13 @@ describe('platform notifications', () => {
     expect(await rows()).toEqual([2, 2]);
   });
 
-  it('announces a margin breach and a margin warning once per account, model and cost rate', async () => {
+  it('announces a margin breach and a margin warning once per event, however often it is delivered', async () => {
     const { userId } = await createUser(api, { isPlatformOperator: true });
     const customer = await createUser(api);
     const accountId = `account-${randomUUID()}`;
-    const send = async (costRateId: string, severity?: 'BREACH' | 'WARNING', modelId = 'model-a') => {
+    const start = Date.now();
+    const send = async (costRateId: string, severity?: 'BREACH' | 'WARNING', modelId = 'model-a', at = 0) => {
+      const occurredAt = new Date(start + at).toISOString();
       for (const t of [api, watcher, api])
         bus(t).publish({
           type: 'supply.margin_breach',
@@ -190,7 +192,7 @@ describe('platform notifications', () => {
           modelId,
           costRateId,
           ...(severity ? { severity } : {}),
-          occurredAt: new Date().toISOString(),
+          occurredAt,
         });
       await Promise.all([bus(api).drain(), bus(watcher).drain()]);
     };
@@ -213,6 +215,9 @@ describe('platform notifications', () => {
       'supply.margin_breach:model-b',
       'supply.margin_warning:model-a',
     ]);
+    // A price change breaks the margin of the same rate again; then the event is delivered again.
+    for (let n = 0; n < 2; n += 1) await send('rate-1', 'BREACH', 'model-b', 60_000);
+    expect((await kinds()).filter((kind) => kind === 'supply.margin_breach:model-b')).toHaveLength(2);
     expect(await kinds(customer.userId)).toEqual([]);
   });
 

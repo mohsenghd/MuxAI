@@ -25,6 +25,9 @@ function signal(): { promise: Promise<void>; resolve: () => void } {
   return { promise, resolve };
 }
 
+const ARCHIVE = { reason: 'replaced by another account' };
+const takeOver = { reason: 'the subscription continues here' };
+
 describe('supply credentials', () => {
   let i: Inventory;
   let agreementId: string;
@@ -107,35 +110,37 @@ describe('supply credentials', () => {
     expect((await get(id)).credentialId).toBeNull();
     // Base64 padding after letters that spell "sid" is an ordinary key.
     await i.ok('PUT', `/accounts/${id}/credential`, {
-      credential: { kind: 'DOCUMENTED_TOKEN', fields: { accessToken: 'QUJDsidREVGR0hJSktMTU4==' } },
+      credential: {
+        kind: 'DOCUMENTED_TOKEN',
+        fields: { accessToken: `QUJDsid${randomUUID().replaceAll('-', '')}==` },
+      },
     });
   });
 
-  it('shares a credential inside one agreement and connection only', async () => {
+  it('never shares a credential, also not inside one agreement and connection', async () => {
     const providerId = `provider-${randomUUID()}`;
     const first = await activeAccount(i, agreementId, { providerId });
     const second = await newAccount(i, agreementId, { providerId });
-    const link = (id: string, credentialId: string | null) =>
-      i.operator.request('POST', `${BASE}/accounts/${id}/credential/link`, {
-        credentialId: credentialId ?? '',
-      });
-    expect((await link(second.id, first.credentialId)).statusCode).toBe(200);
+    const link = (id: string) =>
+      i.fails(409, 'POST', `/accounts/${id}/credential/link`, { credentialId: first.credentialId });
+    expect((await link(second.id)).details?.reason).toEqual({
+      code: 'CREDENTIAL_OF_OTHER_ACCOUNT',
+      params: { accountId: first.id },
+    });
     for (const stranger of [
       await newAccount(i, agreementId),
       await newAccount(i, (await approved(i)).id, { providerId }),
     ])
-      expect((await link(stranger.id, first.credentialId)).statusCode).toBe(409);
+      expect((await link(stranger.id)).code).toBe('CREDENTIAL_NOT_SHAREABLE');
+    // Its own credential is no other account's.
+    await i.ok('POST', `/accounts/${first.id}/credential/link`, {
+      credentialId: first.credentialId,
+    });
 
     const change = apiKey();
-    expect((await i.fails(409, 'PUT', `/accounts/${second.id}/credential`, change)).code).toBe(
-      'CREDENTIAL_SHARED',
-    );
-    await i.ok('PUT', `/accounts/${second.id}/credential`, { ...change, replaceShared: true });
-    expect(await i.directory.credentialsOf(first.id)).toEqual(change.credential.fields);
-    expect((await get(first.id)).lastVerificationOk).toBeNull();
-
-    await i.ok('DELETE', `/accounts/${second.id}/credential`);
-    expect(await i.directory.credentialsOf(first.id)).toEqual(change.credential.fields);
+    await i.ok('PUT', `/accounts/${second.id}/credential`, change);
+    expect(await i.directory.credentialsOf(second.id)).toEqual(change.credential.fields);
+    expect(await i.directory.credentialsOf(first.id)).not.toEqual(change.credential.fields);
     await i.ok('DELETE', `/accounts/${first.id}/credential`);
     expect(await i.t.db.supplyCredential.count({ where: { id: first.credentialId ?? '' } })).toBe(
       0,
@@ -188,6 +193,7 @@ describe('supply credentials', () => {
       const other = await newAccount(i, agreementId, { providerId });
       if (way === 'link') await i.ok('PUT', `/accounts/${other.id}/credential`, apiKey());
       const { credentialId } = await get(other.id);
+      if (way === 'link') await i.ok('POST', `/accounts/${other.id}/archive`, ARCHIVE);
       const gate = signal();
       const locked = signal();
       const moving = i.t.db.$transaction(async (tx) => {
@@ -199,7 +205,7 @@ describe('supply credentials', () => {
       const storing =
         way === 'set'
           ? i.ok('PUT', `/accounts/${id}/credential`, apiKey())
-          : i.ok('POST', `/accounts/${id}/credential/link`, { credentialId });
+          : i.ok('POST', `/accounts/${id}/credential/link`, { credentialId, takeOver });
       expect(await settled(storing)).toBe(false);
       expect((await get(id)).credentialId).toBeNull();
       gate.resolve();
@@ -235,13 +241,15 @@ describe('supply credentials', () => {
         return i.operator.request('POST', `${BASE}/accounts/${target}/credential/link`, {
           credentialId: (await get(other.id)).credentialId,
           expectedOrigin,
+          takeOver,
         });
       };
       if (way === 'link') {
-        // The shared key has to exist first, so here the move is over before the link is asked for.
+        // The key has to exist first, so here the move is over before the link is asked for.
         gate.resolve();
         await moving;
         await i.ok('PUT', `/accounts/${other.id}/credential`, apiKey());
+        await i.ok('POST', `/accounts/${other.id}/archive`, ARCHIVE);
       }
       const storing = store(providerOrigin);
       if (way === 'set') expect(await settled(storing)).toBe(false);

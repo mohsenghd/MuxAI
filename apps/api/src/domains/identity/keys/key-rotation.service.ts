@@ -23,6 +23,7 @@ export const ENCRYPTED_COLUMNS: readonly Target[] = [
   { table: 'gateway_batch_items', id: 'id', column: 'request', binding: (id) => `batch:${id}:request` },
   { table: 'gateway_batch_items', id: 'id', column: 'response', binding: (id) => `batch:${id}:response` },
   { table: 'supply_credentials', id: 'id', column: 'encrypted_secret', binding: (id) => `supply-credential:${id}` },
+  { table: 'supply_identity_keys', id: 'id', column: 'encrypted_key', binding: (id) => `supply-identity-key:${id}` },
   { table: 'second_factors', id: 'user_id', column: 'encrypted_secret', binding: secondFactorBinding },
 ];
 

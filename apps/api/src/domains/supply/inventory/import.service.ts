@@ -63,12 +63,20 @@ export class ImportService {
   async run(principal: Principal, { csv, dryRun }: SupplyImport): Promise<SupplyImportResultDto> {
     const table = readTable(csv);
     const seen = new Set<string>();
+    const agreements = await this.work.db.supplierAgreement.findMany({
+      where: { id: { in: table.flatMap((cells) => cells.agreementId ?? []) } },
+      select: { id: true, supplierId: true },
+    });
+    const suppliers = new Map(agreements.map(({ id, supplierId }) => [id, supplierId]));
     const rows: RowResult[] = [];
     for (const [index, cells] of table.entries()) {
       const row = index + 1;
       try {
         const { account, term } = readRow(cells);
-        const key = JSON.stringify([account.agreementId, account.supplierAccountReference]);
+        const key = JSON.stringify([
+          suppliers.get(account.agreementId) ?? account.agreementId,
+          account.supplierAccountReference,
+        ]);
         if (seen.has(key)) throw new RowError('DUPLICATE_ROW', 'supplierAccountReference');
         seen.add(key);
         rows.push({ row, ok: true, ...(await this.store(principal, account, term, dryRun)) });

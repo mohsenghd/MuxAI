@@ -33,7 +33,9 @@ import {
   type AccountFacts,
 } from './account-lifecycle.ts';
 import { CredentialsService } from './credentials.service.ts';
+import { IdentityService } from './identity.service.ts';
 import { byOperator, LifecycleService, lockAccount } from './lifecycle.service.ts';
+import { LimitsInForceService } from './limits-in-force.service.ts';
 import { lockProviders, originsOf } from './provider-origin.ts';
 import { looksLikeSecret } from './secrets.ts';
 import {
@@ -73,6 +75,8 @@ export class AccountsService {
     private readonly work: InventoryWork,
     private readonly lifecycle: LifecycleService,
     private readonly credentials: CredentialsService,
+    private readonly limits: LimitsInForceService,
+    private readonly identity: IdentityService,
     @Optional() @Inject(SUPPLY_CAPACITY_PORT) private readonly capacity?: SupplyCapacityPort,
     @Optional() @Inject(SUPPLY_CONNECTION_PORT) private readonly connection?: SupplyConnectionPort,
     @Optional() @Inject(SUPPLY_COST_PORT) private readonly costs?: SupplyCostPort,
@@ -181,6 +185,12 @@ export class AccountsService {
     if (agreement.status === 'TERMINATED' || agreement.status === 'EXPIRED')
       throw refused('create', { code: 'AGREEMENT_STATUS', params: { status: agreement.status } });
     await this.assertReferences(agreement.supplierId, agreementId, fields);
+    if (fields.supplierAccountReference)
+      await this.identity.claimReference(
+        tx,
+        { id: null, supplierId: agreement.supplierId, agreementId },
+        fields.supplierAccountReference,
+      );
     const now = this.work.now();
     const row = await uniqueReference(
       tx.supplyAccount.create({
@@ -225,6 +235,15 @@ export class AccountsService {
     await this.assertReferences(before.supplierId, before.agreementId, input);
     return this.change(principal, id, 'edit', async (work, row) => {
       const { displayName, providerId, ...fields } = input;
+      const { quotaGroupId } = fields;
+      if (quotaGroupId !== undefined && quotaGroupId !== row.quotaGroupId)
+        await this.limits.assertMayChangeGroup(work.tx, row, quotaGroupId);
+      const { supplierAccountReference: reference } = fields;
+      const former = row.supplierAccountReference;
+      if (reference !== undefined && reference !== former) {
+        if (reference !== null) await this.identity.claimReference(work.tx, row, reference);
+        if (former !== null) await this.identity.rememberReference(work.tx, id, former);
+      }
       const moved = providerId !== undefined && providerId !== row.providerId;
       // A stored key must never be sent to a connection it was not entered for.
       if (moved && !['PENDING_SETUP', 'PENDING_VERIFICATION'].includes(row.state))
@@ -262,6 +281,7 @@ export class AccountsService {
       id,
       enabled ? 'enable_routing' : 'disable_routing',
       async ({ tx, note }) => {
+        if (enabled) await this.identity.assertSole(tx, id);
         await tx.supplyAccount.update({ where: { id }, data: { routingEnabled: enabled } });
         await note(
           enabled ? 'supply.account.routing_enabled' : 'supply.account.routing_disabled',

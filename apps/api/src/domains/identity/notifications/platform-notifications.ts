@@ -50,13 +50,14 @@ export class PlatformNotifications implements OnModuleInit {
         expiredAt,
       }),
     );
-    // Announced per published rate version, which may repeat; a new version is a new episode.
+    // Announced when a rate, price, margin, discount or threshold makes it worse, so one rate may
+    // break the margin more than once: every event is an episode, and only its replay is not.
     this.events.subscribe(
       'supply.margin_breach',
-      async ({ accountId, modelId, costRateId, severity }) =>
+      async ({ accountId, modelId, costRateId, severity, occurredAt }) =>
         this.notifyOperators(
           severity === 'WARNING' ? 'supply.margin_warning' : 'supply.margin_breach',
-          `${accountId}:${modelId}:${costRateId}`,
+          `${accountId}:${modelId}:${costRateId}:${occurredAt}`,
           { accountName: await this.accountName(accountId), modelId },
         ),
     );

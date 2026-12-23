@@ -20,6 +20,7 @@ import type {
 } from '@muxai/contracts';
 import type { Prisma } from '@muxai/database';
 import { afterCursor, toPage } from '../../../common/http/keyset.ts';
+import { LimitsInForceService } from './limits-in-force.service.ts';
 import {
   defined,
   InventoryWork,
@@ -37,7 +38,10 @@ const GROUP = { _count: { select: { accounts: true } } } as const;
 
 @Injectable()
 export class PoolsService {
-  constructor(private readonly work: InventoryWork) {}
+  constructor(
+    private readonly work: InventoryWork,
+    private readonly limits: LimitsInForceService,
+  ) {}
 
   async list(query: SupplyPoolQuery): Promise<ApiPage<SupplyPoolDto>> {
     const rows = await this.work.db.supplyPool.findMany({
@@ -178,7 +182,10 @@ export class PoolsService {
     const current = await this.work.db.supplyQuotaGroup.findUnique({ where: { id } });
     if (!current) throw AppError.notFound();
     return this.work.run(principal, async ({ tx, note }) => {
-      if (input.parentGroupId) await assertParent(tx, current.agreementId, input.parentGroupId, id);
+      const { parentGroupId } = input;
+      if (parentGroupId) await assertParent(tx, current.agreementId, parentGroupId, id);
+      if (parentGroupId !== undefined)
+        await this.limits.assertMayChangeParent(tx, current, parentGroupId);
       const row = await tx.supplyQuotaGroup.update({
         where: { id },
         data: defined(input),

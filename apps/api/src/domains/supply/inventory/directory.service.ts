@@ -20,6 +20,7 @@ import { agreementView, AgreementsService } from './agreements.service.ts';
 import { CredentialsService } from './credentials.service.ts';
 import { LifecycleService, type TransitionResult } from './lifecycle.service.ts';
 import { PoolsService } from './pools.service.ts';
+import { chainOf } from './quota-group-chain.ts';
 import { InventoryWork, iso, refused, type Tx } from './support.ts';
 
 const termAt = (at: Date) => ({
@@ -255,7 +256,6 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
     );
   }
 
-  /** Nearest group first, then its ancestors. */
   private async groupChains(agreementIds: string[]) {
     const groups = new Map(
       agreementIds.length === 0
@@ -267,16 +267,6 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
             })
           ).map((group) => [group.id, group] as const),
     );
-    return (id: string | null) => {
-      const chain: { id: string; maxConcurrency: number | null }[] = [];
-      // Bounded by the number of groups, also if a cycle ever got into the data.
-      for (let at = id; at !== null && chain.length < groups.size;) {
-        const group = groups.get(at);
-        if (!group) break;
-        chain.push(group);
-        at = group.parentGroupId;
-      }
-      return chain;
-    };
+    return (id: string | null) => chainOf(groups, id);
   }
 }

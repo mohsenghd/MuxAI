@@ -331,3 +331,17 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - `test/supply/inventory/harness.ts` listens for the `pg` warning and fails the file. It catches three or more overlapping queries, not two, and an intermittent batch only when it happens.
 - The import refuses long random IDs such as `provider-<uuid>` as secrets (existing check); real IDs are cuids and pass.
 - The migration is still not cut.
+
+## ORION report — migrations cut, D2, D3, D5-D8, shared secret rule
+
+- Migrations: `20261223111423_phase2_supply`, `20261223113825_phase2_supply_credential_identity`. `migrate deploy` = `--push` + raw SQL (catalog comparison, `prisma migrate diff --exit-code`). Not applied to `muxai_dev`.
+- D2 `inventory/limits-in-force.service.ts`: an account (or a group) does not leave a quota group while a hold, exhaustion, usage in a current window or a running request applies.
+- D6-D8 `inventory/identity.service.ts`: one supplier-side account = one MuxAI account. Keyed fingerprints of every key an account ever had (`supply_account_identities`, append-only) and former references; HMAC key in `supply_identity_keys`, sealed by the vault, re-encrypted by `rotate-keys credentials`. All comparisons under one advisory lock; keys without a fingerprint are recorded inside the same transaction first, and by `supply.inventory.identity` (worker start, hourly).
+- **Several subscriptions behind one supplier key are ONE account with several terms and quota definitions.** Credentials are no longer shared (for ATLAS's docs).
+- `takeOver: { reason }` on set and link: only for the key of an archived account with no hold, exhaustion or current usage; audited `supply.credential.taken_over`.
+- Database restored without its encryption key: error in the log at start, 503 `supply_identity_unavailable` when a key is set. Restore the old key into `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS`. If it is lost for good, every credential has to be entered again, and deleting the row of `supply_identity_keys` starts a new key: old fingerprints then recognise nothing. Treat as a security event.
+- `IdentityService.check()` is the inventory reconciliation; `reconcile.ts` (ATLAS) does not call it yet.
+- D3 `common/security/secret-text.ts`, `common/http/operator-text.pipe.ts`; lists of refused and accepted text in `test/identity/secret-text.test.ts`. Fields named `...Id`, `...Ids`, `...Key` may be random. A bare 64-hex transaction hash in free text is refused.
+- D5: `POST api-keys` and `api-keys/:id/rotate` need a recent proof from a user with a second factor.
+- Margin notifications dedupe per event (`occurredAt`), not per cost rate.
+- Results after the last change: inventory 76, identity 292, routing + isolation 186, economics 66, billing/admin + ops 74 passed; capacity 169 before the last pipe change. Open in VEGA's suites, not from this work as far as checked: D9, evasion "limit is used up", crash, write-ahead, stale-selection.

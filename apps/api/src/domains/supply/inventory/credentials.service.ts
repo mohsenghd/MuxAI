@@ -12,7 +12,8 @@ import {
   type SupplyCredentialDto,
 } from '@muxai/contracts';
 import type { SupplyAccount, SupplyCredential } from '@muxai/database';
-import { looksLikeBrowserSession } from './secrets.ts';
+import { credentialBinding as binding, IdentityService } from './identity.service.ts';
+import { looksLikeBrowserSession, looksLikeSecret } from './secrets.ts';
 import { LifecycleService, lockAccount } from './lifecycle.service.ts';
 import { assertOrigin, lockProviders } from './provider-origin.ts';
 import {
@@ -24,7 +25,6 @@ import {
   type Work,
 } from './support.ts';
 
-const binding = (id: string) => `supply-credential:${id}`;
 const UNVERIFIED = { lastVerifiedAt: null, lastVerificationOk: null } as const;
 
 @Injectable()
@@ -32,6 +32,7 @@ export class CredentialsService {
   constructor(
     private readonly work: InventoryWork,
     private readonly lifecycle: LifecycleService,
+    private readonly identity: IdentityService,
     @Inject(CREDENTIAL_VAULT_PORT) private readonly vault: CredentialVaultPort,
   ) {}
 
@@ -58,26 +59,25 @@ export class CredentialsService {
   async set(
     principal: Principal,
     accountId: string,
-    { credential, replaceShared, expectedOrigin }: SetSupplyCredential,
+    { credential, expectedOrigin, takeOver }: SetSupplyCredential,
   ): Promise<SupplyCredentialDto> {
     const { kind } = credential;
     const fields: Record<string, string> = { ...credential.fields };
     assertProgrammatic(fields);
+    assertReason(takeOver);
     const userId = operatorId(principal);
     return this.work.run(principal, async (work) => {
       const account = await this.lockOpen(work.tx, accountId, 'set_credential');
-      const others = account.credentialId
-        ? await work.tx.supplyAccount.count({
-            where: { credentialId: account.credentialId, id: { not: accountId } },
-          })
-        : 0;
-      if (others > 0 && !replaceShared)
-        throw AppError.conflict('CREDENTIAL_SHARED', 'Other accounts use this credential too.', {
-          accounts: others,
-        });
       const origins = await lockProviders(work.tx, [account.providerId]);
       assertOrigin(expectedOrigin, origins.get(account.providerId) ?? null);
-      const id = account.credentialId ?? randomUUID();
+      await this.identity.claimCredential(work, accountId, fields, takeOver);
+      // A row that another account still points to (archived, or of an older installation) is its.
+      const shared =
+        account.credentialId !== null &&
+        (await work.tx.supplyAccount.count({
+          where: { credentialId: account.credentialId, id: { not: accountId } },
+        })) > 0;
+      const id = shared ? randomUUID() : (account.credentialId ?? randomUUID());
       const data = {
         kind,
         encryptedSecret: this.vault.seal(binding(id), fields),
@@ -99,19 +99,22 @@ export class CredentialsService {
         reference: id,
         kind,
         replaced: account.credentialId !== null,
-        otherAccounts: others,
       });
       await this.attach(work, accountId, id, userId);
       return toDto(row);
     });
   }
 
-  /** Same agreement and same connection only: a key is never sent anywhere else. */
+  /**
+   * The stored key of an archived account of the same agreement and connection, without typing it
+   * again. A live account keeps its key to itself: 409 CREDENTIAL_OF_OTHER_ACCOUNT.
+   */
   async link(
     principal: Principal,
     accountId: string,
-    { credentialId, expectedOrigin }: LinkSupplyCredential,
+    { credentialId, expectedOrigin, takeOver }: LinkSupplyCredential,
   ): Promise<SupplyCredentialDto> {
+    assertReason(takeOver);
     const userId = operatorId(principal);
     return this.work.run(principal, async (work) => {
       const account = await this.lockOpen(work.tx, accountId, 'set_credential');
@@ -120,11 +123,15 @@ export class CredentialsService {
       if (row.agreementId !== account.agreementId || row.providerId !== account.providerId)
         throw AppError.conflict(
           'CREDENTIAL_NOT_SHAREABLE',
-          'A credential is shared only within one agreement and one connection.',
+          'A credential stays within one agreement and one connection.',
         );
       const origins = await lockProviders(work.tx, [account.providerId]);
       assertOrigin(expectedOrigin, origins.get(account.providerId) ?? null);
-      if (account.credentialId !== credentialId) await this.detach(work.tx, account);
+      if (account.credentialId !== credentialId) {
+        const secret = this.vault.open(binding(credentialId), row.encryptedSecret);
+        await this.identity.claimCredential(work, accountId, secret, takeOver);
+        await this.detach(work.tx, account);
+      }
       await work.note('supply.credential.linked', 'supply_account', accountId, {
         reference: credentialId,
       });
@@ -147,6 +154,7 @@ export class CredentialsService {
   /** Unlinks and disables routing; a secret nobody uses any more is destroyed. */
   async detach(tx: Tx, account: Pick<SupplyAccount, 'id' | 'credentialId'>): Promise<void> {
     if (!account.credentialId) return;
+    await this.identity.rememberCredential(tx, account.id);
     await tx.supplyAccount.update({
       where: { id: account.id },
       data: { credentialId: null, routingEnabled: false, ...UNVERIFIED },
@@ -172,28 +180,24 @@ export class CredentialsService {
     return tx.supplyAccount.findUniqueOrThrow({ where: { id } });
   }
 
-  /** Every account on a replaced credential has to be verified again before it is activated. */
+  /** With a new credential the account has to be verified again before it is activated. */
   private async attach(
     work: Work,
     accountId: string,
     credentialId: string,
     userId: string,
   ): Promise<void> {
-    await work.tx.supplyAccount.update({ where: { id: accountId }, data: { credentialId } });
-    const users = await work.tx.supplyAccount.findMany({
-      where: { credentialId },
-      select: { id: true },
-      orderBy: { id: 'asc' },
+    await work.tx.supplyAccount.update({
+      where: { id: accountId },
+      data: { credentialId, ...UNVERIFIED },
     });
-    await work.tx.supplyAccount.updateMany({ where: { credentialId }, data: UNVERIFIED });
-    for (const { id } of users)
-      await this.lifecycle.apply(
-        work,
-        id,
-        'PENDING_VERIFICATION',
-        { kind: 'operator', actorUserId: userId, reason: 'credential_set' },
-        ['PENDING_SETUP', 'READY'],
-      );
+    await this.lifecycle.apply(
+      work,
+      accountId,
+      'PENDING_VERIFICATION',
+      { kind: 'operator', actorUserId: userId, reason: 'credential_set' },
+      ['PENDING_SETUP', 'READY'],
+    );
   }
 }
 
@@ -205,6 +209,13 @@ function toDto(row: Pick<SupplyCredential, 'kind' | 'last4' | 'updatedAt'>): Sup
 function lastFour(fields: Record<string, string>): string | null {
   const value = fields.apiKey ?? fields.clientSecret ?? fields.accessToken;
   return value !== undefined && value.length >= 12 ? value.slice(-4) : null;
+}
+
+function assertReason(takeOver: { reason: string } | undefined): void {
+  if (takeOver && looksLikeSecret(takeOver.reason))
+    throw AppError.badRequest('SECRET_NOT_ALLOWED', 'This text looks like a secret.', {
+      field: 'takeOver.reason',
+    });
 }
 
 /** The kinds already exclude it; this catches a browser session pasted into a key field. */

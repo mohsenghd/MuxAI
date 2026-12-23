@@ -9,7 +9,7 @@ import {
   type Principal,
   type UpdateApiKeyRequest,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireAdmin } from '../../../common/auth/decorators.ts';
+import { asSession, CurrentPrincipal, RequireAdmin, RequireSecondFactor } from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { ApiKeyService } from './api-key.service.ts';
 
@@ -23,6 +23,7 @@ export class ApiKeyController {
     return { data: await this.apiKeys.list(principal.workspaceId) };
   }
 
+  @RequireSecondFactor()
   @Post()
   async create(
     @CurrentPrincipal() principal: Principal,
@@ -40,6 +41,7 @@ export class ApiKeyController {
     return { data: await this.apiKeys.update(principal.workspaceId, asSession(principal), id, body) };
   }
 
+  @RequireSecondFactor()
   @Post(':id/rotate')
   @HttpCode(200)
   async rotate(@CurrentPrincipal() principal: Principal, @Param('id') id: string): Promise<ApiData<CreatedApiKeyDto>> {

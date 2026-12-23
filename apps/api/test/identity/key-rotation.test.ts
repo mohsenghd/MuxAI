@@ -12,6 +12,8 @@ import { MailQueue } from '../../src/domains/identity/mail/mail-queue.ts';
 import { ENCRYPTED_COLUMNS } from '../../src/domains/identity/keys/key-rotation.service.ts';
 import { parseRotation } from '../../src/domains/identity/keys/rotate-keys-cli.ts';
 import { pepperId } from '../../src/common/security/key-ring.ts';
+import { IdentityService } from '../../src/domains/supply/inventory/identity.service.ts';
+import { InventoryWork } from '../../src/domains/supply/inventory/support.ts';
 import { createUser, createWorkspaceWith, login, startTestApp, type TestApp } from './helpers.ts';
 
 const apiRoot = path.resolve(import.meta.dirname, '..', '..');
@@ -82,6 +84,29 @@ describe('key rotation', () => {
         updatedByUserId: 'u',
       },
     });
+    // A supplier key that an account had before the rotation and that is stored nowhere now.
+    const seen = { apiKey: `syn_${randomUUID()}` };
+    const agreement = await t.db.supplierAgreement.create({ data: { supplierId: supplier.id, name: id } });
+    const [account, stranger] = await Promise.all(
+      ['a', 'b'].map((name) =>
+        t.db.supplyAccount.create({
+          data: {
+            displayName: name,
+            supplierId: supplier.id,
+            agreementId: agreement.id,
+            providerId: id,
+            supplyType: 'SUBSCRIPTION_CAPACITY',
+            stateChangedAt: new Date(),
+          },
+        }),
+      ),
+    );
+    const claim = (app: TestApp, accountId = '') =>
+      app.app
+        .get(InventoryWork)
+        .run(null, (work) => app.app.get(IdentityService).claimCredential(work, accountId, seen, undefined));
+    await claim(t, account?.id);
+    const identityKey = await t.db.supplyIdentityKey.findFirstOrThrow({ orderBy: { createdAt: 'desc' } });
     const { userId } = await createUser(t);
     await t.db.secondFactor.create({
       data: { userId, createdAt: new Date(), encryptedSecret: vault.seal(`second-factor:${userId}`, secrets) },
@@ -118,6 +143,21 @@ describe('key rotation', () => {
       expect(done, done.output).toMatchObject({ code: 0, output: expect.stringContaining('can be removed') });
       const after = await start({ CREDENTIALS_ENCRYPTION_KEY: newKey, CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: '' });
       expect(await contents(after.app.get<CredentialVaultPort>(CREDENTIAL_VAULT_PORT))).toEqual(before);
+      const resealed = await t.db.supplyIdentityKey.findUniqueOrThrow({ where: { id: identityKey.id } });
+      const known = { details: { reason: { code: 'CREDENTIAL_OF_OTHER_ACCOUNT', params: { accountId: account?.id } } } };
+      await expect(claim(after, stranger?.id)).rejects.toMatchObject(known);
+      const peppered = await start({
+        CREDENTIALS_ENCRYPTION_KEY: newKey,
+        CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: '',
+        API_KEY_PEPPER: randomBytes(32).toString('hex'),
+      });
+      await expect(claim(peppered, stranger?.id)).rejects.toMatchObject(known);
+      // Without the key it was sealed with, nothing is accepted, and the log says so from the start.
+      await expect(claim(t, stranger?.id)).rejects.toMatchObject({ code: 'supply_identity_unavailable' });
+      const lost = await start({ CREDENTIALS_ENCRYPTION_KEY: oldKey, CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: '' });
+      expect(lost.logs()).toContain('supplier keys cannot be compared');
+      await expect(lost.app.get(IdentityService).check()).rejects.toMatchObject({ code: 'supply_identity_unavailable' });
+      expect(Buffer.from(resealed.encryptedKey).equals(Buffer.from(identityKey.encryptedKey))).toBe(false);
       await expect(contents(vault)).rejects.toThrow('not configured');
       expect((await t.db.gatewayProvider.findUniqueOrThrow({ where: { id } })).updatedAt).toEqual(updatedAt);
 
