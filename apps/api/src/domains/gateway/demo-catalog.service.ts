@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import type { Env } from '@muxai/config';
 import { DEMO_MODELS, DEMO_PROVIDER } from '@muxai/gateway';
@@ -6,7 +7,8 @@ import { ENV } from '../../common/tokens.ts';
 
 /**
  * DEMO mode only: makes sure the labelled demo provider, models, routes and cost versions exist.
- * Existing rows are never changed, so operator edits survive a restart.
+ * Operator edits survive a restart. Only the capabilities of the demo models follow this build: they
+ * describe what the demo provider can do, and operators cannot edit them.
  */
 @Injectable()
 export class DemoCatalogService implements OnApplicationBootstrap {
@@ -42,8 +44,22 @@ export class DemoCatalogService implements OnApplicationBootstrap {
 
   private async insertMissing(): Promise<void> {
     const { client } = this.prisma;
+    const existing = await client.aiModel.findMany({
+      where: { demo: true },
+      select: { id: true, capabilities: true },
+    });
+    const outdated = DEMO_MODELS.filter((model) => {
+      const row = existing.find(({ id }) => id === model.id);
+      return row && !isDeepStrictEqual(row.capabilities, { ...model.capabilities });
+    });
     // ON CONFLICT DO NOTHING keeps this safe when api and worker start together.
     await client.$transaction([
+      ...outdated.map((model) =>
+        client.aiModel.updateMany({
+          where: { id: model.id, demo: true },
+          data: { capabilities: { ...model.capabilities } },
+        }),
+      ),
       client.gatewayProvider.createMany({
         data: [{ ...DEMO_PROVIDER, kind: 'demo', enabled: true, healthStatus: 'HEALTHY' }],
         skipDuplicates: true,

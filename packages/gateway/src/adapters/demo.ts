@@ -22,7 +22,8 @@
 //
 // Tools: with `tools` and a tool choice other than 'none', a user turn is answered by calling the
 // chosen (or first) tool with arguments generated from its schema; after a tool result the
-// answer is text. Failures scripted by a prompt do not count against the route's health (one user
+// answer is text. Images are counted and named by type and size, never looked at; each one adds
+// IMAGE_TOKENS_APPROXIMATE to the reported input tokens. Failures scripted by a prompt do not count against the route's health (one user
 // must not be able to pause it for everyone); failures scripted by an option do. JSON output is generated from the requested schema.
 import type {
   CanonicalChatRequest,
@@ -371,6 +372,8 @@ function prose(req: CanonicalChatRequest, script: Script): string {
   } else if (quoted) {
     lines.push(persian ? `پیام شما: «${quoted}»` : `You wrote: "${quoted}"`);
   }
+  const images = describeImages(req, persian);
+  if (images) lines.push(images);
   let text = lines.join('\n\n');
   const filler = persian
     ? ' متن نمایشی برای آزمون جریان پاسخ.'
@@ -378,6 +381,29 @@ function prose(req: CanonicalChatRequest, script: Script): string {
   const missing = script.tokens - approximateTokens(text);
   if (missing > 0) text += filler.repeat(Math.ceil(missing / approximateTokens(filler)) + 1);
   return script.tokens > 0 ? truncate(text, script.tokens) : text;
+}
+
+const MAX_LISTED_IMAGES = 8;
+
+/** What arrived, for all messages of the request. `null` without images. */
+function describeImages(req: CanonicalChatRequest, persian: boolean): string | null {
+  const images = req.messages.flatMap((message) =>
+    typeof message.content === 'string'
+      ? []
+      : message.content.filter((part) => part.type === 'image'),
+  );
+  if (images.length === 0) return null;
+  const listed = images.slice(0, MAX_LISTED_IMAGES).map((image) => {
+    if (image.base64 === undefined)
+      return persian ? 'با نشانی، دریافت نشد' : 'by URL, not downloaded';
+    const bytes = Buffer.byteLength(image.base64, 'base64');
+    return `${image.mediaType ?? 'image'}, ${bytes} ${persian ? 'بایت' : 'bytes'}`;
+  });
+  const more = images.length > listed.length ? '; ...' : '';
+  const list = listed.join('; ') + more;
+  return persian
+    ? `تعداد تصویرهای این درخواست: ${images.length} (${list}). ارائه‌دهندهٔ نمایشی به محتوای تصویرها نگاه نمی‌کند.`
+    : `Images in this request: ${images.length} (${list}). The demo provider does not look at them.`;
 }
 
 function truncate(text: string, maxTokens: number): string {

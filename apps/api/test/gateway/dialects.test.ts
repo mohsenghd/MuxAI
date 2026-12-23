@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { GATEWAY_CLIENT } from '@muxai/contracts';
 import type { GatewayClient } from '@muxai/contracts';
+import { IMAGE_TOKENS_APPROXIMATE } from '@muxai/gateway';
 import {
   chunk,
   DONE,
@@ -214,6 +215,108 @@ describe('POST /v1/messages', () => {
   });
 });
 
+describe('image input', () => {
+  // A real 1x1 picture, 67 bytes.
+  const PNG =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+  const url = `data:image/png;base64,${PNG}`;
+  const model = 'muxai-demo-large';
+  const text = 'What is this?';
+  const requests = (image: boolean) =>
+    [
+      [
+        '/v1/chat/completions',
+        {
+          model,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text },
+                ...(image ? [{ type: 'image_url', image_url: { url } }] : []),
+              ],
+            },
+          ],
+        },
+      ],
+      [
+        '/v1/messages',
+        {
+          model,
+          max_tokens: 500,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text },
+                ...(image
+                  ? [
+                      {
+                        type: 'image',
+                        source: { type: 'base64', media_type: 'image/png', data: PNG },
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          ],
+        },
+      ],
+      [
+        '/v1/responses',
+        {
+          model,
+          input: [
+            {
+              role: 'user',
+              content: [
+                { type: 'input_text', text },
+                ...(image ? [{ type: 'input_image', image_url: url }] : []),
+              ],
+            },
+          ],
+        },
+      ],
+      [
+        `/v1beta/models/${model}:generateContent`,
+        {
+          contents: [
+            {
+              parts: [
+                { text },
+                ...(image ? [{ inlineData: { mimeType: 'image/png', data: PNG } }] : []),
+              ],
+            },
+          ],
+        },
+      ],
+    ] as const;
+
+  it.each([0, 1, 2, 3])('is answered, counted and settled (shape %i)', async (i) => {
+    const [path, body] = requests(true)[i]!;
+    const res = await post(path, body);
+    expect(res.statusCode, res.payload).toBe(200);
+    expect(res.payload).toContain('demo response');
+    expect(res.payload).toContain(
+      `Images in this request: 1 (image/png, ${Buffer.from(PNG, 'base64').length} bytes). The demo provider does not look at them.`,
+    );
+    await post(path, requests(false)[i]![1]);
+    const [withImage, without] = h.billing.settled.map(({ usage }) => usage.inputTokens);
+    expect(withImage! - without!).toBe(IMAGE_TOKENS_APPROXIMATE);
+    // The hold covers more than what is charged.
+    expect(h.billing.authorized[0]!.estimate.inputTokens).toBeGreaterThan(withImage!);
+  });
+
+  it.each([0, 1, 2, 3])('is refused by a model without vision (shape %i)', async (i) => {
+    const [path, body] = requests(true)[i]!;
+    const small = 'muxai-demo-small';
+    const res = await post(path.replace(model, small), { ...body, model: small });
+    expect(res.statusCode).toBe(400);
+    expect(res.payload).toContain('does not support: vision');
+    expect(h.billing.authorized).toHaveLength(0);
+  });
+});
+
 describe('errors before a controller is chosen', () => {
   it('answers in the dialect of the path and echoes nothing', async () => {
     const malformed = await post('/v1/chat/completions', '{"secret-value');
@@ -297,6 +400,82 @@ describe('through an HTTP supplier', () => {
     expect(row.attempts[0]?.supplierCost).toBe(200n);
     expect(settled?.attempts[0]?.landedUnitCosts).toMatchObject({ input: 1_100_000n });
   });
+
+  it.each([
+    ['/v1/chat/completions', { messages: [{ role: 'user', content: 'Hi' }] }, 'model'],
+    [
+      '/v1/chat/completions',
+      { messages: [{ role: 'user', content: 'Hi' }], stream: true },
+      'model',
+    ],
+    ['/v1/messages', { messages: [{ role: 'user', content: 'Hi' }], max_tokens: 50 }, 'model'],
+    ['/v1/responses', { input: 'Hi' }, 'model'],
+    [
+      '/v1beta/models/asked:generateContent',
+      { contents: [{ parts: [{ text: 'Hi' }] }] },
+      'modelVersion',
+    ],
+  ])(
+    'never uses or reports another model, also after failover: %s %#',
+    async (path, body, field) => {
+      const { providerRoute, aiModel } = h.prisma;
+      const route = (upstreamModel: string, priority: number) => ({
+        providerId: 'p_mock',
+        upstreamModel,
+        priority,
+      });
+      const model = { capabilities: { streaming: true }, enabled: true };
+      await aiModel.create({
+        data: {
+          ...model,
+          id: 'asked',
+          displayName: 'Asked',
+          maxOutputTokens: 500,
+          routes: { create: [route('map-1', 1), route('map-2', 2)] },
+        },
+      });
+      // A tempting neighbour: another model at the same supplier, first in line.
+      await aiModel.create({
+        data: {
+          ...model,
+          id: 'other',
+          displayName: 'Other',
+          routes: { create: route('map-0', 0) },
+        },
+      });
+      try {
+        const before = upstream.requests.length;
+        upstream.enqueue({ status: 503, json: {} });
+        // The supplier calls itself 'mock' in every chunk; the customer must not see that.
+        upstream.enqueue({ steps: [chunk({ content: 'ok' }), chunk({}, 'stop'), DONE] });
+        const res = await post(path, { ...body, ...(field === 'model' ? { model: 'asked' } : {}) });
+        expect(res.statusCode, res.payload).toBe(200);
+        expect(upstream.requests.slice(before).map((r) => r.body.model)).toEqual([
+          'map-1',
+          'map-2',
+        ]);
+        const reported = [...res.payload.matchAll(new RegExp(`"${field}":"([^"]*)"`, 'g'))];
+        expect(new Set(reported.map((match) => match[1]))).toEqual(new Set(['asked']));
+        expect(h.billing.authorized.map((a) => a.modelId)).toEqual(['asked']);
+
+        // With every route of the model failing, the request fails instead of moving to the neighbour.
+        const failing = upstream.requests.length;
+        for (let i = 0; i < 4; i += 1) upstream.enqueue({ status: 503, json: {} });
+        const failed = await post(path, {
+          ...body,
+          ...(field === 'model' ? { model: 'asked' } : {}),
+        });
+        expect(failed.statusCode).toBe(502);
+        expect(new Set(upstream.requests.slice(failing).map((r) => r.body.model))).toEqual(
+          new Set(['map-1', 'map-2']),
+        );
+      } finally {
+        const modelId = { in: ['asked', 'other'] };
+        await providerRoute.deleteMany({ where: { modelId } });
+        await aiModel.deleteMany({ where: { id: modelId } });
+      }
+    },
+  );
 
   it('checks the context window and caps the default output', async () => {
     const tooLong = await h.chat({

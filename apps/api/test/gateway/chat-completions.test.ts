@@ -205,8 +205,9 @@ describe('failures', () => {
     ['unknown model', { model: 'nope' }, 404, 'model_not_found'],
     ['embedding model', { model: 'muxai-demo-embed' }, 400, 'capability_unsupported'],
     [
-      'image input',
+      'image input to a model without vision',
       {
+        model: 'muxai-demo-small',
         messages: [
           {
             role: 'user',

@@ -12,12 +12,19 @@ describe('demo catalog', () => {
       where: { id: 'muxai-demo-small' },
       data: { enabled: false },
     });
+    // As a database of an earlier build has it.
+    await first.prisma.aiModel.update({
+      where: { id: 'muxai-demo-large' },
+      data: { capabilities: { streaming: true } },
+    });
     await first.app.close();
 
     const second = await startHarness({ keepData: true });
     expect(await second.prisma.aiModel.count()).toBe(DEMO_MODELS.length);
     expect(await second.prisma.routeCostVersion.count()).toBe(DEMO_MODELS.length);
     expect((await second.chat({ model: 'muxai-demo-small' })).statusCode).toBe(404);
+    const large = await second.prisma.aiModel.findUnique({ where: { id: 'muxai-demo-large' } });
+    expect(large?.capabilities).toMatchObject({ tools: true, vision: true });
     const models = await second.prisma.aiModel.findMany();
     expect(models.every((m) => m.demo && m.displayName.includes('local demo fixture'))).toBe(true);
     await second.app.close();

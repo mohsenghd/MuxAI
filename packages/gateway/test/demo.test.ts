@@ -1,6 +1,12 @@
 import type { CanonicalTool, UpstreamContext } from '@muxai/contracts';
 import { describe, expect, it } from 'vitest';
-import { collectChat, createDemoAdapter, DEMO_MODELS, withinMarginGuard } from '../src/index.ts';
+import {
+  collectChat,
+  createDemoAdapter,
+  DEMO_MODELS,
+  IMAGE_TOKENS_APPROXIMATE,
+  withinMarginGuard,
+} from '../src/index.ts';
 import { drain, request, textOf } from './helpers.ts';
 
 const adapter = createDemoAdapter();
@@ -114,6 +120,29 @@ describe('demo provider', () => {
       adapter.chat(request('x', { responseFormat: { type: 'json_schema', schema: node } }), ctx()),
     );
     expect(() => JSON.parse(out.text) as unknown).not.toThrow();
+  });
+
+  it('counts images, names type and size, and does not pretend to see them', async () => {
+    const png = { type: 'image', base64: 'AAAAAAA=', mediaType: 'image/png' } as const;
+    const ask = (text: string, images: object[]) =>
+      collectChat(
+        adapter.chat(
+          request('', {
+            messages: [{ role: 'user', content: [{ type: 'text', text }, ...images] as never }],
+          }),
+          ctx(),
+        ),
+      );
+    const none = await ask('Look', []);
+    const two = await ask('Look', [png, { type: 'image', url: 'https://e.test/secret.png' }]);
+    expect(two.text).toContain('This is a demo response');
+    expect(two.text).toContain(
+      'Images in this request: 2 (image/png, 5 bytes; by URL, not downloaded). The demo provider does not look at them.',
+    );
+    expect(two.text).not.toContain('secret');
+    expect(none.text).not.toContain('Images');
+    expect(two.usage!.inputTokens - none.usage!.inputTokens).toBe(2 * IMAGE_TOKENS_APPROXIMATE);
+    expect((await ask('ببین', [png])).text).toContain('به محتوای تصویرها نگاه نمی‌کند');
   });
 
   it('respects the output limit and stop sequences', async () => {

@@ -67,7 +67,10 @@ describe('windows', () => {
   it.each([
     ['1m', 60 * SECOND, 5 * SECOND],
     ['5m', 300 * SECOND, 30 * SECOND],
+    ['1h', DAY / 24, 300 * SECOND],
+    ['1d', DAY, DAY / 24],
     ['7d', 7 * DAY, DAY / 4],
+    ['30d', 30 * DAY, DAY],
   ])('limits requests per %s and frees them after the window', async (window, sizeMs, bucketMs) => {
     await addRule({ scope: 'workspace', window, maxRequests: 2 });
     expect(await statuses(2)).toEqual([200, 200]);
@@ -77,6 +80,15 @@ describe('windows', () => {
     expect(refused.headers['retry-after']).toBe(String(waitSeconds));
     expect(refused.json()).toMatchObject({
       error: { type: 'rate_limit_error', code: 'rate_limit_exceeded' },
+    });
+    expect(refused.headers).toMatchObject({
+      'x-ratelimit-limit-requests': '2',
+      'x-ratelimit-remaining-requests': '0',
+      'x-ratelimit-reset-requests': `${waitSeconds}s`,
+      'x-muxai-limit-used': '2',
+      'x-muxai-limit-scope': 'workspace',
+      'x-muxai-limit-window': window,
+      'x-muxai-limit-reset-at': new Date(START + waitSeconds * SECOND).toISOString(),
     });
     expect(h.billing.authorized).toHaveLength(2); // a refusal costs and reserves nothing
 
@@ -211,6 +223,11 @@ describe('tokens', () => {
       expect(never.statusCode).toBe(429);
       expect(never.headers['x-should-retry']).toBe('false');
       expect(never.headers).not.toHaveProperty('retry-after');
+      expect(never.headers).not.toHaveProperty('x-ratelimit-reset-tokens');
+      expect(never.headers).toMatchObject({
+        'x-ratelimit-limit-tokens': '1000',
+        'x-ratelimit-remaining-tokens': '1000',
+      });
       expect(never.json()).toMatchObject(shape);
       const { message } = never.json<{ error: { message: string } }>().error;
       expect(message).toMatch(/single request counts as up to 2\d{3} tokens.* 1000 tokens per 1m/);
@@ -219,6 +236,12 @@ describe('tokens', () => {
       const later = await send[dialect](500);
       expect(later.statusCode).toBe(429);
       expect(later.headers['retry-after']).toBe('65');
+      expect(later.headers).toMatchObject({
+        'x-ratelimit-limit-tokens': '1000',
+        'x-ratelimit-remaining-tokens': '100',
+        'x-ratelimit-reset-tokens': '65s',
+        'x-muxai-limit-used': '900',
+      });
       expect(later.headers).not.toHaveProperty('x-should-retry');
       expect(later.json()).toMatchObject(shape);
       advance(65 * SECOND);

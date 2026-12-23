@@ -175,3 +175,20 @@ Known limitations: no reasoning capability in the model record; the usage list d
   read `Idempotency-Key`; routes have no policy field; capacity means concurrency only.
 - New `docs/gateway-library-evaluation.md` (desk evaluation, no trial).
 - Tests: gateway 214 passed; API `test/gateway test/limits` 131 passed.
+
+## NOVA report — hardening round
+
+- Demo vision: `muxai-demo-large` has the vision capability (`packages/gateway/src/demo-catalog.ts`); the demo answer states
+  the number, type and size of images and that they are not looked at; 800 input tokens per image. Demo model
+  capabilities in an existing database follow the build at start; other operator edits are kept.
+- 429 of a request or token limit: `x-ratelimit-{limit,remaining,reset}-{requests,tokens}` and `x-muxai-limit-*`.
+- New tests: image input over HTTP in four shapes, 1h/1d/30d windows, renewal date, switching a route off, model
+  mapping and reported model after failover.
+- Tests: gateway 216 passed; API `test/gateway test/limits` 149 passed; `test/studio/chat.test.ts` 25 passed.
+
+## NOVA report — provider events for notifications
+
+- `provider.low_balance` and `provider.health_changed` carry `providerName` and `occurredAt`. The low-balance event is
+  repeated on every run (once a minute) while the balance is low, with the unchanged start time of the episode, so a
+  lost one is made up for; subscribers must be idempotent on `(providerId, occurredAt)`.
+- `provider.health_changed` is still published once, after the status is stored: a crash in between loses it.

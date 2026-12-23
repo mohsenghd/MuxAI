@@ -52,9 +52,31 @@ export function isSpendingLimit(error: GatewayError): boolean {
   );
 }
 
-/** `Retry-After` and `x-should-retry`; the OpenAI and Anthropic SDKs honour both. */
+/**
+ * The request or token limit that refused, in the header names OpenAI documents (checked 2026-12-23,
+ * https://developers.openai.com/api/docs/guides/rate-limits/) plus what those cannot say. The reset
+ * is left out when no window will ever have room for the request.
+ */
+function rateLimitHeaders(details: GatewayError['details']): Record<string, string> {
+  const { metric, limit, current, scope, window, resetAt, retryAfterSeconds } = details;
+  if (metric !== 'requests' && metric !== 'tokens') return {};
+  if (limit === undefined || current === undefined) return {};
+  return {
+    [`x-ratelimit-limit-${metric}`]: String(limit),
+    [`x-ratelimit-remaining-${metric}`]: String(Math.max(0, limit - current)),
+    ...(retryAfterSeconds === undefined
+      ? {}
+      : { [`x-ratelimit-reset-${metric}`]: `${retryAfterSeconds}s` }),
+    'x-muxai-limit-used': String(current),
+    ...(scope === undefined ? {} : { 'x-muxai-limit-scope': scope }),
+    ...(window === undefined ? {} : { 'x-muxai-limit-window': window }),
+    ...(resetAt === undefined ? {} : { 'x-muxai-limit-reset-at': resetAt }),
+  };
+}
+
+/** `Retry-After` and `x-should-retry` (the OpenAI and Anthropic SDKs honour both), and the limit. */
 export function errorHeaders(error: GatewayError, now: Date): Record<string, string> {
-  const headers: Record<string, string> = {};
+  const headers = error.code === 'limit_exceeded' ? rateLimitHeaders(error.details) : {};
   const { retryAfterSeconds, resetAt } = error.details;
   let seconds = retryAfterSeconds;
   if (seconds === undefined && error.code === 'limit_exceeded' && resetAt) {

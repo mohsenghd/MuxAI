@@ -402,7 +402,7 @@ happened or returns the hold. There is no time limit for that decision.
 
 What you see meanwhile: the available balance is lower by the held amount. Workspace admins see it as
 **Reserved** on the Billing and Overview pages; it also counts against budgets and spending caps. The usage
-list shows the request as failed with a charge of 0 and does **not** say that a hold is open. Members do not
+list shows the request as failed with a charge of 0 and marks it **Credit held** with the amount. Members do not
 see the balance. No API-key endpoint shows balance or holds. Run on the demo stack with `max_tokens: 1000`:
 
 ```
@@ -413,9 +413,20 @@ connection closed before any content           14.969242350      0.000809750
 504, no answer in time                         14.968398650      0.001618250
 ```
 
-(Between the last two lines two other requests were charged 0.000035200.) A client that repeats a 504
-automatically sends a new request with its own hold and its own charge. The OpenAI Node SDK does so unless
-`maxRetries` is 0 (from its source, not run).
+(Between the last two lines two other requests were charged 0.000035200.)
+
+**After a timeout or a lost connection, do not repeat blindly.** Answers are not stored, so MuxAI cannot send the
+first one again: a repeated request is a new one, with its own hold and its own charge, also with the same
+`Idempotency-Key`. Instead:
+
+1. Keep the `x-request-id` of the response (a 504 has it too; after a lost connection use the time).
+2. Find the request in the usage list of the web app. It shows what was charged, or **Credit held** if that is
+   still open. Without access to the list, ask a workspace admin.
+3. Repeat only if a second charge is acceptable. A longer client timeout, streaming or a lower output limit makes
+   another timeout less likely.
+
+Switch off automatic retries where that matters: the OpenAI Node SDK repeats a 504 unless `maxRetries` is 0
+(from its source, not run).
 
 A 502 can also leave a hold: when MuxAI tried twice internally and the first try got no answer in time (from
 the code, not run).
@@ -495,12 +506,29 @@ limit is not valid JSON. Models without the capability refuse with `capability_u
 - MuxAI has no separate image limit: the whole body may be 20 MiB, and base64 adds a third. The model may
   accept less.
 - MuxAI does not fetch image URLs. They are passed on, so the URL must be readable from the internet.
-- The model needs the vision capability. The demo models do not have it:
+- The model needs the vision capability; `muxai-demo-large` has it, `muxai-demo-small` does not:
   `{"error":{"message":"The requested model does not support: vision.","type":"invalid_request_error","param":null,"code":"capability_unsupported"}}`.
-  The four forms were run once with that capability switched on for a demo model. That shows they are
-  accepted and counted, not that a model understands them.
+- An image counts as input tokens, as reported by whoever served the request. The hold assumes 2,500 tokens
+  per image, and an answer without a usage report is charged with 800.
 - Audio, video and PDF input is refused in every shape. Extract the text yourself; `/v1/messages` takes
   plain-text `document` blocks.
+
+The demo provider accepts images, counts them and does **not** look at them. It reports 800 input tokens for each,
+whatever the size. The same request with a 1x1 picture, in all four shapes (the last line of the answer and
+the usage; without the picture it is 11 tokens):
+
+```
+$ curl ... -d '{"model":"muxai-demo-large","max_tokens":100,"messages":[{"role":"user","content":[
+    {"type":"text","text":"What is this?"},{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0..."}}]}]}'
+"Images in this request: 1 (image/png, 67 bytes). The demo provider does not look at them."
+
+/v1/chat/completions    "usage":{"prompt_tokens":811,"completion_tokens":51,...}
+/v1/messages            "usage":{"input_tokens":811,...,"output_tokens":51}
+/v1/responses           "usage":{"input_tokens":811,...,"output_tokens":51,...}
+/v1beta ...             "usageMetadata":{"promptTokenCount":811,...,"candidatesTokenCount":51,...}
+```
+
+This shows that images are accepted, passed on and counted, not that a real model understands them.
 
 ### 3.5 Finding out what a model can do
 
@@ -552,7 +580,14 @@ the end.
 
 ```
 HTTP/1.1 429 Too Many Requests
-retry-after: 61
+retry-after: 65
+x-ratelimit-limit-requests: 1
+x-ratelimit-remaining-requests: 0
+x-ratelimit-reset-requests: 65s
+x-muxai-limit-used: 1
+x-muxai-limit-scope: workspace
+x-muxai-limit-window: 1m
+x-muxai-limit-reset-at: 2026-12-23T03:32:55.000Z
 {"error":{"message":"Rate limit reached: 1 requests per 1m for this workspace.","type":"rate_limit_error","param":null,"code":"rate_limit_exceeded"}}
 ```
 
@@ -561,7 +596,15 @@ retry-after: 61
 | `retry-after` (seconds) | rate limits that free up with time; `service_unavailable`; `upstream_error` when the model asked for a pause |
 | `x-should-retry: false` | budgets and spending caps; a single request larger than a whole token limit |
 
-There are **no** `x-ratelimit-*` or `anthropic-ratelimit-*` headers: the remaining quota is not reported.
+| `x-ratelimit-limit-requests` or `-tokens` | request and token limits, not budgets: the limit that refused |
+| `x-ratelimit-remaining-requests` or `-tokens` | the same: what is left of it now. A token limit can refuse with some left, when the request needs more |
+| `x-ratelimit-reset-requests` or `-tokens` | the same: seconds until this request would fit, such as `65s`, equal to `retry-after`. Absent when waiting cannot help |
+| `x-muxai-limit-used` | the same: what is used in the window |
+| `x-muxai-limit-scope`, `x-muxai-limit-window` | the same: `workspace`, `member`, `api_key` or `model`; `1m`, `5m`, `1h`, `1d`, `7d` or `30d` |
+| `x-muxai-limit-reset-at` | the same: the reset as a UTC time |
+
+The names are the same in every shape; there are no `anthropic-ratelimit-*` headers. They describe the one limit
+that refused and are sent **on refusals only**: a successful response does not report the remaining quota.
 
 A single request that counts for more tokens than the whole limit can never pass. It is refused without
 `retry-after`, in every shape, and in a batch it fails instead of waiting:
@@ -569,6 +612,11 @@ A single request that counts for more tokens than the whole limit can never pass
 ```
 HTTP/1.1 429 Too Many Requests
 x-should-retry: false
+x-ratelimit-limit-tokens: 1000
+x-ratelimit-remaining-tokens: 1000
+x-muxai-limit-used: 0
+x-muxai-limit-scope: workspace
+x-muxai-limit-window: 1m
 {"error":{"message":"This single request counts as up to 2025 tokens, more than the whole limit of 1000 tokens per 1m for this workspace. Waiting does not help: lower the maximum output tokens or shorten the prompt.","type":"rate_limit_error","param":null,"code":"rate_limit_exceeded"}}
 ```
 
@@ -626,7 +674,7 @@ endpoint (404) or field. `-` = that API has no such feature here.
 | Stored responses, `previous_response_id`, conversations | `store` Ignored | Refused, `store` Ignored | - | - |
 | Background mode | - | Refused | - | - |
 | Beta or version headers | - | - | Not read | - |
-| `Idempotency-Key` | Not read | Not read | Not read | Not read |
+| `Idempotency-Key` | Not read: a repeat is a new, charged request | same | same | same |
 
 ### Endpoints
 
@@ -649,7 +697,7 @@ endpoint (404) or field. `-` = that API has no such feature here.
 | Capabilities, token limits | Supported, in MuxAI's own `muxai` object on `/v1/models` | Token limits in Gemini's fields; capabilities as text in `description` |
 | Prices | Supported, `muxai.prices` | Missing, use `/v1/models` |
 | Whether a model takes a reasoning setting | Missing | Missing |
-| Remaining quota headers (`x-ratelimit-*`, `anthropic-ratelimit-*`) | Missing | - |
+| Remaining quota headers | `x-ratelimit-*` on refusals only (section 3.7); `anthropic-ratelimit-*` Missing | `x-ratelimit-*` on refusals only |
 | `retry-after` on 429 | Supported; left out when waiting cannot help | same |
 | Balance or open holds with an API key | Missing | Missing |
 
@@ -701,6 +749,7 @@ What was actually run:
 |---|---|
 | cURL: every endpoint in this document | run |
 | PowerShell, Python (standard library), JavaScript `fetch` | run, see [api-examples](api-examples/README.md) |
+| Image input in all four shapes (section 3.4) and the headers of a refused request (section 3.7), sent with JavaScript `fetch` | run |
 | OpenAI Node SDK: chat, streaming, embeddings, errors ([script](../tests/examples/openai-sdk.mjs)) | run |
 | OpenAI Node SDK configured by `OPENAI_BASE_URL` and `OPENAI_API_KEY`: responses, streamed responses, model list and extension, failure inside a stream, no retry of a request that is too large | run |
 | Anthropic JavaScript SDK (`@anthropic-ai/sdk` 1.25.0), results below | run by ASTRA |

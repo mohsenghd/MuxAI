@@ -158,7 +158,7 @@ describe('models', () => {
           streaming: true,
           tools: true,
           structured_output: true,
-          vision: false,
+          vision: true,
           embeddings: false,
         },
         context_window: 128_000,
@@ -181,7 +181,7 @@ describe('models', () => {
       models: expect.arrayContaining([
         expect.objectContaining({
           name: `models/${MODEL}`,
-          description: 'Supports: streaming, function calling, structured output.',
+          description: 'Supports: streaming, function calling, structured output, image input.',
           inputTokenLimit: 128_000,
           outputTokenLimit: 8_192,
         }),

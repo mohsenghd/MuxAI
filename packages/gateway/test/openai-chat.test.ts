@@ -348,6 +348,23 @@ describe('errors', () => {
     expect(errorHeaders(error, new Date())).toEqual({ 'retry-after': '12' });
   });
 
+  it('describes the limit that refused, and no reset when waiting cannot help', () => {
+    const details = { metric: 'tokens', scope: 'api_key', window: '1h', limit: 100, current: 130 };
+    const never = new GatewayError('limit_exceeded', 'x', {
+      ...details,
+      scope: 'api_key',
+      retryable: false,
+    });
+    expect(errorHeaders(never, new Date())).toEqual({
+      'x-ratelimit-limit-tokens': '100',
+      'x-ratelimit-remaining-tokens': '0',
+      'x-muxai-limit-used': '130',
+      'x-muxai-limit-scope': 'api_key',
+      'x-muxai-limit-window': '1h',
+      'x-should-retry': 'false',
+    });
+  });
+
   it('tells SDKs not to retry spending caps', () => {
     const now = new Date('2026-01-01T00:00:00Z');
     const error = billingToGatewayError(

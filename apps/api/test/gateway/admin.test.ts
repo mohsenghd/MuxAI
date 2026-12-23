@@ -189,6 +189,23 @@ describe('providers', () => {
     expect((await call('GET', '/providers/missing')).status).toBe(404);
   });
 
+  it('stores, returns, changes and clears the renewal date', async () => {
+    const { id, renewalDate } = await createProvider({ renewalDate: '2027-02-28' });
+    expect(renewalDate).toBe('2027-02-28');
+    const read = async () => (await call<ProviderDto>('GET', `/providers/${id}`)).data.renewalDate;
+    expect(await read()).toBe('2027-02-28');
+    await call('PATCH', `/providers/${id}`, { renewalDate: '2028-02-29' });
+    expect(await read()).toBe('2028-02-29');
+    // An unrelated change leaves it alone.
+    await call('PATCH', `/providers/${id}`, { lowBalanceThreshold: '1' });
+    expect(await read()).toBe('2028-02-29');
+    expect((await call('PATCH', `/providers/${id}`, { renewalDate: '2027-02-30' })).status).toBe(
+      400,
+    );
+    await call('PATCH', `/providers/${id}`, { renewalDate: null });
+    expect(await read()).toBeNull();
+  });
+
   it('stores the change and its audit entry together or not at all', async () => {
     const { id, name } = await createProvider();
     h.fakes.auditFails = true;
@@ -291,6 +308,49 @@ describe('models, routes and costs', () => {
     });
   });
 
+  it('stops using a route that is switched off', async () => {
+    const provider = await createProvider({ options: { requiresApiKey: false } });
+    await call('PATCH', `/providers/${provider.id}`, { enabled: true });
+    const model = 'vendor/two-routes';
+    await h.prisma.aiModel.create({
+      data: {
+        id: model,
+        displayName: model,
+        capabilities: { streaming: true },
+        maxOutputTokens: 100,
+        enabled: true,
+      },
+    });
+    const ids: Record<string, string> = {};
+    for (const [upstreamModel, input] of [
+      ['cheap', '1'],
+      ['dear', '9'],
+    ] as const) {
+      const { data } = await call<AdminRouteDto>('POST', '/routes', {
+        modelId: model,
+        providerId: provider.id,
+        upstreamModel,
+      });
+      ids[upstreamModel] = data.id;
+      await call('POST', `/routes/${data.id}/costs`, { supplierPrices: { ...PRICES, input } });
+      expect((await call('PATCH', `/routes/${data.id}`, { enabled: true })).status).toBe(200);
+    }
+    const servedBy = async () => {
+      const sent = upstream.requests.length;
+      upstream.enqueue({ steps: [chunk({ content: 'ok' }), chunk({}, 'stop'), DONE] });
+      expect((await h.chat({ model, max_tokens: 1 })).statusCode).toBe(200);
+      return upstream.requests.slice(sent).map((r) => r.body.model);
+    };
+    expect(await servedBy()).toEqual(['cheap']);
+    const off = await call<AdminRouteDto>('PATCH', `/routes/${ids.cheap}`, { enabled: false });
+    expect(off.data.enabled).toBe(false);
+    expect(await servedBy()).toEqual(['dear']);
+    await call('PATCH', `/routes/${ids.dear}`, { enabled: false });
+    const sent = upstream.requests.length;
+    expect((await h.chat({ model, max_tokens: 1 })).statusCode).toBe(503);
+    expect(upstream.requests).toHaveLength(sent);
+  });
+
   it('keeps demo and real apart', async () => {
     const provider = await createProvider();
     const route = { modelId: 'muxai-demo-large', providerId: provider.id, upstreamModel: 'x' };
@@ -355,8 +415,8 @@ describe('supplier balance', () => {
     expect(entry).toMatchObject({ amount: 2_500_000_000n, fees: 0n });
   });
 
-  it('keeps confirmed and estimated apart and warns once per episode', async () => {
-    const { id } = await createProvider({ lowBalanceThreshold: '5' });
+  it('keeps confirmed and estimated apart and repeats one warning per episode', async () => {
+    const { id, name } = await createProvider({ lowBalanceThreshold: '5' });
     const at = `/providers/${id}`;
     expect((await call<ProviderDto>('GET', at)).data.balance).toMatchObject({
       confirmed: null,
@@ -405,8 +465,19 @@ describe('supplier balance', () => {
     const jobs = h.app.get(GatewayJobsService);
     await jobs.watchProviders();
     await jobs.watchProviders();
-    const low = { type: 'provider.low_balance', providerId: id };
-    expect(h.fakes.events.filter((e) => e.type === low.type)).toEqual([low]);
+    const warnings = () =>
+      h.fakes.events.filter((e) => e.type === 'provider.low_balance' && e.providerId === id);
+    const since = async () =>
+      (await h.prisma.gatewayProvider.findUniqueOrThrow({ where: { id } })).lowBalanceSince;
+    const first = await since();
+    const low = {
+      type: 'provider.low_balance',
+      providerId: id,
+      providerName: name,
+      occurredAt: first?.toISOString(),
+    };
+    // Repeated until the balance recovers, in case the first one was lost; same episode, same time.
+    expect(warnings()).toEqual([low, low]);
     expect((await call<ProviderDto>('GET', at)).data.balance).toMatchObject({
       confirmed: '10.000000000',
       estimated: '4.000000000',
@@ -414,8 +485,13 @@ describe('supplier balance', () => {
       low: true,
     });
     await call('POST', `${at}/credit-purchases`, { amount: '50' });
+    expect(await since()).toBeNull();
+    expect(warnings()).toHaveLength(2);
     await call('POST', `${at}/confirmed-balances`, { amount: '1' });
-    expect(h.fakes.events.filter((e) => e.type === low.type)).toHaveLength(2);
+    expect(warnings()).toHaveLength(3);
+    const second = await since();
+    expect(second?.getTime()).toBeGreaterThan(first?.getTime() ?? Infinity);
+    expect(warnings().at(-1)).toEqual({ ...low, occurredAt: second?.toISOString() });
 
     const entries = await h.app.inject({
       url: `/api/admin/providers/${id}/credit-entries?limit=2`,
@@ -467,7 +543,7 @@ describe('worker jobs', () => {
       where: { kind: 'openai_compatible' },
       data: { enabled: false },
     });
-    const { id } = await createProvider({ options: { requiresApiKey: false } });
+    const { id, name } = await createProvider({ options: { requiresApiKey: false } });
     await call('PATCH', `/providers/${id}`, { enabled: true });
     const jobs = h.app.get(GatewayJobsService);
     const status = async () => (await call<ProviderDto>('GET', `/providers/${id}`)).data.status;
@@ -477,15 +553,21 @@ describe('worker jobs', () => {
     upstream.enqueue({ status: 500, json: {} });
     await jobs.watchProviders();
     expect(await status()).toBe('unhealthy');
+    const checkedAt = async () =>
+      (
+        await h.prisma.gatewayProvider.findUniqueOrThrow({ where: { id } })
+      ).healthCheckedAt?.toISOString();
+    const failedAt = await checkedAt();
     upstream.enqueue({ json: { object: 'list', data: [] } });
     const check = await call<{ ok: boolean; provider: ProviderDto }>(
       'POST',
       `/providers/${id}/check`,
     );
     expect(check.data).toMatchObject({ ok: true, provider: { status: 'ready' } });
+    const change = { type: 'provider.health_changed', providerId: id, providerName: name };
     expect(h.fakes.events.filter((e) => e.type === 'provider.health_changed')).toEqual([
-      { type: 'provider.health_changed', providerId: id, healthy: false },
-      { type: 'provider.health_changed', providerId: id, healthy: true },
+      { ...change, healthy: false, occurredAt: failedAt },
+      { ...change, healthy: true, occurredAt: await checkedAt() },
     ]);
   });
 

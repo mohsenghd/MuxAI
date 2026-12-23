@@ -51,7 +51,8 @@ export const DEMO_MODELS: readonly DemoModelDefinition[] = [
     id: 'muxai-demo-large',
     displayName: 'MuxAI Demo Large (local demo fixture)',
     kind: 'CHAT',
-    capabilities: CHAT,
+    // Accepts images, counts them and says that nobody looked at them.
+    capabilities: { ...CHAT, vision: true },
     contextWindow: 128_000,
     maxOutputTokens: 8_192,
     upstreamModel: 'demo-large',
