@@ -28,8 +28,10 @@ export default defineConfig<Options>({
   use: {
     baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:3000',
     channel,
-    screenshot: 'on',
-    trace: 'retain-on-failure',
+    // Passwords, keys and invitation tokens pass through these pages: no traces and no automatic
+    // images. The specs take the screenshots that are safe to keep.
+    screenshot: 'off',
+    trace: 'off',
   },
   projects: [
     // API-level acceptance checks: once, not per viewport and language.

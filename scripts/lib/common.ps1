@@ -3,8 +3,15 @@
 
 $Script:Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $Script:DataDir = Join-Path $Script:Root '.data'
-$Script:PidDir = Join-Path $Script:DataDir 'pids'
-$Script:LogDir = Join-Path $Script:DataDir 'logs'
+# One installation per MUXAI_AGENT value: a developer stack keeps its own PID files, state and
+# logs, so it never mistakes the main installation for itself (or stops it).
+$Script:Instance = ''
+if ($env:MUXAI_AGENT) {
+    if ($env:MUXAI_AGENT -notmatch '^[A-Za-z0-9_]{1,20}$') { throw 'MUXAI_AGENT may contain only letters, digits and "_" (at most 20).' }
+    $Script:Instance = "-$($env:MUXAI_AGENT)"
+}
+$Script:PidDir = Join-Path $Script:DataDir "pids$($Script:Instance)"
+$Script:LogDir = Join-Path $Script:DataDir "logs$($Script:Instance)"
 $Script:StateFile = Join-Path $Script:PidDir 'state.json'
 $Script:ServiceNames = @('api', 'worker', 'web')
 

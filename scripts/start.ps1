@@ -28,9 +28,7 @@ function Show-Urls($State) {
     Write-Host "  API:        http://localhost:$($State.apiPort)"
     Write-Host "  Readiness:  http://localhost:$($State.apiPort)/health/ready"
     Write-Host "  Logs:       $($Script:LogDir)"
-    $suffix = ''
-    if ($env:MUXAI_AGENT) { $suffix = "-$($env:MUXAI_AGENT)" }
-    $credentials = Join-Path $Script:Root ".local\demo-credentials$suffix.txt"
+    $credentials = Join-Path $Script:Root ".local\demo-credentials$($Script:Instance).txt"
     if (Test-Path -LiteralPath $credentials) { Write-Host "  Demo sign-in credentials: $credentials" }
     else { Write-Host "  Demo sign-in credentials: not generated yet (demo seed not available)" }
     Write-Host "  Stop with:  powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1"
@@ -133,6 +131,9 @@ try {
         $state = Get-Content -LiteralPath $Script:StateFile -Raw | ConvertFrom-Json
         $alive = @($Script:ServiceNames | Where-Object { Get-ServiceProcess $_ })
         if ($alive.Count -eq $Script:ServiceNames.Count -and (Get-HttpStatus "http://127.0.0.1:$($state.apiPort)/health/ready").Status -eq 200) {
+            if (($ApiPort -ne 0 -and $ApiPort -ne $state.apiPort) -or ($WebPort -ne 0 -and $WebPort -ne $state.webPort)) {
+                throw "MuxAI already runs here on API port $($state.apiPort) and web port $($state.webPort), not on the ports you asked for. Run stop.ps1 first, or set MUXAI_AGENT to start a separate developer stack."
+            }
             Write-Step 'Already running; nothing to do'
             Show-Urls $state
             exit 0

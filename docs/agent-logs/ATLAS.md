@@ -65,3 +65,14 @@ ESLint clean on my paths; e2e typecheck clean; start.ps1 0 parse errors. muxai_d
 new steps by ASTRA's own start (observed read-only). My startup Playwright spec was not re-run.
 Incident: my upgrade run on muxai_test_atlas overwrote the API keys in `.local/demo-credentials.txt`
 from about 04:29:43 to 04:30; restored from a copy taken before the run.
+
+## ATLAS report - phase 3 fixes and item 4 (test K browser suite)
+
+Work completed: seed refuses a credentials file from another database (seen refusing on a recreated
+DB); PID/state/log folders per MUXAI_AGENT, start.ps1 fails on a port mismatch instead of printing
+wrong URLs; gateway adapter uses `details.reason`; seed.test.ts uses a per-process database and
+Redis prefix and asserts a public price for every demo model; browser suite
+`tests/e2e/specs/workflows/**` with screenshots.
+Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 54 tests, 46 passed,
+8 failed (4 top-up: duplicate hidden text, locator fixed, rerun 4/4; 4 invite: real 400 on
+`/api/public/invitations/preview` in the invite page, open, owner LUNA).

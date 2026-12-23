@@ -332,6 +332,23 @@ const STEPS: readonly Step[] = [
   embeddings,
 ];
 
+/**
+ * API key secrets belong to one database. A file that names a key this database has never had is
+ * another installation's file; writing to it would destroy that installation's secrets. Checked
+ * before the first step, so a refusal changes neither the database nor the file.
+ */
+async function assertOwnCredentials({ identity, store }: Context, file: string): Promise<void> {
+  for (const [workspaceId, { apiKeyId }] of Object.entries(store.data.apiKeys)) {
+    const keys = await identity.listApiKeys(workspaceId);
+    if (keys.some((key) => key.id === apiKeyId)) continue;
+    throw new Error(
+      `demo seed refused: ${file} holds API keys that do not exist in this database ` +
+        '(it belongs to another database, or this one was recreated). ' +
+        'Nothing was changed. Move that file aside, or set MUXAI_AGENT to use a separate one.',
+    );
+  }
+}
+
 export async function runSeed(app: INestApplicationContext, options: SeedOptions): Promise<SeedReport> {
   const env = app.get<Env>(ENV, { strict: false });
   if (env.MUXAI_MODE !== 'demo') throw new Error('The demo seed runs only with MUXAI_MODE=demo.');
@@ -358,6 +375,8 @@ export async function runSeed(app: INestApplicationContext, options: SeedOptions
     users,
     report: { workspaces: [], requests: { completed: 0, refused: 0, skipped: 0 }, warnings: [], reconciliationDifferences: 0 },
   };
+
+  await assertOwnCredentials(context, options.credentialsFile);
 
   for (const step of STEPS) {
     try {

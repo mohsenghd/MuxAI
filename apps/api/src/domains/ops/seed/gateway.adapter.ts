@@ -25,7 +25,7 @@ export function gatewayAdapter(app: INestApplicationContext) {
     } catch (error) {
       if (!(error instanceof GatewayError)) throw error;
       // A request that was refused earlier leaves no usage record but its ID stays taken.
-      if (error.message.includes('already been used')) return 'already-used';
+      if (error.details.reason === 'duplicate_request_id') return 'already-used';
       if (error.code === 'insufficient_credit') return 'refused';
       throw error;
     }

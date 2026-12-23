@@ -1,5 +1,5 @@
 // The demo seed through the real services on real PostgreSQL. Creates its own fresh database
-// (muxai_test_atlas_seed) so the expected balances are exact and nothing shared is touched.
+// (muxai_test_atlas_seed_<pid>) so the expected balances are exact and nothing shared is touched.
 //   REDIS_KEY_PREFIX=atlas: pnpm --filter @muxai/api exec vitest run test/ops/seed.test.ts
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,9 @@ import { Test } from '@nestjs/testing';
 import { findRepoRoot, resetEnvCache } from '@muxai/config';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEMO_MODELS } from '@muxai/gateway';
 import { AppModule } from '../../src/app.module.ts';
+import { PricingService } from '../../src/domains/billing/pricing/pricing.service.ts';
 import { PasswordService } from '../../src/domains/identity/auth/password.service.ts';
 import type { DemoCredentials } from '../../src/domains/ops/seed/credentials.ts';
 import { runSeed, type SeedReport } from '../../src/domains/ops/seed/run-seed.ts';
@@ -25,9 +27,17 @@ let app: INestApplicationContext;
 let db: pg.Client;
 let first: SeedReport;
 
+// Unique per run: two people running this suite at once must not drop each other's database.
+const databaseName = `atlas_seed_${process.pid}`;
+
+function dropDatabase(): void {
+  const services = path.join(root, 'infra', 'local', 'services.mjs');
+  spawnSync(process.execPath, [services, 'dropdb', `muxai_test_${databaseName}`], { cwd: root, encoding: 'utf8' });
+}
+
 function createDatabase(): string {
   const script = path.join(root, 'packages', 'database', 'scripts', 'test-db.mjs');
-  const result = spawnSync(process.execPath, [script, 'atlas_seed', '--push'], { cwd: root, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [script, databaseName, '--push'], { cwd: root, encoding: 'utf8' });
   if (result.status !== 0) throw new Error(`test database could not be created: ${result.stderr}`);
   return result.stdout.trim().split('\n').at(-1) as string;
 }
@@ -57,7 +67,7 @@ const available = (report: SeedReport, id: string): bigint => {
 
 beforeAll(async () => {
   process.env.DATABASE_URL = createDatabase();
-  process.env.REDIS_KEY_PREFIX = 'atlas:';
+  process.env.REDIS_KEY_PREFIX = `atlas:seed:${process.pid}:`;
   process.env.MUXAI_MODE = 'demo';
   resetEnvCache();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -70,6 +80,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await db?.end();
   await app?.close();
+  dropDatabase();
   rmSync(workDir, { recursive: true, force: true });
 });
 
@@ -180,6 +191,13 @@ describe('demo seed', () => {
     expect(settings?.iban).toBe('IR220000000000000000000001');
   });
 
+  it('publishes a public price for every demo model', async () => {
+    const pricing = app.get(PricingService, { strict: false });
+    const ids = DEMO_MODELS.map((model) => model.id);
+    const prices = await pricing.current({ scope: 'PUBLIC' }, ids);
+    expect(prices.map((price) => price.modelId).sort()).toEqual([...ids].sort());
+  });
+
   it('records embedding usage', async () => {
     const rows = await query<{ status: string }>(
       `SELECT status::text FROM gateway_requests WHERE id LIKE 'demo-seed-embed-%'`,
@@ -211,6 +229,18 @@ describe('demo seed', () => {
     );
     expect(keys.map((k) => k.status)).toEqual(['ACTIVE', 'REVOKED']);
     expect((await snapshot()).balances).toEqual(before.balances);
+  });
+
+  it('refuses a credentials file that belongs to another database, changing nothing', async () => {
+    const before = await snapshot();
+    const foreign = path.join(workDir, 'foreign-credentials.txt');
+    const file = credentials();
+    file.apiKeys.ws_demo_funded = { apiKeyId: 'key_of_another_database', secret: 'not-a-real-secret' };
+    writeFileSync(foreign, JSON.stringify(file));
+    const content = readFileSync(foreign, 'utf8');
+    await expect(runSeed(app, { credentialsFile: foreign })).rejects.toThrow(/do not exist in this database/);
+    expect(readFileSync(foreign, 'utf8')).toBe(content);
+    expect(await snapshot()).toEqual(before);
   });
 
   it('refuses to run in live mode', async () => {

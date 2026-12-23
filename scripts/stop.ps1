@@ -20,7 +20,12 @@ try {
     foreach ($name in @('web', 'api', 'worker')) { Stop-MuxaiService $name }
     Remove-Item -LiteralPath $Script:StateFile -Force -ErrorAction SilentlyContinue
 
-    if ($Services) {
+    # The data services are shared by every instance (see MUXAI_AGENT in lib\common.ps1).
+    $others = @(Get-ChildItem -LiteralPath $Script:DataDir -Directory -Filter 'pids*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -ne $Script:PidDir -and (Test-Path -LiteralPath (Join-Path $_.FullName 'state.json')) })
+    if ($Services -and $others.Count -gt 0) {
+        Write-Warning "Data services left running: another instance is recorded in $($others[0].FullName). Stop it first."
+    } elseif ($Services) {
         Write-Step 'Stopping data services'
         if ($mode -eq 'docker') { Invoke-Native 'docker' @('compose', 'stop', 'postgres', 'redis') }
         else { Invoke-Native 'node' @((Join-Path $Script:Root 'infra\local\services.mjs'), 'stop') }
