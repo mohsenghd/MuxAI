@@ -124,7 +124,7 @@ export interface SelectionCriteria {
   supply?: SupplyCriteria;
 }
 
-const UNIT_KEYS = [
+export const UNIT_KEYS = [
   'input',
   'cachedInput',
   'cacheWrite',
@@ -232,6 +232,12 @@ export const DEFAULT_RETRY_POLICY: RetryPolicy = {
   maxWaitMs: 5_000,
 };
 
+/**
+ * `paused`: breaker open or supplier asked to wait. `busy`: concurrency limit of the route.
+ * `scope_refused`: the supplier has refused this request within the same scope.
+ */
+export type SkipReason = 'paused' | 'busy' | 'scope_refused';
+
 export interface ExecuteOptions {
   /** Eligible routes in the order they should be tried. */
   routes: readonly RouteCandidate[];
@@ -242,6 +248,8 @@ export interface ExecuteOptions {
   state?: RouteStateStore;
   /** Without it capacity-type sources are skipped: nothing is dispatched without a reservation. */
   supply?: SupplyExecution;
+  /** A route was passed over during the request, without an attempt. */
+  onSkipped?: (route: RouteCandidate, reason: SkipReason) => void;
   /** Operator diagnostics; receives the sanitized `UpstreamError.detail` and the cause. */
   onAttemptFailed?: (attempt: RouteAttempt, error: UpstreamError) => void;
 }
@@ -373,7 +381,11 @@ async function* run(
       // Capacity types run only on an account, with a reservation, and never where the supplier has
       // already refused this request.
       if (route.source && isCapacitySupplyType(route.source.supplyType)) {
-        if (!source || !supply || refused.blocks(route)) continue;
+        if (!source || !supply) continue;
+        if (refused.blocks(route)) {
+          options.onSkipped?.(route, 'scope_refused');
+          continue;
+        }
       }
       const key = routeStateKey(route);
       const lease: RouteLease = {
@@ -382,7 +394,11 @@ async function* run(
         maxConcurrency: route.maxConcurrency,
         ttlMs: route.totalTimeoutMs + 10_000,
       };
-      if ((await state.acquire(lease)) !== 'admitted') continue;
+      const admitted = await state.acquire(lease);
+      if (admitted !== 'admitted') {
+        options.onSkipped?.(route, admitted === 'paused' ? 'paused' : 'busy');
+        continue;
+      }
       if (signal?.aborted) {
         // Nothing was sent, so no attempt is recorded: it would keep the customer's hold.
         await state.release(lease, { kind: 'neutral' });

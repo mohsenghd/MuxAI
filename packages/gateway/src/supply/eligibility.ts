@@ -4,6 +4,7 @@ import { isCapacitySupplyType, ROUTABLE_ACCOUNT_STATES } from '@muxai/contracts'
 import type {
   AgreementClause,
   AgreementView,
+  RoutingStrategy,
   SupplyRejectionReason,
   SupplySourceRef,
   SupplySourceView,
@@ -12,11 +13,18 @@ import type {
 } from '@muxai/contracts';
 import { AgreementGate } from './agreement-gate.ts';
 
+/** Of a pool without a policy. */
+export const DEFAULT_STRATEGY: RoutingStrategy = 'ROUND_ROBIN';
+
 export interface SupplyFacts {
   workspace: SupplyWorkspaceProfile;
   agreement: AgreementView;
   /** `null` for metered supply that only has an agreement attached. */
   view: SupplySourceView | null;
+  /** Strategy in force for the pool. */
+  strategy?: RoutingStrategy;
+  /** An unresolved incident says this account cannot serve this model. */
+  blockedBy?: 'INVALID_CONFIGURATION' | 'UNSUPPORTED_MODEL';
 }
 
 export interface SupplyCriteria {
@@ -24,7 +32,7 @@ export interface SupplyCriteria {
   surface: SupplySurface;
   workspaceId: string;
   modelId: string;
-  /** The workspace takes dedicated capacity only, so metered supply of this model is refused too. */
+  /** The workspace or the model's policy takes dedicated capacity only; metered supply is refused too. */
   dedicatedOnly?: boolean;
 }
 
@@ -65,6 +73,11 @@ export function supplyRejection(
   });
   if (!verdict.ok) return { reason: verdict.reason, clause: verdict.clause };
   if (view === null) return null;
+  const permitted = agreement.permittedRoutingStrategies;
+  // Not even the default is applied to sources whose agreement does not name it.
+  if (permitted !== null && !permitted.includes(supply.strategy ?? DEFAULT_STRATEGY)) {
+    return { reason: 'agreement_scope', clause: 'routing_strategy' };
+  }
 
   const { pool } = view;
   const routable = (ROUTABLE_ACCOUNT_STATES as readonly string[]).includes(view.accountState);
@@ -81,7 +94,11 @@ export function supplyRejection(
   // No current term, an unreadable one and a finished one are the same: nothing is paid for.
   if (!(criteria.at.getTime() < Date.parse(view.termEndsAt ?? ''))) return { reason: 'expired' };
 
-  if (!dedicationAllows(view, workspace, criteria.workspaceId)) {
+  const ownOnly = criteria.dedicatedOnly || supply.strategy === 'DEDICATED';
+  if (
+    !dedicationAllows(view, workspace, criteria.workspaceId) ||
+    (ownOnly && !isDedicatedTo(view, criteria.workspaceId))
+  ) {
     return { reason: 'not_dedicated_to_workspace' };
   }
   if (pool.poolStatus !== 'ACTIVE' || !pool.memberEnabled) return { reason: 'pool_closed' };
@@ -93,6 +110,9 @@ export function supplyRejection(
   }
   for (const modelIds of [pool.modelIds, view.supportedModelIds]) {
     if (modelIds !== null && !modelIds.includes(criteria.modelId)) return { reason: 'capability' };
+  }
+  if (supply.blockedBy) {
+    return { reason: supply.blockedBy === 'UNSUPPORTED_MODEL' ? 'capability' : 'account_state' };
   }
   return null;
 }

@@ -35,7 +35,7 @@ export interface RankOptions {
 const PRIOR_SAMPLES = 4;
 
 /** Comparable figure, scaled by 1,000,000. Seconds are rounded up. */
-function expectedCost(costs: UnitPrices, estimate: UsageEstimate): bigint {
+export function expectedCost(costs: UnitPrices, estimate: UsageEstimate): bigint {
   const units =
     (costs.perRequest ?? 0n) +
     (costs.perImage ?? 0n) * BigInt(estimate.images ?? 0) +

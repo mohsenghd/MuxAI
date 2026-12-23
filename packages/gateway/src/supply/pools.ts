@@ -1,8 +1,9 @@
 // Order of capacity sources: pool by pool, and inside a pool by the pool's strategy.
+import type { RoutingStrategy } from '@muxai/contracts';
 import type { RouteCandidate } from '../router.ts';
 import { isDedicatedTo } from './eligibility.ts';
 import { orderMembers } from './strategies.ts';
-import type { BasicStrategy, StrategyMember } from './strategies.ts';
+import type { MemberFacts, StrategyMember, StrategyOptions } from './strategies.ts';
 
 export interface PoolGroup {
   poolId: string;
@@ -16,7 +17,11 @@ export interface PoolGroup {
 }
 
 /** Pools with capacity reserved for the workspace first, then by pool priority. */
-export function groupByPool(routes: readonly RouteCandidate[], workspaceId: string): PoolGroup[] {
+export function groupByPool(
+  routes: readonly RouteCandidate[],
+  workspaceId: string,
+  measure?: (route: RouteCandidate) => MemberFacts,
+): PoolGroup[] {
   const pools = new Map<string, { rank: [number, number]; routes: RouteCandidate[] }>();
   for (const route of routes) {
     const view = viewOf(route);
@@ -37,11 +42,12 @@ export function groupByPool(routes: readonly RouteCandidate[], workspaceId: stri
       const members = new Map<string, StrategyMember>();
       for (const route of pool.routes) {
         const view = viewOf(route);
-        if (view)
+        if (view && !members.has(view.accountId))
           members.set(view.accountId, {
             id: view.accountId,
             weight: view.pool.weight,
             priority: view.pool.memberPriority,
+            ...(measure ? { facts: measure(route) } : {}),
           });
       }
       const sorted = [...members.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
@@ -57,14 +63,47 @@ export function groupByPool(routes: readonly RouteCandidate[], workspaceId: stri
 /** The pool's members in the order of its strategy; several routes of one account by priority. */
 export function orderPool(
   pool: PoolGroup,
-  strategy: BasicStrategy,
-  cursor: number,
+  strategy: RoutingStrategy,
+  options: number | StrategyOptions,
 ): RouteCandidate[] {
-  return orderMembers(strategy, pool.members, cursor).flatMap((member) =>
+  const settings = typeof options === 'number' ? { cursor: options, now: Date.now() } : options;
+  return orderMembers(strategy, pool.members, settings).flatMap((member) =>
     pool.routes
       .filter((route) => route.source?.accountId === member.id)
       .sort((a, b) => a.priority - b.priority || (a.routeId < b.routeId ? -1 : 1)),
   );
+}
+
+/**
+ * How `requests` like the current one would spread over the members, one after another, starting
+ * from the measured state. Each one uses up its share of the quota; a full member drops out.
+ */
+export function predictDistribution(
+  members: readonly StrategyMember[],
+  strategy: RoutingStrategy,
+  options: StrategyOptions,
+  requests: number,
+): { counts: Map<string, number>; refused: number } {
+  const state = members.map((member) => ({ ...member }));
+  const counts = new Map(members.map((member) => [member.id, 0]));
+  let refused = 0;
+  for (let i = 0; i < requests; i += 1) {
+    const open = state.filter(({ facts }) => (facts?.remainingRequests ?? 1) >= 1);
+    const [first] = orderMembers(strategy, open, { ...options, cursor: options.cursor + i });
+    if (!first) {
+      refused += 1;
+      continue;
+    }
+    counts.set(first.id, (counts.get(first.id) ?? 0) + 1);
+    if (!first.facts) continue;
+    const { utilizationBps, remainingRequests, requestBps } = first.facts;
+    first.facts = {
+      ...first.facts,
+      utilizationBps: utilizationBps === null ? null : utilizationBps + requestBps,
+      remainingRequests: remainingRequests === null ? null : remainingRequests - 1,
+    };
+  }
+  return { counts, refused };
 }
 
 const viewOf = (route: RouteCandidate | undefined) =>

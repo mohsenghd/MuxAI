@@ -10,6 +10,7 @@ import {
 } from '@muxai/gateway';
 import { ApiKeyAuth, CurrentPrincipal } from '../../common/auth/decorators.ts';
 import { AnthropicErrorFilter } from './dialect-errors.ts';
+import { idempotencyKeyOf } from './idempotency.service.ts';
 import { OrchestratorService } from './orchestrator.service.ts';
 import { beginRequest, reportIgnored, streamEvents } from './sse.ts';
 
@@ -40,6 +41,7 @@ export class AnthropicController {
       surface: 'api',
       dialect: 'anthropic_messages',
       signal,
+      ...idempotencyKeyOf(reply, principal, '/v1/messages'),
       deliversPartialContent: request.stream,
       onIgnored: (names) => reportIgnored(reply, names),
     });

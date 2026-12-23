@@ -15,13 +15,7 @@ import type {
   SupplyDirectoryPort,
   SupplyHealthPort,
 } from '@muxai/contracts';
-import type { BasicStrategy } from '@muxai/gateway';
-
-/** Active strategy per pool; a pool without a policy is absent. Implemented by supply/routing. */
-export interface PoolPolicies {
-  strategiesOf(poolIds: readonly string[]): Promise<Map<string, BasicStrategy>>;
-}
-export const POOL_POLICIES = Symbol.for('muxai.supply.PoolPolicies');
+import { PRICE_LIMITS_PORT, type PriceLimitsPort } from '../../billing/supply-ports.ts';
 
 @Injectable()
 export class SupplyPorts {
@@ -39,8 +33,9 @@ export class SupplyPorts {
   get health(): SupplyHealthPort | null {
     return this.find(SUPPLY_HEALTH_PORT);
   }
-  get policies(): PoolPolicies | null {
-    return this.find(POOL_POLICIES);
+  /** Of billing; only the simulator asks, a request gets its limits with the authorization. */
+  get priceLimits(): PriceLimitsPort | null {
+    return this.find(PRICE_LIMITS_PORT);
   }
 
   private find<T>(token: symbol): T | null {

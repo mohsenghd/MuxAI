@@ -8,6 +8,7 @@ import {
   BillingError,
   emptyUsage,
   GatewayError,
+  ROUTE_REFUSAL_REASONS,
 } from '@muxai/contracts';
 import type {
   AccessPort,
@@ -26,6 +27,7 @@ import type {
   Principal,
   RateLimitDecision,
   RouteAttempt,
+  RoutingCandidateDto,
   Settlement,
   SettleInput,
   UsageEstimate,
@@ -46,9 +48,7 @@ import {
   ignoredByRoute,
   mediaCapability,
   missingCapability,
-  rankRoutes,
   requiredCapabilities,
-  selectRoutes,
   TokenCounter,
   type AdapterRegistry,
   type CapabilityName,
@@ -57,21 +57,28 @@ import {
   type GatewayEvent,
   type MediaEvent,
   type RouteCandidate,
-  type RouteSelection,
 } from '@muxai/gateway';
 import { describeError } from '../../common/logging/redact.ts';
 import { ADAPTERS } from './adapters.provider.ts';
 import { CatalogService, type CatalogModel, type CatalogRoute } from './catalog.service.ts';
+import { IdempotencyService, type IdempotencyKey } from './idempotency.service.ts';
 import { RateLimitService } from './limits/rate-limit.service.ts';
 import {
   RequestLogService,
   type AttemptNote,
   type RequestDescription,
 } from './request-log.service.ts';
-import { RoutingSettingsService } from './routing-settings.service.ts';
 import { RouteStateService } from './state/route-state.service.ts';
 import { SupplyAttemptsService } from './supply/supply-attempts.service.ts';
-import { SupplyOrderService } from './supply/supply-order.service.ts';
+import { RoutingDecisionsService } from './supply/routing-decisions.service.ts';
+import {
+  appliedPolicies,
+  candidate,
+  SupplyPlannerService,
+  type PlanInput,
+  type RoutePlan,
+  type Verdict,
+} from './supply/supply-planner.service.ts';
 import { SupplySourcesService, type ExpandedRoutes } from './supply/supply-sources.service.ts';
 
 /** Output bound for models whose maximum is not configured. */
@@ -99,6 +106,7 @@ export interface CallDescription {
   dialect: RequestDescription['dialect'];
   /** Aborts when the caller has gone away. */
   signal?: AbortSignal;
+  idempotency?: IdempotencyKey;
 }
 
 export interface ChatRun extends CallDescription {
@@ -138,11 +146,12 @@ export class OrchestratorService {
     private readonly catalog: CatalogService,
     private readonly requests: RequestLogService,
     private readonly rateLimits: RateLimitService,
-    private readonly routing: RoutingSettingsService,
     private readonly state: RouteStateService,
     private readonly sources: SupplySourcesService,
-    private readonly supplyOrder: SupplyOrderService,
+    private readonly planner: SupplyPlannerService,
+    private readonly decisions: RoutingDecisionsService,
     private readonly supplyAttempts: SupplyAttemptsService,
+    private readonly idempotency: IdempotencyService,
   ) {}
 
   async estimate(
@@ -167,6 +176,7 @@ export class OrchestratorService {
    */
   async *chat(run: ChatRun): AsyncGenerator<CanonicalStreamEvent, void, undefined> {
     const { request: original, onIgnored, ...call } = run;
+    if (call.idempotency) await this.idempotency.refuseDuplicate(call.idempotency);
     const { request, ...prepared } = await this.prepareChat(original, run.principal, run.dialect);
     // Chat execution yields canonical events only.
     yield* this.run({
@@ -186,6 +196,7 @@ export class OrchestratorService {
     request: CanonicalEmbeddingRequest,
     call: CallDescription,
   ): Promise<CanonicalEmbeddingResult> {
+    if (call.idempotency) await this.idempotency.refuseDuplicate(call.idempotency);
     const model = await this.resolveModel(request.model, call.principal, 'EMBEDDING');
     const required: CapabilityName[] = ['embeddings'];
     this.requireCapabilities(model, required);
@@ -300,7 +311,7 @@ export class OrchestratorService {
         surface: surface === 'api' || surface === 'batch' ? 'api' : 'studio',
       });
       // Without any usable route there is no point in holding the customer's credit.
-      this.eligibleRoutes(plan, expanded, null);
+      await this.requireRoute(plan, expanded);
       await this.requests.open({
         requestId,
         principal,
@@ -309,6 +320,7 @@ export class OrchestratorService {
         surface,
         funding,
         stream: plan.stream,
+        idempotency: plan.idempotency,
       });
       try {
         authorization = await this.billing.authorize({
@@ -335,6 +347,7 @@ export class OrchestratorService {
     // consumer abandoning this generator.
     let attempts: RouteAttempt[] = [];
     let attemptRoutes: Execution<GatewayEvent>['routes'] = new Map();
+    let planned: RoutePlan | null = null;
     let finish: FinishReason | null = null;
     let failure: GatewayError | null = null;
     let firstContentMs: number | null = null;
@@ -386,6 +399,21 @@ export class OrchestratorService {
           totalMs: Math.round(performance.now() - startedAt),
         }),
       );
+      const { modelPolicy, poolPolicies } = planned ?? appliedPolicies(expanded);
+      await this.bestEffort(requestId, 'record the routing decision', () =>
+        this.decisions.record({
+          requestId,
+          workspaceId: principal.workspaceId,
+          modelId: model.id,
+          surface,
+          modelPolicy,
+          poolPolicies,
+          candidates: planned?.candidates ?? [],
+          attempts,
+          routes: attemptRoutes,
+          served: finish !== null || contentStarted,
+        }),
+      );
       const settlement = await this.closeReservation(requestId, {
         reservationId: authorization.reservationId,
         usage,
@@ -400,27 +428,27 @@ export class OrchestratorService {
     };
 
     try {
-      const eligible = this.eligibleRoutes(plan, expanded, authorization.maxLandedUnitCosts);
-      const metered = eligible.filter((route) => route.source?.costBasis !== 'FIXED_CAPACITY');
-      const capacity = eligible.filter((route) => route.source?.costBasis === 'FIXED_CAPACITY');
-      // Capacity that is already paid for comes before supply that costs money per request.
-      const routes = [
-        ...(await this.supplyOrder.order(capacity, principal.workspaceId)),
-        ...rankRoutes(metered, {
-          weights: await this.routing.get(),
-          snapshots: await this.state.snapshot(metered.map((route) => route.routeId)),
-          estimate,
-        }),
-      ];
-      const supply =
-        capacity.length === 0
-          ? null
-          : this.supplyAttempts.execution({
-              requestId,
-              criteria: expanded.criteria,
-              estimate,
-              countedUsage: () => plan.fallbackUsage(output.tokens),
-            });
+      planned = await this.planner.plan({
+        ...this.planInput(plan, expanded),
+        maxLandedUnitCosts: authorization.maxLandedUnitCosts,
+        unitPrices: authorization.unitPrices,
+      });
+      const { routes, candidateOf, candidates } = planned;
+      if (routes.length === 0) throw this.noRoute(model, candidates);
+      const passedOver = (route: RouteCandidate, reason: string): void => {
+        const entry = candidateOf.get(route);
+        const known = ROUTE_REFUSAL_REASONS.find((name) => name === reason);
+        if (entry && known) entry.skipped = known;
+      };
+      const supply = routes.some((route) => route.source?.costBasis === 'FIXED_CAPACITY')
+        ? this.supplyAttempts.execution({
+            requestId,
+            criteria: expanded.criteria,
+            estimate,
+            countedUsage: () => plan.fallbackUsage(output.tokens),
+            onRefused: passedOver,
+          })
+        : null;
       await this.requests.dispatching(requestId, authorization.reservationId);
       const execution = plan.execute({
         routes,
@@ -429,6 +457,7 @@ export class OrchestratorService {
         state: this.state,
         ...(supply ? { supply } : {}),
         ...(signal ? { signal } : {}),
+        onSkipped: passedOver,
         onAttemptFailed: (attempt, error) => {
           failures.set(attempt, {
             errorCode: error.code,
@@ -446,7 +475,7 @@ export class OrchestratorService {
         switch (event.type) {
           case 'start': {
             firstContentMs = Math.round(performance.now() - startedAt);
-            const route = eligible.find((candidate) => candidate.routeId === event.routeId);
+            const route = routes.find(({ routeId }) => routeId === event.routeId);
             if (route) plan.onStart?.(route);
             yield event;
             break;
@@ -583,32 +612,51 @@ export class OrchestratorService {
     };
   }
 
-  private eligibleRoutes(
-    { model, required, contextTokens }: Plan,
-    { routes, criteria }: ExpandedRoutes,
-    maxLandedUnitCosts: Authorization['maxLandedUnitCosts'],
-  ): CatalogRoute[] {
-    const { eligible, rejected } = selectRoutes(routes, {
-      adapters: this.adapters,
+  private planInput(plan: Plan, expanded: ExpandedRoutes): PlanInput {
+    const { required, contextTokens, estimate } = plan;
+    return {
+      expanded,
       required,
-      maxLandedUnitCosts,
       contextTokens,
-      supply: criteria,
-    });
-    // One route may be several candidates, so they are matched as objects.
-    const chosen = new Set<RouteCandidate>(eligible);
-    const usable = routes.filter((route) => route.configured && chosen.has(route));
-    if (usable.length > 0) return usable;
-    if (eligible.length > 0) {
-      throw new GatewayError(
+      estimate,
+      maxLandedUnitCosts: null,
+      unitPrices: null,
+    };
+  }
+
+  /** Before any credit is held. The refusal is stored too: it is what an operator asks about. */
+  private async requireRoute(plan: Plan, expanded: ExpandedRoutes): Promise<void> {
+    const { model, requestId, principal, surface } = plan;
+    const verdicts = this.planner.verdicts(this.planInput(plan, expanded));
+    if (verdicts.some(({ reason }) => reason === null)) return;
+    const candidates = verdicts.map((verdict: Verdict) => candidate(verdict, null));
+    await this.bestEffort(requestId, 'record the routing decision', () =>
+      this.decisions.record({
+        requestId,
+        workspaceId: principal.workspaceId,
+        modelId: model.id,
+        surface,
+        ...appliedPolicies(expanded),
+        candidates,
+        attempts: [],
+        routes: new Map(),
+        served: false,
+      }),
+    );
+    throw this.noRoute(model, candidates);
+  }
+
+  private noRoute(model: CatalogModel, candidates: readonly RoutingCandidateDto[]): GatewayError {
+    if (candidates.some(({ reason }) => reason === 'not_configured')) {
+      return new GatewayError(
         'provider_not_configured',
         'The provider for this model is not configured.',
       );
     }
     this.logger.warn(
-      `model=${model.id} no eligible route: ${rejected.map(describeRejection).join(' ') || 'none configured'}`,
+      `model=${model.id} no eligible route: ${candidates.map(describeRefusal).join(' ') || 'none configured'}`,
     );
-    throw new GatewayError(
+    return new GatewayError(
       'no_eligible_route',
       'No provider is currently available for this model.',
     );
@@ -642,7 +690,7 @@ export class OrchestratorService {
       }
     }
     await this.bestEffort(requestId, 'record settlement', () =>
-      this.requests.settlementConfirmed(requestId, reached ? 'SETTLED' : 'RELEASED'),
+      this.requests.settlementConfirmed(requestId, settlement),
     );
     return settlement;
   }
@@ -691,8 +739,8 @@ function limitError({ allowed: _allowed, ...details }: Refusal, tokens: number):
 }
 
 /** For the operator's log only; the customer hears nothing about sources. */
-const describeRejection = (r: RouteSelection['rejected'][number]): string =>
-  `${r.routeId}${r.accountId ? `/${r.accountId}` : ''}=${r.reason}${r.clause ? `(${r.clause})` : ''}`;
+const describeRefusal = (c: RoutingCandidateDto): string =>
+  `${c.routeId}${c.accountId ? `/${c.accountId}` : ''}=${c.reason}${c.clause ? `(${c.clause})` : ''}`;
 
 const poolOf = (route: RouteCandidate | undefined): { poolId?: string } =>
   route?.source?.poolId ? { poolId: route.source.poolId } : {};

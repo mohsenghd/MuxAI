@@ -133,7 +133,7 @@ export type RowResult = z.infer<typeof rowResultSchema>;
 // Other codes: 400 UNKNOWN_REFERENCE {field}, INVALID_PERIOD, CREDENTIAL_NOT_PROGRAMMATIC,
 //   SECRET_NOT_ALLOWED {field}, CSV_* (see the import),
 //   QUOTA_GROUP_CYCLE; 409 NAME_TAKEN, AGREEMENT_CHANGED {version}, AGREEMENT_IN_USE, TERM_OVERLAP,
-//   CAPACITY_HELD {held}, CREDENTIAL_SHARED {accounts}, CREDENTIAL_NOT_SHAREABLE,
+//   CAPACITY_HELD {held}, CREDENTIAL_SHARED {accounts}, CREDENTIAL_NOT_SHAREABLE, PROVIDER_ORIGIN_CHANGED {origin},
 //   REFERENCE_TAKEN, NO_PREVIOUS_TERM, CONNECTION_IN_USE, POOL_CLOSED, POOL_SUPPLIER, POOL_WORKSPACE; 503 supply_port_unavailable {port}
 import { CAPACITY_SHARING_MODES, CAPACITY_SUPPLY_TYPES } from '../supply.ts';
 import { AGREEMENT_STATUSES, DEDICATED_MODES, ROUTING_STRATEGIES } from '../supply.ts';
@@ -419,6 +419,8 @@ export const supplyAccountSchema = z.object({
   planId: z.string().nullable(),
   planName: z.string().nullable(),
   providerId: z.string(),
+  /** Where a credential of this account is sent. `null` = the connection does not exist (any more). */
+  providerOrigin: z.string().nullable(),
   supplyType: z.enum(CAPACITY_SUPPLY_TYPES),
   /** A reference, never the secret. */
   credentialId: z.string().nullable(),
@@ -729,14 +731,24 @@ export const supplyCredentialInputSchema = z.discriminatedUnion('kind', [
     fields: z.strictObject({ accessToken: supplySecret }),
   }),
 ]);
+/**
+ * `providerOrigin` of the account as shown to the operator. When it is no longer the address of the
+ * connection, nothing is stored: 409 PROVIDER_ORIGIN_CHANGED. Every form sends it; without it the
+ * address is not compared.
+ */
+const expectedOrigin = z.string().min(1).max(2000).nullable().optional();
 export const setSupplyCredentialSchema = z.strictObject({
+  expectedOrigin,
   credential: supplyCredentialInputSchema,
   /** Needed when other accounts use the same credential: it is replaced for all of them. */
   replaceShared: z.boolean().optional(),
 });
 export type SetSupplyCredential = z.infer<typeof setSupplyCredentialSchema>;
 /** Uses the credential of another account of the same agreement and connection. */
-export const linkSupplyCredentialSchema = z.strictObject({ credentialId: supplyId });
+export const linkSupplyCredentialSchema = z.strictObject({
+  credentialId: supplyId,
+  expectedOrigin,
+});
 export type LinkSupplyCredential = z.infer<typeof linkSupplyCredentialSchema>;
 export const supplyCredentialSchema = z.object({
   kind: z.enum(SUPPLY_CREDENTIAL_KINDS),
@@ -1347,8 +1359,8 @@ export type SupplyUsageDto = z.infer<typeof supplyUsageSchema>;
 //   GET    health?poolId&providerId    -> SupplySourceHealthDto[]
 //
 // Refusals: 409 SUPPLY_ACTION_REFUSED with details { action, reason: ReasonCode }:
-//   POLICY_STATUS {status}, STRATEGY_NOT_PERMITTED {strategy, agreements}, POOL_HAS_NO_ACCOUNTS,
-//   INCIDENT_STATUS {status}. 404 for an unknown model.
+//   POLICY_STATUS {status}, STRATEGY_NOT_PERMITTED {strategy, agreements}, POOL_NOT_AVAILABLE
+//   (gone or archived), INCIDENT_STATUS {status}. 404 for an unknown model or pool.
 
 import { AGREEMENT_CLAUSES, HYBRID_POLICIES, SUPPLY_FAILURE_CLASSES } from '../supply.ts';
 import { SUPPLY_REJECTION_REASONS, SUPPLY_SURFACES, SUPPLY_TYPES } from '../supply.ts';
@@ -1374,7 +1386,7 @@ export const ROUTE_REFUSAL_REASONS = [
 ] as const;
 export type RouteRefusalReason = (typeof ROUTE_REFUSAL_REASONS)[number];
 /** The agreement clause behind the refusal; `routing_strategy`: the pool's strategy is not permitted. */
-export const ROUTE_REFUSAL_CLAUSES = [...AGREEMENT_CLAUSES, 'routing_strategy'] as const;
+export const ROUTE_REFUSAL_CLAUSES = AGREEMENT_CLAUSES;
 
 export const compositeWeightsSchema = z
   .strictObject({
@@ -2143,6 +2155,22 @@ export const supplyReconciliationSchema = z.object({
       actual: z.string(),
     }),
   ),
+  /**
+   * Not differences. Cost of closed months that was recorded after they were closed: the next open
+   * month takes it over. Until that one is closed, figures by date (summary, overview, financial
+   * report) and the stored months differ by this amount. The API always sends it.
+   */
+  lateCosts: z
+    .array(
+      z.object({
+        accountId: z.string(),
+        /** End of the last closed month, exclusive. */
+        closedUntil: isoDateTime,
+        /** Negative when the late entry was a refund or a reversal. */
+        amount: moneyStringSchema,
+      }),
+    )
+    .optional(),
 });
 export type SupplyReconciliationDto = z.infer<typeof supplyReconciliationSchema>;
 
@@ -2356,6 +2384,11 @@ export type SupplyMarginBreachDto = z.infer<typeof supplyMarginBreachSchema>;
 export const supplyMarginBreachesSchema = z.object({
   checkedAt: isoDateTime,
   breaches: z.array(supplyMarginBreachSchema),
+  /**
+   * Still used, but the margin is less than `alerts.marginWarningBps` (billing settings) above the
+   * target. `maximumUnitCost` is then the cost that keeps that distance. The API always sends it.
+   */
+  warnings: z.array(supplyMarginBreachSchema).optional(),
 });
 export type SupplyMarginBreachesDto = z.infer<typeof supplyMarginBreachesSchema>;
 

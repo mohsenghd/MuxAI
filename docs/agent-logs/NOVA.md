@@ -214,3 +214,36 @@ Known limitations: no reasoning capability in the model record; the usage list d
 - Tests: gateway 313 passed; API `test/supply/routing` 42, `test/gateway` 127, `test/limits` 22 passed.
 - Not done (Wave 2): incident screens, decision storage, simulator, nine more strategies, hybrid policies, policy API,
   `permittedRoutingStrategies`.
+
+## NOVA report — Phase 2 Wave 2: strategies, policies, decisions, simulator, incidents, health
+
+- One planner (`domains/gateway/supply/supply-planner.service.ts`) serves requests, simulator and preview (`dry`: cursors
+  only read, capacity asked with `dryRun`). Twelve strategies, six hybrid policies, constraints, all pure in the package.
+- `supply_routing_policies` is generic: scope POOL (strategy) or MODEL (hybrid policy); immutable after activation, also
+  by trigger. API in `domains/supply/routing/`, paths in `packages/contracts/src/http/supply.ts` (NOVA section).
+- Rules: unreadable policies fail the request; a workspace in DEDICATED_ONLY mode gets no metered supply for any model;
+  a strategy the agreement does not permit excludes its sources, the default round robin included.
+- UNSUPPORTED_MODEL and INVALID_CONFIGURATION block account × model until the incident is resolved.
+- Free check `supply.health-probe`: 3 passing failures -> DEGRADED, a good check undoes only its own DEGRADED.
+- `gateway.close-interrupted`: FAILED/abandoned if never dispatched, else INTERRUPTED/UNKNOWN with `completed_at` null
+  (capacity invariant 4 looks at finished requests only). A class of its own: a Phase 1 test pins GatewayJobsService.
+- Repeated settlement of a capacity attempt now carries its costs (stored on `gateway_attempts`).
+- Traps: policies are cached 5 s, call `RoutingPoliciesService.changed()` after a direct insert; push the test database
+  again when another area changes its schema (P2022 = column missing).
+- Tests: gateway 367; API `test/supply/routing` 115, `test/gateway` 127, `test/limits` 22 passed.
+- Tests 2 and 3: exact sequentially; 20 parallel clients in one process: 100-100, and 500/300/200.
+- Open: H1, H2 (Wave 3); pools without accounts cannot get a policy (the inventory port does not name them).
+
+## NOVA report — Phase 2 Wave 3: H1 idempotency, H2 pinned connections, contract follow-ups
+
+- H1: `domains/gateway/idempotency.service.ts`, table `gateway_idempotency_keys`, column `gateway_requests.charged`. The key is
+  taken in the transaction that opens the request record, so there is never a key without a record. 409 in progress, 409
+  completed (original ID, status, charge in headers), 422 other request. A key is free again after 24 h, or when the first
+  request ended refused or failed with nothing charged and no hold left; never after INTERRUPTED or a parked hold.
+- H2: `packages/gateway/src/adapters/connection.ts`: the address check runs in the socket's own lookup. New dependency undici.
+  Importing undici also replaces the dispatcher behind the global `fetch` of the process.
+- Job `gateway.retention` (hourly): expired keys; decisions older than 90 days unless an unresolved incident names the request.
+- An unreadable workspace profile now refuses metered supply too. `recheck` reads one account. Empty pools can get a policy
+  (`POOL_NOT_AVAILABLE` when gone). `RouteCost.providerId` is filled.
+- Tests: gateway 376; API `test/gateway` 150, `test/supply/routing` 121, `test/limits` 22 passed.
+- Open: retention age needs an environment variable; health port for TERRA is proposed, not built.

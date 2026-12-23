@@ -6,6 +6,7 @@ import type { ProviderKind, UpstreamContext } from '@muxai/contracts';
 import { assertUpstreamAllowed } from '../destination.ts';
 import type { GatewayMode, HostLookup } from '../destination.ts';
 import { UpstreamError } from '../errors.ts';
+import { upstreamFetch } from './connection.ts';
 
 export interface HttpAdapterConfig {
   mode: GatewayMode;
@@ -67,7 +68,7 @@ export function openCall(ctx: UpstreamContext, config: HttpAdapterConfig): Upstr
     async send(path, init) {
       const url = await endpoint(ctx, path, config);
       const request = typeof init === 'function' ? await init(new URL(url)) : init;
-      const response = await fetch(url, { ...request, redirect: 'manual', signal });
+      const response = await upstreamFetch(url, { ...request, signal }, config);
       if (!response.ok) {
         const error = await errorFromResponse(response);
         throw config.readError?.(response, error) ?? error;
@@ -115,6 +116,7 @@ export function parseJson(text: string): unknown {
 
 /** Failures where the connection was provably never established. */
 const NOT_REACHED = new Set([
+  'DESTINATION_REFUSED',
   'ECONNREFUSED',
   'ENOTFOUND',
   'EAI_AGAIN',

@@ -29,6 +29,7 @@ import {
 import { ApiKeyAuth, CurrentPrincipal } from '../../common/auth/decorators.ts';
 import { CatalogService } from './catalog.service.ts';
 import { OpenAiErrorFilter } from './dialect-errors.ts';
+import { idempotencyKeyOf } from './idempotency.service.ts';
 import { OrchestratorService } from './orchestrator.service.ts';
 import { beginRequest, reportIgnored, streamEvents } from './sse.ts';
 
@@ -73,6 +74,7 @@ export class OpenAiController {
       surface: 'api',
       dialect: 'openai_chat',
       signal,
+      ...idempotencyKeyOf(reply, principal, '/v1/chat/completions'),
       deliversPartialContent: request.stream,
       onIgnored: (names) => reportIgnored(reply, names),
     });
@@ -127,6 +129,7 @@ export class OpenAiController {
       surface: 'api',
       dialect: 'openai_responses',
       signal,
+      ...idempotencyKeyOf(reply, principal, '/v1/responses'),
       deliversPartialContent: request.stream,
       onIgnored: (names) => reportIgnored(reply, names),
     });
@@ -166,6 +169,7 @@ export class OpenAiController {
       surface: 'api',
       dialect: 'openai_embeddings',
       signal,
+      ...idempotencyKeyOf(reply, principal, '/v1/embeddings'),
     });
     await reply.send(toOpenAiEmbeddingResponse(request.model, embeddings, usage, encoding));
   }

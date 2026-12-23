@@ -1,0 +1,504 @@
+// What operators see and do: decisions, simulator, preview, incidents, health, and the free checks.
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SUPPLY_CONNECTION_PORT } from '@muxai/contracts';
+import type {
+  GatewayHealthDto,
+  RoutingDecisionDto,
+  RoutingDistributionDto,
+  RoutingPlanDto,
+  RoutingPolicyDto,
+  RoutingPreviewDto,
+  SupplyConnectionPort,
+  SupplyIncidentDto,
+  SupplySourceHealthDto,
+} from '@muxai/contracts';
+import { SYNTHETIC_PROVIDER } from '@muxai/gateway';
+import { GatewayJobsService } from '../../../src/domains/gateway/jobs/gateway-jobs.service.ts';
+import { InterruptedRequestsJob } from '../../../src/domains/gateway/jobs/interrupted-requests.job.ts';
+import { RequestLogService } from '../../../src/domains/gateway/request-log.service.ts';
+import { SupplyHealthProbeJob } from '../../../src/domains/supply/jobs/routing/health-probe.job.ts';
+import { HealthProbeService } from '../../../src/domains/supply/routing/health-probe.service.ts';
+import { keyPrincipal } from '../../gateway/harness.ts';
+import { agreement, MODEL, startSupply, type Supply } from './harness.ts';
+
+const ZERO = { input: 0n, cachedInput: 0n, cacheWrite: 0n, output: 0n };
+let s: Supply;
+beforeAll(async () => {
+  s = await startSupply();
+});
+afterAll(() => s.close());
+beforeEach(async () => {
+  await s.reset();
+  await s.h.prisma.$executeRawUnsafe('TRUNCATE gateway_attempts, gateway_requests');
+});
+
+const chat = (body: object = {}) => s.h.chat({ model: MODEL, max_tokens: 40, ...body });
+const idOf = (res: { headers: Record<string, unknown> }) => String(res.headers['x-request-id']);
+const call = (method: 'GET' | 'POST', path: string, payload?: object) =>
+  s.h.app.inject({
+    method,
+    url: `/api/admin${path}`,
+    headers: { cookie: 'session=operator' },
+    ...(payload ? { payload } : {}),
+  });
+const ok = async <T>(method: 'GET' | 'POST', path: string, payload?: object): Promise<T> => {
+  const res = await call(method, path, payload);
+  expect([200, 201], `${path}: ${res.payload}`).toContain(res.statusCode);
+  return res.json<{ data: T }>().data;
+};
+const incidents = () => ok<SupplyIncidentDto[]>('GET', '/supply/incidents');
+const health = async (accountId: string) =>
+  (await ok<SupplySourceHealthDto[]>('GET', '/supply/health')).find(
+    (source) => source.accountId === accountId,
+  );
+
+describe('decisions', () => {
+  it('stores for every request who was asked, who was refused and why', async () => {
+    await s.members({
+      a: { pool: { memberPriority: 1 } },
+      b: { pool: { memberPriority: 2 } },
+      c: { pool: { memberPriority: 3 } },
+      d: { routingEnabled: false },
+      e: { agreementId: 'agr_2' },
+    });
+    s.directory.agreements.set('agr_2', agreement({ id: 'agr_2', apiDistributionAllowed: false }));
+    await s.strategy('pool_1', 'PRIORITY');
+    s.capacity.refuse.set('a', 'quota_stale');
+    await s.control.faults({ accountId: 'b', rateLimit: { scope: 'account', resetSeconds: 60 } });
+    const res = await chat();
+    expect(res.statusCode).toBe(200);
+
+    const decision = await ok<RoutingDecisionDto>('GET', `/supply/routing/decisions/${idOf(res)}`);
+    expect(decision).toMatchObject({
+      workspaceId: 'ws_1',
+      modelId: MODEL,
+      surface: 'api',
+      outcome: 'SERVED',
+      modelPolicy: { policyId: null, version: null, strategy: 'SUBSCRIPTION_PREFERRED' },
+      poolPolicies: [{ poolId: 'pool_1', version: 1, strategy: 'PRIORITY' }],
+      chosen: { accountId: 'c', poolId: 'pool_1' },
+      attempts: 2,
+      failovers: 1,
+      omitted: 0,
+    });
+    expect(decision.candidates).toMatchObject([
+      { accountId: 'a', rank: 1, eligible: true, skipped: 'quota_stale' },
+      { accountId: 'b', rank: 2, eligible: true, skipped: null },
+      { accountId: 'c', rank: 3, eligible: true, skipped: null },
+      { accountId: 'd', rank: null, eligible: false, reason: 'account_state' },
+      { accountId: 'e', eligible: false, reason: 'agreement_scope', clause: 'api_distribution' },
+    ]);
+
+    const spread = await ok<RoutingDistributionDto>('GET', '/supply/routing/distribution');
+    expect(spread).toMatchObject({
+      requests: { served: 1, failed: 0, noRoute: 0, withFailover: 1 },
+      rows: [
+        { accountId: 'c', attempts: 1, successes: 1, shareBps: 10_000 },
+        { accountId: 'b', attempts: 1, successes: 0, failures: 1, shareBps: 0 },
+      ],
+    });
+    expect(spread.refusals).toContainEqual({ reason: 'quota_stale', count: 1 });
+    expect(spread.refusals).toContainEqual({ reason: 'agreement_scope', count: 1 });
+  });
+
+  it('contains no prompt, answer, credential or amount', async () => {
+    await s.members({ a: {} });
+    const marker = `marker-${randomUUID()}`;
+    const res = await chat({ messages: [{ role: 'user', content: marker }] });
+    const answer = res.json<{ choices: { message: { content: string } }[] }>();
+    const row = await s.h.prisma.supplyRoutingDecision.findFirstOrThrow();
+    const stored = JSON.stringify(row);
+    for (const secret of [
+      marker,
+      answer.choices[0]!.message.content,
+      s.directory.keys.get('a')!,
+      'rate_1',
+      s.supplier.url,
+      'nitCost',
+    ])
+      expect(stored).not.toContain(secret);
+  });
+
+  it('pages and filters', async () => {
+    await s.members({ a: {} });
+    for (let i = 0; i < 3; i += 1) await chat();
+    const seen: string[] = [];
+    let cursor = '';
+    do {
+      const res = await call('GET', `/supply/routing/decisions?limit=2&accountId=a${cursor}`);
+      const page = res.json<{ data: RoutingDecisionDto[]; nextCursor: string | null }>();
+      seen.push(...page.data.map(({ requestId }) => requestId));
+      cursor = page.nextCursor ? `&cursor=${page.nextCursor}` : '';
+    } while (cursor);
+    expect(new Set(seen).size).toBe(3);
+    expect(await ok('GET', '/supply/routing/decisions?outcome=NO_ROUTE')).toEqual([]);
+    expect((await call('GET', '/supply/routing/decisions/unknown')).statusCode).toBe(404);
+  });
+});
+
+describe('simulator and preview', () => {
+  const request = { modelId: MODEL, workspaceId: 'ws_1' };
+  /** Everything a request would leave behind. */
+  const traces = async () => ({
+    decisions: await s.h.prisma.supplyRoutingDecision.count(),
+    requests: await s.h.prisma.gatewayRequest.count(),
+    incidents: await s.h.prisma.supplyIncident.count(),
+    policies: await s.h.prisma.supplyRoutingPolicy.count(),
+    accepted: (await s.control.state()).accounts.reduce((sum, a) => sum + a.accepted, 0),
+    reserves: s.capacity.reserves.length,
+    holds: s.capacity.holds.length,
+    authorized: s.h.billing.authorized.length,
+    audits: s.h.fakes.audits.length,
+  });
+
+  it('predicts what the next request does, and leaves no trace', async () => {
+    await s.members({ a: {}, b: {}, c: {} });
+    await chat();
+    const before = await traces();
+    const plan = await ok<RoutingPlanDto>('POST', '/supply/routing/simulate', request);
+    await ok('POST', '/supply/routing/simulate', request);
+    expect(await traces()).toEqual(before);
+    expect(s.capacity.dryRuns).toHaveLength(6);
+    expect(s.capacity.dryRuns.every(({ dryRun }) => dryRun === true)).toBe(true);
+
+    const res = await chat();
+    const [attempt] = await s.attempts(idOf(res));
+    // The cursor was read, not moved.
+    expect(plan.candidates[0]).toMatchObject({
+      accountId: attempt?.supplyAccountId,
+      accountName: `Account ${attempt?.supplyAccountId}`,
+      synthetic: true,
+      rank: 1,
+    });
+    expect(plan.routable).toBe(true);
+    expect(plan.marginGuard).toBe('unknown');
+    expect(plan.distribution.map(({ requests }) => requests).sort()).toEqual([33, 33, 34]);
+  });
+
+  it('applies the margin guard of the price in force', async () => {
+    await s.members({ a: {} });
+    const limit = {
+      modelId: MODEL,
+      scope: 'PUBLIC' as const,
+      workspaceId: null,
+      targetMarginBps: 4_000,
+      discountBps: 0,
+      maxLandedUnitCosts: ZERO,
+    };
+    s.limits.push(limit);
+    const refused = await ok<RoutingPlanDto>('POST', '/supply/routing/simulate', request);
+    expect(refused).toMatchObject({
+      marginGuard: 'applied',
+      routable: false,
+      candidates: [{ accountId: 'a', eligible: false, reason: 'margin' }],
+    });
+    const max = { input: 9n, cachedInput: 9n, cacheWrite: 9n, output: 9n };
+    s.limits.push({
+      ...limit,
+      scope: 'WORKSPACE',
+      workspaceId: 'ws_1' as never,
+      maxLandedUnitCosts: max,
+    });
+    expect(await ok('POST', '/supply/routing/simulate', request)).toMatchObject({ routable: true });
+  });
+
+  it('compares a draft with what is in force', async () => {
+    await s.members({ a: { pool: { weight: 9 } }, b: { pool: { weight: 1 } } });
+    const { id } = await ok<RoutingPolicyDto>('POST', '/supply/routing/policies', {
+      scope: 'POOL',
+      scopeId: 'pool_1',
+      strategy: 'WEIGHTED',
+    });
+    const before = await traces();
+    const path = `/supply/routing/policies/${id}/preview`;
+    const preview = await ok<RoutingPreviewDto>('POST', path, request);
+    expect(await traces()).toEqual(before);
+    const spread = ({ distribution }: RoutingPlanDto) =>
+      Object.fromEntries(distribution.map(({ accountId, requests }) => [accountId, requests]));
+    expect(spread(preview.current)).toEqual({ a: 50, b: 50 });
+    expect(spread(preview.proposed)).toEqual({ a: 90, b: 10 });
+    expect(preview.blockedBy).toBeNull();
+    s.directory.agreements.set('agr_1', agreement({ permittedRoutingStrategies: ['ROUND_ROBIN'] }));
+    expect(await ok('POST', path, request)).toMatchObject({
+      proposed: { routable: false },
+      blockedBy: { code: 'STRATEGY_NOT_PERMITTED' },
+    });
+    expect((await call('POST', path, { workspaceId: 'ws_1' })).statusCode).toBe(400);
+  });
+
+  it('knows no unknown workspace or model', async () => {
+    for (const wrong of [{ workspaceId: 'nobody' }, { modelId: 'nothing' }])
+      expect(
+        (await call('POST', '/supply/routing/simulate', { ...request, ...wrong })).statusCode,
+      ).toBe(404);
+  });
+});
+
+describe('incidents', () => {
+  it('are acknowledged and resolved by a named operator, without lifting any hold', async () => {
+    await s.members({ a: {} });
+    await s.control.faults({ authFailure: true });
+    await chat();
+    const [incident] = await incidents();
+    expect(incident).toMatchObject({
+      accountId: 'a',
+      accountName: 'Account a',
+      code: 'authentication_failed',
+      status: 'OPEN',
+      openHoldIds: ['hold_1'],
+    });
+    const path = `/supply/incidents/${incident!.id}`;
+    expect(await ok('POST', `${path}/acknowledge`)).toMatchObject({
+      status: 'ACKNOWLEDGED',
+      acknowledgedBy: { userId: 'operator', name: 'operator' },
+    });
+    expect((await call('POST', `${path}/acknowledge`)).statusCode).toBe(409);
+    expect((await call('POST', `${path}/resolve`, {})).statusCode).toBe(400);
+    expect(await ok('POST', `${path}/resolve`, { resolution: 'key replaced' })).toMatchObject({
+      status: 'RESOLVED',
+      resolvedBy: { userId: 'operator' },
+      resolution: 'key replaced',
+      openHoldIds: ['hold_1'],
+      allowedActions: [{ allowed: false }, { allowed: false }],
+    });
+    expect((await call('POST', `${path}/resolve`, { resolution: 'again' })).statusCode).toBe(409);
+    expect(s.h.fakes.audits.map(({ action }) => action)).toEqual([
+      'supply.incident.acknowledged',
+      'supply.incident.resolved',
+    ]);
+    // Neither the hold nor the suspension has gone away.
+    expect(s.capacity.holds).toHaveLength(1);
+    expect(s.directory.views[0]?.accountState).toBe('SUSPENDED');
+  });
+
+  it('keep an account away from a model it does not serve, until they are resolved', async () => {
+    await s.members({
+      a: { pool: { memberPriority: 1 } },
+      b: { pool: { memberPriority: 2 } },
+    });
+    await s.strategy('pool_1', 'PRIORITY');
+    // The supplier no longer knows the model at this address.
+    const route = { where: { modelId: MODEL, providerId: SYNTHETIC_PROVIDER.id } };
+    const { upstreamModel } = await s.h.prisma.providerRoute.findFirstOrThrow(route);
+    await s.h.prisma.providerRoute.updateMany({ ...route, data: { upstreamModel: 'gone' } });
+    try {
+      await chat();
+    } finally {
+      await s.h.prisma.providerRoute.updateMany({ ...route, data: { upstreamModel } });
+    }
+    const open = await incidents();
+    expect(open).toHaveLength(2);
+    expect(open).toContainEqual(
+      expect.objectContaining({ accountId: 'a', code: 'unsupported_model', modelId: MODEL }),
+    );
+    s.capacity.reserves = [];
+    expect((await chat()).statusCode).toBe(503);
+    expect(s.capacity.reserves).toEqual([]);
+    // Neither suspended nor held: the account may serve other models.
+    expect(s.directory.transitions).toEqual([]);
+    const own = open.find(({ accountId }) => accountId === 'a');
+    await ok('POST', `/supply/incidents/${own!.id}/resolve`, { resolution: 'model is back' });
+    expect((await chat()).statusCode).toBe(200);
+    expect(s.capacity.asked).toEqual(['a']);
+  });
+
+  it('say when a stored credential cannot be read, without blaming the model', async () => {
+    await s.members({ a: {} });
+    s.directory.keys.delete('a');
+    expect((await chat()).statusCode).toBeGreaterThanOrEqual(500);
+    expect(await incidents()).toMatchObject([{ code: 'credential_unreadable', modelId: null }]);
+  });
+});
+
+describe('health', () => {
+  const probe = () => s.h.app.get(HealthProbeService).run();
+
+  it('shows per account what traffic, checks, engine and agreement say', async () => {
+    await s.members({ a: {}, b: {} });
+    s.capacity.figures.set('a', { utilizationBps: 1_200 });
+    await s.control.faults({ accountId: 'b', serverError: 503 });
+    for (let i = 0; i < 4; i += 1) await chat();
+    await s.control.faults({ accountId: 'b' });
+    await probe();
+    expect(await health('a')).toMatchObject({
+      state: 'ACTIVE',
+      synthetic: true,
+      breaker: 'closed',
+      authentication: 'valid',
+      failures: 0,
+      errorRateBps: 0,
+      check: { ok: true, failureClass: null },
+      capacity: { admits: true, utilizationBps: 1_200, holds: 0 },
+      agreement: { status: 'APPROVED', valid: true },
+      openIncidents: 0,
+    });
+    const b = await health('b');
+    expect(b).toMatchObject({ errorRateBps: 10_000, lastFailureClass: 'TEMPORARY_UPSTREAM' });
+    expect(b?.failures).toBeGreaterThan(0);
+    s.directory.agreements.set('agr_1', agreement({ status: 'EXPIRED' }));
+    expect(await health('a')).toMatchObject({ agreement: { status: 'EXPIRED', valid: false } });
+  });
+
+  it('checks for free: nothing is reserved and the supplier counts no request', async () => {
+    await s.members({ a: {} });
+    await probe();
+    expect(s.capacity.reserves).toEqual([]);
+    expect((await s.control.state()).accounts[0]?.accepted).toBe(0);
+    expect(await s.h.prisma.gatewayAttempt.count()).toBe(0);
+  });
+
+  it('degrades after three failures in a row, and a good check undoes only that', async () => {
+    await s.members({ a: {}, b: {} });
+    const connection = s.h.app.get<SupplyConnectionPort>(SUPPLY_CONNECTION_PORT);
+    const outage = vi
+      .spyOn(connection, 'validate')
+      .mockImplementation(async (accountId) =>
+        accountId === 'a' ? { ok: false, failureClass: 'NETWORK_TIMEOUT' } : { ok: true },
+      );
+    await probe();
+    await probe();
+    expect(s.directory.transitions).toEqual([]);
+    await probe();
+    await probe();
+    expect(s.directory.transitions).toMatchObject([{ accountId: 'a', to: 'DEGRADED' }]);
+    expect(await incidents()).toMatchObject([{ code: 'health_check_failed', status: 'OPEN' }]);
+    outage.mockRestore();
+    await probe();
+    expect(s.directory.transitions.at(-1)).toMatchObject({ accountId: 'a', to: 'ACTIVE' });
+    // Degraded by someone else: not for a check to undo.
+    s.directory.views[1]!.accountState = 'DEGRADED';
+    await probe();
+    expect(s.directory.views[1]!.accountState).toBe('DEGRADED');
+  });
+
+  it('acts on a refused key like a request does, and never lifts the hold afterwards', async () => {
+    await s.members({ a: {} });
+    await s.control.faults({ authFailure: true });
+    await probe();
+    expect(s.directory.views[0]?.accountState).toBe('SUSPENDED');
+    expect(s.capacity.holds).toEqual([{ scope: 'ACCOUNT', scopeId: 'a', cause: 'AUTHENTICATION' }]);
+    expect(await health('a')).toMatchObject({ authentication: 'failed', openIncidents: 1 });
+    await s.control.faults({});
+    await probe();
+    await probe();
+    expect(s.directory.views[0]?.accountState).toBe('SUSPENDED');
+    expect(s.capacity.holds).toHaveLength(1);
+    expect(await incidents()).toMatchObject([{ status: 'OPEN', occurrences: 1 }]);
+  });
+
+  it('runs in the worker only', () => {
+    const names: string[] = [];
+    const jobs = {
+      register: (name: string) => void names.push(name),
+      schedule: (name: string, seconds: number) => void names.push(`${name} ${seconds}`),
+    };
+    const start = (role: string) =>
+      new SupplyHealthProbeJob(role as never, jobs as never, null as never).onModuleInit();
+    start('api');
+    expect(names).toEqual([]);
+    start('worker');
+    expect(names).toEqual(['supply.health-probe', 'supply.health-probe 60']);
+  });
+
+  it('appears on the existing provider page, labelled as synthetic', async () => {
+    await s.members({ a: {}, b: {} });
+    await chat();
+    await s.control.faults({ accountId: 'b', rateLimit: { scope: 'account', resetSeconds: 60 } });
+    await chat();
+    await chat();
+    const page = await ok<GatewayHealthDto>('GET', '/gateway/health');
+    const provider = page.providers.find(({ id }) => id === SYNTHETIC_PROVIDER.id);
+    expect(provider).toMatchObject({ demo: true, supplyType: 'SUBSCRIPTION_CAPACITY' });
+    const route = provider?.routes.find(({ modelId }) => modelId === MODEL);
+    expect(route).toMatchObject({
+      breaker: 'closed',
+      // One account still takes requests.
+      pausedUntil: null,
+      accounts: { total: 2, paused: 1 },
+      inFlight: 0,
+    });
+  });
+});
+
+describe('what a stopped process leaves behind', () => {
+  const HOURS = 3_600_000;
+  const open = async (dispatched: boolean, age: number): Promise<string> => {
+    const requestId = randomUUID();
+    const log = s.h.app.get(RequestLogService);
+    s.h.fakes.now = new Date(Date.now() - age);
+    await log.open({
+      requestId,
+      principal: keyPrincipal,
+      modelId: MODEL,
+      dialect: 'openai_chat',
+      surface: 'api',
+      funding: 'wallet',
+      stream: true,
+    });
+    if (dispatched) await log.dispatching(requestId, `res_${requestId}`);
+    s.h.fakes.now = null;
+    return requestId;
+  };
+  const read = (id: string) => s.h.prisma.gatewayRequest.findUniqueOrThrow({ where: { id } });
+  const run = () => s.h.app.get(InterruptedRequestsJob).run();
+
+  it('closes requests past their deadline without usage and without touching money', async () => {
+    const lost = await open(true, 24 * HOURS);
+    const unsent = await open(false, 24 * HOURS);
+    const running = await open(true, 60_000);
+    await run();
+    await run();
+    expect(await read(lost)).toMatchObject({
+      status: 'INTERRUPTED',
+      settlement: 'UNKNOWN',
+      errorCode: 'interrupted',
+      usageSource: 'unknown',
+      inputTokens: 0,
+      outputTokens: 0,
+      completedAt: null,
+      reservationId: `res_${lost}`,
+    });
+    expect(await read(unsent)).toMatchObject({ status: 'FAILED', errorCode: 'abandoned' });
+    expect(await read(running)).toMatchObject({ status: 'PENDING', settlement: 'HELD' });
+    // The job that repeats settlements leaves them alone too.
+    await s.h.app.get(GatewayJobsService).confirmSettlements();
+    expect(s.h.billing.settled).toEqual([]);
+    expect(s.h.billing.released).toEqual([]);
+    const page = await ok<GatewayHealthDto>('GET', '/gateway/health');
+    expect(page.recentFailures).toContainEqual(
+      expect.objectContaining({ requestId: lost, status: 'INTERRUPTED' }),
+    );
+  });
+
+  it('repeats the settlement of a capacity request with the costs it had', async () => {
+    await s.members({ a: {} });
+    s.cost.costs = {
+      unitCosts: { input: 7n, cachedInput: 7n, cacheWrite: 7n, output: 7n },
+      incrementalUnitCosts: { ...ZERO, perRequest: 3n },
+      costRateId: 'rate_7',
+    };
+    s.h.billing.settleFailures = 3;
+    const res = await chat();
+    expect(res.statusCode).toBe(200);
+    expect(s.h.billing.settled).toEqual([]);
+    s.h.fakes.now = new Date(Date.now() + 2 * 60_000);
+    await s.h.app.get(GatewayJobsService).confirmSettlements();
+    s.h.fakes.now = null;
+    expect(s.h.billing.settled).toMatchObject([
+      {
+        outcome: 'completed',
+        attempts: [
+          {
+            supplyAccountId: 'a',
+            costBasis: 'FIXED_CAPACITY',
+            costRateId: 'rate_7',
+            landedUnitCosts: { input: 0n, perRequest: 3n },
+            planningUnitCosts: { input: 7n, output: 7n },
+            capacityReservationId: `cap:${idOf(res)}:0`,
+          },
+        ],
+      },
+    ]);
+  });
+});

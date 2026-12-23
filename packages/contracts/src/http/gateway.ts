@@ -568,6 +568,12 @@ export const routeHealthDtoSchema = z.object({
   firstContentP95Ms: count.nullable(),
   lastSuccessAt: isoDateTime.nullable(),
   lastFailureAt: isoDateTime.nullable(),
+  /**
+   * Fixed-price capacity: the route runs through supply accounts. `breaker`, `pausedUntil` and
+   * `inFlight` then sum them up: the route is open or paused only when every account is. Details
+   * per account: GET /api/admin/supply/health. `null` for provider-level supply.
+   */
+  accounts: z.object({ total: count, paused: count }).nullable(),
 });
 export type RouteHealthDto = z.infer<typeof routeHealthDtoSchema>;
 
@@ -575,7 +581,8 @@ export const failedRequestDtoSchema = z.object({
   requestId: z.string(),
   workspaceId: z.string(),
   modelId: z.string(),
-  status: z.enum(['PARTIAL', 'FAILED']),
+  /** INTERRUPTED: the process died; what was delivered and used is unknown. */
+  status: z.enum(['PARTIAL', 'FAILED', 'INTERRUPTED']),
   errorCode: z.string().nullable(),
   createdAt: isoDateTime,
   attempts: z.array(
@@ -598,6 +605,9 @@ export const gatewayHealthDtoSchema = z.object({
       id: z.string(),
       name: z.string(),
       kind: providerKindSchema,
+      /** Built-in demonstration or synthetic supply: always to be labelled as such. */
+      demo: z.boolean(),
+      supplyType: z.enum(SUPPLY_TYPES),
       status: providerStatusSchema,
       checkedAt: isoDateTime.nullable(),
       latencyMs: count.nullable(),

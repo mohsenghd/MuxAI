@@ -8,12 +8,17 @@ import type {
   NormalizedUsage,
   Principal,
   RouteAttempt,
+  Settlement,
+  UnitPrices,
 } from '@muxai/contracts';
 import { Prisma } from '@muxai/database';
 import { PrismaService } from '../../common/prisma.service.ts';
+import { IdempotencyService, type IdempotencyKey } from './idempotency.service.ts';
 
 /** Error code of a request given up because its process died before dispatch. */
 const ABANDONED = 'abandoned';
+/** The same after the dispatch. */
+const INTERRUPTED = 'interrupted';
 
 export interface RequestDescription {
   requestId: string;
@@ -29,6 +34,7 @@ export interface RequestDescription {
   surface: NonNullable<AuthorizeInput['surface']>;
   funding: Funding;
   stream: boolean;
+  idempotency?: IdempotencyKey | undefined;
 }
 
 /** Operator-side facts about an attempt that billing does not receive. */
@@ -54,6 +60,12 @@ export interface RequestResult {
   totalMs: number;
 }
 
+/** As decimal nUSD strings. */
+const storedUnitCosts = (costs: UnitPrices | null) =>
+  costs === null
+    ? Prisma.DbNull
+    : Object.fromEntries(Object.entries(costs).map(([key, value]) => [key, String(value)]));
+
 /**
  * Operational record of each request: identifiers, timings, token counts. Prompts, responses and
  * tool data never reach this service.
@@ -63,15 +75,21 @@ export class RequestLogService implements GatewayDispatchPort {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(CLOCK) private readonly clock: Clock,
+    private readonly idempotency: IdempotencyService,
   ) {}
 
-  /** The primary key makes a request ID single-use: a repeat cannot execute twice. */
+  /**
+   * The primary key makes a request ID single-use: a repeat cannot execute twice. An idempotency
+   * key is taken together with it, or the request is refused.
+   */
   async open(input: RequestDescription): Promise<void> {
     const actor = principalActor(input.principal);
-    try {
-      await this.prisma.client.gatewayRequest.create({
+    const { client } = this.prisma;
+    const { requestId, idempotency } = input;
+    const create = (db: Pick<typeof client, 'gatewayRequest'>): Promise<unknown> =>
+      db.gatewayRequest.create({
         data: {
-          id: input.requestId,
+          id: requestId,
           workspaceId: input.principal.workspaceId,
           principalKind: input.principal.kind,
           userId: actor.userId,
@@ -84,6 +102,13 @@ export class RequestLogService implements GatewayDispatchPort {
           createdAt: this.clock.now(),
         },
       });
+    try {
+      if (idempotency) {
+        await client.$transaction(async (tx) => {
+          await this.idempotency.claim(tx, idempotency, requestId);
+          await create(tx);
+        });
+      } else await create(client);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new GatewayError('invalid_request', 'This request ID has already been used.', {
@@ -155,6 +180,14 @@ export class RequestLogService implements GatewayDispatchPort {
           costBasis: attempt.costBasis ?? 'METERED',
           capacityReservationId: attempt.capacityReservationId ?? null,
           failureClass: attempt.failureClass ?? null,
+          // A metered attempt has a cost version to look these up; fixed capacity has no other record.
+          ...(attempt.costBasis === 'FIXED_CAPACITY'
+            ? {
+                incrementalUnitCosts: storedUnitCosts(attempt.landedUnitCosts),
+                planningUnitCosts: storedUnitCosts(attempt.planningUnitCosts ?? null),
+                costRateId: attempt.costRateId ?? null,
+              }
+            : {}),
         })),
       }),
       client.gatewayRequest.update({
@@ -182,10 +215,37 @@ export class RequestLogService implements GatewayDispatchPort {
     ]);
   }
 
-  async settlementConfirmed(requestId: string, settlement: 'SETTLED' | 'RELEASED'): Promise<void> {
+  /**
+   * Closes requests whose process died: nobody else will. One that was never dispatched has failed
+   * and cost nothing. About a dispatched one it is unknown what was delivered and used, and that
+   * is what the record says; it has no completion time either. Billing decides about the hold; if the process lives after all, its
+   * own `finished` replaces this with the truth.
+   */
+  async closeInterrupted(createdBefore: Date): Promise<{ id: string; status: string }[]> {
+    return this.prisma.client.$queryRaw<{ id: string; status: string }[]>`
+      UPDATE gateway_requests
+         SET status = (CASE WHEN dispatched_at IS NULL THEN 'FAILED' ELSE 'INTERRUPTED' END)
+                        ::gateway_request_status,
+             settlement = (CASE WHEN dispatched_at IS NULL THEN settlement::text ELSE 'UNKNOWN' END)
+                            ::gateway_settlement_state,
+             error_code = CASE WHEN dispatched_at IS NULL THEN ${ABANDONED} ELSE ${INTERRUPTED} END,
+             usage_source = CASE WHEN dispatched_at IS NULL THEN usage_source ELSE 'unknown' END,
+             completed_at = CASE WHEN dispatched_at IS NULL THEN ${this.clock.now()}::timestamptz END
+       WHERE status = 'PENDING' AND COALESCE(dispatched_at, created_at) < ${createdBefore}
+      RETURNING id, status::text AS status`;
+  }
+
+  /** `result` null = the hold was released. */
+  async settlementConfirmed(requestId: string, result: Settlement | null): Promise<void> {
+    // Neither charged nor given back: billing has parked the hold until someone decides.
+    const parked =
+      result?.reconciliation === 'pending' && result.charged === 0n && result.released === 0n;
     await this.prisma.client.gatewayRequest.update({
       where: { id: requestId },
-      data: { settlement },
+      data: {
+        settlement: result ? 'SETTLED' : 'RELEASED',
+        charged: result === null ? 0n : parked ? null : result.charged,
+      },
     });
   }
 }

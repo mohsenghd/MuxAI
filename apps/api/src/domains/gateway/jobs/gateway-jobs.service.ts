@@ -12,6 +12,7 @@ import type {
   JobRegistry,
   NormalizedUsage,
   RouteAttempt,
+  UnitPrices,
 } from '@muxai/contracts';
 import type { GatewayAttempt, GatewayRequest } from '@muxai/database';
 import { describeError } from '../../../common/logging/redact.ts';
@@ -20,7 +21,7 @@ import { PROCESS_ROLE, type ProcessRole } from '../../../common/tokens.ts';
 import { ProviderBalanceService } from '../admin/provider-balance.service.ts';
 import { ProviderHealthService } from '../admin/provider-health.service.ts';
 import { BATCH_JOB, BatchService } from '../batch/batch.service.ts';
-import { toUnitCosts } from '../catalog.service.ts';
+import { parseUnitPrices, toUnitCosts } from '../catalog.service.ts';
 import { RequestLogService } from '../request-log.service.ts';
 
 const EVERY_SECONDS = 60;
@@ -95,14 +96,14 @@ export class GatewayJobsService implements OnModuleInit {
     if (reservationId === null) return;
     if (!row.attempts.some((attempt) => attempt.reachedProvider)) {
       await this.billing.release(reservationId, 'no provider was reached');
-      await this.requests.settlementConfirmed(row.id, 'RELEASED');
+      await this.requests.settlementConfirmed(row.id, null);
       return;
     }
     const versions = await this.prisma.client.routeCostVersion.findMany({
       where: { id: { in: row.attempts.flatMap(({ costVersionId }) => costVersionId ?? []) } },
     });
     const costs = new Map(versions.map((version) => [version.id, toUnitCosts(version)]));
-    await this.billing.settle({
+    const settlement = await this.billing.settle({
       reservationId,
       outcome:
         row.status === 'COMPLETED' ? 'completed' : row.status === 'PARTIAL' ? 'partial' : 'failed',
@@ -117,13 +118,25 @@ export class GatewayJobsService implements OnModuleInit {
         result: attempt.result,
         reachedProvider: attempt.reachedProvider,
         usage: attempt.usage === null ? null : normalizedUsageSchema.parse(attempt.usage),
-        landedUnitCosts: costs.get(attempt.costVersionId ?? '') ?? null,
         costVersionId: attempt.costVersionId,
+        ...(attempt.costBasis === 'FIXED_CAPACITY'
+          ? {
+              costBasis: 'FIXED_CAPACITY',
+              landedUnitCosts: storedCosts(attempt.incrementalUnitCosts),
+              planningUnitCosts: storedCosts(attempt.planningUnitCosts),
+              costRateId: attempt.costRateId,
+              supplyAccountId: attempt.supplyAccountId,
+              capacityReservationId: attempt.capacityReservationId,
+            }
+          : { landedUnitCosts: costs.get(attempt.costVersionId ?? '') ?? null }),
       })),
     });
-    await this.requests.settlementConfirmed(row.id, 'SETTLED');
+    await this.requests.settlementConfirmed(row.id, settlement);
   }
 }
+
+const storedCosts = (stored: unknown): UnitPrices | null =>
+  stored === null ? null : parseUnitPrices(stored);
 
 function storedUsage(row: GatewayRequest): NormalizedUsage {
   const source = normalizedUsageSchema.shape.source.catch('unknown').parse(row.usageSource);

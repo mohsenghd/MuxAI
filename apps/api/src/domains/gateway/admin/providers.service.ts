@@ -25,7 +25,7 @@ import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { ENV } from '../../../common/tokens.ts';
 import { ADAPTERS } from '../adapters.provider.ts';
-import { isCapacityProvider } from '../catalog.service.ts';
+import { isCapacityProvider, isDemoProvider } from '../catalog.service.ts';
 import { credentialHint, type CredentialVault } from '../credential-vault.ts';
 import { DemoCatalogService } from '../demo-catalog.service.ts';
 import { hasRequiredCredentials, PROVIDER_KIND_LIST } from '../provider-kinds.ts';
@@ -439,7 +439,7 @@ export class ProvidersService {
       name: provider.name,
       baseUrl: provider.baseUrl,
       enabled: provider.enabled,
-      demo: provider.kind === 'demo' || provider.kind === 'synthetic_subscription',
+      demo: isDemoProvider(provider),
       status: this.status(provider),
       credentials: {
         configured: provider.encryptedCredentials !== null,

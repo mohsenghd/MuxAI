@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { CLOCK, formatNanoUsd } from '@muxai/contracts';
 import type {
   Clock,
@@ -6,11 +6,16 @@ import type {
   ProviderKind,
   RouteHealthDto,
   RouteUsageDto,
+  SupplySourceRef,
+  SupplyType,
 } from '@muxai/contracts';
-import { EMPTY_SNAPSHOT } from '@muxai/gateway';
+import { EMPTY_SNAPSHOT, routeStateKey, type RouteSnapshot } from '@muxai/gateway';
+import { describeError } from '../../../common/logging/redact.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { GatewayRedis } from '../state/gateway-redis.ts';
 import { RouteStateService } from '../state/route-state.service.ts';
+import { isCapacityProvider, isDemoProvider } from '../catalog.service.ts';
+import { SupplyPorts } from '../supply/supply-ports.service.ts';
 import { ProvidersService } from './providers.service.ts';
 
 const HOUR_MS = 3_600_000;
@@ -40,13 +45,33 @@ interface UsageRow {
   unmetered: number;
 }
 
+const accountKey = (routeId: string, accountId: string): string =>
+  routeStateKey({ routeId, source: { accountId } as SupplySourceRef });
+
+/** A route over several accounts is closed to requests only when all of them are. */
+function combined(states: readonly RouteSnapshot[]): RouteSnapshot {
+  if (states.length < 2) return states[0] ?? EMPTY_SNAPSHOT;
+  const pauses = states.flatMap(({ pausedUntil }) => pausedUntil ?? []);
+  const all = (breaker: RouteSnapshot['breaker']): boolean =>
+    states.every((state) => state.breaker === breaker);
+  return {
+    ...EMPTY_SNAPSHOT,
+    breaker: all('open') ? 'open' : all('closed') ? 'closed' : 'half_open',
+    pausedUntil: pauses.length === states.length ? Math.min(...pauses) : null,
+    inFlight: states.reduce((sum, { inFlight }) => sum + inFlight, 0),
+  };
+}
+
 @Injectable()
 export class MonitoringService {
+  private readonly logger = new Logger('Monitoring');
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly providers: ProvidersService,
     private readonly redis: GatewayRedis,
     private readonly state: RouteStateService,
+    private readonly supply: SupplyPorts,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -79,7 +104,7 @@ export class MonitoringService {
       }),
       client.gatewayRequest.findMany({
         where: {
-          status: { in: ['FAILED', 'PARTIAL'] },
+          status: { in: ['FAILED', 'PARTIAL', 'INTERRUPTED'] },
           OR: [{ errorCode: null }, { errorCode: { not: 'client_closed_request' } }],
         },
         orderBy: { createdAt: 'desc' },
@@ -87,8 +112,13 @@ export class MonitoringService {
         include: { attempts: { orderBy: { sequence: 'asc' } } },
       }),
     ]);
+    const accountsOf = await this.supplyAccounts();
+    const keysOf = (provider: (typeof providers)[number], routeId: string): string[] =>
+      isCapacityProvider(provider)
+        ? (accountsOf.get(provider.id) ?? []).map((accountId) => accountKey(routeId, accountId))
+        : [routeId];
     const snapshots = await this.state.snapshot(
-      providers.flatMap((p) => p.routes.map((route) => route.id)),
+      providers.flatMap((p) => p.routes.flatMap((route) => keysOf(p, route.id))),
     );
     const byRoute = new Map(stats.map((row) => [row.route_id, row]));
     const round = (value: number | null | undefined): number | null =>
@@ -101,13 +131,18 @@ export class MonitoringService {
         id: provider.id,
         name: provider.name,
         kind: provider.kind as ProviderKind,
+        demo: isDemoProvider(provider),
+        supplyType: provider.supplyType as SupplyType,
         status: this.providers.status(provider),
         checkedAt: provider.healthCheckedAt?.toISOString() ?? null,
         latencyMs: provider.healthLatencyMs,
         detail: provider.healthDetail,
         routes: provider.routes.map((route): RouteHealthDto => {
           const row = byRoute.get(route.id);
-          const live = snapshots.get(route.id) ?? EMPTY_SNAPSHOT;
+          const states = keysOf(provider, route.id).map(
+            (key) => snapshots.get(key) ?? EMPTY_SNAPSHOT,
+          );
+          const live = combined(states);
           const attempts = row?.attempts ?? 0;
           const failed = row?.failures ?? 0;
           return {
@@ -127,6 +162,12 @@ export class MonitoringService {
             firstContentP95Ms: round(row?.p95),
             lastSuccessAt: row?.last_success?.toISOString() ?? null,
             lastFailureAt: row?.last_failure?.toISOString() ?? null,
+            accounts: isCapacityProvider(provider)
+              ? {
+                  total: states.length,
+                  paused: states.filter(({ pausedUntil }) => pausedUntil !== null).length,
+                }
+              : null,
           };
         }),
       })),
@@ -135,7 +176,10 @@ export class MonitoringService {
         requestId: request.id,
         workspaceId: request.workspaceId,
         modelId: request.modelId,
-        status: request.status === 'PARTIAL' ? 'PARTIAL' : 'FAILED',
+        status:
+          request.status === 'PARTIAL' || request.status === 'INTERRUPTED'
+            ? request.status
+            : 'FAILED',
         errorCode: request.errorCode,
         createdAt: request.createdAt.toISOString(),
         attempts: request.attempts.map((attempt) => ({
@@ -146,6 +190,23 @@ export class MonitoringService {
         })),
       })),
     };
+  }
+
+  /** Accounts in use per provider. The page is still of use when the inventory cannot say. */
+  private async supplyAccounts(): Promise<Map<string, string[]>> {
+    const accounts = new Map<string, string[]>();
+    try {
+      for (const account of (await this.supply.directory?.accountSummaries()) ?? []) {
+        if (account.archivedAt === null)
+          accounts.set(account.providerId, [
+            ...(accounts.get(account.providerId) ?? []),
+            account.id,
+          ]);
+      }
+    } catch (error) {
+      this.logger.error(`supply accounts not readable: ${describeError(error)}`);
+    }
+    return accounts;
   }
 
   /** Volumes and supplier-price cost per route. Revenue and profit are billing's reports. */

@@ -6,6 +6,7 @@
 
 enum SupplyIncidentStatus {
   OPEN
+  ACKNOWLEDGED
   RESOLVED
 
   @@map("supply_incident_status")
@@ -14,9 +15,30 @@ enum SupplyIncidentStatus {
 enum SupplyRoutingPolicyStatus {
   DRAFT
   ACTIVE
+  /// Replaced by a later version, or a draft that was discarded.
   RETIRED
 
   @@map("supply_routing_policy_status")
+}
+
+enum SupplyRoutingPolicyScope {
+  /// Strategy between the accounts of a pool.
+  POOL
+  /// Hybrid policy between the supply types of a model.
+  MODEL
+
+  @@map("supply_routing_policy_scope")
+}
+
+enum SupplyRoutingOutcome {
+  /// An attempt delivered content.
+  SERVED
+  /// Attempts were made and none delivered anything.
+  FAILED
+  /// Nothing eligible, or everything refused before anything was sent.
+  NO_ROUTE
+
+  @@map("supply_routing_outcome")
 }
 
 /// Operator-visible history of failures that need a review. Never holds a credential, a prompt or
@@ -30,15 +52,19 @@ model SupplyIncident {
   failureClass     String               @map("failure_class")
   /// Stable code for localization.
   code             String
+  /// Set when it concerns one model only: until resolved the account is not used for that model.
+  modelId          String?              @map("model_id")
   detail           String
   /// Request that caused it last.
   requestId        String?              @map("request_id")
   status           SupplyIncidentStatus @default(OPEN)
-  /// Subject and code while open, null afterwards: at most one open incident per subject and code.
+  /// Subject and code until resolved, null afterwards: at most one open incident per subject and code.
   openKey          String?              @unique @map("open_key")
   occurrences      Int                  @default(1)
   openedAt         DateTime             @map("opened_at") @db.Timestamptz(3)
   lastSeenAt       DateTime             @map("last_seen_at") @db.Timestamptz(3)
+  acknowledgedAt       DateTime?        @map("acknowledged_at") @db.Timestamptz(3)
+  acknowledgedByUserId String?          @map("acknowledged_by_user_id")
   resolvedAt       DateTime?            @map("resolved_at") @db.Timestamptz(3)
   resolvedByUserId String?              @map("resolved_by_user_id")
   resolution       String?
@@ -48,22 +74,81 @@ model SupplyIncident {
   @@map("supply_incidents")
 }
 
-/// Routing policy of a pool, one row per version. Without an active one the pool uses round robin.
+/// Routing policy of a pool or a model, one row per version. Only a draft can be edited. Without an
+/// active one a pool uses round robin and a model prefers subscription capacity.
 model SupplyRoutingPolicy {
-  id              String                    @id @default(cuid())
-  poolId          String                    @map("pool_id")
-  version         Int
-  /// RoutingStrategy from @muxai/contracts.
-  strategy        String
-  /// Weights and tolerances of the strategies that have them.
-  config          Json                      @default("{}")
-  status          SupplyRoutingPolicyStatus @default(DRAFT)
-  /// The pool ID while active, null otherwise: at most one active version per pool.
-  activePoolId    String?                   @unique @map("active_pool_id")
-  createdByUserId String?                   @map("created_by_user_id")
-  createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
-  activatedAt     DateTime?                 @map("activated_at") @db.Timestamptz(3)
+  id                String                    @id @default(cuid())
+  scope             SupplyRoutingPolicyScope
+  /// Pool or model ID.
+  scopeId           String                    @map("scope_id")
+  version           Int
+  /// RoutingStrategy (POOL) or HybridPolicy (MODEL) from @muxai/contracts.
+  strategy          String
+  /// Weights, tolerance and constraints.
+  config            Json                      @default("{}")
+  note              String?
+  status            SupplyRoutingPolicyStatus @default(DRAFT)
+  /// `<scope>:<scopeId>` while active, null otherwise: at most one active version.
+  activeKey         String?                   @unique @map("active_key")
+  createdByUserId   String?                   @map("created_by_user_id")
+  createdAt         DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  activatedByUserId String?                   @map("activated_by_user_id")
+  activatedAt       DateTime?                 @map("activated_at") @db.Timestamptz(3)
+  retiredAt         DateTime?                 @map("retired_at") @db.Timestamptz(3)
 
-  @@unique([poolId, version])
+  @@unique([scope, scopeId, version])
   @@map("supply_routing_policies")
+}
+
+/// How one request was routed, for operators only. No prompt, answer, credential or price.
+model SupplyRoutingDecision {
+  id              String               @id @default(cuid())
+  requestId       String               @unique @map("request_id")
+  workspaceId     String               @map("workspace_id")
+  modelId         String               @map("model_id")
+  surface         String
+  outcome         SupplyRoutingOutcome
+  /// HybridPolicy that was in force.
+  hybridPolicy    String               @map("hybrid_policy")
+  /// null = the default, no policy was active.
+  modelPolicyId   String?              @map("model_policy_id")
+  modelPolicyVersion Int?              @map("model_policy_version")
+  /// [{ poolId, strategy, policyId, version }]
+  poolPolicies    Json                 @map("pool_policies")
+  /// One entry per source: IDs, verdict with reason and clause, place in the order, score.
+  candidates      Json
+  /// Sources left out of `candidates` because there were too many.
+  omitted         Int                  @default(0)
+  chosenRouteId   String?              @map("chosen_route_id")
+  chosenAccountId String?              @map("chosen_account_id")
+  chosenPoolId    String?              @map("chosen_pool_id")
+  attempts        Int
+  /// Attempts after the first one that went to another source.
+  failovers       Int
+  createdAt       DateTime             @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@index([modelId, createdAt(sort: Desc)])
+  @@index([workspaceId, createdAt(sort: Desc)])
+  @@index([chosenAccountId, createdAt(sort: Desc)])
+  @@index([outcome, createdAt(sort: Desc)])
+  @@map("supply_routing_decisions")
+}
+
+/// Last result of the free connection check per account. Traffic is measured in the route state.
+model SupplySourceCheck {
+  accountId     String    @id @map("account_id")
+  checkedAt     DateTime  @map("checked_at") @db.Timestamptz(3)
+  ok            Boolean
+  latencyMs     Int       @map("latency_ms")
+  failureClass  String?   @map("failure_class")
+  detail        String?
+  /// Failed checks in a row.
+  failures      Int       @default(0)
+  lastSuccessAt DateTime? @map("last_success_at") @db.Timestamptz(3)
+  /// The check moved the account to DEGRADED, so a good check may move it back.
+  degraded      Boolean   @default(false)
+
+  @@map("supply_source_checks")
 }

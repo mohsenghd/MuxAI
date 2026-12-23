@@ -1,0 +1,176 @@
+// `/api/admin/supply/**`, routing part. Operator only: none of this is ever shown to a customer.
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  createRoutingPolicySchema,
+  previewRoutingPolicySchema,
+  resolveSupplyIncidentSchema,
+  routingDecisionQuerySchema,
+  routingDistributionQuerySchema,
+  routingPolicyQuerySchema,
+  simulateRoutingSchema,
+  supplyIncidentQuerySchema,
+  supplySourceHealthQuerySchema,
+  updateRoutingPolicySchema,
+} from '@muxai/contracts';
+import type {
+  ApiData,
+  ApiPage,
+  CreateRoutingPolicy,
+  PreviewRoutingPolicy,
+  Principal,
+  ResolveSupplyIncident,
+  RoutingDecisionDto,
+  RoutingDecisionQuery,
+  RoutingDistributionDto,
+  RoutingDistributionQuery,
+  RoutingPlanDto,
+  RoutingPolicyDto,
+  RoutingPolicyQuery,
+  RoutingPreviewDto,
+  SimulateRouting,
+  SupplyIncidentDto,
+  SupplyIncidentQuery,
+  SupplySourceHealthDto,
+  SupplySourceHealthQuery,
+  UpdateRoutingPolicy,
+} from '@muxai/contracts';
+import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import { ZodPipe } from '../../../common/http/zod.pipe.ts';
+import { DecisionsService } from './decisions.service.ts';
+import { IncidentsService } from './incidents.service.ts';
+import { PoliciesService } from './policies.service.ts';
+import { SimulatorService } from './simulator.service.ts';
+import { SourceHealthService } from './source-health.service.ts';
+
+@RequireOperator()
+@Controller('api/admin/supply')
+export class SupplyRoutingController {
+  constructor(
+    private readonly policies: PoliciesService,
+    private readonly simulator: SimulatorService,
+    private readonly decisions: DecisionsService,
+    private readonly incidents: IncidentsService,
+    private readonly health: SourceHealthService,
+  ) {}
+
+  @Get('routing/policies')
+  listPolicies(
+    @Query(new ZodPipe(routingPolicyQuerySchema)) query: RoutingPolicyQuery,
+  ): Promise<ApiPage<RoutingPolicyDto>> {
+    return this.policies.list(query);
+  }
+
+  @Post('routing/policies')
+  async createPolicy(
+    @CurrentPrincipal() principal: Principal,
+    @Body(new ZodPipe(createRoutingPolicySchema)) input: CreateRoutingPolicy,
+  ): Promise<ApiData<RoutingPolicyDto>> {
+    return { data: await this.policies.create(asSession(principal), input) };
+  }
+
+  @Get('routing/policies/:id')
+  async policy(@Param('id') id: string): Promise<ApiData<RoutingPolicyDto>> {
+    return { data: await this.policies.get(id) };
+  }
+
+  @Patch('routing/policies/:id')
+  async updatePolicy(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Body(new ZodPipe(updateRoutingPolicySchema)) input: UpdateRoutingPolicy,
+  ): Promise<ApiData<RoutingPolicyDto>> {
+    return { data: await this.policies.update(asSession(principal), id, input) };
+  }
+
+  @Post('routing/policies/:id/preview')
+  @HttpCode(200)
+  async preview(
+    @Param('id') id: string,
+    @Body(new ZodPipe(previewRoutingPolicySchema)) input: PreviewRoutingPolicy,
+  ): Promise<ApiData<RoutingPreviewDto>> {
+    return { data: await this.simulator.preview(id, input) };
+  }
+
+  @Post('routing/policies/:id/activate')
+  @HttpCode(200)
+  async activate(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+  ): Promise<ApiData<RoutingPolicyDto>> {
+    return { data: await this.policies.activate(asSession(principal), id) };
+  }
+
+  @Post('routing/policies/:id/discard')
+  @HttpCode(200)
+  async discard(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+  ): Promise<ApiData<RoutingPolicyDto>> {
+    return { data: await this.policies.discard(asSession(principal), id) };
+  }
+
+  @Post('routing/simulate')
+  @HttpCode(200)
+  async simulate(
+    @Body(new ZodPipe(simulateRoutingSchema)) input: SimulateRouting,
+  ): Promise<ApiData<RoutingPlanDto>> {
+    return { data: await this.simulator.simulate(input) };
+  }
+
+  @Get('routing/decisions')
+  listDecisions(
+    @Query(new ZodPipe(routingDecisionQuerySchema)) query: RoutingDecisionQuery,
+  ): Promise<ApiPage<RoutingDecisionDto>> {
+    return this.decisions.list(query);
+  }
+
+  @Get('routing/decisions/:requestId')
+  async decision(@Param('requestId') requestId: string): Promise<ApiData<RoutingDecisionDto>> {
+    return { data: await this.decisions.get(requestId) };
+  }
+
+  @Get('routing/distribution')
+  async distribution(
+    @Query(new ZodPipe(routingDistributionQuerySchema)) query: RoutingDistributionQuery,
+  ): Promise<ApiData<RoutingDistributionDto>> {
+    return { data: await this.decisions.distribution(query) };
+  }
+
+  @Get('incidents')
+  listIncidents(
+    @Query(new ZodPipe(supplyIncidentQuerySchema)) query: SupplyIncidentQuery,
+  ): Promise<ApiPage<SupplyIncidentDto>> {
+    return this.incidents.list(query);
+  }
+
+  @Get('incidents/:id')
+  async incident(@Param('id') id: string): Promise<ApiData<SupplyIncidentDto>> {
+    return { data: await this.incidents.get(id) };
+  }
+
+  @Post('incidents/:id/acknowledge')
+  @HttpCode(200)
+  async acknowledge(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+  ): Promise<ApiData<SupplyIncidentDto>> {
+    return { data: await this.incidents.acknowledge(asSession(principal), id) };
+  }
+
+  @Post('incidents/:id/resolve')
+  @HttpCode(200)
+  async resolve(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Body(new ZodPipe(resolveSupplyIncidentSchema)) { resolution }: ResolveSupplyIncident,
+  ): Promise<ApiData<SupplyIncidentDto>> {
+    return { data: await this.incidents.resolve(asSession(principal), id, resolution) };
+  }
+
+  @Get('health')
+  async sources(
+    @Query(new ZodPipe(supplySourceHealthQuerySchema)) query: SupplySourceHealthQuery,
+  ): Promise<ApiData<SupplySourceHealthDto[]>> {
+    return { data: await this.health.list(query) };
+  }
+}

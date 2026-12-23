@@ -5,6 +5,7 @@
 // gateway code in `code`.
 import { BillingError, GatewayError } from '@muxai/contracts';
 import type { GatewayErrorCode } from '@muxai/contracts';
+import { IdempotencyError } from '../errors.ts';
 
 export interface OpenAiErrorBody {
   error: { message: string; type: string; param: string | null; code: string | null };
@@ -38,7 +39,9 @@ export function toOpenAiError(error: GatewayError): OpenAiErrorBody {
         ? 'spend_limit_exceeded'
         : error.code === 'limit_exceeded'
           ? 'rate_limit_exceeded'
-          : error.code,
+          : error instanceof IdempotencyError
+            ? error.refusal
+            : error.code,
     },
   };
 }
@@ -87,7 +90,7 @@ export function errorHeaders(error: GatewayError, now: Date): Record<string, str
   }
   if (isSpendingLimit(error) || error.details.retryable === false)
     headers['x-should-retry'] = 'false';
-  return headers;
+  return error instanceof IdempotencyError ? { ...headers, ...error.headers } : headers;
 }
 
 /** Billing refusals in gateway vocabulary. The original code is kept in `details.billingCode`. */

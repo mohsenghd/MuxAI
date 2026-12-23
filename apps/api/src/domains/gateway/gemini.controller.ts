@@ -24,6 +24,7 @@ import {
 import { ApiKeyAuth, CurrentPrincipal } from '../../common/auth/decorators.ts';
 import { CatalogService } from './catalog.service.ts';
 import { GeminiErrorFilter } from './dialect-errors.ts';
+import { idempotencyKeyOf } from './idempotency.service.ts';
 import { OrchestratorService } from './orchestrator.service.ts';
 import { beginRequest, reportIgnored, streamEvents } from './sse.ts';
 
@@ -93,6 +94,7 @@ export class GeminiController {
       surface: 'api',
       dialect: 'gemini',
       signal,
+      ...idempotencyKeyOf(reply, principal, `${target}?alt=${alt ?? ''}`),
       deliversPartialContent: stream,
       onIgnored: (names) => reportIgnored(reply, names),
     });

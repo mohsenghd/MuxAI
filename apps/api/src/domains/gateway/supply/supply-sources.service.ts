@@ -11,9 +11,16 @@ import type {
   SupplySurface,
   SupplyWorkspaceProfile,
 } from '@muxai/contracts';
-import { supplyRejection, type SupplyCriteria } from '@muxai/gateway';
+import {
+  supplyRejection,
+  type RouteCandidate,
+  type SupplyCriteria,
+  type SupplyFacts,
+} from '@muxai/gateway';
 import { describeError } from '../../../common/logging/redact.ts';
+import { PrismaService } from '../../../common/prisma.service.ts';
 import type { CatalogModel, CatalogRoute } from '../catalog.service.ts';
+import { RoutingPoliciesService, type PolicyBook } from './routing-policies.service.ts';
 import { SupplyPorts } from './supply-ports.service.ts';
 
 export interface SourceQuery {
@@ -24,7 +31,13 @@ export interface SourceQuery {
 export interface ExpandedRoutes {
   routes: CatalogRoute[];
   criteria: SupplyCriteria;
+  policies: PolicyBook;
+  /** The workspace has capacity of its own and may fall back to shared supply. */
+  dedicatedFirst: boolean;
 }
+
+type Block = NonNullable<SupplyFacts['blockedBy']>;
+const BLOCKING: readonly Block[] = ['INVALID_CONFIGURATION', 'UNSUPPORTED_MODEL'];
 
 const isCapacityRoute = (route: CatalogRoute): boolean =>
   route.source !== undefined && isCapacitySupplyType(route.source.supplyType);
@@ -35,28 +48,36 @@ export class SupplySourcesService {
 
   constructor(
     private readonly ports: SupplyPorts,
+    private readonly prisma: PrismaService,
+    private readonly policies: RoutingPoliciesService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   /**
-   * Never rejects. Whatever cannot be read leaves its route without facts, and such a route is
-   * refused by the eligibility check; the other routes of the model are not affected.
+   * What the inventory cannot say leaves its route without facts, and such a route is refused by
+   * the eligibility check; the other routes of the model are not affected. Rejects only when the
+   * routing policies cannot be read. `book`: other policies than the active ones (preview).
    */
-  async expand(model: CatalogModel, query: SourceQuery): Promise<ExpandedRoutes> {
+  async expand(
+    model: CatalogModel,
+    query: SourceQuery,
+    book?: PolicyBook,
+  ): Promise<ExpandedRoutes> {
+    const policies = book ?? (await this.policies.active());
     const criteria: SupplyCriteria = { ...query, at: this.clock.now(), modelId: model.id };
+    if (policies.model(model.id).strategy === 'DEDICATED_ONLY') criteria.dedicatedOnly = true;
     const capacityRoutes = model.routes.filter((route) => route.enabled && isCapacityRoute(route));
     const attached = model.routes.filter(
       (route) => route.enabled && !isCapacityRoute(route) && route.source?.agreementId,
     );
-    if (capacityRoutes.length === 0 && attached.length === 0) {
-      return { routes: model.routes, criteria };
-    }
-
     const found =
       capacityRoutes.length > 0 ? await this.sourcesFor(capacityRoutes, criteria) : null;
-    if (found?.workspace.dedicatedMode === 'DEDICATED_ONLY') criteria.dedicatedOnly = true;
-    const profile =
-      found?.workspace ?? (attached.length > 0 ? await this.profileOf(query.workspaceId) : null);
+    // A workspace that takes dedicated capacity only does so for every model.
+    const profile = found?.workspace ?? (await this.profileOf(query.workspaceId));
+    // When it cannot be read, it may be such a workspace: then metered supply is refused as well.
+    const mode = profile?.dedicatedMode ?? (this.ports.directory ? 'DEDICATED_ONLY' : null);
+    if (mode === 'DEDICATED_ONLY') criteria.dedicatedOnly = true;
+    const blocked = await this.blocked(found?.sources ?? [], model.id);
     const routes = await Promise.all(
       model.routes.map(async (route) => {
         if (attached.includes(route)) return [await this.withAgreement(route, profile)];
@@ -65,11 +86,71 @@ export class SupplySourcesService {
         // Without any account the route stays as it is, so that the refusal can be logged.
         if (views.length === 0) return [route];
         return Promise.all(
-          views.map((view) => this.candidate(route, view, found.workspace, criteria)),
+          views.map((view) => {
+            const blockedBy = blocked.get(view.accountId);
+            const facts: SupplyFacts = {
+              workspace: found.workspace,
+              agreement: view.agreement,
+              view,
+              strategy: policies.pool(view.pool.poolId).strategy,
+              ...(blockedBy ? { blockedBy } : {}),
+            };
+            return this.candidate(route, view, facts, criteria);
+          }),
         );
       }),
     );
-    return { routes: routes.flat(), criteria };
+    return {
+      routes: routes.flat(),
+      criteria,
+      policies,
+      dedicatedFirst: profile?.dedicatedMode === 'DEDICATED_WITH_SHARED_FALLBACK',
+    };
+  }
+
+  /**
+   * The facts of one source as they are now, or why it is refused when it is gone or cannot be
+   * read. Between
+   * the selection and an attempt an operator may have suspended the account, closed the pool or
+   * ended the agreement.
+   */
+  async refreshed(
+    route: RouteCandidate,
+    facts: SupplyFacts,
+    criteria: SupplyCriteria,
+  ): Promise<SupplyFacts | 'agreement_inactive' | 'account_state'> {
+    const agreement = await this.agreement(facts.agreement.id);
+    if (!agreement) return 'agreement_inactive';
+    const { view: before } = facts;
+    if (!before) return { ...facts, agreement };
+    const found = await this.sourcesFor([route], criteria, [before.accountId]);
+    const view = found?.sources.find(
+      (source) =>
+        source.accountId === before.accountId &&
+        source.pool.poolId === before.pool.poolId &&
+        source.agreement.id === agreement.id,
+    );
+    return found && view
+      ? { ...facts, workspace: found.workspace, agreement, view }
+      : 'account_state';
+  }
+
+  /** Accounts that a supplier's answer has shown not to serve the model, until someone looked. */
+  private async blocked(
+    sources: readonly SupplySourceView[],
+    modelId: string,
+  ): Promise<Map<string, Block>> {
+    if (sources.length === 0) return new Map();
+    const rows = await this.prisma.client.supplyIncident.findMany({
+      where: {
+        accountId: { in: [...new Set(sources.map((source) => source.accountId))] },
+        modelId,
+        status: { not: 'RESOLVED' },
+        failureClass: { in: [...BLOCKING] },
+      },
+      select: { accountId: true, failureClass: true },
+    });
+    return new Map(rows.map((row) => [row.accountId ?? '', row.failureClass as Block]));
   }
 
   /** The agreement as it is now; `null` when it does not exist or cannot be read. */
@@ -83,8 +164,9 @@ export class SupplySourcesService {
   }
 
   private async sourcesFor(
-    routes: readonly CatalogRoute[],
+    routes: readonly Pick<CatalogRoute, 'providerId'>[],
     criteria: SupplyCriteria,
+    accountIds?: readonly string[],
   ): Promise<SupplySourcesResult | null> {
     const { directory } = this.ports;
     if (!directory) return null;
@@ -96,6 +178,7 @@ export class SupplySourcesService {
         workspaceId,
         surface,
         at,
+        ...(accountIds ? { accountIds } : {}),
       });
     } catch (error) {
       this.logger.error(`model=${modelId} supply sources not readable: ${describeError(error)}`);
@@ -126,7 +209,7 @@ export class SupplySourcesService {
   private async candidate(
     route: CatalogRoute,
     view: SupplySourceView,
-    workspace: SupplyWorkspaceProfile,
+    facts: SupplyFacts,
     criteria: SupplyCriteria,
   ): Promise<CatalogRoute> {
     const candidate: CatalogRoute = {
@@ -144,7 +227,7 @@ export class SupplySourcesService {
         supplyType: route.source?.supplyType ?? view.supplyType,
         costBasis: 'FIXED_CAPACITY',
       },
-      supply: { workspace, agreement: view.agreement, view },
+      supply: facts,
       landedUnitCosts: null,
       costVersionId: null,
       planningUnitCosts: null,

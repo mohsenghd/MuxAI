@@ -29,6 +29,8 @@ enum GatewayRequestStatus {
   FAILED
   /// Refused by billing before anything was dispatched.
   REJECTED
+  /// The process died while the request ran: nobody knows what it delivered or used.
+  INTERRUPTED
 
   @@map("gateway_request_status")
 }
@@ -40,6 +42,8 @@ enum GatewaySettlementState {
   HELD
   SETTLED
   RELEASED
+  /// Interrupted request: billing parks the hold, and an operator decides about it there.
+  UNKNOWN
 
   @@map("gateway_settlement_state")
 }
@@ -298,6 +302,8 @@ model GatewayRequest {
   audioSeconds      Float                  @default(0) @map("audio_seconds")
   videoSeconds      Float                  @default(0) @map("video_seconds")
   usageSource       String?                @map("usage_source")
+  /// nUSD, a copy of what billing answered at settlement; null = not settled, or parked for review.
+  charged           BigInt?
   createdAt         DateTime               @map("created_at") @db.Timestamptz(3)
   /// Set before the first upstream call. NULL proves nothing was dispatched.
   dispatchedAt      DateTime?              @map("dispatched_at") @db.Timestamptz(3)
@@ -311,6 +317,23 @@ model GatewayRequest {
   @@index([status, createdAt])
   @@index([settlement, createdAt])
   @@map("gateway_requests")
+}
+
+/// `Idempotency-Key` of a synchronous API request, written together with its request record. The key
+/// is stored as a hash. The fingerprint covers key, workspace, API key, endpoint and body; none of
+/// them can be read from it. Rows are removed after `expiresAt`.
+model GatewayIdempotencyKey {
+  workspaceId String   @map("workspace_id")
+  keyHash     String   @map("key_hash")
+  fingerprint String
+  /// GatewayRequest.id of the execution; its record says how it went.
+  requestId   String   @map("request_id")
+  createdAt   DateTime @map("created_at") @db.Timestamptz(3)
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@id([workspaceId, keyHash])
+  @@index([expiresAt])
+  @@map("gateway_idempotency_keys")
 }
 
 /// One upstream attempt of a request. Route and provider IDs are historical snapshots.
@@ -343,6 +366,11 @@ model GatewayAttempt {
   capacityReservationId String?              @map("capacity_reservation_id")
   /// SupplyFailureClass from @muxai/contracts; null for metered supply and successes.
   failureClass          String?              @map("failure_class")
+  /// Unit costs of fixed-price capacity as decimal nUSD strings, so that an unconfirmed settlement
+  /// can be repeated: fees per use, planning rate, and the rate card they come from.
+  incrementalUnitCosts  Json?                @map("incremental_unit_costs")
+  planningUnitCosts     Json?                @map("planning_unit_costs")
+  costRateId            String?              @map("cost_rate_id")
 
   request GatewayRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
 

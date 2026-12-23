@@ -176,7 +176,7 @@ export class CatalogService implements RouteCostPort {
       },
       orderBy: [{ modelId: 'asc' }, { priority: 'asc' }, { id: 'asc' }],
       include: {
-        provider: { select: { supplyType: true } },
+        provider: { select: { id: true, supplyType: true } },
         costVersions: {
           where: { effectiveFrom: { lte: this.clock.now() } },
           orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
@@ -187,6 +187,7 @@ export class CatalogService implements RouteCostPort {
     return routes.map(({ id, modelId, provider, costVersions: [cost] }) => ({
       routeId: id,
       modelId,
+      providerId: provider.id,
       // Fixed-price capacity has a planning rate per account instead of a cost per route.
       landedUnitCosts: cost && !isCapacityProvider(provider) ? toUnitCosts(cost) : null,
     }));
@@ -215,6 +216,10 @@ export function isCapacityProvider(provider: Pick<GatewayProvider, 'supplyType'>
   const type = supplyTypeSchema.safeParse(provider.supplyType);
   return type.success && isCapacitySupplyType(type.data);
 }
+
+/** Built-in supply that no supplier stands behind. */
+export const isDemoProvider = ({ kind }: Pick<GatewayProvider, 'kind'>): boolean =>
+  kind === 'demo' || kind === 'synthetic_subscription';
 
 /** `undefined` = plain metered supply without an agreement, exactly as in Phase 1. */
 function sourceOf(route: RouteRow): SupplySourceRef | undefined {
@@ -302,16 +307,14 @@ export function toUnitCosts(cost: RouteCostVersion): UnitPrices {
 
 const storedPricesSchema = z.record(z.string(), z.string().regex(/^\d+$/));
 
-/** Stored as decimal nUSD strings. Absent = no separate record: the landed cost is the price. */
-export function supplierPricesOf(cost: RouteCostVersion): UnitPrices {
-  if (cost.supplierPrices === null) return toUnitCosts(cost);
+export function parseUnitPrices(stored: unknown): UnitPrices {
   const {
     input = '0',
     cachedInput = '0',
     cacheWrite = '0',
     output = '0',
     ...optional
-  } = storedPricesSchema.parse(cost.supplierPrices);
+  } = storedPricesSchema.parse(stored);
   return {
     input: BigInt(input),
     cachedInput: BigInt(cachedInput),
@@ -319,4 +322,9 @@ export function supplierPricesOf(cost: RouteCostVersion): UnitPrices {
     output: BigInt(output),
     ...Object.fromEntries(Object.entries(optional).map(([key, value]) => [key, BigInt(value)])),
   };
+}
+
+/** Stored as decimal nUSD strings. Absent = no separate record: the landed cost is the price. */
+export function supplierPricesOf(cost: RouteCostVersion): UnitPrices {
+  return cost.supplierPrices === null ? toUnitCosts(cost) : parseUnitPrices(cost.supplierPrices);
 }

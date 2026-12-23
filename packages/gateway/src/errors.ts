@@ -81,3 +81,39 @@ export function toUpstreamError(error: unknown): UpstreamError {
 export function toCustomerError(error: UpstreamError): GatewayError {
   return new GatewayError(error.code, error.message, { ...error.details });
 }
+
+export const IDEMPOTENCY_REFUSALS = {
+  /** The first request with this key has not finished. */
+  idempotency_request_in_progress: 409,
+  /** It has finished, or was cut off. It is not run again, and its answer is not stored. */
+  idempotency_request_completed: 409,
+  /** The key belongs to a different request of the workspace. */
+  idempotency_key_reused: 422,
+} as const;
+export type IdempotencyRefusal = keyof typeof IDEMPOTENCY_REFUSALS;
+
+/** A repeated `Idempotency-Key`. Nothing was held, reserved or sent for this request. */
+export class IdempotencyError extends GatewayError {
+  readonly refusal: IdempotencyRefusal;
+  /** What is known about the first request; response headers of every dialect. */
+  readonly headers: Readonly<Record<string, string>>;
+
+  constructor(
+    refusal: IdempotencyRefusal,
+    message: string,
+    headers: Readonly<Record<string, string>> = {},
+  ) {
+    super('invalid_request', message, {
+      param: 'Idempotency-Key',
+      ...(refusal === 'idempotency_request_in_progress'
+        ? { retryAfterSeconds: 1 }
+        : { retryable: false }),
+    });
+    this.name = 'IdempotencyError';
+    this.refusal = refusal;
+    this.headers = headers;
+  }
+  override get httpStatus(): number {
+    return IDEMPOTENCY_REFUSALS[this.refusal];
+  }
+}

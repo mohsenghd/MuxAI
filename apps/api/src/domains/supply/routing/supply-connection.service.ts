@@ -76,6 +76,8 @@ export class SupplyConnectionService implements SupplyConnectionPort {
   }
 }
 
+/** `detail` of a check that was not made: says nothing about the account. */
+export const NOT_CHECKED: readonly unknown[] = ['no_adapter', 'connection_check_not_supported'];
 const NO_ADAPTER = 'no_adapter';
 const NO_CHECK = 'connection_check_not_supported';
 const unavailable = (detail: string): ConnectionCheck => ({

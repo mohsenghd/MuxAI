@@ -9,6 +9,7 @@
 // signatures are dropped.
 import { z } from 'zod';
 import { emptyUsage, GatewayError } from '@muxai/contracts';
+import { IdempotencyError } from '../errors.ts';
 import type {
   CanonicalChatRequest,
   CanonicalContentPart,
@@ -484,11 +485,11 @@ export function toGeminiError(
     error: {
       code: status,
       message: error.message,
-      status: status === 404 ? 'NOT_FOUND' : STATUS[error.code],
+      status: status === 404 ? 'NOT_FOUND' : status === 409 ? 'ABORTED' : STATUS[error.code],
       details: [
         {
           '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
-          reason: error.code.toUpperCase(),
+          reason: (error instanceof IdempotencyError ? error.refusal : error.code).toUpperCase(),
           domain: 'muxai',
         },
       ],

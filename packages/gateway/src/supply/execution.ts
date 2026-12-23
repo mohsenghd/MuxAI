@@ -26,7 +26,7 @@ export interface SupplyExecution {
   /** Repeats the eligibility check right before an attempt. A rejection counts as refused. */
   recheck?(route: RouteCandidate): Promise<SupplyRejection | null>;
   /** The source was passed over without an attempt. */
-  onRefused?(route: RouteCandidate, reason: string): void;
+  onRefused?(route: RouteCandidate, reason: string, clause?: string): void;
   /** After settlement. Holds, suspension and incidents; awaited, so the next request sees them. */
   onFailure?(
     route: RouteCandidate,
@@ -59,7 +59,7 @@ export async function admitSource(
   try {
     const rejection = await supply.recheck?.(route);
     if (rejection) {
-      supply.onRefused?.(route, rejection.reason);
+      supply.onRefused?.(route, rejection.reason, rejection.clause);
       return { kind: 'refused' };
     }
   } catch (error) {

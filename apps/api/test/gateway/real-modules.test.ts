@@ -464,6 +464,94 @@ describe('gateway with real billing and identity', () => {
   });
 });
 
+describe('Idempotency-Key with real billing', () => {
+  const keyed = (t: Tenant, key: string, content: string, extra: object = {}) =>
+    send(
+      t,
+      '/v1/chat/completions',
+      { model: LARGE.id, max_tokens: 200, messages: [{ role: 'user', content }], ...extra },
+      { authorization: `Bearer ${t.key.secret}`, 'idempotency-key': key },
+    );
+  const reservationsOf = (t: Tenant) =>
+    db.reservation.findMany({ where: { workspaceId: t.workspaceId } });
+
+  it('charges 20 duplicates at the same time, and every later one, exactly once', async () => {
+    const t = await tenant(100);
+    const key = randomUUID();
+    const all = await Promise.all(
+      Array.from({ length: 20 }, () => keyed(t, key, 'Hi [[demo:latency=300]]')),
+    );
+    expect(all.map(({ statusCode }) => statusCode).sort()).toEqual([
+      200,
+      ...Array.from({ length: 19 }, () => 409),
+    ]);
+    const again = await keyed(t, key, 'Hi [[demo:latency=300]]');
+    const [record, ...others] = await recordsOf(t);
+    expect(others).toEqual([]);
+    expect(record?.charged).toBeGreaterThan(0n);
+    expect(await reservationsOf(t)).toMatchObject([{ status: 'SETTLED' }]);
+    expect(again.statusCode).toBe(409);
+    expect(again.headers).toMatchObject({
+      'x-request-id': record?.requestId,
+      'x-muxai-original-status': 'completed',
+      'x-muxai-original-charge-nano-usd': String(record?.charged),
+    });
+    await expectBalanced();
+  });
+
+  it('keeps workspaces apart: the same key is another key in each', async () => {
+    const [a, b] = [await tenant(100), await tenant(100)];
+    const key = randomUUID();
+    const [first, second] = [await keyed(a, key, 'Hello'), await keyed(b, key, 'Hello')];
+    expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
+    const [replay] = [await keyed(b, key, 'Hello')];
+    expect(replay.headers['x-request-id']).toBe(second.headers['x-request-id']);
+    expect([await recordsOf(a), await recordsOf(b)].map((rows) => rows.length)).toEqual([1, 1]);
+  });
+
+  it('runs again after a failure that cost nothing, not after one that is unresolved', async () => {
+    const t = await tenant(100);
+    const key = randomUUID();
+    for (let i = 1; i <= 2; i += 1) {
+      const res = await keyed(t, key, 'Hi [[demo:error]]');
+      expect(res.statusCode).toBe(502);
+      expect(await recordsOf(t)).toHaveLength(i);
+      await app.get<Redis>(REDIS).del(`gw:rt:${LARGE.routeId}`, `gw:cc:${LARGE.routeId}`);
+    }
+    expect((await recordsOf(t)).every(({ charged }) => charged === 0n)).toBe(true);
+
+    // The provider went silent: billing keeps the hold until someone decides, so it may still cost.
+    const { firstContentTimeoutMs } = await db.providerRoute.findUniqueOrThrow({
+      where: { id: LARGE.routeId },
+    });
+    const timeout = (ms: number) =>
+      db.providerRoute.update({
+        where: { id: LARGE.routeId },
+        data: { firstContentTimeoutMs: ms },
+      });
+    await timeout(200);
+    try {
+      const silent = randomUUID();
+      const res = await keyed(t, silent, 'Hi [[demo:timeout]]');
+      expect(res.statusCode).toBe(504);
+      const parked = (await reservationsOf(t)).filter(({ status }) => status === 'RECONCILE');
+      expect(parked).toHaveLength(1);
+      const again = await keyed(t, silent, 'Hi [[demo:timeout]]');
+      expect(again.statusCode).toBe(409);
+      expect(again.headers).toMatchObject({
+        'x-request-id': res.headers['x-request-id'],
+        'x-muxai-original-status': 'failed',
+      });
+      expect(again.headers).not.toHaveProperty('x-muxai-original-charge-nano-usd');
+      expect(await reservationsOf(t)).toHaveLength(3);
+    } finally {
+      await timeout(firstContentTimeoutMs);
+      await app.get<Redis>(REDIS).del(`gw:rt:${LARGE.routeId}`, `gw:cc:${LARGE.routeId}`);
+    }
+    await expectBalanced();
+  });
+});
+
 describe('other entry points with real billing', () => {
   it('charges a batch item and a Gemini request like a normal one, and stops a revoked key', async () => {
     const t = await tenant(500);
@@ -547,6 +635,7 @@ describe('minimum price at publication', () => {
       ],
     });
     const costs = await port.activeRouteCosts([modelId, 'no-such-model']);
+    expect(costs.every(({ providerId }) => providerId === provider.id)).toBe(true);
     expect(new Map(costs.map((row) => [row.routeId, row.landedUnitCosts?.input]))).toEqual(
       new Map([
         [idOf('costed'), 1_000_000_000n],

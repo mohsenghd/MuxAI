@@ -7,6 +7,8 @@ import {
   SUPPLY_DIRECTORY_PORT,
   type AgreementView,
   type CapacityRefusalReason,
+  type EnforcementHoldCause,
+  type QuotaWindowView,
   type CapacityReserveInput,
   type CapacitySettleInput,
   type EffectiveUnitCosts,
@@ -27,7 +29,9 @@ import {
   type GroupSpec,
   type SyntheticSupplier,
 } from '../../../../../tests/fixtures/synthetic-supplier/src/index.ts';
+import { PRICE_LIMITS_PORT, type PriceLimit } from '../../../src/domains/billing/supply-ports.ts';
 import { SyntheticCatalogService } from '../../../src/domains/gateway/synthetic-catalog.service.ts';
+import { RoutingPoliciesService } from '../../../src/domains/gateway/supply/routing-policies.service.ts';
 import { SupplyRoutingModule } from '../../../src/domains/supply/routing/routing.module.ts';
 import { startHarness, type Harness } from '../../gateway/harness.ts';
 
@@ -64,14 +68,25 @@ export class FakeDirectory {
   transitions: { accountId: string; to: SupplyAccountState; cause: TransitionCause }[] = [];
   usage = { accounts: 0, credentials: 0 };
   broken = false;
+  /** The profile of the workspace alone cannot be read. */
+  profileBroken = false;
+  /** Pools without any account. */
+  emptyPools: string[] = [];
+  /** `accountIds` of every question for sources. */
+  asked: (readonly string[] | undefined)[] = [];
 
   readonly port: Partial<SupplyDirectoryPort> = {
-    sourcesFor: async ({ providerIds, workspaceId }) => {
+    sourcesFor: async ({ providerIds, workspaceId, accountIds }) => {
+      this.asked.push(accountIds);
       if (this.broken) throw new Error('inventory is down');
       return {
         workspace: this.workspace(workspaceId),
         sources: this.views
-          .filter((view) => providerIds.includes(view.providerId))
+          .filter(
+            (view) =>
+              providerIds.includes(view.providerId) &&
+              (!accountIds || accountIds.includes(view.accountId)),
+          )
           .map((view) => ({
             ...view,
             agreement: this.agreements.get(view.agreement.id) ?? view.agreement,
@@ -84,19 +99,52 @@ export class FakeDirectory {
       return { apiKey };
     },
     agreement: async (id) => this.agreements.get(id) ?? null,
-    workspaceProfile: async (workspaceId) => this.workspace(workspaceId),
+    workspaceProfile: async (workspaceId) => {
+      if (this.profileBroken) throw new Error('inventory is down');
+      return this.workspace(workspaceId);
+    },
+    pools: async (poolIds) =>
+      [...new Set([...this.views.map((view) => view.pool.poolId), ...this.emptyPools])]
+        .filter((id) => !poolIds || poolIds.includes(id))
+        .map((id) => ({
+          id,
+          name: id,
+          status: 'ACTIVE' as const,
+          dedicatedWorkspaceId: null,
+          memberCount: this.views.filter((view) => view.pool.poolId === id).length,
+        })),
     accountSummaries: async (ids) =>
       this.views
         .filter((view) => !ids || ids.includes(view.accountId))
-        .map((view) => ({ id: view.accountId, providerId: view.providerId }) as never),
+        .map((view) => ({
+          id: view.accountId,
+          displayName: `Account ${view.accountId}`,
+          supplierId: 'sup_1',
+          supplierName: 'Synthetic',
+          agreementId: view.agreement.id,
+          providerId: view.providerId,
+          planId: null,
+          planName: null,
+          state: view.accountState,
+          supplyType: view.supplyType,
+          dedicatedWorkspaceId: view.dedicatedWorkspaceId,
+          currentTermId: view.termId,
+          termStartsAt: null,
+          termEndsAt: view.termEndsAt,
+          poolIds: [view.pool.poolId],
+          quotaGroupIds: view.quotaGroupIds,
+          archivedAt: null,
+        })),
     providerUsage: async () => {
       if (this.broken) throw new Error('inventory is down');
       return this.usage;
     },
-    transition: async (accountId, to, cause) => {
-      this.transitions.push({ accountId, to, cause });
+    transition: async (accountId, to, cause, options) => {
       const view = this.views.find((v) => v.accountId === accountId);
       const from = view?.accountState ?? 'ACTIVE';
+      if (options?.expectedFrom && !options.expectedFrom.includes(from))
+        return { changed: false, from };
+      this.transitions.push({ accountId, to, cause });
       if (view) view.accountState = to;
       return { changed: from !== to, from };
     },
@@ -122,16 +170,24 @@ export class FakeCapacity {
   holds: { scope: string; scopeId: string; cause: string }[] = [];
   refuse = new Map<string, CapacityRefusalReason>();
   reserveFails = false;
+  /** Asked without the wish to reserve anything. */
+  dryRuns: CapacityReserveInput[] = [];
+  /** What `availability` answers; an account that is not here has no figures. */
+  figures = new Map<
+    string,
+    { utilizationBps?: number; available?: bigint; allowance?: bigint; inFlight?: number }
+  >();
   /** The sweeper took the reservation before the dispatch. */
   sweeps = false;
 
   readonly port: Partial<SupplyCapacityPort> = {
     reserve: async (input) => {
       if (this.reserveFails) throw new Error('engine is down');
-      this.reserves.push(input);
+      (input.dryRun ? this.dryRuns : this.reserves).push(input);
       const accountId = input.source.accountId ?? '';
       const reason = this.refuse.get(accountId);
       if (reason) return { ok: false, reason, limitedBy: { kind: 'none' }, resetsAt: null };
+      if (input.dryRun) return { ok: true, reservationId: '', expiresAt: '' };
       const reservationId = `cap:${input.requestId}:${input.attempt}`;
       // The key is the idempotency key of the engine: using it twice would be a defect.
       if (this.closings.has(reservationId)) throw new Error(`${reservationId} reserved twice`);
@@ -152,6 +208,49 @@ export class FakeCapacity {
       if (this.dispatched.has(id)) throw new Error(`${id} released after its dispatch`);
       this.closings.get(id)?.push('release');
     },
+    availability: async (accountIds) =>
+      new Map(
+        accountIds.map((accountId) => {
+          const {
+            utilizationBps = 0,
+            allowance = 1_000n,
+            available = allowance,
+            inFlight = 0,
+          } = this.figures.get(accountId) ?? {};
+          const reason = this.refuse.get(accountId);
+          const window = { unit: 'REQUESTS', available, usableAllowance: allowance } as const;
+          return [
+            accountId,
+            {
+              accountId,
+              admits: !reason,
+              refusal: reason
+                ? { reason, limitedBy: { kind: 'none' as const }, resetsAt: null }
+                : null,
+              inFlight,
+              maxConcurrency: null,
+              windows: [{ ...window, lastSyncAt: null } as unknown as QuotaWindowView],
+              tightest: { definitionId: 'q', remaining: available, utilizationBps },
+              confidence: 'HIGH' as const,
+              holds: this.holds.flatMap(({ scopeId, cause }, i) =>
+                scopeId === accountId
+                  ? [
+                      {
+                        id: `hold_${i + 1}`,
+                        scope: 'ACCOUNT' as const,
+                        scopeId,
+                        cause: cause as EnforcementHoldCause,
+                        originAccountId: accountId,
+                        incidentId: null,
+                        placedAt: '',
+                      },
+                    ]
+                  : [],
+              ),
+            },
+          ];
+        }),
+      ),
     placeHold: async ({ scope, scopeId, cause }) => {
       this.holds.push({ scope, scopeId, cause });
       return `hold_${this.holds.length}`;
@@ -170,7 +269,16 @@ export class FakeCost {
     incrementalUnitCosts: ZERO,
     costRateId: 'rate_1',
   };
-  readonly port: Partial<SupplyCostPort> = { effectiveUnitCosts: async () => this.costs };
+  /** Per account; the others cost `costs`. */
+  own = new Map<string, bigint>();
+  readonly port: Partial<SupplyCostPort> = {
+    effectiveUnitCosts: async (accountId) => {
+      const rate = this.own.get(accountId);
+      if (rate === undefined || !this.costs) return this.costs;
+      const unitCosts = { input: rate, cachedInput: rate, cacheWrite: rate, output: rate };
+      return { ...this.costs, unitCosts };
+    },
+  };
 }
 
 export interface MemberOptions extends Omit<Partial<SupplySourceView>, 'pool' | 'agreement'> {
@@ -188,7 +296,11 @@ export interface Supply {
   cost: FakeCost;
   /** Registers accounts at the supplier and in the inventory. */
   members(accounts: Record<string, MemberOptions>, groups?: GroupSpec[]): Promise<void>;
-  strategy(poolId: string, strategy: string): Promise<void>;
+  strategy(poolId: string, strategy: string, config?: object): Promise<void>;
+  /** Activates a hybrid policy for `MODEL`. */
+  hybrid(policy: string, config?: object): Promise<void>;
+  /** What billing would say about the price of `MODEL`. */
+  limits: PriceLimit[];
   reset(): Promise<void>;
   close(): Promise<void>;
   attempts(requestId: unknown): ReturnType<Harness['prisma']['gatewayAttempt']['findMany']>;
@@ -202,10 +314,12 @@ export async function startSupply(
   const directory = new FakeDirectory();
   const capacity = new FakeCapacity();
   const cost = new FakeCost();
+  const limits: PriceLimit[] = [];
   const ports = [
     { name: 'directory', provide: SUPPLY_DIRECTORY_PORT, useValue: directory.port },
     { name: 'capacity', provide: SUPPLY_CAPACITY_PORT, useValue: capacity.port },
     { name: 'cost', provide: SUPPLY_COST_PORT, useValue: cost.port },
+    { name: 'prices', provide: PRICE_LIMITS_PORT, useValue: { limits: async () => limits } },
   ].filter(({ name }) => !(options.without as string[] | undefined)?.includes(name));
 
   @Global()
@@ -220,6 +334,27 @@ export async function startSupply(
     env: { SYNTHETIC_SUPPLIER_URL: supplier.url },
     ...(options.mode ? { mode: options.mode } : {}),
   });
+
+  const activate = async (
+    scope: 'POOL' | 'MODEL',
+    scopeId: string,
+    strategy: string,
+    config: object = {},
+  ): Promise<void> => {
+    await h.prisma.supplyRoutingPolicy.create({
+      data: {
+        scope,
+        scopeId,
+        version: 1,
+        strategy,
+        config,
+        status: 'ACTIVE',
+        activeKey: `${scope}:${scopeId}`,
+        activatedAt: new Date(),
+      },
+    });
+    await h.app.get(RoutingPoliciesService).changed();
+  };
 
   const supply: Supply = {
     h,
@@ -270,21 +405,15 @@ export async function startSupply(
         });
       }
     },
-    strategy: async (poolId, strategy) => {
-      await h.prisma.supplyRoutingPolicy.create({
-        data: {
-          poolId,
-          version: 1,
-          strategy,
-          status: 'ACTIVE',
-          activePoolId: poolId,
-          activatedAt: new Date(),
-        },
-      });
-    },
+    strategy: (poolId, strategy, config) => activate('POOL', poolId, strategy, config),
+    hybrid: (policy, config) => activate('MODEL', MODEL, policy, config),
+    limits,
     reset: async () => {
-      await h.prisma.$executeRawUnsafe('TRUNCATE supply_incidents, supply_routing_policies');
+      await h.prisma.$executeRawUnsafe(
+        'TRUNCATE supply_incidents, supply_routing_policies, supply_routing_decisions, supply_source_checks',
+      );
       await h.resetRedis();
+      await h.app.get(RoutingPoliciesService).changed();
       await control.reset();
       h.billing.reset();
       h.fakes.events.length = 0;
@@ -296,22 +425,32 @@ export async function startSupply(
         transitions: [],
         usage: { accounts: 0, credentials: 0 },
         broken: false,
+        profileBroken: false,
+        emptyPools: [],
+        asked: [],
       });
       Object.assign(capacity, {
         reserves: [],
         settles: [],
         holds: [],
         refuse: new Map(),
+        dryRuns: [],
+        figures: new Map(),
         reserveFails: false,
         sweeps: false,
       });
       capacity.closings.clear();
       capacity.dispatched.clear();
-      cost.costs = new FakeCost().costs;
+      Object.assign(cost, { costs: new FakeCost().costs, own: new Map() });
+      limits.length = 0;
+      h.fakes.audits.length = 0;
+      h.fakes.now = null;
     },
     close: async () => {
       // These attempts name reservations of a fake engine; the real one would miss them.
-      await h.prisma.$executeRawUnsafe('TRUNCATE gateway_attempts, gateway_requests');
+      await h.prisma.$executeRawUnsafe(
+        'TRUNCATE gateway_attempts, gateway_requests, supply_routing_decisions',
+      );
       await h.app.close();
       await supplier.close();
     },

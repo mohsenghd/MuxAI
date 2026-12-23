@@ -26,6 +26,9 @@ import { DemoCatalogService } from './demo-catalog.service.ts';
 import { registerDialectErrors } from './dialect-errors.ts';
 import { GatewayClientService } from './gateway-client.service.ts';
 import { GatewayJobsService } from './jobs/gateway-jobs.service.ts';
+import { InterruptedRequestsJob } from './jobs/interrupted-requests.job.ts';
+import { IdempotencyService } from './idempotency.service.ts';
+import { RetentionJob } from './jobs/retention.job.ts';
 import { RateLimitRulesService } from './limits/rate-limit-rules.service.ts';
 import { RateLimitService } from './limits/rate-limit.service.ts';
 import {
@@ -39,7 +42,11 @@ import { OrchestratorService } from './orchestrator.service.ts';
 import { RequestLogService } from './request-log.service.ts';
 import { RoutingSettingsService } from './routing-settings.service.ts';
 import { SupplyAttemptsService } from './supply/supply-attempts.service.ts';
-import { SupplyOrderService } from './supply/supply-order.service.ts';
+import { RoutingDecisionsService } from './supply/routing-decisions.service.ts';
+import { RoutingPoliciesService } from './supply/routing-policies.service.ts';
+import { SupplyEnforcementService } from './supply/supply-enforcement.service.ts';
+import { SupplyIncidentsService } from './supply/supply-incidents.service.ts';
+import { SupplyPlannerService } from './supply/supply-planner.service.ts';
 import { SupplyPorts } from './supply/supply-ports.service.ts';
 import { SupplySourcesService } from './supply/supply-sources.service.ts';
 import { SyntheticCatalogService } from './synthetic-catalog.service.ts';
@@ -75,8 +82,13 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
     CatalogService,
     SupplyPorts,
     SupplySourcesService,
-    SupplyOrderService,
+    RoutingPoliciesService,
+    RoutingDecisionsService,
+    SupplyPlannerService,
+    SupplyIncidentsService,
+    SupplyEnforcementService,
     SupplyAttemptsService,
+    IdempotencyService,
     RequestLogService,
     AuditedChanges,
     RoutingSettingsService,
@@ -94,6 +106,8 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
     MonitoringService,
     BatchService,
     GatewayJobsService,
+    InterruptedRequestsJob,
+    RetentionJob,
     { provide: GATEWAY_CLIENT, useExisting: GatewayClientService },
     { provide: GATEWAY_DISPATCH, useExisting: RequestLogService },
     { provide: ROUTE_COST_PORT, useExisting: CatalogService },
@@ -109,6 +123,14 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
     // For supply/routing, the other half of this owner's work.
     ADAPTERS,
     RouteStateService,
+    AuditedChanges,
+    CatalogService,
+    RoutingPoliciesService,
+    SupplyPorts,
+    SupplySourcesService,
+    SupplyPlannerService,
+    SupplyIncidentsService,
+    SupplyEnforcementService,
   ],
 })
 export class GatewayDomainModule implements OnModuleInit {

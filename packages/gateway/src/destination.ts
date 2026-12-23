@@ -73,26 +73,38 @@ export function parseUpstreamUrl(value: string, mode: GatewayMode): URL {
   return url;
 }
 
-const defaultLookup: HostLookup = async (hostname) =>
+/** The destination is refused; nothing was sent. The code marks the failure of a connection. */
+export class DestinationError extends Error {
+  readonly code = 'DESTINATION_REFUSED';
+}
+
+export const resolveHost: HostLookup = async (hostname) =>
   (await dnsLookup(hostname, { all: true })).map((entry) => entry.address);
 
+/** The addresses of a host name. In live mode every one of them must be public. */
+export async function allowedAddresses(
+  hostname: string,
+  mode: GatewayMode,
+  lookup: HostLookup,
+): Promise<string[]> {
+  const addresses = await lookup(hostname);
+  if (mode === 'live' && (addresses.length === 0 || addresses.some(isPrivateAddress))) {
+    throw new DestinationError('upstream host resolves to a private address');
+  }
+  return addresses;
+}
+
 /**
- * Full check used before dispatch. In live mode every resolved address must be public. The
- * connection resolves the name again, so this does not defend against an operator-configured
- * domain that is actively rebinding DNS.
+ * Check at configuration and before a request. It gives a clear answer early; what protects a
+ * connection is the same check inside its own name lookup (`adapters/connection.ts`).
  */
 export async function assertUpstreamAllowed(
   value: string,
   mode: GatewayMode,
-  lookup: HostLookup = defaultLookup,
+  lookup: HostLookup = resolveHost,
 ): Promise<URL> {
   const url = parseUpstreamUrl(value, mode);
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (mode === 'live' && isIP(host) === 0) {
-    const addresses = await lookup(host);
-    if (addresses.length === 0 || addresses.some(isPrivateAddress)) {
-      throw new Error('upstream host resolves to a private address');
-    }
-  }
+  if (mode === 'live' && isIP(host) === 0) await allowedAddresses(host, mode, lookup);
   return url;
 }

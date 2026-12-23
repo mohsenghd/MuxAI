@@ -3,7 +3,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { SUPPLY_CAPACITY_PORT } from '@muxai/contracts';
-import type { SessionPrincipal, SupplyAccountDto, SupplyCapacityPort } from '@muxai/contracts';
+import type {
+  RoutingDecisionDto,
+  RoutingPreviewDto,
+  SessionPrincipal,
+  SupplyAccountDto,
+  SupplyCapacityPort,
+  SupplySourceHealthDto,
+} from '@muxai/contracts';
 import { SYNTHETIC_MODELS } from '@muxai/gateway';
 import {
   startSyntheticSupplier,
@@ -81,11 +88,11 @@ afterAll(async () => {
   await supplier.close();
 });
 
-const chat = (extra: object = {}) =>
+const chat = (extra: object = {}, headers: Record<string, string> = {}) =>
   t.app.inject({
     method: 'POST',
     url: '/v1/chat/completions',
-    headers: { authorization: `Bearer ${apiKey}` },
+    headers: { authorization: `Bearer ${apiKey}`, ...headers },
     payload: {
       model: MODEL,
       max_tokens: 60,
@@ -264,4 +271,110 @@ it('stops the whole agreement after a restriction, until an operator has looked 
   // Nothing was delivered, so nothing was charged.
   const records = await t.db.usageRecord.findMany({ where: { requestId } });
   expect(records.every((record) => record.charged === 0n)).toBe(true);
+});
+
+it('routes by a policy, predicts it and explains it, with the real engine and prices', async () => {
+  const { id: supplierId } = await ok('POST', '/suppliers', {
+    name: `Slice ${randomUUID()}`,
+    billingCurrency: 'USD',
+  });
+  const { id: poolId } = await ok('POST', '/pools', {
+    name: `Slice ${randomUUID()}`,
+    authorizedWorkspaceIds: [workspaceId],
+  });
+  const agreementId = await newAgreement(supplierId, true);
+  const [used = '', fresh = ''] = [
+    await newAccount(agreementId, poolId),
+    await newAccount(agreementId, poolId),
+  ];
+  await activate(used);
+  for (let i = 0; i < 3; i += 1) expect((await chat()).statusCode).toBe(200);
+  await activate(fresh);
+
+  const { id } = await ok('POST', '/routing/policies', {
+    scope: 'POOL',
+    scopeId: poolId,
+    strategy: 'LEAST_UTILIZATION',
+  });
+  const reservations = () => t.db.supplyCapacityReservation.count();
+  const before = await reservations();
+  const request = { modelId: MODEL, workspaceId, inputTokens: 20, maxOutputTokens: 60 };
+  const preview = await ok<RoutingPreviewDto>('POST', `/routing/policies/${id}/preview`, request);
+  expect(preview.blockedBy).toBeNull();
+  const mine = preview.proposed.candidates.filter((candidate) => candidate.poolId === poolId);
+  expect(mine).toMatchObject([
+    { accountId: fresh, eligible: true, skipped: null, utilizationBps: 0, remainingRequests: 100 },
+    { accountId: used, eligible: true, skipped: null, utilizationBps: 300, remainingRequests: 97 },
+  ]);
+  expect(preview.proposed.marginGuard).toBe('applied');
+  expect(await reservations()).toBe(before);
+
+  await ok('POST', `/routing/policies/${id}/activate`);
+  const served = await chat();
+  expect(served.statusCode).toBe(200);
+  const decision = await ok<RoutingDecisionDto>(
+    'GET',
+    `/routing/decisions/${String(served.headers['x-request-id'])}`,
+  );
+  expect(decision).toMatchObject({
+    outcome: 'SERVED',
+    chosen: { accountId: fresh, poolId },
+    poolPolicies: expect.arrayContaining([
+      expect.objectContaining({ poolId, policyId: id, strategy: 'LEAST_UTILIZATION' }),
+    ]),
+  });
+  const health = await ok<SupplySourceHealthDto[]>('GET', `/health?poolId=${poolId}`);
+  expect(health.map((source) => source.capacity?.admits)).toEqual([true, true]);
+  expect(await t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT).invariants()).toEqual([]);
+
+  // An operator suspends the account: the very next request does not reach it.
+  await ok('POST', `/accounts/${fresh}/transition`, { to: 'SUSPENDED', reason: 'under review' });
+  const next = await chat();
+  const [attempt] = await t.db.gatewayAttempt.findMany({
+    where: { requestId: String(next.headers['x-request-id']) },
+  });
+  expect(attempt?.supplyAccountId).toBe(used);
+});
+
+it('serves 20 duplicates of one Idempotency-Key once: one charge, one hold, one reservation', async () => {
+  const { id: supplierId } = await ok('POST', '/suppliers', {
+    name: `Slice ${randomUUID()}`,
+    billingCurrency: 'USD',
+  });
+  const { id: poolId } = await ok('POST', '/pools', {
+    name: `Slice ${randomUUID()}`,
+    authorizedWorkspaceIds: [workspaceId],
+  });
+  await activate(await newAccount(await newAgreement(supplierId, true), poolId));
+  const counts = async () => ({
+    charges: await t.db.usageRecord.count({ where: { workspaceId } }),
+    holds: await t.db.reservation.count({ where: { workspaceId } }),
+    capacity: await t.db.supplyCapacityReservation.count(),
+    accepted: (await control().state()).accounts.reduce((sum, a) => sum + a.accepted, 0),
+  });
+  const before = await counts();
+  const headers = { 'idempotency-key': randomUUID() };
+  const all = await Promise.all(Array.from({ length: 20 }, () => chat({}, headers)));
+  all.push(await chat({}, headers));
+  const served = all.filter(({ statusCode }) => statusCode === 200);
+  expect(served).toHaveLength(1);
+  expect(all.filter(({ statusCode }) => statusCode === 409)).toHaveLength(20);
+  expect(await counts()).toEqual({
+    charges: before.charges + 1,
+    holds: before.holds + 1,
+    capacity: before.capacity + 1,
+    accepted: before.accepted + 1,
+  });
+  const requestId = String(served[0]?.headers['x-request-id']);
+  const hold = await t.db.reservation.findUniqueOrThrow({ where: { requestId } });
+  expect(hold.status).toBe('SETTLED');
+  const reserved = await t.db.supplyCapacityReservation.findMany({ where: { requestId } });
+  expect(reserved).toMatchObject([{ state: 'SETTLED' }]);
+  const last = all.at(-1)!;
+  expect(last.headers).toMatchObject({
+    'x-request-id': requestId,
+    'x-muxai-original-charge-nano-usd': String(hold.charged),
+  });
+  expect(await t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT).invariants()).toEqual([]);
+  expect(await t.app.get(ReconciliationService).findDifferences()).toEqual([]);
 });

@@ -28,6 +28,7 @@ export * from './supply/agreement-gate.ts';
 export * from './supply/eligibility.ts';
 export * from './supply/strategies.ts';
 export * from './supply/pools.ts';
+export * from './supply/hybrid.ts';
 export type { CapacitySource, SupplyExecution } from './supply/execution.ts';
 export * from './supply/supply-adapter.ts';
 export * from './supply/synthetic-subscription.ts';
