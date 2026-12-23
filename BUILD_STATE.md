@@ -156,5 +156,7 @@ pgvector. Details in `CLAUDE.md` and `docs/history/phase1/BUILD_STATE.md`.
    explicit `git add <paths>`.
 3. When all four schema files are stable: ORION cuts the Phase 2 migration and proves it on a
    clone of `muxai_phase1_baseline`.
+5. Final acceptance must include a start from a `git archive HEAD` copy (defect P2-1: a source
+   file was ignored by git in Phase 1 and the working-tree check could not see it).
 4. Gate S-G2: run the slice script of S03 §4 by hand over HTTP on 4000/3000/4500, Tests 4, 5, 6,
    baseline counts, both reconciliations zero.
