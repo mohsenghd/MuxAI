@@ -1,11 +1,19 @@
 // The one rule for text that people type (operator notes, reasons, names), as two lists.
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import { OperatorTextPipe } from '../../src/common/http/operator-text.pipe.ts';
 import { looksLikeSecret } from '../../src/common/security/secret-text.ts';
 
 const HEX = '0123456789abcdef0123456789abcdef';
+
+/** 32 bytes that look random and are the same in every run. */
+const fixedBytes = (name: string) =>
+  createHash('sha256').update(`muxai secret-text corpus 1: ${name}`).digest();
+const fixedUuid = (name: string) =>
+  fixedBytes(name)
+    .toString('hex')
+    .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-4$3-a$4-$5');
 
 it.each([
   ['a key of the synthetic supplier', `syn_somebody_${HEX}`],
@@ -36,17 +44,41 @@ it.each([
   ['a key behind a UUID', `b279ae4b-c019-4d8a-acf2-cf9af93d51f4_${HEX}`],
   ['a bare hexadecimal key', `it is ${HEX}`],
   ['a bare mixed key', 'Zk3jQ8vT1mN6xR4bW9cY2dF7gH5pL0sA'],
+  ['a bare key with few capitals', 'NTgd+touoNDyznTZtdgu30ypw/hXhdsWhtrmfRZcx3w='],
 ])('refuses %s', (_, text) => {
   expect(looksLikeSecret(text)).toBe(true);
 });
 
-it('refuses random keys of the usual encodings', () => {
-  const passed = Array.from({ length: 2_000 }, () => randomBytes(32)).flatMap((bytes) =>
-    [bytes.toString('hex'), bytes.toString('base64'), bytes.toString('base64url')].filter(
-      (key) => !looksLikeSecret(`new key ${key} from today`),
-    ),
-  );
-  expect(passed).toEqual([]);
+const encodings = (key: Buffer) => [
+  key.toString('hex'),
+  key.toString('base64'),
+  key.toString('base64url'),
+];
+const missed = (keys: Iterable<Buffer>) => {
+  const texts: string[] = [];
+  for (const key of keys)
+    texts.push(...encodings(key).filter((text) => !looksLikeSecret(`new key ${text} from today`)));
+  return texts;
+};
+
+// The rule judges by shape, so a few random keys get through: measured 3 of 2,000,000. This corpus
+// is the same in every run; a rule that lets more of it through is worse.
+it('refuses the keys of a fixed corpus in the usual encodings', () => {
+  const corpus = Array.from({ length: 100_000 }, (_, n) => fixedBytes(`key ${n}`));
+  expect(missed(corpus)).toHaveLength(0);
+});
+
+// New keys every time, to measure the rule after a change. Not part of `pnpm test`; in apps/api:
+//   SECRET_SWEEP=1000000 pnpm exec vitest run test/identity/secret-text.test.ts
+const sweep = Number(process.env.SECRET_SWEEP ?? 0);
+it.runIf(sweep > 0)('random sweep', { timeout: 600_000 }, () => {
+  const count = missed(
+    (function* () {
+      for (let n = 0; n < sweep; n += 1) yield randomBytes(32);
+    })(),
+  ).length;
+  console.warn(`missed ${count} of ${sweep * 3} texts from ${sweep} random keys`);
+  expect(count / sweep).toBeLessThan(1 / 100_000);
 });
 
 it.each([
@@ -91,7 +123,7 @@ it('accepts identifiers with a prefix', () => {
   for (let n = 0; n < 500; n += 1)
     expect(
       looksLikeSecret(
-        `provider-${randomUUID()} model_${randomUUID()} acct-${randomUUID().slice(0, 8)}`,
+        `provider-${fixedUuid(`a${n}`)} model_${fixedUuid(`b${n}`)} acct-${fixedUuid(`c${n}`).slice(0, 8)}`,
       ),
     ).toBe(false);
 });
@@ -112,7 +144,7 @@ it('names the field and lets identifiers be random', () => {
       return error;
     }
   };
-  const random = randomBytes(16).toString('hex');
+  const random = fixedBytes('identifier').toString('hex').slice(0, 32);
   expect(refusal({ accountIds: [`ws_${random}`], idempotencyKey: random })).toBeNull();
   expect(refusal({ allowedModels: [`model_${random}`] })).toBeNull();
   for (const [body, field] of [

@@ -154,7 +154,7 @@ export class ProvidersService {
           // A stored key must never be sent to a server it was not entered for.
           const moved =
             baseUrl !== undefined && new URL(baseUrl).origin !== new URL(current.baseUrl).origin;
-          if (moved) await this.assertNoSupplyCredentials(current);
+          if (moved) await this.assertNoSupplyCredentials(tx, current);
           const options = input.options
             ? defined(input.options)
             : (current.options as Record<string, unknown>);
@@ -387,12 +387,15 @@ export class ProvidersService {
   /**
    * The provider's own key is removed when it moves. The keys of supply accounts belong to the
    * inventory, so the move is refused until they are gone there, and also when the inventory
-   * cannot say. Without an inventory there are no such keys, except perhaps for capacity supply.
+   * cannot say. The lock on the provider keeps new ones out until the move is committed, so the
+   * question belongs into its transaction. Without an inventory there are no such keys, except perhaps for capacity supply.
    */
-  private async assertNoSupplyCredentials(provider: GatewayProvider): Promise<void> {
+  private async assertNoSupplyCredentials(tx: Tx, provider: GatewayProvider): Promise<void> {
     const { directory } = this.supply;
     if (!directory && !isCapacityProvider(provider)) return;
-    const usage = await directory?.providerUsage(provider.id).catch(() => null);
+    const usage = await directory
+      ?.providerUsage(provider.id, { transaction: tx })
+      .catch(() => null);
     if (!usage) {
       throw new AppError(
         503,

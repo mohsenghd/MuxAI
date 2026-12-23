@@ -1,6 +1,7 @@
 // Tests 4, 5 and 6; vectors C1 and C2. Parallel transactions from two processes, repeated.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CapacityReserveResult } from '@muxai/contracts';
+import { lockCountersOf } from '../../../src/domains/supply/capacity/scope-state.ts';
 import {
   admitted,
   define,
@@ -217,4 +218,56 @@ describe('Test 5: shared contractual quota', () => {
       ),
     );
   });
+});
+
+it('a scope asked about for an edit stays as it was told until the edit is done', async () => {
+  const group = uid('grp');
+  const account = world.account({ quotaGroupIds: [group] });
+  const neighbour = world.account({
+    agreementId: world.scopes(account).agreementId,
+    quotaGroupIds: [group],
+  });
+  await define(engine().db, { scope: 'QUOTA_GROUP', scopeId: group });
+  const waiting = async (): Promise<number> => {
+    const [row] = await other.db.$queryRaw<{ n: number }[]>`
+      SELECT COUNT(*)::int AS n FROM pg_stat_activity
+       WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    return row!.n;
+  };
+  for (const reserving of [account, neighbour]) {
+    let answered = false;
+    const { pending } = await engine().db.$transaction(async (transaction) => {
+      const scopes = world.scopes(account);
+      expect(await port(0).limitsInForce(scopes, { transaction })).toEqual([]);
+      const reserved = port(1)
+        .reserve(request(reserving))
+        .finally(() => (answered = true));
+      await expect.poll(async () => answered || (await waiting()) > 0).toBe(true);
+      expect(answered).toBe(false);
+      expect(await port(0).limitsInForce(scopes, { transaction })).toEqual([]);
+      // In an object: the transaction would wait for a promise it returns.
+      return { pending: reserved };
+    });
+    await port(0).release(held(await pending), 'not needed');
+  }
+});
+
+it('the counters of several accounts are taken together, against requests on all of them', async () => {
+  const group = uid('grp');
+  const accounts = Array.from({ length: 4 }, () => world.account({ quotaGroupIds: [group] }));
+  const { db } = engine();
+  await define(db, { scope: 'QUOTA_GROUP', scopeId: group, allowance: 1_000n });
+  const all = accounts.map((id) => world.scopes(id));
+  const locking = inParallel(20, (i) =>
+    db.$transaction(async (transaction) => {
+      await lockCountersOf(transaction, i % 2 ? all : [...all].reverse());
+      for (const scopes of all) await port(0).limitsInForce(scopes, { transaction });
+    }),
+  );
+  const ids = admitted(
+    await inParallel(60, (i) => port(1).reserve(request(accounts[i % 4] ?? ''))),
+  );
+  await locking;
+  expect(ids).toHaveLength(60);
+  await Promise.all(ids.map((id) => port(1).release(id, 'not needed')));
 });

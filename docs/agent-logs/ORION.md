@@ -357,3 +357,13 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - `POST accounts/:id/transition` with `to: 'ACTIVE'` and `POST accounts/bulk` with `to: 'ACTIVE'` need a recent proof from an operator with a second factor. Every other target does not. No job activates a SUSPENDED, DISABLED or READY account.
 - `operator-text.pipe.ts`: entries of a list named `...Models` are identifiers. `secret-text.ts`: a UUID behind an underscore is an ID.
 - `limitsInForce` on the capacity port: after S-G2.
+
+## ORION report — nothing queries past an open transaction
+
+- Inventory: every read, port call and event delivery that ran on the pool while a transaction was open now takes the handle or runs outside it. Workspace references are checked before the transaction (`AccountsService.assertWorkspace`). `providerUsage` takes `{ transaction }`.
+- Expiry notices are delivered with no transaction open. Runs of one process are serialized; a second worker or a crash may send twice, the notification dedupe key drops the repeat.
+- `limits-in-force` uses the port's `limitsInForce`; several accounts are locked together first with `lockCountersOf`. An edit is refused for exhaustion, usage or running requests only on the quota groups it leaves. An open enforcement hold on the account itself or on any scope above it blocks a group change (no restructuring under enforcement review); the lost-scopes rule applies to limits, exhaustion, usage and running requests only.
+- Test hook `apps/api/test/single-connection.ts`: `withSingleConnection(builder)` before `compile()`, or `startTestApp({ singleConnection: true })`; `unservedWrites` lists routes a suite forgot. A query past the transaction fails with P2028 after 15 s.
+- The mail queue stays inside the transactions that create a link: it uses pg-boss's own connections, so it cannot starve the Prisma pool, and after the commit a crash could lose the mail.
+- `secret-text.ts`: random 32-byte base64 keys with few capitals passed (about 1 in 13,000, which also made `secret-text.test.ts` fail at random). Now about 1 in 700,000 (3 of 2,000,000). The test uses a fixed corpus; new random keys only on request: `SECRET_SWEEP=1000000 pnpm exec vitest run test/identity/secret-text.test.ts` in `apps/api`.
+- Results: see the hand-back of this task.

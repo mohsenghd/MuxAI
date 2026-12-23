@@ -10,6 +10,7 @@ import { AppModule } from '../../src/app.module.ts';
 import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
 import { PrismaService } from '../../src/common/prisma.service.ts';
 import { ENV, PROCESS_ROLE, type ProcessRole } from '../../src/common/tokens.ts';
+import { withSingleConnection } from '../single-connection.ts';
 import { IdentityProvisioningService } from '../../src/domains/identity/provisioning/identity-provisioning.service.ts';
 
 export class TestClock implements Clock {
@@ -31,6 +32,8 @@ export interface TestApp {
   env: Env;
   /** Every route Fastify registered, as `METHOD /path/:param`. */
   routes: string[];
+  /** The routes that have answered a request with success, in the same form. */
+  served?: Set<string>;
   /** Every log line written so far. */
   logs: () => string;
   db: PrismaService['client'];
@@ -38,7 +41,7 @@ export interface TestApp {
 }
 
 export async function startTestApp(
-  options: { controllers?: Type[]; env?: Partial<Env>; role?: ProcessRole } = {},
+  options: { controllers?: Type[]; env?: Partial<Env>; role?: ProcessRole; singleConnection?: boolean } = {},
 ): Promise<TestApp> {
   const env: Env = { ...loadEnv(), LOG_LEVEL: 'info', ...options.env };
   if (!/\/muxai_test_\w+/.test(env.DATABASE_URL)) {
@@ -52,18 +55,24 @@ export async function startTestApp(
       callback();
     },
   });
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule], controllers: options.controllers ?? [] })
+  const builder = Test.createTestingModule({ imports: [AppModule], controllers: options.controllers ?? [] })
     .overrideProvider(ENV)
     .useValue(env)
     .overrideProvider(PROCESS_ROLE)
     .useValue(options.role ?? 'api')
     .overrideProvider(CLOCK)
-    .useValue(clock)
-    .compile();
+    .useValue(clock);
+  if (options.singleConnection) withSingleConnection(builder);
+  const moduleRef = await builder.compile();
   const { adapter, logger } = createHttpStack(env, sink);
   const routes: string[] = [];
   adapter.getInstance().addHook('onRoute', ({ method, url }) => {
     for (const m of [method].flat()) routes.push(`${m} ${url}`);
+  });
+  const served = new Set<string>();
+  adapter.getInstance().addHook('onResponse', (request, reply, done) => {
+    if (reply.statusCode < 400) served.add(`${request.method} ${request.routeOptions.url ?? ''}`);
+    done();
   });
   const app = moduleRef.createNestApplication<NestFastifyApplication>(adapter);
   await configureApp(app, env, logger);
@@ -74,6 +83,7 @@ export async function startTestApp(
     clock,
     env,
     routes,
+    served,
     logs: () => chunks.join(''),
     db: app.get(PrismaService).client,
     identity: app.get(IdentityProvisioningService),
@@ -166,4 +176,11 @@ export async function addMember(t: TestApp, workspaceId: string, role: Workspace
 export function randomIp(): string {
   const part = () => Math.floor(Math.random() * 65_536).toString(16);
   return `fd${part().slice(0, 2).padStart(2, '0')}:${part()}:${part()}:${part()}::1`;
+}
+
+/** What an authenticator app does with the text shown to the user. */
+export function decode32(text: string): Buffer {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const bits = [...text].map((c) => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('');
+  return Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => parseInt(byte, 2)));
 }

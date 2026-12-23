@@ -10,17 +10,10 @@ import {
 import { base32, matchTotp, totpCode, totpStep } from '../../src/common/security/totp.ts';
 import { ATTEMPT_POLICIES } from '../../src/domains/identity/auth/attempt-limiter.ts';
 import { ENROLMENT_TTL_MS, PROOF_TTL_MS, RECOVERY_CODES } from '../../src/domains/identity/auth/second-factor.service.ts';
-import { createUser, login, publicPost, SessionClient, startTestApp, type Actor, type TestApp } from './helpers.ts';
+import { createUser, decode32, login, publicPost, SessionClient, startTestApp, type Actor, type TestApp } from './helpers.ts';
 
 const BASE = '/api/me/second-factor';
 const STEP = 30_000;
-
-/** What an authenticator app does with the text shown to the user. */
-function decode32(text: string): Buffer {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  const bits = [...text].map((c) => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('');
-  return Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => parseInt(byte, 2)));
-}
 
 describe('TOTP', () => {
   it('matches the vectors of RFC 6238 and RFC 4648', () => {

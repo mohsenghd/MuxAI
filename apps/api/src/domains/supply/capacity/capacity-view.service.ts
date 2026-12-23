@@ -1,11 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { CLOCK } from '@muxai/contracts';
-import type { AvailabilityView, Clock } from '@muxai/contracts';
+import type { AvailabilityView, CapacityScopes, Clock, ScopeLimitsInForce } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
 import { refusal } from './admission.ts';
+import type { Tx } from './database.ts';
 import { holdView, openHolds } from './enforcement-holds.service.ts';
 import { fullness } from './exhaustion.ts';
+import { readLimitsInForce } from './limits-in-force.ts';
 import {
   appliesTo,
   loadStates,
@@ -14,7 +16,7 @@ import {
   type QuotaState,
   type QuotaWindowDetail,
 } from './quota-state.ts';
-import { readScopeStates } from './scope-state.ts';
+import { lockCounters, readScopeStates } from './scope-state.ts';
 
 export interface AccountQuotaView extends AvailabilityView {
   windows: QuotaWindowDetail[];
@@ -84,8 +86,18 @@ export class CapacityViewService {
     };
   }
 
-  heldCount(accountId: string): Promise<number> {
-    return this.prisma.client.supplyCapacityReservation.count({
+  /** Nothing can be reserved on the account or its groups from here until the transaction ends. */
+  async limitsInForce(
+    scopes: Pick<CapacityScopes, 'accountId' | 'agreementId' | 'quotaGroupIds'>,
+    tx: Tx,
+  ): Promise<ScopeLimitsInForce[]> {
+    await lockCounters(tx, scopes);
+    // Read the time only now: waiting for the locks may have taken a while.
+    return readLimitsInForce(tx, scopes, this.clock.now());
+  }
+
+  heldCount(accountId: string, tx: Tx = this.prisma.client): Promise<number> {
+    return tx.supplyCapacityReservation.count({
       where: { accountId, state: 'HELD' },
     });
   }

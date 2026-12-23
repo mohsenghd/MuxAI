@@ -102,3 +102,23 @@
 - After ASTRA's answers: the mixed run of `one-figure` tolerates an upper bound for `aborted` only; new case in
   `paths.test.ts`: our own timeout in the middle of an answer (whole hold counted, customer pays what arrived). Whole
   adversarial folder run again on a fresh database: 210 passed, 0 failed (14 files).
+
+## VEGA report — contract 0.2.8: inside a transaction only its handle may query
+
+- `limitsInForce(scopes, { transaction })` and `heldCount(accountId, { transaction })`. The first locks the counters of the
+  account and its groups, then reads holds, windows and counters through the same handle; it names only scopes against
+  which something stands. `readLimitsInForce` is the same without the lock; `lockCountersOf` locks several accounts at once.
+- Scan of the capacity area: no query or port call inside a transaction goes through the pool. Scopes are read before,
+  account states and events are handled after the commit (`announce`, `refresh`), the audit gets the handle.
+- `single-connection.test.ts` runs the whole engine on a pool of ONE connection; the fakes of the other areas ask the
+  database as the real ones do, otherwise a call of a port inside a transaction would not be noticed.
+- Lock order for an edit of the inventory: its own account row, then the counters. The engine never locks an account row
+  and has no foreign key to one, so the two cannot wait for each other.
+- Trap: a transaction callback that returns a promise waits for it. Return it in an object to await it after the commit.
+- Final runs: `test/supply/capacity` 182 passed, `enforcement.test.ts` 22 passed.
+
+## VEGA report — `unknownUsageAttempts` is one figure (TERRA's rule reviewed)
+
+- The rule is right: attempts without a figure in billing are among those the engine booked at an upper bound, so the
+  greater of the two counts names each of them once. `one-figure.test.ts` expects the upper bounds on both screens, exactly.
+  Fresh database: 4 passed.

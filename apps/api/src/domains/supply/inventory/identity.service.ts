@@ -78,7 +78,7 @@ export class IdentityService implements OnApplicationBootstrap {
     if (archived[0] !== undefined) {
       const known = holders.length > others.length;
       if (!known && !takeOver) refuse('CREDENTIAL_OF_ARCHIVED_ACCOUNT', archived[0]);
-      await this.limits.assertNothingStands('set_credential', accountId, archived);
+      await this.limits.assertNothingStands(tx, 'set_credential', accountId, archived);
       if (!known)
         await note('supply.credential.taken_over', 'supply_account', accountId, {
           from: archived,
@@ -131,6 +131,7 @@ export class IdentityService implements OnApplicationBootstrap {
       orderBy: { id: 'asc' },
     });
     await this.limits.assertNothingStands(
+      tx,
       account.id === null ? 'create' : 'edit',
       account.id,
       former.map(({ id }) => id),

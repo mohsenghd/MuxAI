@@ -7,12 +7,14 @@ import type {
   CapacitySettleInput,
   CapacitySettlement,
   ManualQuotaReport,
+  ScopeLimitsInForce,
   SupplierQuotaReport,
   SupplyCapacityPort,
 } from '@muxai/contracts';
 import { CapacityInvariantsService } from './capacity-invariants.service.ts';
 import { CapacityReservationsService } from './capacity-reservations.service.ts';
 import { CapacityViewService } from './capacity-view.service.ts';
+import type { Tx } from './database.ts';
 import { EnforcementHoldsService } from './enforcement-holds.service.ts';
 import { SupplierReportsService } from './supplier-reports.service.ts';
 
@@ -60,8 +62,15 @@ export class CapacityService implements SupplyCapacityPort {
   ): Promise<void> {
     await this.holds.lift(holdId, review);
   }
-  heldCount(accountId: string): Promise<number> {
-    return this.views.heldCount(accountId);
+  // The contract cannot name Prisma types; these two restore the caller's client.
+  heldCount(accountId: string, options: { transaction?: unknown } = {}): Promise<number> {
+    return this.views.heldCount(accountId, options.transaction as Tx | undefined);
+  }
+  limitsInForce(
+    scopes: Parameters<SupplyCapacityPort['limitsInForce']>[0],
+    options: { transaction: unknown },
+  ): Promise<ScopeLimitsInForce[]> {
+    return this.views.limitsInForce(scopes, options.transaction as Tx);
   }
   invariants(): Promise<CapacityInvariantDifference[]> {
     return this.checks.check();

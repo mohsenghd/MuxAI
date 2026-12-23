@@ -67,9 +67,15 @@ export interface Inventory {
   fails: (status: number, method: Method, path: string, body?: object) => Promise<Refusal>;
 }
 
-/** `realCosts`: the economics area records the expenses instead of the fake. */
-export async function startInventory({ realCosts = false } = {}): Promise<Inventory> {
-  const t = await startTestApp();
+/**
+ * `realCosts`: the economics area records the expenses instead of the fake. `singleConnection`: see
+ * `test/single-connection.ts`; the capacity and economics areas are the real ones then.
+ */
+export async function startInventory({
+  realCosts = false,
+  singleConnection = false,
+} = {}): Promise<Inventory> {
+  const t = await startTestApp({ singleConnection });
   const actor = await createUser(t, { isPlatformOperator: true });
   let operator = await login(t, actor);
   const others: Inventory['others'] = {
@@ -79,14 +85,15 @@ export async function startInventory({ realCosts = false } = {}): Promise<Invent
     expenses: [],
     failExpenses: false,
   };
-  Object.assign(t.app.get(AccountsService), {
-    capacity: {
-      heldCount: () => Promise.resolve(others.held),
-      recordSnapshot: (_id: string, report: unknown) => {
-        others.snapshots.push(report);
-        return Promise.resolve();
-      },
+  const fakeCapacity = {
+    heldCount: () => Promise.resolve(others.held),
+    recordSnapshot: (_id: string, report: unknown) => {
+      others.snapshots.push(report);
+      return Promise.resolve();
     },
+  };
+  Object.assign(t.app.get(AccountsService), {
+    ...(singleConnection ? {} : { capacity: fakeCapacity }),
     connection: {
       validate: () => Promise.resolve(others.validation),
       fetchQuota: () => Promise.resolve({ supported: false, reason: 'no report' }),
@@ -103,7 +110,7 @@ export async function startInventory({ realCosts = false } = {}): Promise<Invent
       },
     },
   };
-  if (!realCosts)
+  if (!realCosts && !singleConnection)
     for (const service of [AccountsService, TermsService, RenewalsService])
       Object.assign(t.app.get<object>(service), fakeCosts);
   const call = async (status: number[], method: Method, path: string, body?: object) => {

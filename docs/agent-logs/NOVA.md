@@ -295,3 +295,16 @@ Known limitations: no reasoning capability in the model record; the usage list d
 - Tests: gateway 412; API `test/gateway` 159, `test/supply/routing` 139, `test/limits` 22, defects 2, one-figure 2, settlement 32 passed.
 - Phase 1 test "knows when nothing was sent" no longer depends on a freed port: it calls 127.0.0.2 on a port the test itself holds on
   127.0.0.1. The body-timeout line of `classify` has a test (`connection.test.ts`). Gateway unit tests: 413, five runs in a row.
+
+## NOVA report — Inside a transaction only its handle may query (contract 0.2.8)
+
+- `policies.service.ts`: `activationProblem` runs before the transaction; under the lock the strategy is compared and the
+  activation starts again when the draft was edited (`DraftEditedError`). `providers.service.ts`: `providerUsage` gets the
+  transaction and stays inside it, because the inventory locks the same provider row.
+- Checked: `orchestrator.service.ts` opens no transaction and takes no lock. `authorize` (326) runs after `requests.open` has
+  returned; `settle` / `release` (686/687) after `requests.finished`. The capacity port is called by the router only, outside any.
+- Tests: `test/gateway/single-connection.test.ts` (every write of the gateway and routing controllers, customer requests with
+  repeated keys, batches, jobs, on a pool of one connection; a new write route without a call there fails the last test);
+  in `slice.test.ts` two crowds of 30, an edit during activation, and the supply path on one connection.
+  With the old services the activation and the move fail, everything else passes: these were the only two.
+- API `test/gateway` 169, `test/supply/routing` 143, `test/limits` 22 passed.

@@ -168,12 +168,16 @@ export class AccountsService {
   }
 
   async create(principal: Principal, input: CreateSupplyAccount): Promise<SupplyAccountDto> {
+    await this.assertWorkspace(input);
     return this.get(
       await this.work.run(principal, (work) => this.createIn(work, principal, input)),
     );
   }
 
-  /** Inside the caller's transaction (import: account and term together). Returns the ID. */
+  /**
+   * Inside the caller's transaction (import: account and term together), after `assertWorkspace`.
+   * Returns the ID.
+   */
   async createIn(
     { tx, note }: Work,
     principal: Principal,
@@ -185,7 +189,7 @@ export class AccountsService {
     if (!agreement) throw unknownReference('agreementId');
     if (agreement.status === 'TERMINATED' || agreement.status === 'EXPIRED')
       throw refused('create', { code: 'AGREEMENT_STATUS', params: { status: agreement.status } });
-    await this.assertReferences(agreement.supplierId, agreementId, fields);
+    await assertReferences(tx, agreement.supplierId, agreementId, fields);
     if (fields.supplierAccountReference)
       await this.identity.claimReference(
         tx,
@@ -233,7 +237,8 @@ export class AccountsService {
   ): Promise<SupplyAccountDto> {
     assertNoSecret(input);
     const before = await this.find(id);
-    await this.assertReferences(before.supplierId, before.agreementId, input);
+    await assertReferences(this.work.db, before.supplierId, before.agreementId, input);
+    await this.assertWorkspace(input);
     return this.change(principal, id, 'edit', async (work, row) => {
       const { displayName, providerId, ...fields } = input;
       const { quotaGroupId } = fields;
@@ -312,7 +317,7 @@ export class AccountsService {
   archive(principal: Principal, id: string, reason: string): Promise<SupplyAccountDto> {
     const capacity = requirePort(this.capacity, 'SupplyCapacityPort');
     return this.change(principal, id, 'archive', async (work) => {
-      const held = await capacity.heldCount(id);
+      const held = await capacity.heldCount(id, { transaction: work.tx });
       if (held > 0)
         throw AppError.conflict('CAPACITY_HELD', 'Requests are still running on this account.', {
           held,
@@ -329,13 +334,13 @@ export class AccountsService {
   async verify(principal: Principal, id: string): Promise<SupplyVerificationDto> {
     const connection = requirePort(this.connection, 'SupplyConnectionPort');
     const before = await this.assertAction(id, 'verify');
-    const stamp = await this.credentials.stamp(before.credentialId);
+    const stamp = await this.credentials.stamp(this.work.db, before.credentialId);
     const result = await connection.validate(id);
     const detail = result.detail === undefined ? null : redactText(result.detail).slice(0, 500);
     const account = await this.change(principal, id, 'verify', async (work, row) => {
       if (
         row.credentialId !== before.credentialId ||
-        (await this.credentials.stamp(row.credentialId)) !== stamp
+        (await this.credentials.stamp(work.tx, row.credentialId)) !== stamp
       )
         throw AppError.conflict('CREDENTIAL_CHANGED', 'The credential was replaced meanwhile.');
       await work.tx.supplyAccount.update({
@@ -449,24 +454,27 @@ export class AccountsService {
     return row;
   }
 
-  private async assertReferences(
-    supplierId: string,
-    agreementId: string,
-    input: Pick<UpdateSupplyAccount, 'planId' | 'quotaGroupId' | 'dedicatedWorkspaceId'>,
-  ): Promise<void> {
-    const db = this.work.db;
-    if (
-      input.planId &&
-      !(await db.supplyPlan.findFirst({ where: { id: input.planId, supplierId } }))
-    )
-      throw unknownReference('planId');
-    if (
-      input.quotaGroupId &&
-      !(await db.supplyQuotaGroup.findFirst({ where: { id: input.quotaGroupId, agreementId } }))
-    )
-      throw unknownReference('quotaGroupId');
-    await this.work.assertWorkspaces('dedicatedWorkspaceId', [input.dedicatedWorkspaceId]);
+  /** Asks another area, so always outside a transaction. Workspaces are never removed. */
+  assertWorkspace({
+    dedicatedWorkspaceId,
+  }: Pick<UpdateSupplyAccount, 'dedicatedWorkspaceId'>): Promise<void> {
+    return this.work.assertWorkspaces('dedicatedWorkspaceId', [dedicatedWorkspaceId]);
   }
+}
+
+async function assertReferences(
+  db: Pick<Tx, 'supplyPlan' | 'supplyQuotaGroup'>,
+  supplierId: string,
+  agreementId: string,
+  { planId, quotaGroupId }: Pick<UpdateSupplyAccount, 'planId' | 'quotaGroupId'>,
+): Promise<void> {
+  if (planId && !(await db.supplyPlan.findFirst({ where: { id: planId, supplierId } })))
+    throw unknownReference('planId');
+  if (
+    quotaGroupId &&
+    !(await db.supplyQuotaGroup.findFirst({ where: { id: quotaGroupId, agreementId } }))
+  )
+    throw unknownReference('quotaGroupId');
 }
 
 function assertAllowed(row: RuleRow, action: string): void {

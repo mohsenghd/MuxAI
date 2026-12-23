@@ -199,6 +199,7 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
         planId: row.planId,
         planName: row.plan?.name ?? null,
         state: row.state,
+        routingEnabled: row.routingEnabled,
         supplyType: row.supplyType as SupplyType,
         dedicatedWorkspaceId: row.dedicatedWorkspaceId,
         currentTermId: term?.id ?? null,
@@ -212,11 +213,14 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
   }
 
   /** Archived accounts no longer count, but a credential that is still stored always does. */
-  async providerUsage(providerId: string): Promise<{ accounts: number; credentials: number }> {
-    const [accounts, credentials] = await Promise.all([
-      this.work.db.supplyAccount.count({ where: { providerId, archivedAt: null } }),
-      this.work.db.supplyCredential.count({ where: { providerId } }),
-    ]);
+  async providerUsage(
+    providerId: string,
+    options: { transaction?: unknown } = {},
+  ): Promise<{ accounts: number; credentials: number }> {
+    const db = (options.transaction as Tx | undefined) ?? this.work.db;
+    // One after the other: a transaction has a single connection.
+    const accounts = await db.supplyAccount.count({ where: { providerId, archivedAt: null } });
+    const credentials = await db.supplyCredential.count({ where: { providerId } });
     return { accounts, credentials };
   }
 

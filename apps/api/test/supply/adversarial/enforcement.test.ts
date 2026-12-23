@@ -324,3 +324,43 @@ describe('leaving a group at the moment it is held', () => {
     expect(await w.accepted([id])).toBe(0);
   });
 });
+
+it('an account leaves its group while twenty-five requests reserve on it: everybody gets an answer', async () => {
+  const agreementId = await w.agreement(await w.supplierId());
+  const poolId = await w.pool([customer.workspaceId]);
+  const { id: quotaGroupId } = await w.ok('POST', '/quota-groups', { agreementId, name: 'G' });
+  const id = await w.account({ agreementId, poolId, account: { quotaGroupId } });
+  expect((await w.chat(customer)).statusCode).toBe(200);
+  const gate = new Client({ connectionString: w.t.env.DATABASE_URL });
+  const watch = new Client({ connectionString: w.t.env.DATABASE_URL });
+  await Promise.all([gate.connect(), watch.connect()]);
+  const waiting = async (): Promise<number> => {
+    const { rows } = await watch.query<{ n: number }>(`SELECT COUNT(*)::int AS n
+      FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`);
+    return rows[0]!.n;
+  };
+  try {
+    // The edit is the first in the queue for the counters of the account. Behind it requests take
+    // every other connection of the pool: it gets the lock, and none of them can end before it.
+    await gate.query('BEGIN');
+    await gate.query(
+      `SELECT 1 FROM supply_capacity_scope_states WHERE scope = 'ACCOUNT' AND scope_id = $1 FOR UPDATE`,
+      [id],
+    );
+    const edit = w.raw('PATCH', `/accounts/${id}`, { quotaGroupId: null });
+    await expect.poll(waiting, { timeout: 5_000 }).toBe(1);
+    const requests = Array.from({ length: 25 }, () => w.chat(customer));
+    await expect.poll(waiting, { timeout: 10_000 }).toBeGreaterThanOrEqual(20);
+    await gate.query('COMMIT');
+    const { statusCode, body } = await edit;
+    expect(statusCode, body).toBe(200);
+    expect((await Promise.all(requests)).map((res) => res.statusCode)).toEqual(
+      Array.from({ length: 25 }, () => 200),
+    );
+  } finally {
+    await Promise.all([gate.end(), watch.end()]);
+  }
+  expect(await w.accepted([id])).toBe(26);
+  await w.expectClosedBooks(customer, [id]);
+  await w.retire(poolId);
+}, 60_000);

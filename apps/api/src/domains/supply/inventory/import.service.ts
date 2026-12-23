@@ -136,6 +136,7 @@ export class ImportService {
       select: { id: true },
     });
     if (existing) return { id: existing.id, code: 'ALREADY_EXISTS' };
+    await this.accounts.assertWorkspace(account);
     try {
       const id = await this.work.run(principal, async (work) => {
         const created = await this.accounts.createIn(work, principal, account);

@@ -130,8 +130,28 @@ export class PoliciesService {
   }
 
   async activate(principal: SessionPrincipal, id: string): Promise<RoutingPolicyDto> {
+    for (;;) {
+      try {
+        return await this.activateChecked(principal, await this.find(id));
+      } catch (error) {
+        if (!(error instanceof DraftEditedError)) throw error;
+      }
+    }
+  }
+
+  /**
+   * The pool and its agreements are read before the transaction: with the lock in hand, waiting for
+   * a second connection could wait for ever. They are not locked either way, and every selection
+   * checks them again.
+   */
+  private async activateChecked(
+    principal: SessionPrincipal,
+    draft: SupplyRoutingPolicy,
+  ): Promise<RoutingPolicyDto> {
+    const { id } = draft;
+    const problem = await this.activationProblem(draft);
     const result = await this.change(principal, id, 'activate', async (tx, row, note) => {
-      const problem = await this.activationProblem(row);
+      if (row.strategy !== draft.strategy) throw new DraftEditedError();
       if (problem) throw refused('activate', problem);
       const now = this.clock.now();
       const activeKey = `${row.scope}:${row.scopeId}`;
@@ -247,6 +267,9 @@ export class PoliciesService {
     });
   }
 }
+
+/** The draft has another strategy than the one that was checked. */
+class DraftEditedError extends Error {}
 
 const onlyDraft = ({ status }: SupplyRoutingPolicy): ReasonCode | null =>
   status === 'DRAFT' ? null : { code: 'POLICY_STATUS', params: { status } };

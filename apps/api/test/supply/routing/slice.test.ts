@@ -29,6 +29,7 @@ import { InterruptedRequestsJob } from '../../../src/domains/gateway/jobs/interr
 import { RequestLogService } from '../../../src/domains/gateway/request-log.service.ts';
 import { SyntheticCatalogService } from '../../../src/domains/gateway/synthetic-catalog.service.ts';
 import { ApiKeyService } from '../../../src/domains/identity/api-keys/api-key.service.ts';
+import { PoliciesService } from '../../../src/domains/supply/routing/policies.service.ts';
 import { CapacityReservationsService } from '../../../src/domains/supply/capacity/capacity-reservations.service.ts';
 // Points DATABASE_URL at the private test database.
 import { sseFrames, waitFor } from '../../gateway/harness.ts';
@@ -57,7 +58,7 @@ const at = (days: number) => new Date(Date.now() + days * DAY).toISOString();
 const control = () => syntheticControl(supplier.url, TOKEN);
 
 async function ok<R = { id: string; version: number }>(
-  method: 'POST' | 'PUT' | 'GET',
+  method: 'POST' | 'PUT' | 'PATCH' | 'GET',
   path: string,
   body?: object,
 ): Promise<R> {
@@ -723,6 +724,97 @@ it('a process that stops between two attempts does not make the second one', asy
   expect(await acceptedBySupplier()).toBe(before);
   expect(await t.db.gatewayAttempt.count({ where: { requestId: id } })).toBe(1);
   await expectBooksInOrder();
+});
+
+/** More than the pool has connections: a holder of a lock that needs a second one would wait for ever. */
+const CROWD = 30;
+
+it('answers every one of many activations of the same draft at once', async () => {
+  const { poolId } = await onlySupply();
+  const { id } = await ok('POST', '/routing/policies', {
+    scope: 'POOL',
+    scopeId: poolId,
+    strategy: 'PRIORITY',
+  });
+  const path = `/api/admin/supply/routing/policies/${id}/activate`;
+  const answers = await Promise.all(
+    Array.from({ length: CROWD }, () => operator.request('POST', path)),
+  );
+  const refused = answers.filter((res) => res.statusCode !== 200);
+  expect(refused).toHaveLength(CROWD - 1);
+  for (const res of refused)
+    expect(res.json(), res.body).toMatchObject({
+      error: { code: 'SUPPLY_ACTION_REFUSED', details: { reason: { code: 'POLICY_STATUS' } } },
+    });
+});
+
+it('checks a draft again that was edited while it was being activated', async () => {
+  const { poolId } = await onlySupply();
+  const { id } = await ok('POST', '/routing/policies', {
+    scope: 'POOL',
+    scopeId: poolId,
+    strategy: 'PRIORITY',
+  });
+  const service = t.app.get(PoliciesService);
+  const at = stall(service, 'activationProblem', 'after');
+  const activation = operator.request('POST', `/api/admin/supply/routing/policies/${id}/activate`);
+  await waitFor(at.reached);
+  await ok('PATCH', `/routing/policies/${id}`, { strategy: 'ROUND_ROBIN' });
+  const checks = vi.mocked(service.activationProblem).mock.calls;
+  at.resume();
+  const res = await activation;
+  expect(res.statusCode, res.body).toBe(200);
+  expect(res.json()).toMatchObject({ data: { status: 'ACTIVE', strategy: 'ROUND_ROBIN' } });
+  expect(checks.map(([policy]) => policy.strategy)).toEqual(['PRIORITY', 'ROUND_ROBIN']);
+});
+
+it('answers every one of many moves of the same provider at once', async () => {
+  const provider = await t.db.gatewayProvider.create({
+    data: {
+      kind: 'openai_compatible',
+      name: `Moving ${randomUUID()}`,
+      baseUrl: 'http://127.0.0.1:4110/v1',
+    },
+  });
+  const path = `/api/admin/providers/${provider.id}`;
+  const answers = await Promise.all(
+    Array.from({ length: CROWD }, (_, i) =>
+      operator.request('PATCH', path, { baseUrl: `http://127.0.0.1:${20_000 + i}/v1` }),
+    ),
+  );
+  expect(answers.filter((res) => res.statusCode !== 200).map((res) => res.body)).toEqual([]);
+});
+
+it('serves from purchased capacity on a single database connection', async () => {
+  const shared = { t, operator };
+  t = await startTestApp({
+    singleConnection: true,
+    env: { SYNTHETIC_SUPPLIER_URL: supplier.url },
+  });
+  try {
+    operator = await login(t, await createUser(t, { isPlatformOperator: true }));
+    const { poolId } = await onlySupply();
+    const { id } = await ok('POST', '/routing/policies', {
+      scope: 'POOL',
+      scopeId: poolId,
+      strategy: 'PRIORITY',
+    });
+    await ok('POST', `/routing/policies/${id}/activate`);
+    // An address that accounts have keys for: the check inside the transaction finds them.
+    const move = await operator.request('PATCH', `/api/admin/providers/${providerId}`, {
+      baseUrl: 'http://127.0.0.1:4110/v1',
+    });
+    expect(move.statusCode, move.body).toBe(409);
+    for (const stream of [false, true]) {
+      const key = { 'idempotency-key': randomUUID() };
+      const answers = await Promise.all([1, 2, 3].map(() => chat({ stream }, key)));
+      expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 409, 409]);
+    }
+    await expectBooksInOrder();
+  } finally {
+    await t.app.close();
+    ({ t, operator } = shared);
+  }
 });
 
 it('tries a pool policy with the first model the pool serves, and names it', async () => {

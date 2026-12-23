@@ -6,12 +6,12 @@ import {
   type InventoryRefusalCode,
   type QuotaScope,
   type ReasonCode,
+  type ScopeLimitsInForce,
   type SupplyCapacityPort,
 } from '@muxai/contracts';
-import { openHolds } from '../capacity/enforcement-holds.service.ts';
-import { lockCounters, readScopeStates, scopeKeys } from '../capacity/scope-state.ts';
+import { lockCountersOf, scopeKeys } from '../capacity/scope-state.ts';
 import { chainOf } from './quota-group-chain.ts';
-import { InventoryWork, refused, requirePort, type Tx } from './support.ts';
+import { refused, requirePort, type Tx } from './support.ts';
 
 interface Scopes {
   accountId: string;
@@ -23,7 +23,6 @@ const key = ({ scope, scopeId }: { scope: QuotaScope; scopeId: string }) => `${s
 @Injectable()
 export class LimitsInForceService {
   constructor(
-    private readonly work: InventoryWork,
     @Optional() @Inject(SUPPLY_CAPACITY_PORT) private readonly capacity?: SupplyCapacityPort,
   ) {}
 
@@ -80,82 +79,76 @@ export class LimitsInForceService {
    * `accountId` (null: not created yet). Running requests end by themselves.
    */
   async assertNothingStands(
+    tx: Tx,
     action: string,
     accountId: string | null,
     others: readonly string[],
   ): Promise<void> {
     if (others.length === 0) return;
-    const { db } = this.work;
     const own = new Set(
-      accountId === null ? [] : scopeKeys(await this.scopesOf(accountId)).map(key),
+      accountId === null ? [] : scopeKeys(await scopesOf(tx, accountId)).map(key),
     );
-    for (const other of others) {
-      const scopes = await this.scopesOf(other);
-      if ((await openHolds(db, scopes)).length > 0) refuse(action, held);
+    const standing: Scopes[] = [];
+    for (const other of others) standing.push(await scopesOf(tx, other));
+    // All at once: one after the other could deadlock with a request on a group they share.
+    if (standing.length > 1) await lockCountersOf(tx, standing);
+    for (const scopes of standing) {
       const lost = new Set(
         scopeKeys(scopes)
           .map(key)
           .filter((scope) => !own.has(scope)),
       );
-      const states = await readScopeStates(db, scopes);
-      await this.assertUnused(
+      const found = await this.inForce(tx, scopes);
+      if (found.some(({ holds }) => holds.length > 0)) refuse(action, held);
+      assertUnused(
         action,
-        other,
-        lost,
-        states.filter((state) => lost.has(key(state))),
+        found.filter((scope) => lost.has(key(scope))),
       );
     }
   }
 
   private async assertNothingApplies(tx: Tx, scopes: Scopes, lost: string[]): Promise<void> {
     if (lost.length === 0) return;
-    // No request can reserve on the account or its groups until this transaction has ended.
-    await lockCounters(tx, scopes);
-    if ((await openHolds(tx, scopes)).length > 0) refuse('edit', held);
-    const states = await readScopeStates(tx, scopes);
-    const groups = new Set(lost.map((scopeId) => key({ scope: 'QUOTA_GROUP', scopeId })));
-    await this.assertUnused('edit', scopes.accountId, groups, states);
-    const running = states.some(
-      (state) => state.inFlight > 0 && (state.scope === 'ACCOUNT' || groups.has(key(state))),
+    const found = await this.inForce(tx, scopes);
+    // An open enforcement hold on the account itself or on any scope above it blocks a group change
+    // (no restructuring under enforcement review); the lost-scopes rule applies to limits,
+    // exhaustion, usage and running requests only.
+    if (found.some(({ holds }) => holds.length > 0)) refuse('edit', held);
+    // What the account keeps goes with it. Its requests count in every group they run in.
+    const left = found.filter(
+      ({ scope, scopeId }) => scope === 'QUOTA_GROUP' && lost.includes(scopeId),
     );
-    if (running) refuse('edit', { code: 'REQUESTS_IN_FLIGHT' });
+    assertUnused('edit', left);
+    if (left.some(({ inFlight }) => inFlight)) refuse('edit', { code: 'REQUESTS_IN_FLIGHT' });
   }
 
-  /** `states`: scopes whose exhaustion counts. `lost`: scopes whose usage counts. */
-  private async assertUnused(
-    action: string,
-    accountId: string,
-    lost: Set<string>,
-    states: { exhaustedUntil: Date | null }[],
-  ): Promise<void> {
-    const now = this.work.now();
+  /** No request can reserve on the account or its groups until `tx` has ended. */
+  private inForce(tx: Tx, scopes: Scopes): Promise<ScopeLimitsInForce[]> {
     const capacity = requirePort(this.capacity, 'SupplyCapacityPort');
-    const view = (await capacity.availability([accountId], { at: now })).get(accountId);
-    const windows = (view?.windows ?? []).filter((window) => lost.has(key(window)));
-    const blocked = [
-      ...states.map((state) => state.exhaustedUntil),
-      ...windows.map((window) => window.exhaustedUntil && new Date(window.exhaustedUntil)),
-    ].find((until) => until && until > now);
-    if (blocked)
-      refuse(action, { code: 'LIMIT_EXHAUSTED', params: { until: blocked.toISOString() } });
-    const used = windows.find((window) => window.consumed > 0n || window.reserved > 0n);
-    if (used)
-      refuse(action, {
-        code: 'LIMIT_IN_USE',
-        params: used.nextResetAt ? { until: used.nextResetAt } : {},
-      });
+    return capacity.limitsInForce(scopes, { transaction: tx });
   }
+}
 
-  private async scopesOf(accountId: string): Promise<Scopes> {
-    const { db } = this.work;
-    const account = await db.supplyAccount.findUniqueOrThrow({ where: { id: accountId } });
-    const groups = await linksOf(db, account.agreementId);
-    return {
-      accountId,
-      agreementId: account.agreementId,
-      quotaGroupIds: chainOf(groups, account.quotaGroupId).map((group) => group.id),
-    };
-  }
+/** `lost`: what stands on the scopes that would no longer apply. */
+function assertUnused(action: string, lost: ScopeLimitsInForce[]): void {
+  const until = lost.find(({ exhaustedUntil }) => exhaustedUntil !== null)?.exhaustedUntil;
+  if (until) refuse(action, { code: 'LIMIT_EXHAUSTED', params: { until } });
+  const [used] = lost.flatMap(({ usedWindows }) => usedWindows);
+  if (used)
+    refuse(action, {
+      code: 'LIMIT_IN_USE',
+      params: used.nextResetAt ? { until: used.nextResetAt } : {},
+    });
+}
+
+async function scopesOf(tx: Tx, accountId: string): Promise<Scopes> {
+  const account = await tx.supplyAccount.findUniqueOrThrow({ where: { id: accountId } });
+  const groups = await linksOf(tx, account.agreementId);
+  return {
+    accountId,
+    agreementId: account.agreementId,
+    quotaGroupIds: chainOf(groups, account.quotaGroupId).map((group) => group.id),
+  };
 }
 
 type Refusal = ReasonCode & { code: InventoryRefusalCode };

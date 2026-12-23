@@ -130,6 +130,12 @@ describe('supply directory, pools and quota groups', () => {
       termEndsAt: account.currentTerm?.endsAt,
     });
     expect(await i.directory.capacityScopes('missing')).toBeNull();
+
+    const routing = async () =>
+      (await i.directory.accountSummaries([account.id]))[0]?.routingEnabled;
+    expect(await routing()).toBe(true);
+    await i.ok('POST', `/accounts/${account.id}/routing`, { enabled: false });
+    expect(await routing()).toBe(false);
     // Before any account belongs to it, too.
     expect(await i.directory.quotaGroupExists((await group(agreement.id)).id)).toBe(true);
     expect(await i.directory.quotaGroupExists('missing')).toBe(false);

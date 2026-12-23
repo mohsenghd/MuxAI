@@ -1,7 +1,7 @@
-import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
+import { Inject, Injectable, Optional, type OnApplicationShutdown } from '@nestjs/common';
 import type { Env } from '@muxai/config';
 import { createPrismaClient, type PrismaClient } from '@muxai/database';
-import { ENV } from './tokens.ts';
+import { DATABASE_POOL_SIZE, ENV } from './tokens.ts';
 
 /**
  * One Prisma client per process. Use `prisma.client` for queries and
@@ -11,8 +11,15 @@ import { ENV } from './tokens.ts';
 export class PrismaService implements OnApplicationShutdown {
   readonly client: PrismaClient;
 
-  constructor(@Inject(ENV) env: Env) {
-    this.client = createPrismaClient({ connectionString: env.DATABASE_URL });
+  /** Nothing provides `poolSize` in the application; tests set it (`test/single-connection.ts`). */
+  constructor(
+    @Inject(ENV) env: Env,
+    @Optional() @Inject(DATABASE_POOL_SIZE) poolSize?: number,
+  ) {
+    this.client = createPrismaClient({
+      connectionString: env.DATABASE_URL,
+      ...(poolSize === undefined ? {} : { max: poolSize }),
+    });
   }
 
   /**

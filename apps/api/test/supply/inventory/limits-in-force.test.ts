@@ -7,13 +7,7 @@ import {
   type SupplyCapacityPort,
   type SupplyQuotaGroupDto,
 } from '@muxai/contracts';
-import {
-  activeAccount,
-  approved,
-  startInventory,
-  unique,
-  type Inventory,
-} from './harness.ts';
+import { activeAccount, approved, startInventory, unique, type Inventory } from './harness.ts';
 
 describe('limits in force', () => {
   let i: Inventory;
@@ -152,6 +146,53 @@ describe('limits in force', () => {
     expect(reasonOf(await move(account.id, null))).toEqual([409, 'LIMIT_EXHAUSTED']);
     await i.advance(700_000);
     expect((await move(account.id, null)).statusCode).toBe(200);
+  });
+
+  it('lets a used-up limit of the account move with it, but not one of the group', async () => {
+    const [top, free] = [await group(), await group()];
+    const inner = await group(top.id);
+    const account = await member(inner.id);
+    const daily = { window: { kind: 'FIXED', seconds: 86_400 } };
+    await limit('ACCOUNT', account.id);
+    const { id: definitionId } = await i.ok<{ id: string }>('POST', '/quota-definitions', {
+      scope: 'ACCOUNT',
+      scopeId: account.id,
+      unit: 'IMAGES',
+      allowance: '1',
+      ...daily,
+    });
+    const report = (id: string, consumed: bigint) =>
+      capacity().recordSnapshot(account.id, {
+        source: 'manual',
+        definitionId: id,
+        consumed,
+        asOf: i.at(0),
+        operatorUserId: i.actor.userId,
+        reason: 'read from the portal',
+      });
+    await report(definitionId, 1n);
+    const own = (await capacity().availability([account.id])).get(account.id);
+    expect(own?.windows.find((w) => w.definitionId === definitionId)?.consumed).toBe(1n);
+    // From a subgroup to its parent, out of both, and into another one.
+    for (const to of [top.id, null, free.id])
+      expect((await move(account.id, to)).statusCode).toBe(200);
+
+    expect((await move(account.id, inner.id)).statusCode).toBe(200);
+    const shared = await i.ok<{ id: string }>('POST', '/quota-definitions', {
+      scope: 'QUOTA_GROUP',
+      scopeId: top.id,
+      unit: 'IMAGES',
+      allowance: '1',
+      ...daily,
+    });
+    await report(shared.id, 1n);
+    for (const to of [null, free.id]) {
+      const [status, code] = reasonOf(await move(account.id, to));
+      expect(status).toBe(409);
+      expect(['LIMIT_EXHAUSTED', 'LIMIT_IN_USE']).toContain(code);
+    }
+    // The parent stays above the account.
+    expect((await move(account.id, top.id)).statusCode).toBe(200);
   });
 
   it('refuses to take a group away from a parent whose limit applies', async () => {

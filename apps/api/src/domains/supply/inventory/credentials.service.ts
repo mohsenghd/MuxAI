@@ -165,9 +165,12 @@ export class CredentialsService {
   }
 
   /** Changes whenever the stored secret changes. */
-  async stamp(credentialId: string | null): Promise<string | null> {
+  async stamp(
+    db: Pick<Tx, 'supplyCredential'>,
+    credentialId: string | null,
+  ): Promise<string | null> {
     if (!credentialId) return null;
-    const row = await this.work.db.supplyCredential.findUnique({
+    const row = await db.supplyCredential.findUnique({
       where: { id: credentialId },
       select: { encryptedSecret: true },
     });

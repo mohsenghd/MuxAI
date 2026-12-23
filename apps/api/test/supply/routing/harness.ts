@@ -126,6 +126,7 @@ export class FakeDirectory {
           planId: null,
           planName: null,
           state: view.accountState,
+          routingEnabled: view.routingEnabled,
           supplyType: view.supplyType,
           dedicatedWorkspaceId: view.dedicatedWorkspaceId,
           currentTermId: view.termId,

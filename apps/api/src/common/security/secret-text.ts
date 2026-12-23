@@ -51,8 +51,9 @@ function isRandom(run: string): boolean {
   if (/[0-9a-f]{32}/i.test(run) && /\d/.test(run) && /[a-f]/i.test(run)) return true;
   // Capitals are few in words and all in codes.
   const capitals = signs.replaceAll(/[^A-Z]/g, '').length / length;
-  if (length >= 32 && capitals > 0.25 && capitals < 0.75 && /[a-z]/.test(run)) return true;
-  return length >= 20 && /\d.*\d/.test(run) && changes(run) >= length / 4;
+  if (length >= 32 && capitals > 0.2 && capitals < 0.8 && /[a-z]/.test(run)) return true;
+  // A long key with few capitals still changes more often than a long name does.
+  return /\d.*\d/.test(run) && length >= 20 && changes(run) >= length / (length >= 32 ? 5 : 4);
 }
 
 /** Between letter and digit, and from lower to upper case; a capital that starts a word is none. */

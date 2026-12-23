@@ -32,16 +32,26 @@ export function readScopeStates(
  * Locks the counters of the account and its groups, always in the same order, creating missing
  * ones. The agreement has no concurrency limit, so its row is not locked by every request.
  */
-export async function lockCounters(tx: Tx, scopes: AccountScopes): Promise<void> {
-  const { accountId, quotaGroupIds } = scopes;
+export function lockCounters(tx: Tx, scopes: AccountScopes): Promise<void> {
+  return lockCountersOf(tx, [scopes]);
+}
+
+/**
+ * The same for several accounts at once. Taken account by account, a group they share would be held
+ * while waiting for the next account, against a request that has the account and waits for the group.
+ */
+export async function lockCountersOf(tx: Tx, all: AccountScopes[]): Promise<void> {
+  const accountIds = all.map(({ accountId }) => accountId);
+  const quotaGroupIds = [...new Set(all.flatMap((scopes) => scopes.quotaGroupIds))];
   await tx.$executeRaw`
     INSERT INTO supply_capacity_scope_states (scope, scope_id)
-    SELECT 'ACCOUNT'::supply_quota_scope, ${accountId}
+    SELECT DISTINCT 'ACCOUNT'::supply_quota_scope, id
+      FROM unnest(${accountIds}::text[]) AS t(id) ORDER BY id
     ON CONFLICT DO NOTHING`;
   await createGroupCounters(tx, quotaGroupIds);
   await tx.$queryRaw`
     SELECT scope_id FROM supply_capacity_scope_states
-     WHERE (scope = 'ACCOUNT' AND scope_id = ${accountId})
+     WHERE (scope = 'ACCOUNT' AND scope_id = ANY(${accountIds}))
         OR (scope = 'QUOTA_GROUP' AND scope_id = ANY(${quotaGroupIds}))
      ORDER BY scope, scope_id
        FOR UPDATE`;

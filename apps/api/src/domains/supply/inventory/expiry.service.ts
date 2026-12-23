@@ -79,6 +79,7 @@ export function planExpiry({ state, warningDays, terms }: ExpiryFacts, now: Date
 @Injectable()
 export class ExpiryService {
   private readonly logger = new Logger('SupplyExpiry');
+  private lastDelivery: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly work: InventoryWork,
@@ -105,49 +106,40 @@ export class ExpiryService {
         this.logger.error(`expiry of account ${account.id} failed: ${describeError(error)}`);
       }
     }
-    await this.deliverNotices();
+    // One delivery at a time, so overlapping runs of this process send a notice once.
+    const delivery = this.lastDelivery.then(() => this.deliverNotices());
+    this.lastDelivery = delivery.catch(() => undefined);
+    await delivery;
     return changed;
   }
 
   /**
    * Sends what applyIn recorded. A notice stays open until every subscriber has handled it, so a
-   * crash or a failed handler only delays it to the next run. The row lock keeps two runs from
-   * sending the same notice; subscribers drop the repeat after a crash (notification dedupe key).
+   * crash or a failed handler only delays it to the next run. No transaction is open meanwhile:
+   * subscribers need connections of their own. A second worker, or a crash in between, may send a
+   * notice twice; subscribers drop the repeat (notification dedupe key).
    */
   private async deliverNotices(): Promise<void> {
-    const open = { announced: true, deliveredAt: null };
-    const db = this.work.db;
+    const { db } = this.work;
     const waiting = await db.supplyExpiryNotice.findMany({
-      where: open,
-      select: { termId: true, thresholdDays: true },
+      where: { announced: true, deliveredAt: null },
+      include: { term: { select: { accountId: true, endsAt: true } } },
       orderBy: { createdAt: 'asc' },
     });
-    for (const { termId, thresholdDays } of waiting)
+    for (const { termId, thresholdDays, daysLeft, term } of waiting)
       try {
-        await db.$transaction(async (tx) => {
-          const [claimed] = await tx.$queryRaw<unknown[]>`
-            SELECT 1 FROM supply_expiry_notices
-            WHERE term_id = ${termId} AND threshold_days = ${thresholdDays} AND delivered_at IS NULL
-            FOR UPDATE SKIP LOCKED`;
-          if (!claimed) return;
-          const key = { termId_thresholdDays: { termId, thresholdDays } };
-          const { daysLeft, term } = await tx.supplyExpiryNotice.findUniqueOrThrow({
-            where: key,
-            include: { term: { select: { accountId: true, endsAt: true } } },
+        const { accountId } = term;
+        const endsAt = term.endsAt.toISOString();
+        const handled = await this.events.deliver(
+          thresholdDays === EXPIRY_NOTICE
+            ? { type: 'supply.expired', accountId, termId, expiredAt: endsAt }
+            : { type: 'supply.expiring', accountId, termId, daysLeft, expiresAt: endsAt },
+        );
+        if (handled)
+          await db.supplyExpiryNotice.updateMany({
+            where: { termId, thresholdDays, deliveredAt: null },
+            data: { deliveredAt: this.work.now() },
           });
-          const { accountId } = term;
-          const endsAt = term.endsAt.toISOString();
-          const handled = await this.events.deliver(
-            thresholdDays === EXPIRY_NOTICE
-              ? { type: 'supply.expired', accountId, termId, expiredAt: endsAt }
-              : { type: 'supply.expiring', accountId, termId, daysLeft, expiresAt: endsAt },
-          );
-          if (handled)
-            await tx.supplyExpiryNotice.update({
-              where: key,
-              data: { deliveredAt: this.work.now() },
-            });
-        });
       } catch (error) {
         this.logger.error(`expiry notice of term ${termId} waits: ${describeError(error)}`);
       }

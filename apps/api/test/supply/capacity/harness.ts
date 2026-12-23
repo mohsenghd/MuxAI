@@ -19,6 +19,7 @@ import {
 import type {
   ApiKeyPrincipal,
   AuditEntry,
+  AuditWriteOptions,
   CapacityEstimate,
   CapacityReserveInput,
   CapacityReserveResult,
@@ -41,6 +42,7 @@ import { CommonModule } from '../../../src/common/common.module.ts';
 import { configureApp, createHttpStack } from '../../../src/common/http/configure-app.ts';
 import { PrismaService } from '../../../src/common/prisma.service.ts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../src/common/tokens.ts';
+import { withSingleConnection } from '../../single-connection.ts';
 import { SupplyCapacityModule } from '../../../src/domains/supply/capacity/capacity.module.ts';
 import { CapacityReservationsService } from '../../../src/domains/supply/capacity/capacity-reservations.service.ts';
 import { CapacityService } from '../../../src/domains/supply/capacity/capacity.service.ts';
@@ -82,8 +84,19 @@ export class World {
     this.now = new Date(this.now.getTime() + ms);
   }
 
+  /**
+   * Set for an engine with one connection. The other areas then ask the database as the real ones
+   * do: through the transaction they are given, else through the pool of the process.
+   */
+  pool: Pick<PrismaClient, '$queryRaw'> | null = null;
+  private async ask(transaction?: unknown): Promise<void> {
+    if (this.pool)
+      await ((transaction as Prisma.TransactionClient) ?? this.pool).$queryRaw`SELECT 1`;
+  }
+
   readonly audit = {
-    record: async (entry: AuditEntry) => {
+    record: async (entry: AuditEntry, options?: AuditWriteOptions) => {
+      await this.ask(options?.transaction);
       if (this.auditFails) throw new Error('audit store is down');
       this.audits.push(entry);
     },
@@ -95,13 +108,25 @@ export class World {
     schedule: (name: string, seconds: number) => void this.schedules.set(name, seconds),
   };
   readonly directory: Partial<SupplyDirectoryPort> = {
-    capacityScopes: async (id) => this.accounts.get(id) ?? null,
-    agreement: async (id) =>
-      [...this.accounts.values()].some((a) => a.agreementId === id) ? ({ id } as never) : null,
-    quotaGroupExists: async (id) =>
-      id.startsWith('grp') || [...this.accounts.values()].some((a) => a.quotaGroupIds.includes(id)),
-    accountSummaries: async (ids) =>
-      [...this.accounts.values()]
+    capacityScopes: async (id) => {
+      await this.ask();
+      return this.accounts.get(id) ?? null;
+    },
+    agreement: async (id) => {
+      await this.ask();
+      const known = [...this.accounts.values()].some((a) => a.agreementId === id);
+      return known ? ({ id } as never) : null;
+    },
+    quotaGroupExists: async (id) => {
+      await this.ask();
+      return (
+        id.startsWith('grp') ||
+        [...this.accounts.values()].some((a) => a.quotaGroupIds.includes(id))
+      );
+    },
+    accountSummaries: async (ids) => {
+      await this.ask();
+      return [...this.accounts.values()]
         .filter(({ accountId }) => !ids || ids.includes(accountId))
         .map((scopes) => ({
           ...scopes,
@@ -112,8 +137,10 @@ export class World {
           state: this.stateOf(scopes.accountId),
           currentTermId: scopes.termEndsAt === null ? null : 'term',
           archivedAt: null,
-        })) as never,
+        })) as never;
+    },
     transition: async (accountId, to, cause, options) => {
+      await this.ask(options?.transaction);
       if (this.transitionFails) throw new Error('inventory is down');
       const from = this.stateOf(accountId);
       if (from === to || (options?.expectedFrom && !options.expectedFrom.includes(from))) {
@@ -129,6 +156,7 @@ export class World {
   }
   readonly connection = {
     fetchQuota: async (accountId: string) => {
+      await this.ask();
       this.asked.push(accountId);
       const report = this.supplierReports.get(accountId);
       if (!report) throw new Error('the usage endpoint is down');
@@ -168,7 +196,11 @@ export interface Engine {
 }
 
 /** Another process of the platform: its own connections and services on the same database. */
-export async function startEngine(world: World, role: ProcessRole = 'worker'): Promise<Engine> {
+export async function startEngine(
+  world: World,
+  role: ProcessRole = 'worker',
+  { singleConnection = false } = {},
+): Promise<Engine> {
   const url = process.env.DATABASE_URL ?? '';
   if (!/\/muxai_test_[a-z0-9_]+(\?|$)/.test(url)) {
     throw new Error('capacity tests need DATABASE_URL to point at a muxai_test_* database');
@@ -182,7 +214,7 @@ export async function startEngine(world: World, role: ProcessRole = 'worker'): P
   @Global()
   @Module({ providers: ports, exports: ports.map((p) => p.provide) })
   class PortsModule {}
-  const moduleRef = await Test.createTestingModule({
+  const builder = Test.createTestingModule({
     imports: [CommonModule, PortsModule, SupplyCapacityModule],
   })
     .overrideProvider(CLOCK)
@@ -195,8 +227,9 @@ export async function startEngine(world: World, role: ProcessRole = 'worker'): P
     .overrideProvider(JOB_REGISTRY)
     .useValue(world.jobRegistry)
     .overrideProvider(PROCESS_ROLE)
-    .useValue(role)
-    .compile();
+    .useValue(role);
+  if (singleConnection) withSingleConnection(builder);
+  const moduleRef = await builder.compile();
   const env = { ...loadEnv(), LOG_LEVEL: 'silent' as const };
   const { adapter, logger } = createHttpStack(env);
   const app = moduleRef.createNestApplication<NestFastifyApplication>(adapter);
@@ -204,9 +237,11 @@ export async function startEngine(world: World, role: ProcessRole = 'worker'): P
   await app.init();
   await adapter.getInstance().ready();
   const reservations = app.get(CapacityReservationsService);
+  const db = app.get(PrismaService).client;
+  if (singleConnection) world.pool = db;
   return {
     app,
-    db: app.get(PrismaService).client,
+    db,
     capacity: app.get(CapacityService),
     sweep: () => reservations.sweepExpired(),
   };
@@ -226,7 +261,10 @@ export async function clear(db: PrismaClient): Promise<void> {
  * Every test starts from empty tables, and after every test the invariants of S05 §8 hold: as the
  * test left the data, and again after the sweeper closed what the test left open.
  */
-export function useEngine(): { world: World; engine: () => Engine } {
+export function useEngine(options: { singleConnection?: boolean } = {}): {
+  world: World;
+  engine: () => Engine;
+} {
   const world = new World();
   let engine: Engine | undefined;
   const get = (): Engine => {
@@ -234,7 +272,7 @@ export function useEngine(): { world: World; engine: () => Engine } {
     return engine;
   };
   beforeAll(async () => {
-    engine = await startEngine(world);
+    engine = await startEngine(world, 'worker', options);
   });
   beforeEach(async () => {
     world.now = START;
