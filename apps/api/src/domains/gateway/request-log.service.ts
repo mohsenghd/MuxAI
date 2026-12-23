@@ -13,7 +13,7 @@ import type {
 } from '@muxai/contracts';
 import { Prisma } from '@muxai/database';
 import { PrismaService } from '../../common/prisma.service.ts';
-import { IdempotencyService, type IdempotencyKey } from './idempotency.service.ts';
+import { IdempotencyService, KeyTakenError, type IdempotencyKey } from './idempotency.service.ts';
 
 /** Error code of a request given up because its process died before dispatch. */
 const ABANDONED = 'abandoned';
@@ -110,6 +110,8 @@ export class RequestLogService implements GatewayDispatchPort {
         });
       } else await create(client);
     } catch (error) {
+      if (idempotency && error instanceof KeyTakenError)
+        return this.idempotency.refuseTaken(idempotency);
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new GatewayError('invalid_request', 'This request ID has already been used.', {
           reason: 'duplicate_request_id',

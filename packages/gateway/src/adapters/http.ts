@@ -6,6 +6,7 @@ import type { ProviderKind, UpstreamContext } from '@muxai/contracts';
 import { assertUpstreamAllowed } from '../destination.ts';
 import type { GatewayMode, HostLookup } from '../destination.ts';
 import { UpstreamError } from '../errors.ts';
+import { withoutSecrets } from '../secrets.ts';
 import { upstreamFetch } from './connection.ts';
 
 export interface HttpAdapterConfig {
@@ -56,6 +57,8 @@ export type InitFor = (url: URL) => RequestInit | Promise<RequestInit>;
 
 export interface UpstreamCall {
   deadline: AbortSignal;
+  /** The route's credentials and what was derived from them for this call, such as a token. */
+  secrets: string[];
   /** Rejects with UpstreamError for every non-2xx answer. */
   send(path: string, init: RequestInit | InitFor): Promise<Response>;
 }
@@ -63,11 +66,15 @@ export interface UpstreamCall {
 export function openCall(ctx: UpstreamContext, config: HttpAdapterConfig): UpstreamCall {
   const deadline = AbortSignal.timeout(ctx.timeoutMs);
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, deadline]) : deadline;
+  const secrets = Object.values(ctx.credentials);
   return {
     deadline,
+    secrets,
     async send(path, init) {
       const url = await endpoint(ctx, path, config);
       const request = typeof init === 'function' ? await init(new URL(url)) : init;
+      const authorization = new Headers(request.headers).get('authorization');
+      if (authorization) secrets.push(authorization.replace(/^\S+ /, ''));
       const response = await upstreamFetch(url, { ...request, signal }, config);
       if (!response.ok) {
         const error = await errorFromResponse(response);
@@ -125,8 +132,12 @@ const NOT_REACHED = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
 ]);
 
-export function classify(error: unknown, deadline: AbortSignal): UpstreamError {
-  if (error instanceof UpstreamError) return error;
+/**
+ * Every failure of an adapter's call leaves through here, so this is where whatever the upstream
+ * said is freed of the credentials it was called with.
+ */
+export function classify(error: unknown, { deadline, secrets }: UpstreamCall): UpstreamError {
+  if (error instanceof UpstreamError) return withoutSecrets(error, secrets);
   if (deadline.aborted) {
     return new UpstreamError('upstream_timeout', 'The model provider did not respond in time.', {
       attemptResult: 'timeout',
@@ -286,7 +297,7 @@ export async function checkHealth(
     await response.body?.cancel();
     return { ok: true, latencyMs: latency() };
   } catch (error) {
-    const failure = classify(error, call.deadline);
+    const failure = classify(error, call);
     return { ok: false, latencyMs: latency(), detail: failure.detail ?? failure.code };
   }
 }

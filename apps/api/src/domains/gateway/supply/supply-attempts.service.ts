@@ -50,13 +50,15 @@ export class SupplyAttemptsService {
         if (typeof facts === 'string') return { reason: facts };
         return supplyRejection(route.source, facts, { ...criteria, at: this.clock.now() });
       },
-      onRefused: (route, reason, clause) => {
-        this.logger.warn(`request=${requestId} ${describe(route)} skipped: ${reason}`);
+      onRefused: (route, reason, clause, reservationId) => {
+        this.logger.warn(
+          `request=${requestId} ${describeSource(route, reservationId)} skipped: ${reason}`,
+        );
         onRefused(route, reason, clause);
       },
-      onError: (route, what, error) =>
+      onError: (route, what, error, reservationId) =>
         this.logger.error(
-          `request=${requestId} ${describe(route)} could not ${what}: ${describeError(error)}`,
+          `request=${requestId} ${describeSource(route, reservationId)} could not ${what}: ${describeError(error)}`,
         ),
       onFailure: (route, failureClass, failure) =>
         this.enforcement.enforce(
@@ -76,5 +78,11 @@ export class SupplyAttemptsService {
   }
 }
 
-const describe = (route: RouteCandidate): string =>
-  `route=${route.routeId} account=${route.source?.accountId ?? '-'} pool=${route.source?.poolId ?? '-'}`;
+/** For log lines. Names only: neither a credential nor anything the supplier said. */
+export function describeSource(
+  route: Pick<RouteCandidate, 'routeId' | 'source'>,
+  reservationId?: string | null,
+): string {
+  const { accountId, poolId } = route.source ?? {};
+  return `route=${route.routeId} account=${accountId ?? '-'} pool=${poolId ?? '-'} capacityReservation=${reservationId ?? '-'}`;
+}

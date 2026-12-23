@@ -160,14 +160,22 @@ async function requestToken(
   const unsigned = `${encode(header)}.${encode(claims)}`;
   const signature = sign('sha256', Buffer.from(unsigned), account.key).toString('base64url');
 
-  const call = openCall({ ...ctx, baseUrl: config.tokenUrl ?? TOKEN_AUDIENCE }, config);
+  const assertion = `${unsigned}.${signature}`;
+  const call = openCall(
+    {
+      ...ctx,
+      baseUrl: config.tokenUrl ?? TOKEN_AUDIENCE,
+      credentials: { ...ctx.credentials, assertion },
+    },
+    config,
+  );
   try {
     const response = await call.send('', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-        assertion: `${unsigned}.${signature}`,
+        assertion,
       }).toString(),
     });
     const body = parseJson(await readLimited(response, MAX_JSON_BODY));
@@ -176,7 +184,7 @@ async function requestToken(
     const expiresInS = typeof body.expires_in === 'number' ? body.expires_in : 0;
     return { token: body.access_token, expiresInS };
   } catch (error) {
-    const cause = classify(error, call.deadline);
+    const cause = classify(error, call);
     if (cause.attemptResult === 'aborted') throw cause;
     // Never the customer's fault, and nothing was generated yet.
     throw new UpstreamError('upstream_error', 'The model provider could not be reached.', {

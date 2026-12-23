@@ -97,7 +97,7 @@ export async function openAiMedia(
     if (files.length === 0) throw malformed('no image data');
     return { files, usage: { ...usage, images: files.length }, demo: false };
   } catch (error) {
-    throw classify(error, call.deadline);
+    throw classify(error, call);
   }
 }
 

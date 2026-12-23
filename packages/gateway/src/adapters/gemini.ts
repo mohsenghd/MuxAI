@@ -88,7 +88,7 @@ export async function* geminiChat(
     if (!response.body) throw malformed('empty response body');
     yield* toEvents(response.body, ctx.requestId);
   } catch (error) {
-    yield { type: 'error', error: classify(error, call.deadline) };
+    yield { type: 'error', error: classify(error, call) };
   }
 }
 

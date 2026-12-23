@@ -1,7 +1,8 @@
-import { GatewayError } from '@muxai/contracts';
+import { GatewayError, IDEMPOTENCY_REFUSALS } from '@muxai/contracts';
 import type {
   GatewayErrorCode,
   GatewayErrorDetails,
+  IdempotencyRefusal,
   NormalizedUsage,
   QuotaSignal,
   RouteAttempt,
@@ -81,16 +82,6 @@ export function toUpstreamError(error: unknown): UpstreamError {
 export function toCustomerError(error: UpstreamError): GatewayError {
   return new GatewayError(error.code, error.message, { ...error.details });
 }
-
-export const IDEMPOTENCY_REFUSALS = {
-  /** The first request with this key has not finished. */
-  idempotency_request_in_progress: 409,
-  /** It has finished, or was cut off. It is not run again, and its answer is not stored. */
-  idempotency_request_completed: 409,
-  /** The key belongs to a different request of the workspace. */
-  idempotency_key_reused: 422,
-} as const;
-export type IdempotencyRefusal = keyof typeof IDEMPOTENCY_REFUSALS;
 
 /** A repeated `Idempotency-Key`. Nothing was held, reserved or sent for this request. */
 export class IdempotencyError extends GatewayError {

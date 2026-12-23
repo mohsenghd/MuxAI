@@ -94,7 +94,7 @@ async function* chat(
     if (!response.body) throw malformed('empty response body');
     yield* toEvents(response.body);
   } catch (error) {
-    yield { type: 'error', error: classify(error, call.deadline) };
+    yield { type: 'error', error: classify(error, call) };
   }
 }
 

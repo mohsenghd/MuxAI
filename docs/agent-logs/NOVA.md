@@ -247,3 +247,23 @@ Known limitations: no reasoning capability in the model record; the usage list d
   (`POOL_NOT_AVAILABLE` when gone). `RouteCost.providerId` is filled.
 - Tests: gateway 376; API `test/gateway` 150, `test/supply/routing` 121, `test/limits` 22 passed.
 - Open: retention age needs an environment variable; health port for TERRA is proposed, not built.
+
+## NOVA report — P2-3 credential echo, H9 log fields, reliability port, final charge of duplicates
+
+- P2-3: `packages/gateway/src/secrets.ts`. Every adapter failure leaves through `classify(error, call)`, which masks each word
+  of `detail`, and drops a quota signal's key, that shares a run of 8 characters (any case, also Base64) with the call's
+  credentials, the token fetched for it or the signed assertion. The router repeats it with the attempt's credentials. A usage
+  report whose window or model is named like the credential is refused.
+- H9: attempt, skip and bookkeeping lines carry `route= account= pool= capacityReservation=`.
+- `SUPPLY_RELIABILITY_PORT`: `domains/supply/routing/reliability.service.ts`. Aborted attempts are not counted.
+- `ROUTING_DECISION_RETENTION_DAYS` replaces the constant. `IDEMPOTENCY_REFUSALS`, `IDEMPOTENCY_HEADERS` (http/gateway.ts) and
+  `ROUTING_REFUSAL_CODES` (http/supply.ts) are the published vocabulary.
+- Duplicates read the charge through billing's `REQUEST_CHARGE_PORT`: OPEN -> in progress, UNDER_RECONCILIATION -> no charge
+  header, port absent or request unknown -> `gateway_requests.charged`. It is read after the claim's transaction has ended.
+- A key stays blocked after an operator released a parked hold (the header then says 0).
+- Two API processes, one database, one key: `test/gateway/two-processes.test.ts` (ports 4116, 4118, 4119; builds into
+  `dist-nova-processes` and removes it).
+- Capacity reads are not batched: about 9 queries per account per request, only for strategies that compare capacity. 20
+  parallel clients, p50 of the read: 20 / 43 / 79 / 321 ms with 1 / 5 / 10 / 20 accounts. Cost rates add 2 queries per account
+  for every strategy.
+- Tests: gateway 405; API `test/gateway` 153, `test/supply/routing` 123, `test/limits` 22, supply-log-redaction 7 passed.

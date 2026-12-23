@@ -1,14 +1,13 @@
 // Removes what the gateway keeps for a limited time only.
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import type { Env } from '@muxai/config';
 import { CLOCK, JOB_REGISTRY } from '@muxai/contracts';
 import type { Clock, JobRegistry } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
-import { PROCESS_ROLE, type ProcessRole } from '../../../common/tokens.ts';
+import { ENV, PROCESS_ROLE, type ProcessRole } from '../../../common/tokens.ts';
 
 export const RETENTION_JOB = 'gateway.retention';
 const EVERY_SECONDS = 3_600;
-/** To become configurable: the variable has to be added to `@muxai/config` first. */
-export const DECISION_RETENTION_DAYS = 90;
 const BATCH = 5_000;
 
 @Injectable()
@@ -20,6 +19,7 @@ export class RetentionJob implements OnModuleInit {
     @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
     @Inject(CLOCK) private readonly clock: Clock,
     private readonly prisma: PrismaService,
+    @Inject(ENV) private readonly env: Env,
   ) {}
 
   onModuleInit(): void {
@@ -28,7 +28,7 @@ export class RetentionJob implements OnModuleInit {
     this.jobs.schedule(RETENTION_JOB, EVERY_SECONDS);
   }
 
-  async run(decisionDays = DECISION_RETENTION_DAYS): Promise<void> {
+  async run(decisionDays = this.env.ROUTING_DECISION_RETENTION_DAYS): Promise<void> {
     const now = this.clock.now();
     const { client } = this.prisma;
     const { count: keys } = await client.gatewayIdempotencyKey.deleteMany({

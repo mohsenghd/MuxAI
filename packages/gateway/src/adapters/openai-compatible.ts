@@ -100,7 +100,7 @@ async function* chat(
     }
     yield* eventsFromSse(response.body);
   } catch (error) {
-    yield { type: 'error', error: classify(error, call.deadline) };
+    yield { type: 'error', error: classify(error, call) };
   }
 }
 
@@ -147,7 +147,7 @@ async function embed(
       : null;
     return { embeddings, usage: usage ?? emptyUsage('unknown') };
   } catch (error) {
-    throw classify(error, call.deadline);
+    throw classify(error, call);
   }
 }
 

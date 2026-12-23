@@ -57,7 +57,7 @@ export async function geminiSpeech(
       demo: false,
     };
   } catch (error) {
-    throw classify(error, call.deadline);
+    throw classify(error, call);
   }
 }
 

@@ -3,13 +3,11 @@
 import { randomUUID } from 'node:crypto';
 import { inspect } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Env } from '@muxai/config';
 import { BillingError } from '@muxai/contracts';
+import { ENV } from '../../src/common/tokens.ts';
 import { InterruptedRequestsJob } from '../../src/domains/gateway/jobs/interrupted-requests.job.ts';
-import {
-  DECISION_RETENTION_DAYS,
-  RETENTION_JOB,
-  RetentionJob,
-} from '../../src/domains/gateway/jobs/retention.job.ts';
+import { RETENTION_JOB, RetentionJob } from '../../src/domains/gateway/jobs/retention.job.ts';
 import { canonical } from '../../src/domains/gateway/idempotency.service.ts';
 import { API_KEY, sseFrames, startHarness, waitFor, type Harness } from './harness.ts';
 
@@ -301,7 +299,9 @@ describe('what is stored', () => {
 describe('retention', () => {
   it('removes old decisions, except those an open incident refers to', async () => {
     await h.prisma.$executeRawUnsafe('TRUNCATE supply_routing_decisions, supply_incidents');
-    const old = new Date(Date.now() - (DECISION_RETENTION_DAYS + 1) * 24 * HOUR);
+    const old = new Date(
+      Date.now() - (h.app.get<Env>(ENV).ROUTING_DECISION_RETENTION_DAYS + 1) * 24 * HOUR,
+    );
     const decision = (requestId: string, createdAt: Date) => ({
       requestId,
       workspaceId: 'ws_1',
@@ -361,7 +361,8 @@ describe('retention', () => {
     ] as const) {
       const names: string[] = [];
       const jobs = { register: (name: string) => names.push(name), schedule: () => undefined };
-      new RetentionJob(role as never, jobs as never, null as never, null as never).onModuleInit();
+      const unused = null as never;
+      new RetentionJob(role as never, jobs as never, unused, unused, unused).onModuleInit();
       expect(names).toEqual(expected);
     }
   });

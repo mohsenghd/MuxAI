@@ -67,6 +67,33 @@ import { moneyStringSchema, nonNegativeMoneyStringSchema, usdAmountInputSchema }
 
 const count = z.number().int().nonnegative();
 
+// ---------- Customer API: Idempotency-Key ----------
+/**
+ * `error.code` and HTTP status of the synchronous /v1 and Gemini-compatible POST endpoints for a
+ * repeated `Idempotency-Key`. Nothing was held, sent or charged for the refused request. A key is
+ * free again when its first request was refused or failed with nothing charged and no hold left.
+ */
+export const IDEMPOTENCY_REFUSALS = {
+  /** The first request with this key has not finished. Retry later (`Retry-After`). */
+  idempotency_request_in_progress: 409,
+  /** It has finished, or was cut off. It is not run again, and its answer is not stored. */
+  idempotency_request_completed: 409,
+  /** The key belongs to a different request of the workspace. */
+  idempotency_key_reused: 422,
+} as const;
+export type IdempotencyRefusal = keyof typeof IDEMPOTENCY_REFUSALS;
+
+/** Response headers of these refusals, about the first request. */
+export const IDEMPOTENCY_HEADERS = {
+  requestId: 'x-muxai-original-request-id',
+  status: 'x-muxai-original-status',
+  /**
+   * Integer nano-USD, before any refund. Absent while the charge is not final: the usage is unknown
+   * and an operator has yet to decide. Absent never means free.
+   */
+  chargeNanoUsd: 'x-muxai-original-charge-nano-usd',
+} as const;
+
 // ---------- Customer models ----------
 export const unitPricesDtoSchema = z.object({
   /** USD per 1,000,000 tokens. */

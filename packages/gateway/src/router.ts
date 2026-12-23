@@ -24,6 +24,7 @@ import { missingCapability } from './requirements.ts';
 import type { CapabilityName } from './requirements.ts';
 import { MemoryRouteStateStore } from './route-state.ts';
 import type { RouteLease, RouteOutcome, RouteStateStore } from './route-state.ts';
+import { withoutSecrets } from './secrets.ts';
 import { supplyRejection } from './supply/eligibility.ts';
 import type { AttachedSupply, SupplyCriteria, SupplyRejection } from './supply/eligibility.ts';
 import { admitSource, RefusedScopes, settleCapacity, SHORTAGES } from './supply/execution.ts';
@@ -361,11 +362,12 @@ async function* run(
     route: RouteCandidate,
     failureClass: SupplyFailureClass,
     failure: UpstreamError | null,
+    reservationId: string | null,
   ): Promise<void> => {
     try {
       await supply?.onFailure?.(route, failureClass, failure);
     } catch (error) {
-      supply?.onError?.(route, 'record the failure', error);
+      supply?.onError?.(route, 'record the failure', error, reservationId);
     }
   };
   let queue = [...options.routes];
@@ -430,7 +432,7 @@ async function* run(
             attemptRoutes.set(attempt, route);
             refused.record(route, admission.failureClass, null);
             if (admission.failureClass === 'INVALID_CONFIGURATION')
-              await reportFailure(route, admission.failureClass, null);
+              await reportFailure(route, admission.failureClass, null, admission.reservationId);
           }
           continue;
         }
@@ -454,6 +456,9 @@ async function* run(
       let contentStarted = false;
       let finish: FinishReason | null = null;
       let failure: UpstreamError | null = null;
+      // Our adapters do this themselves; an attempt's credentials end here whatever the adapter.
+      const cleared = (error: unknown): UpstreamError =>
+        withoutSecrets(toUpstreamError(error), Object.values(credentials));
 
       try {
         iterator = open(adapter, {
@@ -503,7 +508,7 @@ async function* run(
           if (step.done) break;
           const event = step.value;
           if (event.type === 'error') {
-            failure = toUpstreamError(event.error);
+            failure = cleared(event.error);
             break;
           }
           if (event.type === 'usage') {
@@ -533,7 +538,7 @@ async function* run(
           );
         }
       } catch (error) {
-        failure = toUpstreamError(error);
+        failure = cleared(error);
       } finally {
         attempt.totalMs = elapsed();
         controller.abort();
@@ -571,7 +576,7 @@ async function* run(
           });
           if (failureClass) {
             refused.record(route, failureClass, failure);
-            await reportFailure(route, failureClass, failure);
+            await reportFailure(route, failureClass, failure, reservationId);
           }
         }
       }

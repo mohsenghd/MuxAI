@@ -127,7 +127,7 @@ async function get(
   try {
     return await call.send('/models', { headers: { authorization: 'Bearer secret' } });
   } catch (error) {
-    return classify(error, call.deadline);
+    return classify(error, call);
   }
 }
 const REFUSED = {

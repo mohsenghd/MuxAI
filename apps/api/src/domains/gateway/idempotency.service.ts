@@ -3,21 +3,28 @@
 // after a crash. Neither the key, the body nor the answer is stored: only hashes and the request ID.
 import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import type { FastifyReply } from 'fastify';
-import { CLOCK, GatewayError, principalActor, REQUEST_ID_HEADER } from '@muxai/contracts';
+import {
+  CLOCK,
+  GatewayError,
+  IDEMPOTENCY_HEADERS,
+  principalActor,
+  REQUEST_ID_HEADER,
+} from '@muxai/contracts';
 import type { Clock, Principal } from '@muxai/contracts';
 import type { GatewayRequest, Prisma } from '@muxai/database';
 import { IdempotencyError } from '@muxai/gateway';
 import { PrismaService } from '../../common/prisma.service.ts';
+import {
+  optionalPort,
+  REQUEST_CHARGE_PORT,
+  type RequestChargePort,
+} from '../billing/gateway-ports.ts';
 
 const TTL_MS = 24 * 3_600_000;
 /** The rule of `POST /v1/batches`. */
 const KEY = /^[\x21-\x7e]{1,255}$/;
-
-export const ORIGINAL_REQUEST_HEADER = 'x-muxai-original-request-id';
-export const ORIGINAL_STATUS_HEADER = 'x-muxai-original-status';
-/** Whole nano-USD. Absent while the charge is not final. */
-export const ORIGINAL_CHARGE_HEADER = 'x-muxai-original-charge-nano-usd';
 
 export interface IdempotencyKey {
   workspaceId: string;
@@ -64,22 +71,31 @@ export const canonical = (body: unknown): string =>
       : value,
   ) ?? '';
 
+/** Another request holds the key. What to answer is found out after the transaction has ended. */
+export class KeyTakenError extends Error {}
+
 @Injectable()
 export class IdempotencyService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(CLOCK) private readonly clock: Clock,
+    private readonly modules: ModuleRef,
   ) {}
 
   /** Answers a duplicate before it costs anything. Passing is no promise: `claim` decides. */
   async refuseDuplicate(key: IdempotencyKey): Promise<void> {
-    const refusal = await this.refusalOf(this.prisma.client, key);
+    const refusal = await this.refusalOf(key);
     if (refusal) throw refusal;
+  }
+
+  /** After a `KeyTakenError`, outside its transaction. */
+  async refuseTaken(key: IdempotencyKey): Promise<never> {
+    throw (await this.refusalOf(key)) ?? inProgress(null);
   }
 
   /**
    * Takes the key for `requestId`, in the transaction that opens its record. Of any number of
-   * requests at the same time one gets it; the others wait for it here and are then refused.
+   * requests at the same time one gets it; the others wait for it here and get `KeyTakenError`.
    *
    * A key is free again when it has expired, or when the first request ended without delivering
    * anything and without costing anything, now or later: then repeating it is what the caller wants.
@@ -102,14 +118,15 @@ export class IdempotencyService {
                                   OR (r.status = 'FAILED'
                                       AND (r.settlement IN ('NONE', 'RELEASED')
                                            OR (r.settlement = 'SETTLED' AND r.charged = 0))))))`;
-    if (taken === 1) return;
-    throw (await this.refusalOf(tx, key)) ?? inProgress(null);
+    if (taken !== 1) throw new KeyTakenError();
   }
 
-  private async refusalOf(
-    db: Pick<Tx, 'gatewayIdempotencyKey' | 'gatewayRequest'>,
-    { workspaceId, hash, fingerprint }: IdempotencyKey,
-  ): Promise<IdempotencyError | null> {
+  private async refusalOf({
+    workspaceId,
+    hash,
+    fingerprint,
+  }: IdempotencyKey): Promise<IdempotencyError | null> {
+    const db = this.prisma.client;
     const stored = await db.gatewayIdempotencyKey.findUnique({
       where: { workspaceId_keyHash: { workspaceId, keyHash: hash } },
     });
@@ -128,7 +145,13 @@ export class IdempotencyService {
     if (isFree(first)) return null;
     // Its charge is confirmed within moments, or repeated by a job when billing was not reachable.
     if (first.status === 'PENDING' || first.settlement === 'HELD') return inProgress(first.id);
-    return finished(first);
+    // Billing knows more than the copy made at settlement: an operator may have decided since.
+    const charges = optionalPort<RequestChargePort>(this.modules, REQUEST_CHARGE_PORT);
+    const charge = await charges?.find(workspaceId, first.id);
+    if (!charge) return finished(first);
+    if (charge.state === 'OPEN') return inProgress(first.id);
+    const { state, charged } = charge;
+    return finished({ ...first, charged: state === 'UNDER_RECONCILIATION' ? null : charged });
   }
 }
 
@@ -144,7 +167,7 @@ const inProgress = (requestId: string | null): IdempotencyError =>
   new IdempotencyError(
     'idempotency_request_in_progress',
     'A request with this key is still running. Nothing was started for this one.',
-    requestId ? { [ORIGINAL_REQUEST_HEADER]: requestId } : {},
+    requestId ? { [IDEMPOTENCY_HEADERS.requestId]: requestId } : {},
   );
 
 const OUTCOMES: Partial<Record<GatewayRequest['status'], string>> = {
@@ -163,9 +186,9 @@ function finished({ id, status, charged }: FirstRequest): IdempotencyError {
       `It is not run again and nothing was charged for this one. Answers are not stored. Request ID: ${id}.`,
     {
       [REQUEST_ID_HEADER]: id,
-      [ORIGINAL_REQUEST_HEADER]: id,
-      [ORIGINAL_STATUS_HEADER]: status.toLowerCase(),
-      ...(charged === null ? {} : { [ORIGINAL_CHARGE_HEADER]: String(charged) }),
+      [IDEMPOTENCY_HEADERS.requestId]: id,
+      [IDEMPOTENCY_HEADERS.status]: status.toLowerCase(),
+      ...(charged === null ? {} : { [IDEMPOTENCY_HEADERS.chargeNanoUsd]: String(charged) }),
     },
   );
 }

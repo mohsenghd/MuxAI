@@ -69,7 +69,7 @@ import {
   type RequestDescription,
 } from './request-log.service.ts';
 import { RouteStateService } from './state/route-state.service.ts';
-import { SupplyAttemptsService } from './supply/supply-attempts.service.ts';
+import { describeSource, SupplyAttemptsService } from './supply/supply-attempts.service.ts';
 import { RoutingDecisionsService } from './supply/routing-decisions.service.ts';
 import {
   appliedPolicies,
@@ -463,8 +463,12 @@ export class OrchestratorService {
             errorCode: error.code,
             ...(error.detail === undefined ? {} : { errorDetail: error.detail }),
           });
+          const route = execution.routes.get(attempt);
+          const source = route?.source?.accountId
+            ? describeSource(route, attempt.capacityReservationId)
+            : `route=${attempt.routeId}`;
           this.logger.warn(
-            `request=${requestId} route=${attempt.routeId} attempt ${attempt.result}: ${error.code} ${error.detail ?? ''}`.trim(),
+            `request=${requestId} ${source} attempt ${attempt.result}: ${error.code} ${error.detail ?? ''}`.trim(),
           );
         },
       });

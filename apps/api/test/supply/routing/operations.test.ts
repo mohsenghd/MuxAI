@@ -1,7 +1,8 @@
 // What operators see and do: decisions, simulator, preview, incidents, health, and the free checks.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SUPPLY_CONNECTION_PORT } from '@muxai/contracts';
+import { Logger } from '@nestjs/common';
+import { SUPPLY_CONNECTION_PORT, SUPPLY_RELIABILITY_PORT } from '@muxai/contracts';
 import type {
   GatewayHealthDto,
   RoutingDecisionDto,
@@ -11,8 +12,10 @@ import type {
   RoutingPreviewDto,
   SupplyConnectionPort,
   SupplyIncidentDto,
+  SupplyReliabilityPort,
   SupplySourceHealthDto,
 } from '@muxai/contracts';
+import type { GatewayAttemptResult } from '@muxai/database';
 import { SYNTHETIC_PROVIDER } from '@muxai/gateway';
 import { GatewayJobsService } from '../../../src/domains/gateway/jobs/gateway-jobs.service.ts';
 import { InterruptedRequestsJob } from '../../../src/domains/gateway/jobs/interrupted-requests.job.ts';
@@ -52,6 +55,172 @@ const health = async (accountId: string) =>
   (await ok<SupplySourceHealthDto[]>('GET', '/supply/health')).find(
     (source) => source.accountId === accountId,
   );
+
+describe('reliability for procurement', () => {
+  const HOUR = 3_600_000;
+  const now = Date.UTC(2026, 5, 15, 12);
+  const at = (hours: number) => new Date(now + hours * HOUR);
+  const seen = async (
+    accountId: string,
+    rows: { hours: number; result?: GatewayAttemptResult; ms?: number; failureClass?: string }[],
+  ) => {
+    for (const { hours, result = 'success', ms = 100, failureClass } of rows) {
+      const requestId = randomUUID();
+      await s.h.prisma.gatewayRequest.create({
+        data: {
+          id: requestId,
+          workspaceId: 'ws_1',
+          modelId: MODEL,
+          principalKind: 'apiKey',
+          dialect: 'openai_chat',
+          surface: 'api',
+          funding: 'credits',
+          stream: false,
+          createdAt: at(hours),
+        },
+      });
+      await s.h.prisma.gatewayAttempt.create({
+        data: {
+          requestId,
+          sequence: 0,
+          routeId: 'r',
+          providerId: 'p',
+          upstreamModel: 'm',
+          startedAt: at(hours),
+          totalMs: ms,
+          result,
+          reachedProvider: true,
+          supplyAccountId: accountId,
+          failureClass: failureClass ?? null,
+        },
+      });
+    }
+  };
+  const read = (accountIds: string[], from = -24, to = 0) =>
+    s.h.app
+      .get<SupplyReliabilityPort>(SUPPLY_RELIABILITY_PORT)
+      .reliability({ accountIds, from: at(from), to: at(to) });
+
+  it('measures the range, and the last success and failure however old they are', async () => {
+    await seen('busy', [
+      { hours: -48, result: 'error', failureClass: 'AUTHENTICATION' },
+      { hours: -24, ms: 100 },
+      { hours: -3, ms: 301 },
+      { hours: -2, result: 'timeout', ms: 9_000, failureClass: 'NETWORK_TIMEOUT' },
+      { hours: -1, result: 'aborted', ms: 9_000 },
+      // The end of the range is not part of it.
+      { hours: 0, result: 'error', failureClass: 'POLICY_RESTRICTION' },
+    ]);
+    await seen('quiet', [{ hours: -90 }]);
+    await seen('other', [{ hours: -1 }]);
+    await s.h.prisma.supplyIncident.createMany({
+      data: (['OPEN', 'ACKNOWLEDGED', 'RESOLVED'] as const).map((status) => ({
+        accountId: 'busy',
+        failureClass: 'AUTHENTICATION',
+        code: 'x',
+        detail: 'x',
+        status,
+        openedAt: at(-2),
+        lastSeenAt: at(-2),
+        ...(status === 'RESOLVED'
+          ? { resolvedAt: at(-1), resolvedByUserId: 'u' }
+          : { openKey: status }),
+        ...(status === 'ACKNOWLEDGED' ? { acknowledgedAt: at(-1), acknowledgedByUserId: 'u' } : {}),
+      })),
+    });
+    const result = await read(['busy', 'quiet', 'never', 'busy']);
+    expect([...result.keys()].sort()).toEqual(['busy', 'quiet']);
+    expect(result.get('busy')).toEqual({
+      attempts: 3,
+      failures: 1,
+      errorRateBps: 3_333,
+      averageLatencyMs: 201,
+      lastSuccessAt: at(-3).toISOString(),
+      lastFailureClass: 'NETWORK_TIMEOUT',
+      openIncidents: 2,
+    });
+    expect(result.get('quiet')).toEqual({
+      attempts: 0,
+      failures: 0,
+      errorRateBps: null,
+      averageLatencyMs: null,
+      lastSuccessAt: at(-90).toISOString(),
+      lastFailureClass: null,
+      openIncidents: 0,
+    });
+    expect((await read(['busy'], -72, -24)).get('busy')).toMatchObject({
+      attempts: 1,
+      errorRateBps: 10_000,
+      lastSuccessAt: null,
+      lastFailureClass: 'AUTHENTICATION',
+    });
+    expect(await read([])).toEqual(new Map());
+  });
+});
+
+describe('log lines of the attempts on an account', () => {
+  it('name request, account, pool and capacity reservation', async () => {
+    const lines: string[] = [];
+    const spies = (['warn', 'error'] as const).map((level) =>
+      vi.spyOn(Logger.prototype, level).mockImplementation((line: unknown) => {
+        lines.push(String(line));
+      }),
+    );
+    try {
+      await s.members({ a: {} });
+      await s.control.faults({ accountId: 'a', serverError: 503 });
+      const res = await chat();
+      const attempts = await s.attempts(idOf(res));
+      expect(attempts.length).toBeGreaterThan(0);
+      for (const { capacityReservationId } of attempts) {
+        expect(capacityReservationId).toBeTruthy();
+        expect(lines).toContainEqual(
+          expect.stringMatching(
+            new RegExp(
+              `^request=${idOf(res)} route=\\S+ account=a pool=pool_1 capacityReservation=${capacityReservationId} attempt error: upstream_error HTTP 503`,
+            ),
+          ),
+        );
+      }
+
+      lines.length = 0;
+      await s.control.faults({});
+      await s.h.resetRedis();
+      const { settle } = s.capacity.port;
+      s.capacity.port.settle = async () => {
+        throw new Error('database gone');
+      };
+      try {
+        const served = await chat();
+        const [attempt] = await s.attempts(idOf(served));
+        expect(
+          lines.find((line) =>
+            line.startsWith(
+              `request=${idOf(served)} route=${attempt!.routeId} account=a pool=pool_1 capacityReservation=${attempt!.capacityReservationId} could not settle capacity`,
+            ),
+          ),
+        ).toBeDefined();
+      } finally {
+        s.capacity.port.settle = settle!;
+      }
+
+      lines.length = 0;
+      s.capacity.refuse.set('a', 'quota_stale');
+      const refused = await chat();
+      expect(lines).toContainEqual(
+        expect.stringMatching(
+          new RegExp(
+            `^request=${idOf(refused)} route=\\S+ account=a pool=pool_1 capacityReservation=- skipped: quota_stale$`,
+          ),
+        ),
+      );
+      const key = s.directory.keys.get('a')!;
+      expect(lines.some((line) => line.includes(key))).toBe(false);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});
 
 describe('decisions', () => {
   it('stores for every request who was asked, who was refused and why', async () => {

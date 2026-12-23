@@ -26,7 +26,12 @@ export interface SupplyExecution {
   /** Repeats the eligibility check right before an attempt. A rejection counts as refused. */
   recheck?(route: RouteCandidate): Promise<SupplyRejection | null>;
   /** The source was passed over without an attempt. */
-  onRefused?(route: RouteCandidate, reason: string, clause?: string): void;
+  onRefused?(
+    route: RouteCandidate,
+    reason: string,
+    clause?: string,
+    reservationId?: string | null,
+  ): void;
   /** After settlement. Holds, suspension and incidents; awaited, so the next request sees them. */
   onFailure?(
     route: RouteCandidate,
@@ -34,7 +39,12 @@ export interface SupplyExecution {
     failure: UpstreamError | null,
   ): Promise<void>;
   /** Something of the bookkeeping failed; the request goes on. */
-  onError?(route: RouteCandidate, what: string, error: unknown): void;
+  onError?(
+    route: RouteCandidate,
+    what: string,
+    error: unknown,
+    reservationId?: string | null,
+  ): void;
 }
 
 export type CapacitySource = SupplySourceRef & { accountId: string };
@@ -100,9 +110,9 @@ export async function admitSource(
       });
       return { kind: 'aborted' };
     }
-    supply.onRefused?.(route, 'reservation_expired');
+    supply.onRefused?.(route, 'reservation_expired', undefined, reservationId);
   } catch (error) {
-    supply.onError?.(route, 'admit the attempt', error);
+    supply.onError?.(route, 'admit the attempt', error, reservationId);
   }
   if (reservationId !== null) {
     await releaseCapacity(route, supply, reservationId, 'nothing was dispatched');
@@ -117,6 +127,7 @@ async function insist(
   route: RouteCandidate,
   supply: SupplyExecution,
   what: string,
+  reservationId: string,
   action: () => Promise<unknown>,
 ): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
@@ -127,7 +138,7 @@ async function insist(
       const delay = RETRY_DELAYS_MS[attempt];
       if (delay === undefined) {
         // The reservation expires; the engine's sweeper then releases or reconciles it.
-        supply.onError?.(route, what, error);
+        supply.onError?.(route, what, error, reservationId);
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, delay));
@@ -139,7 +150,10 @@ export const settleCapacity = (
   route: RouteCandidate,
   supply: SupplyExecution,
   input: CapacitySettleInput,
-): Promise<void> => insist(route, supply, 'settle capacity', () => supply.capacity.settle(input));
+): Promise<void> =>
+  insist(route, supply, 'settle capacity', input.reservationId, () =>
+    supply.capacity.settle(input),
+  );
 
 const releaseCapacity = (
   route: RouteCandidate,
@@ -147,7 +161,9 @@ const releaseCapacity = (
   reservationId: string,
   reason: string,
 ): Promise<void> =>
-  insist(route, supply, 'release capacity', () => supply.capacity.release(reservationId, reason));
+  insist(route, supply, 'release capacity', reservationId, () =>
+    supply.capacity.release(reservationId, reason),
+  );
 
 /** Classes that may pass within a second; the others are never tried again within a request. */
 const REPEATABLE: readonly SupplyFailureClass[] = ['TEMPORARY_UPSTREAM', 'NETWORK_TIMEOUT'];

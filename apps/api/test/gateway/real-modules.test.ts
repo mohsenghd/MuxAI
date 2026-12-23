@@ -1,11 +1,11 @@
 // The gateway against the real identity and billing domains: nothing is faked except the supplier.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { Redis } from 'ioredis';
 import { loadEnv } from '@muxai/config';
-import { CLOCK, GATEWAY_CLIENT, ROUTE_COST_PORT } from '@muxai/contracts';
+import { CLOCK, emptyUsage, GATEWAY_CLIENT, ROUTE_COST_PORT } from '@muxai/contracts';
 import type {
   CanonicalMediaRequest,
   CanonicalStreamEvent,
@@ -22,6 +22,9 @@ import { AppModule } from '../../src/app.module.ts';
 import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
 import { PrismaService } from '../../src/common/prisma.service.ts';
 import { ENV, REDIS } from '../../src/common/tokens.ts';
+import { ReservationsService } from '../../src/domains/billing/charging/reservations.service.ts';
+import { RequestChargeService } from '../../src/domains/billing/charging/request-charge.service.ts';
+import type { RequestCharge } from '../../src/domains/billing/gateway-ports.ts';
 import { ReconciliationService } from '../../src/domains/billing/ledger/reconciliation.service.ts';
 import { PaymentsService } from '../../src/domains/billing/payments/payments.service.ts';
 import { PricingService } from '../../src/domains/billing/pricing/pricing.service.ts';
@@ -546,6 +549,104 @@ describe('Idempotency-Key with real billing', () => {
       expect(await reservationsOf(t)).toHaveLength(3);
     } finally {
       await timeout(firstContentTimeoutMs);
+      await app.get<Redis>(REDIS).del(`gw:rt:${LARGE.routeId}`, `gw:cc:${LARGE.routeId}`);
+    }
+    await expectBalanced();
+  });
+});
+
+describe('the charge of a duplicate is the one billing knows', () => {
+  const keyed = (t: Tenant, key: string, content = 'Hello') =>
+    send(
+      t,
+      '/v1/chat/completions',
+      { model: LARGE.id, max_tokens: 200, messages: [{ role: 'user', content }] },
+      { authorization: `Bearer ${t.key.secret}`, 'idempotency-key': key },
+    );
+  const CHARGE = 'x-muxai-original-charge-nano-usd';
+  const codeOf = (res: Awaited<ReturnType<typeof keyed>>) =>
+    res.json<{ error: { code: string } }>().error.code;
+
+  it('for each state of the hold', async () => {
+    const t = await tenant(100);
+    const key = randomUUID();
+    const first = await keyed(t, key);
+    const requestId = String(first.headers['x-request-id']);
+    const [record] = await recordsOf(t);
+    const find = vi.spyOn(app.get(RequestChargeService), 'find');
+    const during = async (charge: Omit<RequestCharge, 'requestId'> | null) => {
+      find.mockResolvedValueOnce(charge && { requestId, ...charge });
+      return keyed(t, key);
+    };
+    try {
+      const open = await during({ state: 'OPEN', charged: null });
+      expect([open.statusCode, codeOf(open)]).toEqual([409, 'idempotency_request_in_progress']);
+      expect(open.headers).toMatchObject({
+        'retry-after': '1',
+        'x-muxai-original-request-id': requestId,
+      });
+      expect(open.headers).not.toHaveProperty(CHARGE);
+      expect(find).toHaveBeenLastCalledWith(t.workspaceId, requestId);
+
+      const undecided = await during({ state: 'UNDER_RECONCILIATION', charged: null });
+      expect(codeOf(undecided)).toBe('idempotency_request_completed');
+      expect(undecided.headers).not.toHaveProperty(CHARGE);
+      expect(undecided.payload).toContain('not final yet');
+
+      const settled = await during({ state: 'SETTLED', charged: 123n });
+      expect(settled.headers[CHARGE]).toBe('123');
+      expect((await during({ state: 'RELEASED', charged: 0n })).headers[CHARGE]).toBe('0');
+      // Billing does not know the request: the copy of the gateway counts.
+      expect((await during(null)).headers[CHARGE]).toBe(String(record?.charged));
+    } finally {
+      find.mockRestore();
+    }
+    expect((await keyed(t, key)).headers[CHARGE]).toBe(String(record?.charged));
+    expect(await recordsOf(t)).toHaveLength(1);
+  });
+
+  it('after an operator has decided about a parked hold', async () => {
+    const t = await tenant(100);
+    const where = { id: LARGE.routeId };
+    const { firstContentTimeoutMs } = await db.providerRoute.findUniqueOrThrow({ where });
+    const operator = { ...t.admin, isPlatformOperator: true };
+    const usage = { ...emptyUsage('provider'), inputTokens: 100, outputTokens: 50, requests: 1 };
+    try {
+      for (const action of ['settle', 'release'] as const) {
+        await db.providerRoute.update({ where, data: { firstContentTimeoutMs: 200 } });
+        const key = randomUUID();
+        const silent = 'Hi [[demo:timeout]]';
+        const res = await keyed(t, key, silent);
+        expect(res.statusCode).toBe(504);
+        const requestId = String(res.headers['x-request-id']);
+        const parked = await keyed(t, key, silent);
+        expect(parked.statusCode).toBe(409);
+        expect(parked.headers).not.toHaveProperty(CHARGE);
+
+        const hold = await db.reservation.findFirstOrThrow({
+          where: { workspaceId: t.workspaceId, status: 'RECONCILE' },
+        });
+        await app
+          .get(ReservationsService)
+          .resolveHold(
+            operator,
+            hold.id,
+            action === 'settle'
+              ? { action, usage, supplierCost: null, reason: 'the provider reported this usage' }
+              : { action, supplierCost: null, reason: 'the provider did nothing' },
+          );
+        const { charged } = await db.reservation.findUniqueOrThrow({ where: { id: hold.id } });
+        if (action === 'settle') expect(charged).toBeGreaterThan(0n);
+        const decided = await keyed(t, key, silent);
+        expect(decided.statusCode).toBe(409);
+        expect(decided.headers).toMatchObject({
+          'x-muxai-original-request-id': requestId,
+          [CHARGE]: String(action === 'settle' ? charged : 0n),
+        });
+        await app.get<Redis>(REDIS).del(`gw:rt:${LARGE.routeId}`, `gw:cc:${LARGE.routeId}`);
+      }
+    } finally {
+      await db.providerRoute.update({ where, data: { firstContentTimeoutMs } });
       await app.get<Redis>(REDIS).del(`gw:rt:${LARGE.routeId}`, `gw:cc:${LARGE.routeId}`);
     }
     await expectBalanced();

@@ -38,6 +38,8 @@ export interface MockUpstream {
   requests: RecordedRequest[];
   /** Queue the response of the next request. Without one the server answers 500. */
   enqueue(response: MockResponse): void;
+  /** Drop the queued responses that nobody asked for. */
+  discard(): void;
   close(): Promise<void>;
 }
 
@@ -147,6 +149,7 @@ export async function startMockUpstream(port = 0): Promise<MockUpstream> {
     baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
     requests,
     enqueue: (response) => void queue.push(response),
+    discard: () => void queue.splice(0),
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());

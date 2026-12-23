@@ -27,6 +27,7 @@ import {
 import type { HttpAdapterConfig } from '../adapters/http.ts';
 import { createOpenAiCompatibleAdapter } from '../adapters/openai-compatible.ts';
 import { toUpstreamError, UpstreamError } from '../errors.ts';
+import { carriesSecret } from '../secrets.ts';
 import { classifyByStatus } from './supply-adapter.ts';
 import type { ConnectionCheck } from './supply-adapter.ts';
 
@@ -130,7 +131,7 @@ async function getJson(
     const response = await call.send(path, { headers: authorization(ctx) });
     return parseJson(await readLimited(response, MAX_JSON_BODY));
   } catch (error) {
-    throw classify(error, call.deadline);
+    throw classify(error, call);
   }
 }
 
@@ -178,15 +179,19 @@ async function quotaSnapshot(
     value: {
       source: 'supplier',
       reportedAt,
-      windows: (body.windows as unknown[]).map(windowOf),
+      windows: (body.windows as unknown[]).map((raw) => windowOf(raw, ctx)),
     },
   };
 }
 
 /** A report that cannot be read exactly is refused as a whole: half a quota would mislead. */
-function windowOf(raw: unknown): SupplierQuotaWindowReport {
+function windowOf(raw: unknown, ctx: UpstreamContext): SupplierQuotaWindowReport {
   if (!isRecord(raw) || typeof raw.key !== 'string' || !isUnit(raw.unit))
     throw malformed('usage window without key or unit');
+  const model = typeof raw.model === 'string' ? raw.model : null;
+  const secrets = Object.values(ctx.credentials);
+  if (carriesSecret(raw.key, secrets) || (model !== null && carriesSecret(model, secrets)))
+    throw malformed('usage window named like a credential');
   const consumed = amountOf(raw.consumed);
   const allowance = raw.allowance === null ? null : amountOf(raw.allowance);
   if (consumed === null || (allowance === null && raw.allowance !== null))
@@ -198,7 +203,7 @@ function windowOf(raw: unknown): SupplierQuotaWindowReport {
     consumed,
     resetsAt: isoOrNull(raw.resetsAt),
     shared: raw.shared === true,
-    ...(typeof raw.model === 'string' ? { model: raw.model } : {}),
+    ...(model === null ? {} : { model }),
   };
 }
 
