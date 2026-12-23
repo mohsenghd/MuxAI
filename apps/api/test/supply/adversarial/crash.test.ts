@@ -16,7 +16,7 @@ import { GatewayJobsService } from '../../../src/domains/gateway/jobs/gateway-jo
 import { InterruptedRequestsJob } from '../../../src/domains/gateway/jobs/interrupted-requests.job.ts';
 import { CapacityReservationsService } from '../../../src/domains/supply/capacity/capacity-reservations.service.ts';
 import { plainRoute, type PlainRoute } from './plain-route.ts';
-import { chatBody, World, type Customer } from './world.ts';
+import { chatBody, DAY, World, type Customer } from './world.ts';
 
 const API_DIR = path.resolve(import.meta.dirname, '../../..');
 /** Its own build and port, so that two runs of this suite never meet. */
@@ -159,10 +159,13 @@ const send = (key: string, extra: object = {}): Promise<Response> =>
 
 type Order = 'capacity first' | 'billing first';
 
+const HOUR = 3_600_000;
+const RECOVERY_AFTER = 3 * HOUR;
+
 /** What a worker does by itself once the holds have expired; twice, as schedules repeat. */
 async function recover(order: Order): Promise<void> {
   const { app, clock } = w.t;
-  clock.advance(3 * 3_600_000);
+  clock.advance(RECOVERY_AFTER);
   const sweepers = [
     () => app.get(CapacityReservationsService).sweepExpired(),
     () => app.get(ReservationsService).sweepExpired(),
@@ -309,13 +312,33 @@ const STEPS: Step[] = [
   },
 ];
 
-describe.each<Order>(['capacity first', 'billing first'])('recovery, %s', (order) => {
-  it.each(STEPS)(
+/**
+ * Where the recovery meets the quota window of the killed request. The window is anchored to the
+ * start of each test, so that the time of day decides nothing.
+ */
+const WINDOWS = {
+  'in the same window': { endsIn: 23 * HOUR, steps: STEPS },
+  'in the next window': { endsIn: HOUR, steps: STEPS.filter((step) => step.capacity.length > 0) },
+};
+type Meeting = keyof typeof WINDOWS;
+
+describe.each<[Order, Meeting]>([
+  ['capacity first', 'in the same window'],
+  ['billing first', 'in the same window'],
+  ['capacity first', 'in the next window'],
+  ['billing first', 'in the next window'],
+])('recovery, %s, %s', (order, meeting) => {
+  const { endsIn, steps } = WINDOWS[meeting];
+  it.each(steps)(
     'killed $name',
     async (step) => {
       const { db, app } = w.t;
       customer = await w.customer();
-      const supply = await w.supply(customer, 1);
+      const anchorAt = new Date(w.t.clock.now().getTime() + endsIn - DAY).toISOString();
+      const daily = { kind: 'FIXED', seconds: DAY / 1_000, anchorAt };
+      const supply = await w.supply(customer, 1, {
+        quota: [{ allowance: '100', extra: { window: daily } }],
+      });
       ({ accounts } = supply);
       const [accountId = ''] = accounts;
       const wallet = () =>
@@ -361,6 +384,7 @@ describe.each<Order>(['capacity first', 'billing first'])('recovery, %s', (order
       await answer;
       await w.control.faults({});
 
+      const killedAt = w.t.clock.now();
       await recover(order);
 
       expect(await served(step.plain ?? false)).toBe(step.supplierAccepts);
@@ -380,9 +404,33 @@ describe.each<Order>(['capacity first', 'billing first'])('recovery, %s', (order
       expect(await charges()).toBe(step.charges);
 
       const consumed = step.plain ? 0n : BigInt(step.counted ?? step.supplierAccepts);
-      // What the supplier counted, we counted: at least once, and with nothing left reserved.
-      const window = (await w.capacity.availability(accounts)).get(accountId)?.windows[0];
-      expect(window).toMatchObject({ consumed, reserved: 0n });
+      // What the supplier counted, we counted: at least once, and with nothing left reserved in any
+      // window, the current one or an earlier one.
+      const windows = await db.supplyQuotaWindow.findMany({
+        where: { definition: { scopeId: accountId } },
+      });
+      expect(windows.map((window) => window.reserved)).toEqual(windows.map(() => 0n));
+      expect(windows.reduce((sum, window) => sum + window.consumed, 0n)).toBe(consumed);
+      const covers = (window: { startsAt: Date; endsAt: Date | null }, moment: Date) =>
+        window.startsAt <= moment && moment < window.endsAt!;
+      const counted = windows.filter((window) => window.consumed > 0n);
+      if (consumed > 0n) {
+        // In the window of the moment it was counted: before the process died, or by the recovery.
+        const { countedAt, countedWindowId } =
+          await db.supplyCapacityReservationHold.findFirstOrThrow({
+            where: { reservationId: reservations[0]!.id },
+          });
+        expect(counted.map((window) => window.id)).toEqual([countedWindowId]);
+        expect(covers(counted[0]!, countedAt!)).toBe(true);
+        expect(countedAt! < killedAt).toBe(step.capacity[0] === 'SETTLED');
+      }
+      // What everybody is told is the window of now, which that may or may not be.
+      const now = w.t.clock.now();
+      const inForce = counted.some((window) => covers(window, now));
+      if (step.capacity[0] === 'SETTLED') expect(inForce).toBe(meeting === 'in the same window');
+      else expect(inForce).toBe(consumed > 0n);
+      const view = (await w.capacity.availability(accounts)).get(accountId)?.windows;
+      expect(view).toMatchObject([{ consumed: inForce ? consumed : 0n, reserved: 0n }]);
       const request = await db.gatewayRequest.findFirstOrThrow({
         where: { workspaceId: customer.workspaceId },
       });

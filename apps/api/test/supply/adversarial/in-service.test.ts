@@ -170,12 +170,11 @@ describe('on the running application', () => {
   });
 
   it('catches up with a quota that came back at the next sweep', async () => {
+    const theirs = { key: 'theirs', unit: 'REQUESTS', kind: 'FIXED', allowance: 1 } as const;
+    // Began a minute ago: the turn of an hour never comes between the two requests.
+    const anchor = new Date(w.t.clock.now().getTime() - 60_000).toISOString();
     const { accounts } = await w.supply(customer, 1, {
-      supplier: {
-        windows: [
-          { key: 'theirs', unit: 'REQUESTS', kind: 'FIXED', allowance: 1, sizeSeconds: 3_600 },
-        ],
-      },
+      supplier: { windows: [{ ...theirs, sizeSeconds: 3_600, anchor }] },
     });
     const id = accounts[0]!;
     expect([await served(), await served()]).toEqual([true, false]);

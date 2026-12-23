@@ -282,3 +282,18 @@
   record is gone when it is released, also without a cost.
 - `beforeEach` also decides open usage. NOT RUN; typecheck, ESLint, Prettier clean.
 - `route-classes.ts`: the eight routes ORION guarded for D33 are class `credential` now (two of them by role). NOT RUN.
+
+## VEGA report — `crash` depended on the time of day (Opus 5.6, claude-opus-5-6), 2026-12-23
+
+- ASTRA's reading confirmed: the account has one FIXED window of 86,400 s anchored at 1970, so it ends at midnight UTC. In the six red cases the
+  unit was in the window of 23 December (`consumed` 1, `reserved` 0, `counted_window_id` is that window); the test read the window of now
+  + 3 h, 24 December. Nothing was lost, the product is right.
+- Now each case anchors its window to its own start: recovery in the same window (24 cases) and in the next one (16, every step with
+  capacity). Asserted over all windows of the account: the total, no reservation in any, the window the unit was counted in, the moment
+  (before the kill for a settlement, during recovery otherwise), and what `availability` says now.
+- Proof without touching the clock: the old assertion added to the new file at one time of day: 24 of 24 green in the same window, the
+  same six red in the next window.
+- `waiting-holds` could see two days shortly before midnight UTC: no case starts there now.
+- Run: `crash` 40 of 40 and `waiting-holds` 7 of 7 (21:45 to 21:48Z), typecheck, ESLint, Prettier clean.
+- Trap: a clock moved forward and then "the current window" is another window from some hour of the day on.
+- `in-service`: the supplier window of "catches up with a quota that came back" is anchored a minute before the case; assertions unchanged. NOT RUN by me.

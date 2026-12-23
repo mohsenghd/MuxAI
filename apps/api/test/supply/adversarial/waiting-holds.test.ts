@@ -54,6 +54,10 @@ beforeAll(async () => {
 // Both events count the whole platform, and other files leave holds and open usage behind.
 beforeEach(async () => {
   t.clock.reset();
+  // The notices belong to a UTC day: no case may start just before the end of one.
+  const now = t.clock.now().getTime();
+  const left = Math.ceil(now / DAY) * DAY - now;
+  if (left < 15 * MINUTE) t.clock.advance(left + MINUTE);
   await t.app.get(BillingJobs).sweepReservations();
   await t.app.get<InProcessEventBus>(EVENT_BUS).drain();
   for (const { id } of await t.db.reservation.findMany({ where: { status: 'RECONCILE' } }))
@@ -175,7 +179,7 @@ it('one notice per side and day, however many runs in however many processes', a
   try {
     await customerHold();
     await capacityHold();
-    other.clock.advance(3 * MINUTE);
+    other.clock.advance(t.clock.now().getTime() - Date.now());
     await Promise.all(Array.from({ length: 10 }, (_, i) => run(i % 2 ? t : other)));
     await customerHold();
     await run();
