@@ -15,7 +15,13 @@ import {
   type UsageRecordDto,
   type WalletDto,
 } from '@muxai/contracts';
-import { Prisma, type LedgerLeg, type LedgerTransaction, type UsageRecord } from '@muxai/database';
+import {
+  Prisma,
+  type LedgerLeg,
+  type LedgerTransaction,
+  type Reservation,
+  type UsageRecord,
+} from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { afterCursor, NEWEST_FIRST, toPage } from '../database.ts';
 import { accountId } from '../ledger/accounts.ts';
@@ -173,6 +179,7 @@ export class WalletReportsService {
         ...createdWithin(query),
         ...afterCursor(query.cursor),
       },
+      include: WITH_HOLD,
       orderBy: NEWEST_FIRST,
       take: query.limit + 1,
     });
@@ -226,7 +233,27 @@ const FUNDING = { WALLET: 'wallet', SUBSCRIPTION: 'subscription' } as const;
 const OUTCOME = { COMPLETED: 'completed', PARTIAL: 'partial', FAILED: 'failed' } as const;
 const SOURCE = { PROVIDER: 'provider', ESTIMATED: 'estimated', UNKNOWN: 'unknown' } as const;
 
-export function toUsageDto(row: UsageRecord): UsageRecordDto {
+export const WITH_HOLD = {
+  reservation: { select: { status: true, amount: true, createdAt: true } },
+} as const;
+export type UsageWithHold = UsageRecord & {
+  reservation: Pick<Reservation, 'status' | 'amount' | 'createdAt'>;
+};
+
+/** The operator's reasons are internal; the customer gets one of two plain ones. */
+function toHold(row: UsageWithHold): UsageRecordDto['hold'] {
+  const { status, amount, createdAt } = row.reservation;
+  if (status !== 'RECONCILE') return null;
+  return {
+    amount: formatNanoUsd(amount),
+    reason: row.reconciliationReasons.includes('PROVIDER_OUTCOME_UNKNOWN')
+      ? 'outcome_unknown'
+      : 'usage_unknown',
+    since: createdAt.toISOString(),
+  };
+}
+
+export function toUsageDto(row: UsageWithHold): UsageRecordDto {
   return {
     id: row.id,
     createdAt: row.createdAt.toISOString(),
@@ -245,5 +272,6 @@ export function toUsageDto(row: UsageRecord): UsageRecordDto {
     priceVersionId: row.priceVersionId,
     discountBps: row.discountBps,
     usageSource: SOURCE[row.usageSource],
+    hold: toHold(row),
   };
 }

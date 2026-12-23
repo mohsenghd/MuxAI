@@ -192,6 +192,20 @@ export const ledgerTransactionDtoSchema = z.object({
 });
 export type LedgerTransactionDto = z.infer<typeof ledgerTransactionDtoSchema>;
 
+/**
+ * Why credit is still held for a finished request. `outcome_unknown`: the answer was cut off or timed
+ * out, and the work may have been done. `usage_unknown`: an answer came without a usable token count.
+ */
+export const usageHoldReasonSchema = z.enum(['outcome_unknown', 'usage_unknown']);
+export type UsageHoldReason = z.infer<typeof usageHoldReasonSchema>;
+export const usageHoldSchema = z.object({
+  /** Still reserved: in the wallet or in the seat's allowance, as `funding` says. */
+  amount: nonNegativeMoneyStringSchema,
+  reason: usageHoldReasonSchema,
+  /** When the credit was set aside, at the start of the request. */
+  since: isoDateTime,
+});
+export type UsageHold = z.infer<typeof usageHoldSchema>;
 export const usageRecordDtoSchema = z.object({
   id: z.string(),
   createdAt: isoDateTime,
@@ -211,6 +225,11 @@ export const usageRecordDtoSchema = z.object({
   /** Volume discount applied to the prices of that version. */
   discountBps: z.number().int(),
   usageSource: z.enum(['provider', 'estimated', 'unknown']),
+  /**
+   * Set while credit is held until an operator has reviewed the request; `charged` is not final then.
+   * null = nothing is held.
+   */
+  hold: usageHoldSchema.nullable().default(null),
 });
 export type UsageRecordDto = z.infer<typeof usageRecordDtoSchema>;
 

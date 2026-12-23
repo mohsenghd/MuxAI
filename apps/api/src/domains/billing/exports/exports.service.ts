@@ -14,13 +14,17 @@ import {
   type ExportKind,
   type SessionPrincipal,
 } from '@muxai/contracts';
-import type { UsageRecord } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { NEWEST_FIRST } from '../database.ts';
 import type { PostedTransaction } from '../ledger/ledger.service.ts';
 import { WITH_PLAN, type PaymentRow } from '../payments/payment-issue.ts';
 import { toPaymentDto } from '../payments/payments.service.ts';
-import { toTransactionDto, toUsageDto } from '../reports/wallet-reports.service.ts';
+import {
+  toTransactionDto,
+  toUsageDto,
+  WITH_HOLD,
+  type UsageWithHold,
+} from '../reports/wallet-reports.service.ts';
 import { csvChunks, type Column } from './csv.ts';
 
 /** Ascending trust: each audience also sees the columns of the ones before it. */
@@ -144,7 +148,11 @@ export class ExportsService {
       chunks = csvChunks(
         visible(USAGE),
         batches((after) =>
-          client.usageRecord.findMany({ where: { AND: [where, after] }, ...page }),
+          client.usageRecord.findMany({
+            where: { AND: [where, after] },
+            include: WITH_HOLD,
+            ...page,
+          }),
         ),
       );
     } else if (kind === 'payments') {
@@ -201,7 +209,7 @@ async function* batches<Row extends Position>(
 
 const usd = (amount: bigint | null) => (amount === null ? null : formatNanoUsd(amount));
 
-const USAGE: ExportColumn<UsageRecord>[] = [
+const USAGE: ExportColumn<UsageWithHold>[] = [
   { header: 'created_at', value: (r) => r.createdAt.toISOString() },
   { header: 'workspace_id', from: 'operator', text: true, value: (r) => r.workspaceId },
   { header: 'request_id', from: 'workspace', text: true, value: (r) => r.requestId },
@@ -218,6 +226,8 @@ const USAGE: ExportColumn<UsageRecord>[] = [
   { header: 'charged_usd', value: (r) => usd(r.charged) },
   { header: 'refunded_usd', value: (r) => usd(r.refunded) },
   { header: 'discount_bps', value: (r) => r.discountBps },
+  { header: 'held_usd', from: 'workspace', value: (r) => toUsageDto(r).hold?.amount ?? null },
+  { header: 'held_reason', from: 'workspace', value: (r) => toUsageDto(r).hold?.reason ?? null },
   { header: 'written_off_usd', from: 'operator', value: (r) => usd(r.writtenOff) },
   { header: 'supplier_cost_usd', from: 'operator', value: (r) => usd(r.supplierCost) },
 ];

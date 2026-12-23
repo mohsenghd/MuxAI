@@ -144,9 +144,23 @@ describe('exports', () => {
       supplierCost: 0n,
       createdAt: new Date(start + Math.floor(i / 7) * 1_000),
     }));
-    // No holds behind them, so foreign keys are off for these two statements.
+    const model = await h.prisma.reservation.findUniqueOrThrow({
+      where: { id: row.reservationId },
+    });
+    const { estimate, ...closed } = model;
+    const reservations = bulk.map(({ reservationId, requestId, createdAt }) => ({
+      ...closed,
+      estimate: estimate as object,
+      id: reservationId,
+      requestId,
+      createdAt,
+      charged: 0n,
+      released: model.amount,
+    }));
+    // Written past the triggers: these requests never moved money.
     await h.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+      await tx.reservation.createMany({ data: reservations });
       await tx.usageRecord.createMany({ data: bulk });
     });
     try {
@@ -162,6 +176,9 @@ describe('exports', () => {
       await h.prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
         await tx.usageRecord.deleteMany({
+          where: { workspaceId: ws, requestId: { startsWith: 'bulk_' } },
+        });
+        await tx.reservation.deleteMany({
           where: { workspaceId: ws, requestId: { startsWith: 'bulk_' } },
         });
       });

@@ -174,3 +174,16 @@ Tests: `test/billing` 213 passed on a database built from the migrations, reconc
 Note for test authors: a volume discount left active raises the minimum public price of every model.
 Revenue over the service period and no double count: `reports/customer-reports.test.ts`,
 "is earned over the service period, and included usage adds cost but no revenue".
+
+## TERRA report — held requests in the usage list
+
+Work completed:
+- `UsageRecordDto.hold` `{ amount, reason, since }`, null for every request without held credit. Filled in
+  `GET /api/billing/usage`; the workspace and operator usage CSV gain `held_usd` and `held_reason`.
+- Reasons for customers: `outcome_unknown`, `usage_unknown`. The operator's internal reasons stay internal.
+- Same marker for allowance-funded requests. No change to `assess()`, no schema change.
+
+Tests: `settlement/held-usage.test.ts`; `test/billing` 219 passed on a migrations database;
+`packages/billing` 47 passed. The export batch test now gives its bulk usage rows real reservations.
+
+Open: an expired hold parked by the sweeper has no usage record, so it is in no usage list.
