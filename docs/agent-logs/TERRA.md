@@ -164,12 +164,13 @@ Work completed:
   operator's financial report.
 - Financial report: tokens per row, volume totals with active workspaces, liabilities per workspace.
 - Route cost port imported from contracts.
-
-- Amount input: every amount a person types accepts one to nine fraction digits and is normalised to
+- Financial report by `route`. Revenue belongs to the serving route, cost and unknown cost to each
+  route that caused it. A row with an unknown cost states no margin (all groupings).
+- Amount input (shared schema of contract 0.1.9): every amount a person types accepts one to nine fraction digits and is normalised to
   nine; a tenth digit, a sign or an exponent is refused. A malformed discount tier now answers 400
   (it was 500). Tests: `pricing/amount-input.test.ts`.
 
-Tests: `test/billing` 210 passed on a database built from the migrations, reconciliation zero.
+Tests: `test/billing` 213 passed on a database built from the migrations, reconciliation zero.
 Note for test authors: a volume discount left active raises the minimum public price of every model.
 Revenue over the service period and no double count: `reports/customer-reports.test.ts`,
 "is earned over the service period, and included usage adds cost but no revenue".

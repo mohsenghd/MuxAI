@@ -1,4 +1,4 @@
-// The financial summary broken down by day, model, supplier or workspace. Rows are computed from
+// The financial summary broken down by day, model, supplier, route or workspace. Rows are computed from
 // usage records, refund transactions and paid terms, and always add up to the summary.
 import { Inject, Injectable } from '@nestjs/common';
 import {
@@ -40,10 +40,16 @@ const NO_TOKENS: TokenTotals = readTokens({
   output: '0',
 });
 
-/** Requests whose supplier served or last failed them; '' when none was tried. */
-const SERVED_BY = Prisma.sql`COALESCE((
-  SELECT a.provider_id FROM usage_attempts a WHERE a.usage_record_id = u.id
+const ATTEMPT_COLUMN = {
+  provider: Prisma.sql`provider_id`,
+  route: Prisma.sql`route_id`,
+};
+/** The supplier or route that served a request or last failed it; '' when none was tried. */
+const servedBy = (column: Prisma.Sql) => Prisma.sql`COALESCE((
+  SELECT a.${column} FROM usage_attempts a WHERE a.usage_record_id = u.id
   ORDER BY (a.result = 'success') DESC, a.position DESC LIMIT 1), '')`;
+const PROVIDER = servedBy(ATTEMPT_COLUMN.provider);
+const ROUTE = servedBy(ATTEMPT_COLUMN.route);
 
 const KEY: Record<ReportGroup, { usage: Prisma.Sql; refund: Prisma.Sql }> = {
   day: {
@@ -52,8 +58,12 @@ const KEY: Record<ReportGroup, { usage: Prisma.Sql; refund: Prisma.Sql }> = {
   },
   model: { usage: Prisma.sql`u.model_id`, refund: Prisma.sql`u.model_id` },
   workspace: { usage: Prisma.sql`u.workspace_id`, refund: Prisma.sql`u.workspace_id` },
-  provider: { usage: SERVED_BY, refund: SERVED_BY },
+  provider: { usage: PROVIDER, refund: PROVIDER },
+  route: { usage: ROUTE, refund: ROUTE },
 };
+
+const byAttempt = (groupBy: ReportGroup): groupBy is 'provider' | 'route' =>
+  groupBy === 'provider' || groupBy === 'route';
 
 @Injectable()
 export class FinancialReportService {
@@ -96,7 +106,7 @@ export class FinancialReportService {
 
     const totals = await this.summary.summarize({ from, to, workspaceIds });
     await this.addUsage(at, groupBy, from, to, workspaceIds);
-    if (groupBy === 'provider') await this.addAttemptCosts(at, from, to, workspaceIds);
+    if (byAttempt(groupBy)) await this.addAttemptCosts(at, groupBy, from, to, workspaceIds);
     const recognizer = await this.summary.recognizer(to, workspaceIds);
     const unallocated = addSubscriptions(at, groupBy, from, to, recognizer);
     if (groupBy === 'workspace') {
@@ -174,6 +184,7 @@ export class FinancialReportService {
       figures.usageRevenue += BigInt(row.paid);
       figures.promoUsage += BigInt(row.promo);
       figures.writtenOff += BigInt(row.writtenOff);
+      if (byAttempt(groupBy)) continue; // see addAttemptCosts
       figures.supplierCost += BigInt(row.cost);
       figures.pending += row.pending;
     }
@@ -181,11 +192,14 @@ export class FinancialReportService {
   }
 
   /**
-   * `addUsage` put the whole cost of a request on the supplier that served it. Move the cost of
-   * failed attempts to the suppliers that caused it.
+   * Cost by the supplier or route that caused it: `addUsage` cannot do this, because a request may
+   * have failed on one before another served it. Attempts of known cost carry their own. The rest of
+   * a request's cost, stated later by an operator, goes to its attempt of unknown cost; so does the
+   * pending mark while nobody has stated it. A stated total below the known attempts replaces them.
    */
   private async addAttemptCosts(
     at: (key: string) => Figures,
+    groupBy: 'provider' | 'route',
     from: Date,
     to: Date,
     workspaceIds: string[] | undefined,
@@ -193,19 +207,39 @@ export class FinancialReportService {
     const only = workspaceIds
       ? Prisma.sql`AND u.workspace_id = ANY(${workspaceIds})`
       : Prisma.empty;
-    const moved = await this.prisma.client.$queryRaw<
-      { servedBy: string; providerId: string; cost: string }[]
-    >`
-      SELECT s.served_by AS "servedBy", a.provider_id AS "providerId", SUM(a.supplier_cost)::text AS cost
-      FROM (SELECT u.id, ${SERVED_BY} AS served_by FROM usage_records u
-            WHERE u.created_at >= ${from} AND u.created_at < ${to} ${only}) s
-      JOIN usage_attempts a ON a.usage_record_id = s.id
-      WHERE a.supplier_cost > 0 AND a.provider_id <> s.served_by
-      GROUP BY 1, 2`;
-    for (const { servedBy, providerId, cost } of moved) {
-      at(servedBy).supplierCost -= BigInt(cost);
-      at(providerId).supplierCost += BigInt(cost);
-    }
+    const column = ATTEMPT_COLUMN[groupBy];
+    const records = Prisma.sql`
+      SELECT r.*, r.total >= r.known AS split FROM (
+        SELECT u.id, ${servedBy(column)} AS served_by, u.supplier_cost IS NULL AS pending,
+               COALESCE(u.supplier_cost, u.known_supplier_cost) AS total,
+               COALESCE((SELECT SUM(a.supplier_cost) FROM usage_attempts a
+                         WHERE a.usage_record_id = u.id), 0) AS known,
+               (SELECT a.${column} FROM usage_attempts a
+                WHERE a.usage_record_id = u.id AND a.supplier_cost IS NULL
+                ORDER BY (a.result = 'success') DESC, a.position DESC LIMIT 1) AS open_attempt
+        FROM usage_records u
+        WHERE u.created_at >= ${from} AND u.created_at < ${to} ${only}) r`;
+    const [costs, pending] = await Promise.all([
+      this.prisma.client.$queryRaw<{ key: string; cost: string }[]>`
+        WITH records AS (${records})
+        SELECT key, SUM(cost)::text AS cost FROM (
+          SELECT a.${column} AS key, a.supplier_cost AS cost
+          FROM records r JOIN usage_attempts a ON a.usage_record_id = r.id
+          WHERE r.split AND a.supplier_cost > 0
+          UNION ALL
+          SELECT COALESCE(r.open_attempt, r.served_by), r.total - CASE WHEN r.split THEN r.known ELSE 0 END
+          FROM records r) parts
+        GROUP BY 1`,
+      this.prisma.client.$queryRaw<{ key: string; records: number }[]>`
+        WITH records AS (${records})
+        SELECT COALESCE(a.${column}, r.served_by) AS key, COUNT(DISTINCT r.id)::int AS records
+        FROM records r
+        LEFT JOIN usage_attempts a ON a.usage_record_id = r.id AND a.supplier_cost IS NULL
+        WHERE r.pending
+        GROUP BY 1`,
+    ]);
+    for (const { key, cost } of costs) at(key).supplierCost += BigInt(cost);
+    for (const row of pending) at(row.key).pending += row.records;
   }
 
   private async volume(from: Date, to: Date, workspaceIds: string[] | undefined) {
@@ -265,7 +299,8 @@ function daysBetween(from: Date, to: Date): [string, Date, Date][] {
 
 function toRow(key: string, label: string, figures: Figures): FinancialReportRow {
   const revenue = figures.usageRevenue + figures.subscriptionRevenue;
-  const margin = grossMarginBps(revenue, figures.supplierCost);
+  // An unknown cost is not zero: no margin is stated for a row that has one.
+  const margin = figures.pending > 0 ? null : grossMarginBps(revenue, figures.supplierCost);
   return {
     key,
     label,

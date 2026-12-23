@@ -129,11 +129,11 @@ import { z } from 'zod';
 import { isoDateTime, pageQuerySchema } from './common.ts';
 import { RATE_LIMIT_WINDOWS } from '../billing.ts';
 import {
-  formatNanoUsd,
   moneyStringSchema,
   nonNegativeMoneyStringSchema,
   parseNanoUsd,
-  usdDecimalToNano,
+  positiveUsdAmountInputSchema,
+  usdAmountInputSchema,
   wholeAmountStringSchema,
 } from '../money.ts';
 
@@ -322,26 +322,6 @@ export type AdminPaymentsQuery = z.infer<typeof adminPaymentsQuerySchema>;
 export const idempotencyKeySchema = z
   .string()
   .regex(/^[A-Za-z0-9_-]{8,64}$/, 'must be 8 to 64 letters, digits, "-" or "_"');
-/** Upper bound of one operator or reseller amount: $10,000,000. */
-export const MAX_AMOUNT_NANO = 10_000_000_000_000_000n;
-/**
- * Money typed by a person: "2", "2.5" and "2.500000000" are the same amount. At most nine fraction
- * digits (never rounded), no sign, no exponent. The parsed value has the nine digits of the wire form.
- */
-const amountInputSchema = z
-  .string()
-  .trim()
-  .regex(/^\d{1,12}(\.\d{1,9})?$/, {
-    error: 'must be a USD amount with at most 9 fraction digits',
-    // Checks on the surrounding object must not see an amount that is not one.
-    abort: true,
-  })
-  .transform((value) => formatNanoUsd(usdDecimalToNano(value)))
-  .refine((value) => parseNanoUsd(value) <= MAX_AMOUNT_NANO, 'amount is out of range');
-const positiveAmountInputSchema = amountInputSchema.refine(
-  (value) => parseNanoUsd(value) > 0n,
-  'amount must be positive',
-);
 const reasonSchema = z.string().trim().min(1).max(500);
 export const reasonRequestSchema = z.object({ reason: reasonSchema });
 export type ReasonRequest = z.infer<typeof reasonRequestSchema>;
@@ -417,7 +397,7 @@ export const budgetsDtoSchema = z.object({
 export type BudgetsDto = z.infer<typeof budgetsDtoSchema>;
 export const setBudgetRequestSchema = z.object({
   /** Zero blocks all spending. */
-  limit: amountInputSchema,
+  limit: usdAmountInputSchema,
   period: budgetPeriodSchema,
 });
 export type SetBudgetRequest = z.infer<typeof setBudgetRequestSchema>;
@@ -453,10 +433,10 @@ const planFields = {
 export const planInputSchema = z
   .object({
     ...planFields,
-    monthlyPrice: positiveAmountInputSchema.nullable(),
-    annualPrice: positiveAmountInputSchema.nullable(),
-    allowancePerSeat: positiveAmountInputSchema,
-    apiCreditGrant: amountInputSchema,
+    monthlyPrice: positiveUsdAmountInputSchema.nullable(),
+    annualPrice: positiveUsdAmountInputSchema.nullable(),
+    allowancePerSeat: positiveUsdAmountInputSchema,
+    apiCreditGrant: usdAmountInputSchema,
   })
   .refine((p) => p.monthlyPrice !== null || p.annualPrice !== null, {
     message: 'a plan needs a monthly or an annual price',
@@ -736,7 +716,7 @@ export const resellerCustomerUsageDtoSchema = z.object({
 export type ResellerCustomerUsageDto = z.infer<typeof resellerCustomerUsageDtoSchema>;
 export const createTransferRequestSchema = z.object({
   customerWorkspaceId: z.string().min(1),
-  amount: positiveAmountInputSchema,
+  amount: positiveUsdAmountInputSchema,
   note: z.string().trim().max(200).optional(),
   idempotencyKey: idempotencyKeySchema,
 });
@@ -769,14 +749,14 @@ export const priceListDtoSchema = z.object({
 });
 export type PriceListDto = z.infer<typeof priceListDtoSchema>;
 const priceListInputSchema = z.object({
-  input: amountInputSchema,
-  cachedInput: amountInputSchema,
-  cacheWrite: amountInputSchema,
-  output: amountInputSchema,
-  perImage: amountInputSchema.optional(),
-  perAudioSecond: amountInputSchema.optional(),
-  perVideoSecond: amountInputSchema.optional(),
-  perRequest: amountInputSchema.optional(),
+  input: usdAmountInputSchema,
+  cachedInput: usdAmountInputSchema,
+  cacheWrite: usdAmountInputSchema,
+  output: usdAmountInputSchema,
+  perImage: usdAmountInputSchema.optional(),
+  perAudioSecond: usdAmountInputSchema.optional(),
+  perVideoSecond: usdAmountInputSchema.optional(),
+  perRequest: usdAmountInputSchema.optional(),
 });
 const marginBpsSchema = z.number().int().min(0).max(9999);
 export const adminPriceDtoSchema = z.object({
@@ -852,7 +832,7 @@ export const volumeDiscountTierSchema = z.object({
   discountBps: z.number().int().min(1).max(9_999),
 });
 const volumeTiersSchema = z
-  .array(volumeDiscountTierSchema.extend({ minMonthlySpend: amountInputSchema }))
+  .array(volumeDiscountTierSchema.extend({ minMonthlySpend: usdAmountInputSchema }))
   .max(20)
   .refine(
     (tiers) =>
@@ -1004,7 +984,7 @@ export type AdminTransactionsQuery = z.infer<typeof adminTransactionsQuerySchema
 export const createGrantRequestSchema = z.object({
   workspaceId: z.string().min(1),
   kind: z.enum(['TRIAL', 'PROMO']),
-  amount: positiveAmountInputSchema,
+  amount: positiveUsdAmountInputSchema,
   /** null = never expires. Must be in the future. */
   expiresAt: isoDateTime.nullable(),
   note: z.string().trim().max(200).optional(),
@@ -1014,7 +994,7 @@ export type CreateGrantRequest = z.infer<typeof createGrantRequestSchema>;
 export const createAdjustmentRequestSchema = z.object({
   workspaceId: z.string().min(1),
   direction: z.enum(['CREDIT', 'DEBIT']),
-  amount: positiveAmountInputSchema,
+  amount: positiveUsdAmountInputSchema,
   /** Kind of a CREDIT. Only PAID credit can be transferred by a reseller. */
   lotKind: z.enum(['PAID', 'PROMO']).default('PROMO'),
   reason: reasonSchema,
@@ -1025,13 +1005,13 @@ export type CreateAdjustmentRequest = z.infer<typeof createAdjustmentRequestSche
 export const createReversalRequestSchema = z.object({
   transactionId: z.string().min(1),
   /** Default: everything still unspent. */
-  amount: positiveAmountInputSchema.optional(),
+  amount: positiveUsdAmountInputSchema.optional(),
   reason: reasonSchema,
   idempotencyKey: idempotencyKeySchema,
 });
 export type CreateReversalRequest = z.infer<typeof createReversalRequestSchema>;
 export const refundRequestSchema = z.object({
-  amount: positiveAmountInputSchema,
+  amount: positiveUsdAmountInputSchema,
   reason: reasonSchema,
   idempotencyKey: idempotencyKeySchema,
 });
@@ -1220,12 +1200,12 @@ export const resolveHoldRequestSchema = z.discriminatedUnion('action', [
     action: z.literal('settle'),
     usage: statedUsageSchema,
     /** Total supplier cost; null = still unknown (the usage record stays pending). */
-    supplierCost: amountInputSchema.nullable(),
+    supplierCost: usdAmountInputSchema.nullable(),
     reason: reasonSchema,
   }),
   z.object({
     action: z.literal('release'),
-    supplierCost: amountInputSchema.nullable(),
+    supplierCost: usdAmountInputSchema.nullable(),
     reason: reasonSchema,
   }),
 ]);
@@ -1248,7 +1228,7 @@ export const reconciliationUsageDtoSchema = z.object({
 export type ReconciliationUsageDto = z.infer<typeof reconciliationUsageDtoSchema>;
 export const resolveUsageRequestSchema = z.object({
   /** Confirmed total supplier cost of the request. */
-  supplierCost: amountInputSchema,
+  supplierCost: usdAmountInputSchema,
   /**
    * Usage that was never charged (settled after release): true collects it from the wallet as
    * far as credit allows and writes the rest off; false waives it.

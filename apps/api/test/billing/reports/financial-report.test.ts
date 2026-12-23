@@ -137,23 +137,132 @@ afterAll(async () => {
   await h.close();
 });
 
-describe('financial report', () => {
-  it.each(['day', 'model', 'provider', 'workspace'])('by %s adds up to the totals', async (by) => {
-    const { rows, totals, volume, unallocatedSubscriptionRevenue } = await report(by);
-    expect(sum(rows, 'usageRevenue')).toBe(4n * USD); // 2 + 2 + 1 + 1 - 2 refunded
-    expect(sum(rows, 'promoUsage')).toBe(parseNanoUsd(totals.promoUsage));
-    expect(sum(rows, 'writtenOff')).toBe(parseNanoUsd(totals.writtenOff));
-    expect(sum(rows, 'supplierCost')).toBe(parseNanoUsd(totals.supplierCost));
-    const unallocated = parseNanoUsd(unallocatedSubscriptionRevenue);
-    const subscriptions = sum(rows, 'subscriptionRevenue') + unallocated;
-    expect(subscriptions).toBe(parseNanoUsd(totals.subscriptionRevenue));
-    expect(sum(rows, 'usageRevenue') + subscriptions).toBe(parseNanoUsd(totals.netServiceRevenue));
-    expect(sum(rows, 'grossProfit') + unallocated).toBe(parseNanoUsd(totals.grossProfit));
-    expect(rows.reduce((n, r) => n + r.requests, 0)).toBe(4);
-    expect(volume).toMatchObject({ requests: 4, activeWorkspaces: 3, outputTokens: cents(750) });
-    expect(rows.reduce((n, r) => n + r.outputTokens, 0)).toBe(volume.outputTokens);
-    expect(rows.reduce((n, r) => n + r.pendingCostRecords, 0)).toBe(totals.pendingCostRecords);
+describe('profit by route', () => {
+  const at = '2031-06-01T00:00:00.000Z';
+  const rowsBy = async (by: string) => {
+    const url = `/api/admin/billing/report?groupBy=${by}&from=${at}&to=2031-06-02T00:00:00.000Z`;
+    const { data } = await call<FinancialReportDto>(h, operator, 'GET', url);
+    return { ...data, row: (key: string) => data.rows.find((r) => r.key === key) };
+  };
+
+  it('puts revenue on the route that served and every cost, known or not, where it arose', async () => {
+    h.fakes.now = new Date('2031-06-01T10:00:00.000Z');
+    const ws = id('ws');
+    await fund(h, ws, 10_000);
+    const usage = providerUsage({ outputTokens: cents(100) }); // sells for 1.00, costs 0.50
+    const wasted = providerUsage({ outputTokens: cents(20) });
+    const settle = async (...attempts: ReturnType<typeof attempt>[]) => {
+      const held = await h.billing.authorize(authorizeInput(ws, modelA, cents(100)));
+      return h.billing.settle({
+        reservationId: held.reservationId,
+        usage,
+        outcome: 'completed',
+        attempts,
+      });
+    };
+    const failed = { routeId: 'route_b', result: 'error' as const };
+    // Both routes belong to one supplier, so only the route tells them apart.
+    await settle(attempt({ ...failed, usage: wasted }), attempt({ routeId: 'route_a', usage }));
+    const open = await settle(
+      attempt({ ...failed, routeId: 'route_c', usage: wasted, landedUnitCosts: null }),
+      attempt({ routeId: 'route_a', usage }),
+    );
+
+    const before = await rowsBy('route');
+    expect(before.row('route_a')).toMatchObject({
+      requests: 2,
+      usageRevenue: '2.000000000',
+      supplierCost: '1.000000000',
+      grossProfit: '1.000000000',
+      grossMarginBps: 5_000,
+      pendingCostRecords: 0,
+    });
+    expect(before.row('route_b')).toMatchObject({
+      requests: 0,
+      supplierCost: '0.100000000',
+      grossProfit: '-0.100000000',
+      pendingCostRecords: 0,
+    });
+    // Unknown, and visible as unknown: no cost of zero passes for a fact.
+    expect(before.row('route_c')).toMatchObject({ pendingCostRecords: 1, grossMarginBps: null });
+    expect(before.totals.pendingCostRecords).toBe(1);
+    expect((await rowsBy('provider')).row('provider_1')).toMatchObject({
+      pendingCostRecords: 1,
+      grossMarginBps: null,
+      supplierCost: '1.100000000',
+    });
+
+    const state = (supplierCost: string) =>
+      call(
+        h,
+        operator,
+        'POST',
+        `/api/admin/billing/reconciliation/usage/${open.usageRecordId}/resolve`,
+        { supplierCost, collectUncharged: false, reason: 'from the invoice' },
+      );
+    const resolved = await state('0.57');
+    expect(resolved.status, resolved.body).toBeLessThan(300);
+    const after = await rowsBy('route');
+    expect(after.row('route_a')?.supplierCost).toBe('1.000000000');
+    expect(after.row('route_c')).toMatchObject({
+      supplierCost: '0.070000000',
+      pendingCostRecords: 0,
+    });
+    expect(sum(after.rows, 'supplierCost')).toBe(parseNanoUsd(after.totals.supplierCost));
+    expect(sum(after.rows, 'grossProfit')).toBe(parseNanoUsd(after.totals.grossProfit));
   });
+
+  it('keeps adding up when the stated total is below the known attempts', async () => {
+    h.fakes.now = new Date('2031-06-01T11:00:00.000Z');
+    const ws = id('ws');
+    await fund(h, ws, 10_000);
+    const usage = providerUsage({ outputTokens: cents(100) });
+    const held = await h.billing.authorize(authorizeInput(ws, modelA, cents(100)));
+    const open = await h.billing.settle({
+      reservationId: held.reservationId,
+      usage,
+      outcome: 'completed',
+      attempts: [
+        attempt({ routeId: 'route_d', result: 'error', usage }),
+        attempt({ routeId: 'route_e', usage, landedUnitCosts: null }),
+      ],
+    });
+    await call(
+      h,
+      operator,
+      'POST',
+      `/api/admin/billing/reconciliation/usage/${open.usageRecordId}/resolve`,
+      { supplierCost: '0.4', collectUncharged: false, reason: 'from the invoice' },
+    );
+    const { row, rows, totals } = await rowsBy('route');
+    expect(row('route_e')?.supplierCost).toBe('0.400000000');
+    expect(row('route_d')).toBeUndefined();
+    expect(sum(rows, 'supplierCost')).toBe(parseNanoUsd(totals.supplierCost));
+  });
+});
+
+describe('financial report', () => {
+  it.each(['day', 'model', 'provider', 'route', 'workspace'])(
+    'by %s adds up to the totals',
+    async (by) => {
+      const { rows, totals, volume, unallocatedSubscriptionRevenue } = await report(by);
+      expect(sum(rows, 'usageRevenue')).toBe(4n * USD); // 2 + 2 + 1 + 1 - 2 refunded
+      expect(sum(rows, 'promoUsage')).toBe(parseNanoUsd(totals.promoUsage));
+      expect(sum(rows, 'writtenOff')).toBe(parseNanoUsd(totals.writtenOff));
+      expect(sum(rows, 'supplierCost')).toBe(parseNanoUsd(totals.supplierCost));
+      const unallocated = parseNanoUsd(unallocatedSubscriptionRevenue);
+      const subscriptions = sum(rows, 'subscriptionRevenue') + unallocated;
+      expect(subscriptions).toBe(parseNanoUsd(totals.subscriptionRevenue));
+      expect(sum(rows, 'usageRevenue') + subscriptions).toBe(
+        parseNanoUsd(totals.netServiceRevenue),
+      );
+      expect(sum(rows, 'grossProfit') + unallocated).toBe(parseNanoUsd(totals.grossProfit));
+      expect(rows.reduce((n, r) => n + r.requests, 0)).toBe(4);
+      expect(volume).toMatchObject({ requests: 4, activeWorkspaces: 3, outputTokens: cents(750) });
+      expect(rows.reduce((n, r) => n + r.outputTokens, 0)).toBe(volume.outputTokens);
+      expect(rows.reduce((n, r) => n + r.pendingCostRecords, 0)).toBe(totals.pendingCostRecords);
+    },
+  );
 
   it('agrees with the ledger legs', async () => {
     const [row] = await h.observer.$queryRaw<
