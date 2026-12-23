@@ -2,6 +2,7 @@ packages:
   - apps/*
   - packages/*
   - tests/*
+  - tests/fixtures/*
 
 # One version per shared dependency. Use "catalog:" in package.json files.
 catalog:

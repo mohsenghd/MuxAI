@@ -1,0 +1,21 @@
+{
+  "name": "@muxai/synthetic-supplier",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SYNTHETIC subscription supplier for tests and demo mode. Loopback only; not a real integration.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
