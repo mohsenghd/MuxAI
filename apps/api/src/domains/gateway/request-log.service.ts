@@ -15,10 +15,19 @@ export interface RequestDescription {
   requestId: string;
   principal: Principal;
   modelId: string;
-  dialect: 'openai_chat' | 'internal';
+  dialect: 'openai_chat' | 'openai_embeddings' | 'anthropic_messages' | 'internal';
   surface: NonNullable<AuthorizeInput['surface']>;
   funding: Funding;
   stream: boolean;
+}
+
+/** Operator-side facts about an attempt that billing does not receive. */
+export interface AttemptNote {
+  errorCode?: string;
+  /** Sanitized by the adapter. */
+  errorDetail?: string;
+  /** nUSD at supplier prices; null = could not be metered. */
+  supplierCost: bigint | null;
 }
 
 export interface RequestResult {
@@ -28,6 +37,7 @@ export interface RequestResult {
   finishReason: string | null;
   usage: NormalizedUsage;
   attempts: RouteAttempt[];
+  notes: ReadonlyMap<RouteAttempt, AttemptNote>;
   firstContentMs: number | null;
   totalMs: number;
 }
@@ -103,6 +113,9 @@ export class RequestLogService {
           result: attempt.result,
           reachedProvider: attempt.reachedProvider,
           usage: attempt.usage ? { ...attempt.usage } : Prisma.DbNull,
+          errorCode: result.notes.get(attempt)?.errorCode ?? null,
+          errorDetail: result.notes.get(attempt)?.errorDetail?.slice(0, 500) ?? null,
+          supplierCost: result.notes.get(attempt)?.supplierCost ?? null,
         })),
       }),
       client.gatewayRequest.update({

@@ -41,3 +41,35 @@ capability once). `apps/api/test/gateway/harness.ts` truncates gateway tables an
 Next (Wave 2): Lua rate limits, weights, circuit breaker, health jobs, retries with backoff,
 concurrency limits, credential encryption, provider admin API, embeddings, `/v1/messages`,
 settlement repeat job.
+
+## Wave 2 — routing, limits, dialects, provider administration (2026-12-23)
+
+Work completed:
+- `packages/gateway`: `route-state.ts` (breaker, leases, pauses; contract + memory store),
+  `ranking.ts` (weighted score, tolerance groups, priority tie-break, shuffle), `router.ts` v2
+  (context window, capacity, bounded retries, Retry-After, `executeEmbedding`),
+  `dialects/openai-embeddings.ts`, `dialects/anthropic-messages.ts`, demo + HTTP `embed`, optional
+  chat parameters forwarded.
+- Domain: `state/` (Redis Lua route state, memory fallback), `limits/` (Lua sliding windows, rules,
+  status), `credential-vault.ts`, `admin/` (providers, models, routes, costs, balance, health,
+  monitoring), `jobs/` (provider health, settlement confirmation), `/v1/embeddings`, `/v1/messages`,
+  `dialect-errors.ts` (filters + `registerErrorRenderer`).
+- Endpoint list: header of `packages/contracts/src/http/gateway.ts`.
+
+Tests: `pnpm --filter @muxai/gateway test` -> 130 passed. In `apps/api` with `REDIS_KEY_PREFIX=nova:`:
+`pnpm exec vitest run test/gateway test/limits` -> 7 files, 86 passed (`real-modules.test.ts` runs the
+whole AppModule with real billing and identity).
+
+Decisions:
+- A window bucket counts until all of it has left: a limit is never exceeded, release is up to one
+  bucket late (5 s for 1m, 6 h for 7d).
+- No retry on the same route after a timeout: the first request may still be running and billed.
+- Failures scripted in a demo prompt do not touch the breaker; scripted by a route option they do.
+- Changing the origin of a provider address deletes its credentials and disables it.
+- Audit entries are written after commit (ASTRA's rule); a lost entry is logged, not returned as failure.
+- Unconfigured provider is refused before credit is held.
+
+Traps: Garnet/Lua numbers need `string.format('%.0f')`. Prisma rewrites the text of trigger errors on
+model calls; use raw SQL when a test checks the message.
+
+Next (Wave 3): vendor presets from verified documentation, native Anthropic/Gemini adapters, batch.

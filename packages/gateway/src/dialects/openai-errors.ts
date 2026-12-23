@@ -5,6 +5,7 @@
 // gateway code in `code`.
 import { BillingError, GatewayError } from '@muxai/contracts';
 import type { GatewayErrorCode } from '@muxai/contracts';
+import { ServiceUnavailableError } from '../errors.ts';
 
 export interface OpenAiErrorBody {
   error: { message: string; type: string; param: string | null; code: string | null };
@@ -27,6 +28,16 @@ const ERROR_TYPE: Record<GatewayErrorCode, string> = {
 };
 
 export function toOpenAiError(error: GatewayError): OpenAiErrorBody {
+  if (error instanceof ServiceUnavailableError) {
+    return {
+      error: {
+        message: error.message,
+        type: 'service_unavailable_error',
+        param: null,
+        code: 'service_unavailable',
+      },
+    };
+  }
   const spending = isSpendingLimit(error);
   return {
     error: {
@@ -43,7 +54,7 @@ export function toOpenAiError(error: GatewayError): OpenAiErrorBody {
 }
 
 /** A budget or cap: retrying soon cannot help, unlike a request or token rate limit. */
-function isSpendingLimit(error: GatewayError): boolean {
+export function isSpendingLimit(error: GatewayError): boolean {
   return (
     error.code === 'limit_exceeded' &&
     (error.details.billingCode === 'BUDGET_EXCEEDED' ||
@@ -51,7 +62,8 @@ function isSpendingLimit(error: GatewayError): boolean {
   );
 }
 
-export function openAiErrorHeaders(error: GatewayError, now: Date): Record<string, string> {
+/** `Retry-After` and `x-should-retry`; the OpenAI and Anthropic SDKs honour both. */
+export function errorHeaders(error: GatewayError, now: Date): Record<string, string> {
   const headers: Record<string, string> = {};
   const { retryAfterSeconds, resetAt } = error.details;
   let seconds = retryAfterSeconds;

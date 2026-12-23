@@ -39,6 +39,8 @@ export function route(routeId: string, extra: Partial<RouteCandidate> = {}): Rou
     enabled: true,
     healthy: true,
     capabilities: CAPABILITIES,
+    contextWindow: null,
+    maxConcurrency: null,
     firstContentTimeoutMs: 2_000,
     idleTimeoutMs: 2_000,
     totalTimeoutMs: 5_000,

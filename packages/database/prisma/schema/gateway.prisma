@@ -44,6 +44,23 @@ enum GatewaySettlementState {
   @@map("gateway_settlement_state")
 }
 
+enum ProviderCreditEntryType {
+  PURCHASE
+  /// Balance an operator read from the supplier.
+  CONFIRMED_BALANCE
+
+  @@map("provider_credit_entry_type")
+}
+
+enum GatewayLimitScope {
+  WORKSPACE
+  MEMBER
+  API_KEY
+  MODEL
+
+  @@map("gateway_limit_scope")
+}
+
 enum GatewayAttemptResult {
   success
   error
@@ -63,19 +80,87 @@ model GatewayProvider {
   baseUrl              String              @map("base_url")
   /// AES-256-GCM blob. Never returned, logged or exported.
   encryptedCredentials Bytes?              @map("encrypted_credentials")
+  /// Field name -> last four characters (or null). Safe to show to an operator.
+  credentialHints      Json                @default("{}") @map("credential_hints")
+  credentialsUpdatedAt DateTime?           @map("credentials_updated_at") @db.Timestamptz(3)
   options              Json                @default("{}")
   enabled              Boolean             @default(false)
   healthStatus         GatewayHealthStatus @default(UNKNOWN) @map("health_status")
   healthCheckedAt      DateTime?           @map("health_checked_at") @db.Timestamptz(3)
   healthLatencyMs      Int?                @map("health_latency_ms")
+  /// Consecutive failed checks; UNHEALTHY from the second one.
+  healthFailures       Int                 @default(0) @map("health_failures")
   /// Sanitized detail only.
   healthDetail         String?             @map("health_detail")
+  renewalDate          DateTime?           @map("renewal_date") @db.Date
+  /// nUSD. Warn when the estimated balance falls below it.
+  lowBalanceThreshold  BigInt?             @map("low_balance_threshold")
+  /// Set while the balance is low, so that each episode is announced once.
+  lowBalanceSince      DateTime?           @map("low_balance_since") @db.Timestamptz(3)
   createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  routes ProviderRoute[]
+  routes        ProviderRoute[]
+  creditEntries ProviderCreditEntry[]
 
   @@map("gateway_providers")
+}
+
+/// Supplier-side credit: purchases and confirmed balances, append-only. Not customer money.
+model ProviderCreditEntry {
+  id              String                  @id @default(cuid())
+  providerId      String                  @map("provider_id")
+  type            ProviderCreditEntryType
+  /// nUSD.
+  amount          BigInt
+  /// nUSD, purchases only.
+  fees            BigInt?
+  reference       String?
+  note            String?
+  occurredAt      DateTime                @map("occurred_at") @db.Timestamptz(3)
+  createdByUserId String?                 @map("created_by_user_id")
+  createdAt       DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  provider GatewayProvider @relation(fields: [providerId], references: [id], onDelete: Restrict)
+
+  @@index([providerId, occurredAt(sort: Desc)])
+  @@map("provider_credit_entries")
+}
+
+/// Routing weights. One row, id = "default"; absent = built-in defaults.
+model GatewayRoutingSettings {
+  id                String   @id
+  costWeight        Int      @map("cost_weight")
+  reliabilityWeight Int      @map("reliability_weight")
+  latencyWeight     Int      @map("latency_weight")
+  capacityWeight    Int      @map("capacity_weight")
+  balanceTolerance  Int      @map("balance_tolerance")
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("gateway_routing_settings")
+}
+
+/// Request and token limits. Counters live in Redis; spending caps belong to billing.
+model GatewayRateLimitRule {
+  id              String            @id @default(cuid())
+  /// null = every workspace, counted separately.
+  workspaceId     String?           @map("workspace_id")
+  scope           GatewayLimitScope
+  /// User, API key or model ID; null = each one separately.
+  targetId        String?           @map("target_id")
+  /// RateLimitWindow from @muxai/contracts.
+  window          String
+  maxRequests     BigInt?           @map("max_requests")
+  maxTokens       BigInt?           @map("max_tokens")
+  enabled         Boolean           @default(true)
+  /// true = set by the platform operator; a workspace admin cannot change it.
+  platform        Boolean           @default(false)
+  createdByUserId String?           @map("created_by_user_id")
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([workspaceId])
+  @@map("gateway_rate_limit_rules")
 }
 
 /// Customer-visible model. `id` is the MuxAI model ID used in requests.
@@ -110,6 +195,8 @@ model ProviderRoute {
   /// Capabilities this route lacks although the model has them: { tools: false }.
   capabilityOverrides   Json     @default("{}") @map("capability_overrides")
   options               Json     @default("{}")
+  /// Smaller than the model's when this supplier offers less; null = the model's.
+  contextWindow         Int?     @map("context_window")
   /// Maximum concurrent upstream requests; null = unlimited.
   maxConcurrency        Int?     @map("max_concurrency")
   firstContentTimeoutMs Int      @default(60000) @map("first_content_timeout_ms")
@@ -144,6 +231,9 @@ model RouteCostVersion {
   /// Where the figure came from (document URL, invoice reference, "demo fixture").
   source         String?
   createdBy      String?  @map("created_by")
+  /// Supplier's own unit prices; the columns above are these plus the procurement fee.
+  supplierPrices Json?    @map("supplier_prices")
+  feeBps         Int      @default(0) @map("fee_bps")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   route ProviderRoute @relation(fields: [routeId], references: [id], onDelete: Restrict)
@@ -208,6 +298,12 @@ model GatewayAttempt {
   reachedProvider Boolean              @map("reached_provider")
   /// NormalizedUsage as reported by the provider; null when none arrived.
   usage           Json?
+  /// Gateway error code and sanitized detail of a failed attempt.
+  errorCode       String?              @map("error_code")
+  errorDetail     String?              @map("error_detail")
+  /// nUSD at supplier prices, for the supplier balance estimate only; null = not metered.
+  /// Customer accounting uses billing's own records.
+  supplierCost    BigInt?              @map("supplier_cost")
 
   request GatewayRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
 

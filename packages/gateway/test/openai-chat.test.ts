@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   billingToGatewayError,
   collectChat,
-  openAiErrorHeaders,
+  errorHeaders,
   OpenAiChatStreamSerializer,
   parseOpenAiChatRequest,
   toOpenAiChatCompletion,
@@ -73,6 +73,10 @@ describe('request parsing', () => {
       stream: true,
       stream_options: { include_usage: true },
       seed: 7,
+      frequency_penalty: 0.5,
+      presence_penalty: -0.5,
+      parallel_tool_calls: false,
+      reasoning_effort: 'low',
       user: 'u',
     });
     expect(request).toEqual({
@@ -118,9 +122,14 @@ describe('request parsing', () => {
       maxOutputTokens: 50,
       stop: ['END'],
       stream: true,
+      seed: 7,
+      frequencyPenalty: 0.5,
+      presencePenalty: -0.5,
+      parallelToolCalls: false,
+      reasoningEffort: 'low',
     });
     expect(includeUsage).toBe(true);
-    expect(ignoredParameters.sort()).toEqual(['seed', 'user']);
+    expect(ignoredParameters.sort()).toEqual(['user']);
   });
 
   it('defaults to a non-streaming request and accepts explicit nulls', () => {
@@ -336,7 +345,7 @@ describe('errors', () => {
       type: 'rate_limit_error',
       code: 'rate_limit_exceeded',
     });
-    expect(openAiErrorHeaders(error, new Date())).toEqual({ 'retry-after': '12' });
+    expect(errorHeaders(error, new Date())).toEqual({ 'retry-after': '12' });
   });
 
   it('tells SDKs not to retry spending caps', () => {
@@ -349,7 +358,7 @@ describe('errors', () => {
       type: 'insufficient_quota',
       code: 'spend_limit_exceeded',
     });
-    expect(openAiErrorHeaders(error, now)).toEqual({
+    expect(errorHeaders(error, now)).toEqual({
       'retry-after': '60',
       'x-should-retry': 'false',
     });

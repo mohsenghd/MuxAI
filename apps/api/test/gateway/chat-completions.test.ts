@@ -1,11 +1,12 @@
 import { NotFoundException } from '@nestjs/common';
+import { inspect } from 'node:util';
 import type { FastifyReply } from 'fastify';
 import { BillingError, GATEWAY_CLIENT } from '@muxai/contracts';
 import type { CanonicalStreamEvent, GatewayClient } from '@muxai/contracts';
 import { DEMO_MODELS } from '@muxai/gateway';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startMockUpstream } from '../../../../packages/gateway/test/mock-upstream.ts';
-import { sendOpenAiError } from '../../src/domains/gateway/openai-error.filter.ts';
+import { sendOpenAiError } from '../../src/domains/gateway/dialect-errors.ts';
 import {
   API_KEY,
   keyPrincipal,
@@ -96,7 +97,7 @@ describe('POST /v1/chat/completions', () => {
       attempts: [{ sequence: 0, result: 'success' }],
     });
     expect(record.dispatchedAt).not.toBeNull();
-    expect(JSON.stringify(record)).not.toContain('Hello');
+    expect(inspect(record, { depth: null })).not.toContain('Hello');
   });
 
   it('streams chunks, ends with usage and [DONE], and has settled by then', async () => {
@@ -272,7 +273,11 @@ describe('failures', () => {
     expect(await onlyRequest(h.billing.released[0]?.reservationId)).toMatchObject({
       status: 'FAILED',
       settlement: 'RELEASED',
-      attempts: [{ reachedProvider: false }],
+      // One retry on the same route: nothing was sent, so nothing can be duplicated.
+      attempts: [
+        { reachedProvider: false, errorCode: 'upstream_error', supplierCost: 0n },
+        { reachedProvider: false },
+      ],
     });
   });
 
@@ -295,7 +300,10 @@ describe('failures', () => {
       {
         outcome: 'failed',
         usage: { inputTokens: 0, outputTokens: 0, source: 'unknown' },
-        attempts: [{ result: 'error', reachedProvider: true }],
+        attempts: [
+          { result: 'error', reachedProvider: true },
+          { result: 'error', reachedProvider: true },
+        ],
       },
     ]);
     expect(h.billing.released).toHaveLength(0);
@@ -466,10 +474,15 @@ describe('routing with stored routes', () => {
     });
     try {
       upstream.enqueue({ status: 503, json: {} });
-      const res = await h.chat({});
+      const res = await h.chat({ seed: 5, reasoning_effort: 'low' });
       expect(res.statusCode).toBe(200);
       expect(upstream.requests).toHaveLength(1);
-      expect(upstream.requests[0]?.body).toMatchObject({ model: 'mock-1', max_tokens: 8192 });
+      expect(upstream.requests[0]?.body).toMatchObject({
+        model: 'mock-1',
+        max_tokens: 8192,
+        seed: 5,
+        reasoning_effort: 'low',
+      });
       expect(h.billing.settled).toHaveLength(1);
       expect(h.billing.settled[0]?.attempts).toMatchObject([
         {
@@ -558,6 +571,7 @@ describe('model listings', () => {
       'demo',
       'displayName',
       'id',
+      'kind',
       'maxOutputTokens',
       'prices',
     ]);
@@ -611,14 +625,8 @@ describe('GatewayClient', () => {
     ]);
   });
 
-  it('estimates without reserving and says embeddings are unavailable', async () => {
+  it('estimates without reserving', async () => {
     expect(await client.estimate(request('hi'), sessionPrincipal, 'subscription')).toBe(42n);
     expect(h.billing.authorized).toHaveLength(0);
-    await expect(
-      client.embed({ model: 'muxai-demo-embed', input: ['x'] }, sessionPrincipal, {
-        funding: 'subscription',
-        requestId: 'e',
-      }),
-    ).rejects.toMatchObject({ code: 'capability_unsupported' });
   });
 });

@@ -19,6 +19,7 @@ import type {
   NormalizedUsage,
 } from '@muxai/contracts';
 import type { CollectedResponse } from '../collector.ts';
+import { invalid, isHttpUrl, parseBody, parseImageDataUrl, unknownParameters } from './common.ts';
 import { toOpenAiError } from './openai-errors.ts';
 
 const NAME = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -117,6 +118,11 @@ const requestSchema = z.looseObject({
   n: z.number().int().nullish(),
   logprobs: z.boolean().nullish(),
   modalities: z.array(z.string()).nullish(),
+  seed: z.number().int().nullish(),
+  frequency_penalty: z.number().min(-2).max(2).nullish(),
+  presence_penalty: z.number().min(-2).max(2).nullish(),
+  parallel_tool_calls: z.boolean().nullish(),
+  reasoning_effort: z.string().min(1).max(32).nullish(),
 });
 
 const UNDERSTOOD = new Set(Object.keys(requestSchema.shape));
@@ -130,24 +136,9 @@ export interface ParsedOpenAiChat {
   ignoredParameters: string[];
 }
 
-function invalid(messageText: string, param: string | null): GatewayError {
-  return new GatewayError('invalid_request', messageText, param === null ? {} : { param });
-}
-
 /** Validates the body and converts it. Throws GatewayError `invalid_request` with `param`. */
 export function parseOpenAiChatRequest(body: unknown): ParsedOpenAiChat {
-  const parsed = requestSchema.safeParse(body);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const param = issue && issue.path.length > 0 ? formatPath(issue.path) : null;
-    throw invalid(
-      param
-        ? `Invalid value for '${param}': ${issue?.message}`
-        : 'The request body must be a JSON object.',
-      param,
-    );
-  }
-  const input = parsed.data;
+  const input = parseBody(requestSchema, body);
 
   for (const name of REFUSED) {
     if (input[name] !== undefined && input[name] !== null)
@@ -222,20 +213,19 @@ export function parseOpenAiChatRequest(body: unknown): ParsedOpenAiChat {
     if (stop.length > 0) request.stop = stop;
   }
 
-  const ignoredParameters = Object.keys(input)
-    .filter((key) => !UNDERSTOOD.has(key) && !REFUSED.includes(key) && input[key] !== null)
-    // Header-safe names only.
-    .filter((key) => /^[a-zA-Z0-9_.-]{1,64}$/.test(key))
-    .slice(0, 32);
-  return { request, includeUsage: input.stream_options?.include_usage ?? false, ignoredParameters };
-}
+  if (typeof input.seed === 'number') request.seed = input.seed;
+  if (typeof input.frequency_penalty === 'number')
+    request.frequencyPenalty = input.frequency_penalty;
+  if (typeof input.presence_penalty === 'number') request.presencePenalty = input.presence_penalty;
+  if (typeof input.parallel_tool_calls === 'boolean')
+    request.parallelToolCalls = input.parallel_tool_calls;
+  if (input.reasoning_effort) request.reasoningEffort = input.reasoning_effort;
 
-function formatPath(path: readonly PropertyKey[]): string {
-  return path.reduce<string>(
-    (acc, key) =>
-      typeof key === 'number' ? `${acc}[${key}]` : acc ? `${acc}.${String(key)}` : String(key),
-    '',
-  );
+  return {
+    request,
+    includeUsage: input.stream_options?.include_usage ?? false,
+    ignoredParameters: unknownParameters(input, UNDERSTOOD),
+  };
 }
 
 function joinText(content: string | { text: string }[]): string {
@@ -303,10 +293,10 @@ function toUserPart(part: z.infer<typeof userPart>, param: string): CanonicalCon
       return { type: 'text', text: part.text };
     case 'image_url': {
       const { url } = part.image_url;
-      const data = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/.exec(url);
-      if (data) return { type: 'image', mediaType: data[1] as string, base64: data[2] as string };
+      const data = parseImageDataUrl(url);
+      if (data) return { type: 'image', ...data };
       // The gateway never fetches this URL; it is passed to the provider.
-      if (/^https?:\/\//i.test(url) && URL.canParse(url)) return { type: 'image', url };
+      if (isHttpUrl(url)) return { type: 'image', url };
       throw invalid(
         'Expected an http(s) URL or a base64 image data URL.',
         `${param}.image_url.url`,

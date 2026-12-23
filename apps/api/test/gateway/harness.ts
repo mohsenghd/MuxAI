@@ -3,14 +3,29 @@
 import { Global, Module } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
+import type { Redis } from 'ioredis';
 import { loadDotEnv, loadEnv, type Env } from '@muxai/config';
-import { ACCESS_PORT, BILLING_PORT, BillingError, PRICING_PORT } from '@muxai/contracts';
+import {
+  ACCESS_PORT,
+  AUDIT_PORT,
+  BILLING_PORT,
+  BillingError,
+  CLOCK,
+  DIRECTORY_PORT,
+  ENTITLEMENT_PORT,
+  EVENT_BUS,
+  PRICING_PORT,
+} from '@muxai/contracts';
 import type {
   AccessPort,
+  AllowanceInfo,
   ApiKeyPrincipal,
   Authorization,
+  AuditEntry,
   AuthorizeInput,
   BillingPort,
+  DirectoryPort,
+  DomainEvent,
   PricingPort,
   SessionPrincipal,
   SettleInput,
@@ -22,7 +37,7 @@ import { PrincipalResolver } from '../../src/common/auth/principal-resolver.ts';
 import { CommonModule } from '../../src/common/common.module.ts';
 import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
 import { PrismaService } from '../../src/common/prisma.service.ts';
-import { ENV } from '../../src/common/tokens.ts';
+import { ENV, REDIS } from '../../src/common/tokens.ts';
 import { GatewayDomainModule } from '../../src/domains/gateway/gateway.module.ts';
 
 // These suites truncate gateway tables: never let them near a database that is not a test one.
@@ -51,6 +66,85 @@ export const sessionPrincipal: SessionPrincipal = {
   isPlatformOperator: false,
   workspaceIsReseller: false,
 };
+
+export const adminPrincipal: SessionPrincipal = { ...sessionPrincipal, role: 'ADMIN' };
+export const otherAdmin: SessionPrincipal = {
+  ...adminPrincipal,
+  userId: 'user_9',
+  workspaceId: 'ws_2',
+};
+export const operatorPrincipal: SessionPrincipal = {
+  ...sessionPrincipal,
+  userId: 'operator',
+  workspaceId: '',
+  isPlatformOperator: true,
+};
+const SESSIONS: Record<string, SessionPrincipal> = {
+  'session=ok': sessionPrincipal,
+  'session=admin': adminPrincipal,
+  'session=other': otherAdmin,
+  'session=operator': operatorPrincipal,
+};
+/** `Bearer <API_KEY>_<suffix>` is a second key of the same owner. */
+const keyFor = (authorization: unknown): ApiKeyPrincipal | null => {
+  if (authorization === `Bearer ${API_KEY}`) return keyPrincipal;
+  const suffix = String(authorization).split(`Bearer ${API_KEY}_`)[1];
+  return suffix ? { ...keyPrincipal, apiKeyId: `key_${suffix}` } : null;
+};
+
+export class Fakes {
+  /** null = real time. */
+  now: Date | null = null;
+  readonly audits: AuditEntry[] = [];
+  readonly events: DomainEvent[] = [];
+  auditFails = false;
+  allowance: AllowanceInfo | null = null;
+  allowanceError: Error | null = null;
+
+  readonly clock = { now: () => this.now ?? new Date() };
+  readonly audit = {
+    record: async (entry: AuditEntry) => {
+      if (this.auditFails) throw new Error('audit store is down');
+      this.audits.push(entry);
+    },
+  };
+  readonly bus = {
+    publish: (event: DomainEvent) => void this.events.push(event),
+    subscribe: () => undefined,
+  };
+  readonly entitlements = {
+    getAllowance: async () => {
+      if (this.allowanceError) throw this.allowanceError;
+      return this.allowance;
+    },
+  };
+  readonly directory: Partial<DirectoryPort> = {
+    getWorkspace: async (id) =>
+      id.startsWith('ws_')
+        ? {
+            id,
+            name: id,
+            type: 'ORGANIZATION',
+            status: 'ACTIVE',
+            isReseller: false,
+            resellerWorkspaceId: null,
+            createdAt: '2026-01-01T00:00:00.000Z',
+          }
+        : null,
+    getUsers: async (ids) => ids.map((id) => ({ id, email: `${id}@example.test`, name: id })),
+    listMembers: async () => [
+      {
+        id: 'user_1',
+        email: 'user_1@example.test',
+        name: 'user_1',
+        role: 'MEMBER',
+        status: 'ACTIVE',
+      },
+    ],
+    getApiKeyNames: async (_workspaceId, ids) =>
+      new Map(ids.filter((id) => id.startsWith('key_')).map((id) => [id, `name of ${id}`])),
+  };
+}
 
 export class FakeBilling implements BillingPort {
   authorized: AuthorizeInput[] = [];
@@ -122,12 +216,14 @@ class FakeResolver extends PrincipalResolver {
   async resolveSession(request: {
     headers: Record<string, unknown>;
   }): Promise<SessionPrincipal | null> {
-    return request.headers.cookie === 'session=ok' ? sessionPrincipal : null;
+    return SESSIONS[String(request.headers.cookie)] ?? null;
   }
   async resolveApiKey(request: {
     headers: Record<string, unknown>;
   }): Promise<ApiKeyPrincipal | null> {
-    return request.headers.authorization === `Bearer ${API_KEY}` ? keyPrincipal : null;
+    return keyFor(
+      request.headers.authorization ?? `Bearer ${String(request.headers['x-api-key'])}`,
+    );
   }
 }
 
@@ -137,6 +233,8 @@ export interface Harness {
   billing: FakeBilling;
   access: FakeAccess;
   pricing: FakePricing;
+  fakes: Fakes;
+  resetRedis(): Promise<void>;
   chat(
     body: Record<string, unknown>,
     headers?: Record<string, string>,
@@ -149,6 +247,7 @@ export async function startHarness(
   const billing = new FakeBilling();
   const access = new FakeAccess();
   const pricing = new FakePricing();
+  const fakes = new Fakes();
 
   @Global()
   @Module({
@@ -157,8 +256,19 @@ export async function startHarness(
       { provide: ACCESS_PORT, useValue: access },
       { provide: PRICING_PORT, useValue: pricing },
       { provide: PrincipalResolver, useClass: FakeResolver },
+      { provide: ENTITLEMENT_PORT, useValue: fakes.entitlements },
+      { provide: DIRECTORY_PORT, useValue: fakes.directory },
+      { provide: AUDIT_PORT, useValue: fakes.audit },
     ],
-    exports: [BILLING_PORT, ACCESS_PORT, PRICING_PORT, PrincipalResolver],
+    exports: [
+      BILLING_PORT,
+      ACCESS_PORT,
+      PRICING_PORT,
+      PrincipalResolver,
+      ENTITLEMENT_PORT,
+      DIRECTORY_PORT,
+      AUDIT_PORT,
+    ],
   })
   class FakePortsModule {}
 
@@ -168,13 +278,26 @@ export async function startHarness(
   })
     .overrideProvider(ENV)
     .useValue(env)
+    .overrideProvider(CLOCK)
+    .useValue(fakes.clock)
+    .overrideProvider(EVENT_BUS)
+    .useValue(fakes.bus)
     .compile();
   const prisma = moduleRef.get(PrismaService).client;
   if (!options.keepData) {
     await prisma.$executeRawUnsafe(
-      'TRUNCATE gateway_attempts, gateway_requests, route_cost_versions, provider_routes, ai_models, gateway_providers',
+      'TRUNCATE gateway_attempts, gateway_requests, route_cost_versions, provider_routes, ai_models, provider_credit_entries, gateway_providers, gateway_rate_limit_rules, gateway_routing_settings',
     );
   }
+  const redis = moduleRef.get<Redis>(REDIS);
+  const resetRedis = async (): Promise<void> => {
+    // SCAN does not add the client's key prefix, DEL does.
+    const prefix = env.REDIS_KEY_PREFIX;
+    if (prefix !== 'nova:') throw new Error('refusing to clear keys of another prefix');
+    const keys = await redis.keys(`${prefix}gw:*`);
+    if (keys.length > 0) await redis.del(...keys.map((key) => key.slice(prefix.length)));
+  };
+  await resetRedis();
   const { adapter, logger } = createHttpStack({ ...env, LOG_LEVEL: 'silent' });
   const app = moduleRef.createNestApplication<NestFastifyApplication>(adapter);
   await configureApp(app, env, logger);
@@ -186,6 +309,8 @@ export async function startHarness(
     billing,
     access,
     pricing,
+    fakes,
+    resetRedis,
     chat: (body, headers = {}) =>
       app.inject({
         method: 'POST',

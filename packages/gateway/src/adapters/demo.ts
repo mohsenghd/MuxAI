@@ -22,7 +22,8 @@
 //
 // Tools: with `tools` and a tool choice other than 'none', a user turn is answered by calling the
 // chosen (or first) tool with arguments generated from its schema; after a tool result the
-// answer is text. JSON output is generated from the requested schema.
+// answer is text. Failures scripted by a prompt do not count against the route's health (one user
+// must not be able to pause it for everyone); failures scripted by an option do. JSON output is generated from the requested schema.
 import type {
   CanonicalChatRequest,
   CanonicalStreamEvent,
@@ -31,6 +32,7 @@ import type {
 } from '@muxai/contracts';
 import { UpstreamError } from '../errors.ts';
 import { approximateInputTokens, approximateTokens, TokenCounter } from '../tokens.ts';
+import { demoEmbedding } from './demo-embedding.ts';
 import { sampleFromSchema } from './demo-schema.ts';
 
 export const DEMO_BEHAVIORS = [
@@ -51,6 +53,8 @@ const PARTIAL_CHUNKS = 3;
 
 interface Script {
   behavior: DemoBehavior;
+  /** Whether the behaviour comes from an option rather than from the prompt. */
+  byOperator: boolean;
   latencyMs: number;
   chunkDelayMs: number;
   tokens: number;
@@ -65,6 +69,7 @@ export function createDemoAdapter(): ProviderAdapter {
   return {
     kind: 'demo',
     chat,
+    embed: async (req) => demoEmbedding(req),
     healthCheck: async () => ({ ok: true, latencyMs: 0, detail: 'local demo provider' }),
   };
 }
@@ -79,12 +84,13 @@ async function* chat(
       throw new UpstreamError('upstream_error', 'The model provider could not be reached.', {
         reachedProvider: false,
         detail: 'scripted connection error',
+        affectsHealth: script.byOperator,
       });
     }
     await delay(script.latencyMs, ctx.signal);
     switch (script.behavior) {
       case 'error':
-        throw scriptedError();
+        throw scriptedError(script);
       case 'rate_limit':
         throw new UpstreamError(
           'upstream_error',
@@ -93,6 +99,7 @@ async function* chat(
             attemptResult: 'rate_limited',
             retryAfterSeconds: 1,
             detail: 'scripted rate limit',
+            affectsHealth: script.byOperator,
           },
         );
       case 'timeout':
@@ -124,7 +131,7 @@ async function* chat(
       emitted += 1;
       yield event;
     }
-    if (script.behavior === 'partial_error') throw scriptedError();
+    if (script.behavior === 'partial_error') throw scriptedError(script);
     if (script.behavior === 'stall') {
       await untilAborted(ctx);
       return;
@@ -165,9 +172,10 @@ async function* chat(
   }
 }
 
-const scriptedError = (): UpstreamError =>
+const scriptedError = (script: Script): UpstreamError =>
   new UpstreamError('upstream_error', 'The model provider returned an error.', {
     detail: 'scripted provider error',
+    affectsHealth: script.byOperator,
   });
 
 // ---------- Script ----------
@@ -189,6 +197,7 @@ function readScript(req: CanonicalChatRequest, options: Record<string, unknown>)
   };
   return {
     behavior: optionBehavior ?? promptBehavior,
+    byOperator: optionBehavior !== null,
     latencyMs: amount(options.latencyMs, 'latency', 60_000),
     chunkDelayMs: amount(options.chunkDelayMs, 'chunk_delay', 5_000),
     tokens: amount(undefined, 'tokens', 8_000),

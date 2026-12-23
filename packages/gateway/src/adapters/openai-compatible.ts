@@ -5,6 +5,8 @@ import type { EventSourceMessage } from 'eventsource-parser';
 import type {
   CanonicalChatRequest,
   CanonicalContentPart,
+  CanonicalEmbeddingRequest,
+  CanonicalEmbeddingResult,
   CanonicalStreamEvent,
   FinishReason,
   NormalizedUsage,
@@ -12,6 +14,7 @@ import type {
   ProviderKind,
   UpstreamContext,
 } from '@muxai/contracts';
+import { emptyUsage } from '@muxai/contracts';
 import { assertUpstreamAllowed } from '../destination.ts';
 import type { GatewayMode, HostLookup } from '../destination.ts';
 import { UpstreamError } from '../errors.ts';
@@ -25,6 +28,7 @@ export interface OpenAiCompatibleConfig {
 
 const MAX_ERROR_BODY = 16 * 1024;
 const MAX_JSON_BODY = 16 * 1024 * 1024;
+const MAX_EMBEDDING_BODY = 128 * 1024 * 1024;
 const MAX_SSE_BUFFER = 4 * 1024 * 1024;
 
 /**
@@ -32,12 +36,14 @@ const MAX_SSE_BUFFER = 4 * 1024 * 1024;
  * - `maxTokensParam`: 'max_tokens' (default) | 'max_completion_tokens'
  * - `includeUsage`: false for servers that reject `stream_options`
  * - `requiresApiKey`: false for local servers without authentication
+ * - `omitParameters`: optional request parameters the server does not support
  */
 export function createOpenAiCompatibleAdapter(config: OpenAiCompatibleConfig): ProviderAdapter {
   const kind = config.kind ?? 'openai_compatible';
   return {
     kind,
     chat: (req, ctx) => chat(req, ctx, config),
+    embed: (req, ctx) => embed(req, ctx, config),
     healthCheck: (ctx) => healthCheck(ctx, config),
   };
 }
@@ -50,6 +56,7 @@ function headersFor(ctx: UpstreamContext): Record<string, string> {
       'The provider for this model is not configured.',
       {
         reachedProvider: false,
+        affectsHealth: false,
         detail: 'missing apiKey credential',
       },
     );
@@ -102,6 +109,58 @@ async function* chat(
     yield* eventsFromSse(response.body);
   } catch (error) {
     yield { type: 'error', error: classify(error, deadline) };
+  }
+}
+
+/**
+ * `POST /embeddings`. Shape checked 2026-12-23 against
+ * https://developers.openai.com/api/reference/resources/embeddings/methods/create/
+ */
+async function embed(
+  req: CanonicalEmbeddingRequest,
+  ctx: UpstreamContext,
+  config: OpenAiCompatibleConfig,
+): Promise<CanonicalEmbeddingResult> {
+  const deadline = AbortSignal.timeout(ctx.timeoutMs);
+  try {
+    const headers = headersFor(ctx);
+    const response = await fetch(await endpoint(ctx, '/embeddings', config), {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        model: ctx.upstreamModel,
+        input: req.input,
+        encoding_format: 'float',
+        ...(req.dimensions === undefined ? {} : { dimensions: req.dimensions }),
+      }),
+      redirect: 'manual',
+      signal: ctx.signal ? AbortSignal.any([ctx.signal, deadline]) : deadline,
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    const body = parseJson(await readLimited(response, MAX_EMBEDDING_BODY));
+    if (!isRecord(body) || !Array.isArray(body.data))
+      throw malformed('embedding response without data');
+    const embeddings: number[][] = [];
+    for (const [position, item] of (body.data as unknown[]).entries()) {
+      const vector = isRecord(item) ? item.embedding : null;
+      if (
+        !Array.isArray(vector) ||
+        vector.length === 0 ||
+        !vector.every((v) => typeof v === 'number')
+      ) {
+        throw malformed('embedding is not a number array');
+      }
+      embeddings[(isRecord(item) ? count(item.index) : null) ?? position] = vector as number[];
+    }
+    if (embeddings.length !== req.input.length || embeddings.includes(undefined as never)) {
+      throw malformed('embedding count does not match the input');
+    }
+    const usage = isRecord(body.usage)
+      ? normalizeOpenAiUsage({ completion_tokens: 0, ...body.usage })
+      : null;
+    return { embeddings, usage: usage ?? emptyUsage('unknown') };
+  } catch (error) {
+    throw classify(error, deadline);
   }
 }
 
@@ -216,6 +275,33 @@ function upstreamCode(body: string): string {
 
 // ---------- Request ----------
 
+const OPTIONAL_PARAMETERS: readonly [string, (req: CanonicalChatRequest) => unknown][] = [
+  ['seed', (req) => req.seed],
+  ['frequency_penalty', (req) => req.frequencyPenalty],
+  ['presence_penalty', (req) => req.presencePenalty],
+  // Only meaningful, and only accepted, together with tools.
+  ['parallel_tool_calls', (req) => (req.tools ? req.parallelToolCalls : undefined)],
+  ['reasoning_effort', (req) => req.reasoningEffort],
+];
+
+function omittedParameters(options: Record<string, unknown>): Set<unknown> {
+  return new Set(
+    Array.isArray(options.omitParameters) ? (options.omitParameters as unknown[]) : [],
+  );
+}
+
+/** Optional parameters of this request that the route serving it does not forward. */
+export function ignoredByRoute(
+  req: CanonicalChatRequest,
+  route: { providerKind: ProviderKind; options: Record<string, unknown> },
+): string[] {
+  const omitted = omittedParameters(route.options);
+  return OPTIONAL_PARAMETERS.filter(
+    ([name, read]) =>
+      read(req) !== undefined && (route.providerKind === 'demo' || omitted.has(name)),
+  ).map(([name]) => name);
+}
+
 function toUpstreamBody(req: CanonicalChatRequest, ctx: UpstreamContext): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model: ctx.upstreamModel,
@@ -257,6 +343,11 @@ function toUpstreamBody(req: CanonicalChatRequest, ctx: UpstreamContext): Record
   if (req.temperature !== undefined) body.temperature = req.temperature;
   if (req.topP !== undefined) body.top_p = req.topP;
   if (req.stop) body.stop = req.stop;
+  const omitted = omittedParameters(ctx.options);
+  for (const [name, read] of OPTIONAL_PARAMETERS) {
+    const value = read(req);
+    if (value !== undefined && !omitted.has(name)) body[name] = value;
+  }
   if (req.maxOutputTokens !== undefined) {
     const param =
       ctx.options.maxTokensParam === 'max_completion_tokens'

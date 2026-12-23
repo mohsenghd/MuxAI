@@ -115,3 +115,12 @@ export function estimatedUsage(req: CanonicalChatRequest, outputTokens: number):
     source: 'estimated',
   };
 }
+
+/** Prompt size of an embedding request. */
+export function embeddingInputTokens(input: readonly string[], conservative: boolean): number {
+  return input.reduce(
+    (sum, text) =>
+      sum + (conservative ? 4 : 0) + Math.max(1, Math.ceil(units(text, conservative) / UNIT)),
+    0,
+  );
+}

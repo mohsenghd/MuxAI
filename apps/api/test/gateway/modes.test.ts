@@ -56,7 +56,7 @@ describe('LIVE mode', () => {
     await live.app.close();
   });
 
-  it('reports a provider without credentials as not configured and releases the hold', async () => {
+  it('reports a provider without credentials as not configured without holding credit', async () => {
     const live = await startHarness({ mode: 'live' });
     await live.prisma.gatewayProvider.create({
       data: {
@@ -76,7 +76,7 @@ describe('LIVE mode', () => {
     const res = await live.chat({ model: 'real' });
     expect(res.statusCode).toBe(503);
     expect(res.json()).toMatchObject({ error: { code: 'provider_not_configured' } });
-    expect(live.billing.released).toHaveLength(1);
+    expect(live.billing.authorized).toHaveLength(0);
     expect(live.billing.settled).toHaveLength(0);
     await live.app.close();
   });

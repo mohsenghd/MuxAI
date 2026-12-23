@@ -9,6 +9,8 @@ import {
   createDemoAdapter,
   createOpenAiCompatibleAdapter,
   executeChat,
+  executeEmbedding,
+  MemoryRouteStateStore,
   selectRoutes,
   withinMarginGuard,
 } from '../src/index.ts';
@@ -28,6 +30,7 @@ async function execute(
   routes: RouteCandidate[],
   text = 'Hello',
   signal?: AbortSignal,
+  extra: Partial<Parameters<typeof executeChat>[0]> = {},
 ): Promise<{ events: CanonicalStreamEvent[]; attempts: RouteAttempt[] }> {
   const run = executeChat({
     routes,
@@ -35,6 +38,8 @@ async function execute(
     request: request(text),
     requestId: 'r',
     ...(signal ? { signal } : {}),
+    retry: { backoffMs: 5 },
+    ...extra,
   });
   const events = await drain(run.events);
   return { events, attempts: run.attempts };
@@ -49,13 +54,34 @@ describe('selection', () => {
     required: ('tools' | 'vision')[] = [],
   ) => selectRoutes(candidates, { adapters, required, maxLandedUnitCosts: max });
 
-  it('orders by priority, then deterministically by ID', () => {
-    const { eligible } = select([
-      route('b', { priority: 2 }),
-      route('c', { priority: 1 }),
-      route('a', { priority: 2 }),
-    ]);
-    expect(eligible.map((r) => r.routeId)).toEqual(['c', 'a', 'b']);
+  it('checks the context window against prompt plus output', () => {
+    const small = route('small', { contextWindow: 1_000 });
+    const pick = (contextTokens: number) =>
+      selectRoutes([small, route('unknown')], {
+        adapters,
+        required: [],
+        maxLandedUnitCosts: null,
+        contextTokens,
+      });
+    expect(pick(1_000).eligible).toHaveLength(2);
+    expect(pick(1_001).rejected).toEqual([{ routeId: 'small', reason: 'context_window' }]);
+  });
+
+  it('does not offer a chat-only adapter for embeddings', () => {
+    const chatOnly: ProviderAdapter = {
+      kind: 'demo',
+      chat: createDemoAdapter().chat,
+      healthCheck: createDemoAdapter().healthCheck,
+    };
+    const { rejected } = selectRoutes(
+      [route('a', { capabilities: { ...CAPABILITIES, embeddings: true } })],
+      {
+        adapters: new Map([['demo', chatOnly]]),
+        required: ['embeddings'],
+        maxLandedUnitCosts: null,
+      },
+    );
+    expect(rejected).toEqual([{ routeId: 'a', reason: 'no_adapter' }]);
   });
 
   it('rejects disabled, unhealthy, incapable and adapterless routes', () => {
@@ -185,15 +211,75 @@ describe('execution', () => {
 
   it('bounds the number of attempts and returns the last error without operator detail', async () => {
     const { events, attempts } = await execute(
-      ['a', 'b', 'c', 'd'].map((id) => failing(id, 'error')),
+      ['a', 'b', 'c', 'd', 'e'].map((id) => failing(id, 'error')),
     );
-    expect(attempts).toHaveLength(3);
+    expect(attempts.map((a) => a.routeId)).toEqual(['a', 'b', 'c', 'd']);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       type: 'error',
       error: { name: 'GatewayError', code: 'upstream_error' },
     });
     expect(JSON.stringify(events[0])).not.toContain('scripted');
+  });
+
+  it('retries a single route once after a pause, but never after a timeout', async () => {
+    expect((await execute([failing('a', 'error')])).attempts).toHaveLength(2);
+    const slow = await execute([failing('a', 'timeout', { firstContentTimeoutMs: 40 })]);
+    expect(slow.attempts).toHaveLength(1);
+    expect(slow.events).toMatchObject([{ error: { code: 'upstream_timeout' } }]);
+  });
+
+  it('skips a route at its concurrency limit and frees the slot afterwards', async () => {
+    const state = new MemoryRouteStateStore();
+    const busy = route('a', { maxConcurrency: 1 });
+    await state.acquire({ routeId: 'a', leaseId: 'other', maxConcurrency: 1, ttlMs: 60_000 });
+    const first = await execute([busy, route('b')], 'x', undefined, { state });
+    expect(first.attempts.map((a) => a.routeId)).toEqual(['b']);
+    expect((await execute([busy], 'x', undefined, { state })).events).toMatchObject([
+      { error: { code: 'no_eligible_route' } },
+    ]);
+    await state.release(
+      { routeId: 'a', leaseId: 'other', maxConcurrency: 1, ttlMs: 1 },
+      { kind: 'neutral' },
+    );
+    expect((await execute([busy], 'x', undefined, { state })).attempts).toHaveLength(1);
+    expect((await state.snapshot(['a'])).get('a')?.inFlight).toBe(0);
+  });
+
+  it('opens the breaker after repeated failures and stops calling the route', async () => {
+    const state = new MemoryRouteStateStore();
+    for (let i = 0; i < 3; i += 1)
+      await execute([failing('a', 'error')], 'x', undefined, { state });
+    const { attempts } = await execute([failing('a', 'error'), route('b')], 'x', undefined, {
+      state,
+    });
+    expect(attempts.map((a) => a.routeId)).toEqual(['b']);
+    expect((await state.snapshot(['a'])).get('a')?.breaker).toBe('open');
+  });
+
+  it('does not let a prompt directive open the breaker', async () => {
+    const state = new MemoryRouteStateStore();
+    for (let i = 0; i < 6; i += 1) {
+      const { events } = await execute([route('a')], '[[demo:error]]', undefined, { state });
+      expect(events.at(-1)?.type).toBe('error');
+    }
+    expect((await state.snapshot(['a'])).get('a')).toMatchObject({
+      breaker: 'closed',
+      failures: 0,
+    });
+  });
+
+  it('runs embeddings through the same path, including failover', async () => {
+    const run = executeEmbedding({
+      routes: [route('a', { providerKind: 'openai_compatible' }), route('b')],
+      adapters,
+      request: { model: 'm', input: ['one', 'two'] },
+      requestId: 'r',
+    });
+    const events = [];
+    for await (const event of run.events) events.push(event);
+    expect(events.map((e) => e.type)).toEqual(['start', 'embeddings', 'usage', 'finish']);
+    expect(run.attempts.map((a) => a.result)).toEqual(['error', 'success']);
   });
 
   it('reports no eligible route when there is none', async () => {
@@ -250,6 +336,22 @@ describe('execution against an HTTP upstream', () => {
     const { events } = await execute([http('a'), http('b')]);
     expect(events.map((e) => e.type)).toEqual(['start', 'text_delta', 'error']);
     expect(upstream.requests.length).toBe(before + 1);
+  });
+
+  it('honours Retry-After within the request and gives up when it is too long', async () => {
+    upstream.enqueue({ status: 429, headers: { 'retry-after': '1' }, json: {} });
+    upstream.enqueue({ steps: [chunk({ content: 'ok' }), chunk({}, 'stop'), DONE] });
+    const startedAt = Date.now();
+    const short = await execute([http('a')]);
+    expect(textOf(short.events)).toBe('ok');
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1_000);
+
+    upstream.enqueue({ status: 429, headers: { 'retry-after': '60' }, json: {} });
+    const long = await execute([http('a')]);
+    expect(long.attempts).toHaveLength(1);
+    expect(long.events).toMatchObject([
+      { type: 'error', error: { details: { retryAfterSeconds: 60 } } },
+    ]);
   });
 
   it('stops at a request the provider rejects as invalid', async () => {

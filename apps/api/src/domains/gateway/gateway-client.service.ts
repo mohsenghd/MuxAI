@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { GatewayError } from '@muxai/contracts';
 import type {
   CanonicalChatRequest,
   CanonicalEmbeddingRequest,
@@ -44,19 +43,24 @@ export class GatewayClientService implements GatewayClient {
     });
   }
 
-  async embed(
-    _req: CanonicalEmbeddingRequest,
-    _principal: Principal,
-    _opts: GatewayCallOptions,
+  embed(
+    req: CanonicalEmbeddingRequest,
+    principal: Principal,
+    opts: GatewayCallOptions,
   ): Promise<CanonicalEmbeddingResult> {
-    throw new GatewayError('capability_unsupported', 'Embeddings are not available yet.', {
-      capability: 'embeddings',
+    return this.orchestrator.embed(req, {
+      principal,
+      requestId: opts.requestId,
+      funding: opts.funding,
+      surface: opts.surface ?? 'studio_assistant',
+      dialect: 'internal',
+      ...(opts.signal ? { signal: opts.signal } : {}),
     });
   }
 
   async listModels(principal: Principal): Promise<ModelDescriptor[]> {
     const models = await this.catalog.listModels(principal);
-    return models.map(({ createdAt: _createdAt, ...descriptor }) => descriptor);
+    return models.map(({ createdAt: _createdAt, kind: _kind, ...descriptor }) => descriptor);
   }
 
   estimate(req: CanonicalChatRequest, principal: Principal, funding: Funding): Promise<NanoUsd> {

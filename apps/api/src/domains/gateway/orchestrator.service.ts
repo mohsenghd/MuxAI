@@ -8,46 +8,64 @@ import {
   BillingError,
   emptyUsage,
   GatewayError,
-  RATE_LIMIT_PORT,
 } from '@muxai/contracts';
 import type {
   AccessPort,
   Authorization,
   BillingPort,
   CanonicalChatRequest,
+  CanonicalEmbeddingRequest,
+  CanonicalEmbeddingResult,
   CanonicalStreamEvent,
   FinishReason,
   Funding,
   NanoUsd,
   NormalizedUsage,
   Principal,
-  RateLimitPort,
+  RateLimitDecision,
   RouteAttempt,
+  Settlement,
   SettleInput,
   UsageEstimate,
 } from '@muxai/contracts';
+import { supplierCost } from '@muxai/billing';
 import {
+  approximateInputTokens,
   billingToGatewayError,
+  embeddingInputTokens,
   estimatedUsage,
   estimateInputTokens,
   executeChat,
+  executeEmbedding,
+  ignoredByRoute,
   missingCapability,
+  rankRoutes,
   requiredCapabilities,
   selectRoutes,
   TokenCounter,
   type AdapterRegistry,
   type CapabilityName,
+  type ExecuteOptions,
+  type Execution,
+  type GatewayEvent,
 } from '@muxai/gateway';
+import { describeError } from '../../common/logging/redact.ts';
 import { ADAPTERS } from './adapters.provider.ts';
-import { CatalogService, type CatalogModel } from './catalog.service.ts';
-import { RequestLogService, type RequestDescription } from './request-log.service.ts';
+import { CatalogService, type CatalogModel, type CatalogRoute } from './catalog.service.ts';
+import { RateLimitService } from './limits/rate-limit.service.ts';
+import {
+  RequestLogService,
+  type AttemptNote,
+  type RequestDescription,
+} from './request-log.service.ts';
+import { RoutingSettingsService } from './routing-settings.service.ts';
+import { RouteStateService } from './state/route-state.service.ts';
 
 /** Output bound for models whose maximum is not configured. */
 const DEFAULT_MAX_OUTPUT_TOKENS = 4_096;
 const SETTLE_RETRY_DELAYS_MS = [100, 400];
 
-export interface ChatRun {
-  request: CanonicalChatRequest;
+export interface CallDescription {
   principal: Principal;
   requestId: string;
   funding: Funding;
@@ -55,19 +73,32 @@ export interface ChatRun {
   dialect: RequestDescription['dialect'];
   /** Aborts when the caller has gone away. */
   signal?: AbortSignal;
+}
+
+export interface ChatRun extends CallDescription {
+  request: CanonicalChatRequest;
   /**
    * Whether the caller receives content as it is produced. When false (a non-streaming HTTP
    * response), an upstream failure half-way delivers nothing, so nothing is charged for it.
    */
   deliversPartialContent: boolean;
+  /** Called before the `start` event with parameters the serving route does not support. */
+  onIgnored?: (parameters: string[]) => void;
 }
 
-interface PreparedChat {
+/** What differs between chat and embeddings; the charging sequence is the same. */
+interface Plan extends CallDescription {
   model: CatalogModel;
-  /** The customer's request with an explicit output bound. */
-  request: CanonicalChatRequest;
   required: CapabilityName[];
   estimate: UsageEstimate;
+  /** Size the context window has to hold. */
+  contextTokens: number;
+  stream: boolean;
+  deliversPartialContent: boolean;
+  execute: (options: ExecuteOptions) => Execution<GatewayEvent>;
+  /** Stands in for usage the provider never reported. */
+  fallbackUsage: (outputTokens: number) => NormalizedUsage;
+  onStart?: (route: CatalogRoute) => void;
 }
 
 @Injectable()
@@ -77,10 +108,12 @@ export class OrchestratorService {
   constructor(
     @Inject(ACCESS_PORT) private readonly access: AccessPort,
     @Inject(BILLING_PORT) private readonly billing: BillingPort,
-    @Inject(RATE_LIMIT_PORT) private readonly rateLimits: RateLimitPort,
     @Inject(ADAPTERS) private readonly adapters: AdapterRegistry,
     private readonly catalog: CatalogService,
     private readonly requests: RequestLogService,
+    private readonly rateLimits: RateLimitService,
+    private readonly routing: RoutingSettingsService,
+    private readonly state: RouteStateService,
   ) {}
 
   async estimate(
@@ -88,7 +121,7 @@ export class OrchestratorService {
     principal: Principal,
     funding: Funding,
   ): Promise<NanoUsd> {
-    const { model, estimate } = await this.prepare(request, principal);
+    const { model, estimate } = await this.prepareChat(request, principal);
     try {
       return await this.billing.estimateCost({ principal, funding, modelId: model.id, estimate });
     } catch (error) {
@@ -98,55 +131,115 @@ export class OrchestratorService {
 
   /**
    * Throws GatewayError for every failure before the first content event. After `start`, a failure
-   * is a terminal `error` event. When `signal` aborts the stream just ends. `usage` and `finish` are yielded only after settlement, so a
-   * caller that has seen the end of the stream can read the new balance.
+   * is a terminal `error` event. When `signal` aborts the stream just ends. `usage` and `finish`
+   * are yielded only after settlement, so a caller that has seen the end of the stream can read
+   * the new balance.
    */
   async *chat(run: ChatRun): AsyncGenerator<CanonicalStreamEvent, void, undefined> {
-    const { principal, requestId, signal, funding, surface } = run;
-    const startedAt = performance.now();
-    const { model, request, required, estimate } = await this.prepare(run.request, principal);
+    const { request: original, onIgnored, ...call } = run;
+    const { request, ...prepared } = await this.prepareChat(original, run.principal);
+    // Chat execution yields canonical events only.
+    yield* this.run({
+      ...call,
+      ...prepared,
+      stream: original.stream,
+      execute: (options) => executeChat({ ...options, request }),
+      fallbackUsage: (outputTokens) => estimatedUsage(request, outputTokens),
+      onStart: (route) => {
+        const ignored = ignoredByRoute(request, route);
+        if (ignored.length > 0) onIgnored?.(ignored);
+      },
+    }) as AsyncGenerator<CanonicalStreamEvent, void, undefined>;
+  }
 
-    const decision = await this.rateLimits.check(principal, model.id, {
-      requests: 1,
-      tokens: estimate.inputTokens + estimate.maxOutputTokens,
-    });
-    if (!decision.allowed) {
-      const { allowed: _allowed, ...details } = decision;
+  async embed(
+    request: CanonicalEmbeddingRequest,
+    call: CallDescription,
+  ): Promise<CanonicalEmbeddingResult> {
+    const model = await this.resolveModel(request.model, call.principal, 'EMBEDDING');
+    const required: CapabilityName[] = ['embeddings'];
+    this.requireCapabilities(model, required);
+    const longest = Math.max(...request.input.map((text) => embeddingInputTokens([text], false)));
+    if (model.contextWindow !== null && longest > model.contextWindow) {
       throw new GatewayError(
-        'limit_exceeded',
-        `Rate limit reached: ${details.limit} ${details.metric} per ${details.window} for this ${details.scope.replace('_', ' ')}.`,
-        details,
+        'invalid_request',
+        `Each input may have at most ${model.contextWindow} tokens; the longest has about ${longest}.`,
+        { param: 'input' },
       );
     }
-    // Without any usable route there is no point in holding the customer's credit.
-    this.eligibleRoutes(model, required, null);
-
-    await this.requests.open({
-      requestId,
-      principal,
-      modelId: model.id,
-      dialect: run.dialect,
-      surface,
-      funding,
-      stream: run.request.stream,
+    let embeddings: number[][] | null = null;
+    let usage: NormalizedUsage | null = null;
+    const events = this.run({
+      ...call,
+      model,
+      required,
+      estimate: { inputTokens: embeddingInputTokens(request.input, true), maxOutputTokens: 0 },
+      contextTokens: longest,
+      stream: false,
+      deliversPartialContent: false,
+      execute: (options) => executeEmbedding({ ...options, request }),
+      fallbackUsage: () => ({
+        ...emptyUsage('estimated'),
+        inputTokens: embeddingInputTokens(request.input, false),
+        requests: 1,
+      }),
     });
+    for await (const event of events) {
+      if (event.type === 'embeddings') embeddings = event.embeddings;
+      else if (event.type === 'usage') usage = event.usage;
+      else if (event.type === 'error') throw event.error;
+    }
+    if (!embeddings || !usage) {
+      throw new GatewayError('upstream_error', 'The request was cancelled before it completed.');
+    }
+    return { embeddings, usage };
+  }
+
+  private async *run(plan: Plan): AsyncGenerator<GatewayEvent, void, undefined> {
+    const { principal, requestId, signal, funding, surface, model, estimate } = plan;
+    const startedAt = performance.now();
+    const cost = { requests: 1, tokens: estimate.inputTokens + estimate.maxOutputTokens };
+    const { decision, ticket } = await this.rateLimits.acquire(
+      principal,
+      model.id,
+      cost,
+      funding === 'subscription',
+    );
+    if (!decision.allowed) throw limitError(decision, cost.tokens);
+    const releaseTokens = (): Promise<void> => this.rateLimits.reconcile(ticket, 0);
 
     let authorization: Authorization;
     try {
-      authorization = await this.billing.authorize({
-        principal,
-        funding,
-        modelId: model.id,
+      // Without any usable route there is no point in holding the customer's credit.
+      this.eligibleRoutes(plan, null);
+      await this.requests.open({
         requestId,
-        estimate,
+        principal,
+        modelId: model.id,
+        dialect: plan.dialect,
         surface,
+        funding,
+        stream: plan.stream,
       });
+      try {
+        authorization = await this.billing.authorize({
+          principal,
+          funding,
+          modelId: model.id,
+          requestId,
+          estimate,
+          surface,
+        });
+      } catch (error) {
+        const refusal = toGatewayError(error);
+        await this.bestEffort(requestId, 'record refusal', () =>
+          this.requests.refused(requestId, refusal.code),
+        );
+        throw refusal;
+      }
     } catch (error) {
-      const refusal = toGatewayError(error);
-      await this.bestEffort(requestId, 'record refusal', () =>
-        this.requests.refused(requestId, refusal.code),
-      );
-      throw refusal;
+      await releaseTokens();
+      throw error;
     }
 
     // From here on the reservation must be settled or released on every path, including the
@@ -156,9 +249,13 @@ export class OrchestratorService {
     let failure: GatewayError | null = null;
     let firstContentMs: number | null = null;
     let finalized = false;
+    const failures = new Map<RouteAttempt, { errorCode: string; errorDetail?: string }>();
     const output = new TokenCounter();
 
-    const finalize = async (): Promise<NormalizedUsage> => {
+    const finalize = async (): Promise<{
+      usage: NormalizedUsage;
+      settlement: Settlement | null;
+    }> => {
       finalized = true;
       const contentStarted = firstContentMs !== null;
       const reported = contentStarted || finish ? (attempts.at(-1)?.usage ?? null) : null;
@@ -167,14 +264,23 @@ export class OrchestratorService {
       let usage: NormalizedUsage;
       if (finish) {
         outcome = 'completed';
-        usage = reported ?? estimatedUsage(request, output.tokens);
-      } else if (contentStarted && (run.deliversPartialContent || callerLeft)) {
+        usage = reported ?? plan.fallbackUsage(output.tokens);
+      } else if (contentStarted && (plan.deliversPartialContent || callerLeft)) {
         outcome = 'partial';
-        usage = reported ?? estimatedUsage(request, output.tokens);
+        usage = reported ?? plan.fallbackUsage(output.tokens);
       } else {
         outcome = 'failed';
         usage = emptyUsage('unknown');
       }
+      const notes = new Map(
+        attempts.map((attempt) => [
+          attempt,
+          {
+            ...failures.get(attempt),
+            supplierCost: meter(attempt, model.routes),
+          } satisfies AttemptNote,
+        ]),
+      );
       await this.bestEffort(requestId, 'record result', () =>
         this.requests.finished(requestId, {
           reservationId: authorization.reservationId,
@@ -184,41 +290,59 @@ export class OrchestratorService {
           finishReason: finish,
           usage,
           attempts,
+          notes,
           firstContentMs,
           totalMs: Math.round(performance.now() - startedAt),
         }),
       );
-      await this.closeReservation(requestId, {
+      const settlement = await this.closeReservation(requestId, {
         reservationId: authorization.reservationId,
         usage,
         attempts,
         outcome,
       });
-      return usage;
+      await this.rateLimits.reconcile(
+        ticket,
+        usage.inputTokens + usage.cachedInputTokens + usage.cacheWriteTokens + usage.outputTokens,
+      );
+      return { usage, settlement };
     };
 
     try {
-      const routes = this.eligibleRoutes(model, required, authorization.maxLandedUnitCosts);
+      const eligible = this.eligibleRoutes(plan, authorization.maxLandedUnitCosts);
+      const routes = rankRoutes(eligible, {
+        weights: await this.routing.get(),
+        snapshots: await this.state.snapshot(eligible.map((route) => route.routeId)),
+        estimate,
+      });
       await this.requests.dispatching(requestId, authorization.reservationId);
-      const execution = executeChat({
+      const execution = plan.execute({
         routes,
         adapters: this.adapters,
-        request,
         requestId,
+        state: this.state,
         ...(signal ? { signal } : {}),
-        onAttemptFailed: (attempt, error) =>
+        onAttemptFailed: (attempt, error) => {
+          failures.set(attempt, {
+            errorCode: error.code,
+            ...(error.detail === undefined ? {} : { errorDetail: error.detail }),
+          });
           this.logger.warn(
             `request=${requestId} route=${attempt.routeId} attempt ${attempt.result}: ${error.code} ${error.detail ?? ''}`.trim(),
-          ),
+          );
+        },
       });
       attempts = execution.attempts;
 
       for await (const event of execution.events) {
         switch (event.type) {
-          case 'start':
+          case 'start': {
             firstContentMs = Math.round(performance.now() - startedAt);
+            const route = eligible.find((candidate) => candidate.routeId === event.routeId);
+            if (route) plan.onStart?.(route);
             yield event;
             break;
+          }
           case 'text_delta':
           case 'reasoning_delta':
             output.add(event.text);
@@ -228,12 +352,15 @@ export class OrchestratorService {
             output.add(`${event.name ?? ''}${event.argumentsDelta ?? ''}`);
             yield event;
             break;
+          case 'embeddings':
+            yield event;
+            break;
           case 'usage':
             break; // available on the attempt; yielded after settlement
           case 'finish': {
             finish = event.reason;
-            const usage = await finalize();
-            yield { type: 'usage', usage };
+            const { usage, settlement } = await finalize();
+            yield { type: 'usage', usage, ...(settlement ? { charged: settlement.charged } : {}) };
             yield event;
             return;
           }
@@ -248,7 +375,7 @@ export class OrchestratorService {
     } catch (error) {
       failure ??= toGatewayError(error);
       if (failure.code === 'internal_error')
-        this.logger.error(`request=${requestId} ${describe(error)}`);
+        this.logger.error(`request=${requestId} ${describeError(error)}`);
       throw failure;
     } finally {
       // Reached unfinalized when the caller aborted, stopped iterating, or an internal error occurred.
@@ -256,11 +383,12 @@ export class OrchestratorService {
     }
   }
 
-  private async prepare(
-    request: CanonicalChatRequest,
+  private async resolveModel(
+    modelId: string,
     principal: Principal,
-  ): Promise<PreparedChat> {
-    const model = await this.catalog.findModel(request.model);
+    kind: 'CHAT' | 'EMBEDDING',
+  ): Promise<CatalogModel> {
+    const model = await this.catalog.findModel(modelId);
     if (!model) {
       throw new GatewayError(
         'model_not_found',
@@ -276,59 +404,89 @@ export class OrchestratorService {
         { param: 'model' },
       );
     }
-    if (model.kind !== 'CHAT') {
+    if (model.kind !== kind) {
       throw new GatewayError(
         'capability_unsupported',
-        'The requested model does not support chat completions.',
-        {
-          capability: 'chat',
-          param: 'model',
-        },
+        `The requested model does not support ${kind === 'CHAT' ? 'chat completions' : 'embeddings'}.`,
+        { capability: kind === 'CHAT' ? 'chat' : 'embeddings', param: 'model' },
       );
     }
-    const required = requiredCapabilities(request);
+    return model;
+  }
+
+  private requireCapabilities(model: CatalogModel, required: CapabilityName[]): void {
     const missing = missingCapability(model.capabilities, required);
     if (missing) {
       throw new GatewayError(
         'capability_unsupported',
         `The requested model does not support: ${missing}.`,
-        {
-          capability: missing,
-        },
+        { capability: missing },
       );
     }
+  }
+
+  private async prepareChat(
+    request: CanonicalChatRequest,
+    principal: Principal,
+  ): Promise<
+    Pick<Plan, 'model' | 'required' | 'estimate' | 'contextTokens'> & {
+      request: CanonicalChatRequest;
+    }
+  > {
+    const model = await this.resolveModel(request.model, principal, 'CHAT');
+    const required = requiredCapabilities(request);
+    this.requireCapabilities(model, required);
+
     const limit = model.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
     const requested = request.maxOutputTokens;
     if (requested !== undefined && requested > limit) {
       throw new GatewayError(
         'invalid_request',
         `The requested model produces at most ${limit} output tokens.`,
-        {
-          param: 'max_completion_tokens',
-        },
+        { param: 'max_completion_tokens' },
+      );
+    }
+    const prompt = approximateInputTokens(request);
+    const room = model.contextWindow === null ? Infinity : model.contextWindow - prompt;
+    if (room < (requested ?? 1)) {
+      throw new GatewayError(
+        'invalid_request',
+        `The context window of this model is ${model.contextWindow} tokens; the prompt has about ${prompt}` +
+          `${requested === undefined ? '' : ` and ${requested} output tokens were requested`}.`,
+        { param: 'messages' },
       );
     }
     // Always sent upstream: the reservation is only an upper bound if the provider is held to it.
-    const maxOutputTokens = requested ?? limit;
+    const maxOutputTokens = requested ?? Math.min(limit, room);
     return {
       model,
-      request: { ...request, maxOutputTokens },
       required,
+      request: { ...request, maxOutputTokens },
+      contextTokens: prompt + maxOutputTokens,
       estimate: { inputTokens: estimateInputTokens(request), maxOutputTokens },
     };
   }
 
   private eligibleRoutes(
-    model: CatalogModel,
-    required: CapabilityName[],
+    { model, required, contextTokens }: Plan,
     maxLandedUnitCosts: Authorization['maxLandedUnitCosts'],
-  ): CatalogModel['routes'] {
+  ): CatalogRoute[] {
     const { eligible, rejected } = selectRoutes(model.routes, {
       adapters: this.adapters,
       required,
       maxLandedUnitCosts,
+      contextTokens,
     });
-    if (eligible.length > 0) return eligible;
+    const usable = model.routes.filter(
+      (route) => route.configured && eligible.some(({ routeId }) => routeId === route.routeId),
+    );
+    if (usable.length > 0) return usable;
+    if (eligible.length > 0) {
+      throw new GatewayError(
+        'provider_not_configured',
+        'The provider for this model is not configured.',
+      );
+    }
     this.logger.warn(
       `model=${model.id} no eligible route: ${rejected.map((r) => `${r.routeId}=${r.reason}`).join(' ') || 'none configured'}`,
     );
@@ -343,20 +501,24 @@ export class OrchestratorService {
    * transient failure is safe. If all tries fail the request row stays HELD with the usage stored,
    * and the hold is left for reconciliation: never silently dropped.
    */
-  private async closeReservation(requestId: string, input: SettleInput): Promise<void> {
+  private async closeReservation(
+    requestId: string,
+    input: SettleInput,
+  ): Promise<Settlement | null> {
     const reached = input.attempts.some((attempt) => attempt.reachedProvider);
+    let settlement: Settlement | null = null;
     for (let attempt = 0; ; attempt += 1) {
       try {
-        if (reached) await this.billing.settle(input);
+        if (reached) settlement = await this.billing.settle(input);
         else await this.billing.release(input.reservationId, 'no provider was reached');
         break;
       } catch (error) {
         const wait = error instanceof BillingError ? undefined : SETTLE_RETRY_DELAYS_MS[attempt];
         if (wait === undefined) {
           this.logger.error(
-            `request=${requestId} reservation=${input.reservationId} ${reached ? 'settlement' : 'release'} NOT CONFIRMED: ${describe(error)}`,
+            `request=${requestId} reservation=${input.reservationId} ${reached ? 'settlement' : 'release'} NOT CONFIRMED: ${describeError(error)}`,
           );
-          return;
+          return null;
         }
         await new Promise((resolve) => setTimeout(resolve, wait));
       }
@@ -364,6 +526,7 @@ export class OrchestratorService {
     await this.bestEffort(requestId, 'record settlement', () =>
       this.requests.settlementConfirmed(requestId, reached ? 'SETTLED' : 'RELEASED'),
     );
+    return settlement;
   }
 
   /** Bookkeeping must not prevent settlement or change the customer's result. */
@@ -375,7 +538,7 @@ export class OrchestratorService {
     try {
       await action();
     } catch (error) {
-      this.logger.error(`request=${requestId} could not ${what}: ${describe(error)}`);
+      this.logger.error(`request=${requestId} could not ${what}: ${describeError(error)}`);
     }
   }
 }
@@ -386,6 +549,27 @@ function toGatewayError(error: unknown): GatewayError {
   return new GatewayError('internal_error', 'Internal server error.');
 }
 
-function describe(error: unknown): string {
-  return error instanceof Error ? `${error.name}: ${error.message}` : 'unknown error';
+type Refusal = Extract<RateLimitDecision, { allowed: false }>;
+
+function limitError({ allowed: _allowed, ...details }: Refusal, tokens: number): GatewayError {
+  const subject = details.scope.replace('_', ' ');
+  const tooLarge = details.metric === 'tokens' && tokens > details.limit;
+  return new GatewayError(
+    'limit_exceeded',
+    tooLarge
+      ? `This request may use up to ${tokens} tokens, but the limit is ${details.limit} tokens per ${details.window} for this ${subject}. Lower the maximum output tokens or shorten the prompt.`
+      : `Rate limit reached: ${details.limit} ${details.metric} per ${details.window} for this ${subject}.`,
+    details,
+  );
+}
+
+/**
+ * What the attempt used up of the supplier's credit, for the balance estimate shown to operators.
+ * Customer accounting never reads this. `null` = the supplier may have charged, amount unknown.
+ */
+function meter(attempt: RouteAttempt, routes: readonly CatalogRoute[]): bigint | null {
+  if (!attempt.reachedProvider) return 0n;
+  if (!attempt.usage) return attempt.result === 'rate_limited' ? 0n : null;
+  const prices = routes.find((route) => route.routeId === attempt.routeId)?.supplierPrices;
+  return prices ? supplierCost(attempt.usage, prices) : null;
 }

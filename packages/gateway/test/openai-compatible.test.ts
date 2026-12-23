@@ -278,6 +278,34 @@ describe('transport', () => {
     expect(upstream.requests.length).toBe(before);
   });
 
+  it('forwards optional parameters except those the server does not support', async () => {
+    const req = request('x', {
+      seed: 3,
+      frequencyPenalty: 0,
+      presencePenalty: 1,
+      parallelToolCalls: false,
+      reasoningEffort: 'high',
+    });
+    const send = async (options: Record<string, unknown>) => {
+      upstream.enqueue({ steps: [chunk({ content: 'ok' }), chunk({}, 'stop'), DONE] });
+      await drain(adapter.chat(req, ctx({ options })));
+      return upstream.requests.at(-1)?.body;
+    };
+    const full = await send({});
+    expect(full).toMatchObject({
+      seed: 3,
+      frequency_penalty: 0,
+      presence_penalty: 1,
+      reasoning_effort: 'high',
+    });
+    // Without tools the parameter is an error at some servers.
+    expect(full).not.toHaveProperty('parallel_tool_calls');
+    const reduced = await send({ omitParameters: ['seed', 'reasoning_effort'] });
+    expect(reduced).toMatchObject({ presence_penalty: 1 });
+    expect(reduced).not.toHaveProperty('seed');
+    expect(reduced).not.toHaveProperty('reasoning_effort');
+  });
+
   it('checks health through GET /models', async () => {
     upstream.enqueue({ json: { object: 'list', data: [] } });
     expect(await adapter.healthCheck(ctx())).toMatchObject({ ok: true });

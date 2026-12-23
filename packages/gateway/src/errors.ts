@@ -11,6 +11,8 @@ export interface UpstreamErrorOptions {
   /** Sanitized and safe for logs. Never the upstream body or message. */
   detail?: string;
   retryAfterSeconds?: number;
+  /** false when the failure says nothing about the route's reliability. */
+  affectsHealth?: boolean;
   cause?: unknown;
 }
 
@@ -23,6 +25,7 @@ export class UpstreamError extends GatewayError {
   readonly reachedProvider: boolean;
   readonly failover: boolean;
   readonly detail: string | undefined;
+  readonly affectsHealth: boolean;
 
   constructor(code: GatewayErrorCode, message: string, options: UpstreamErrorOptions = {}) {
     const details: GatewayErrorDetails = {};
@@ -34,6 +37,7 @@ export class UpstreamError extends GatewayError {
     this.reachedProvider = options.reachedProvider ?? true;
     this.failover = options.failover ?? true;
     this.detail = options.detail;
+    this.affectsHealth = options.affectsHealth ?? this.failover;
     if (options.cause !== undefined) this.cause = options.cause;
   }
 }
@@ -46,6 +50,17 @@ export function toUpstreamError(error: unknown): UpstreamError {
   return new UpstreamError('upstream_error', 'The model provider returned an error.', {
     cause: error,
   });
+}
+
+/** The gateway itself cannot serve right now (for example, limits cannot be verified). HTTP 503. */
+export class ServiceUnavailableError extends GatewayError {
+  constructor(message: string, retryAfterSeconds = 5) {
+    super('internal_error', message, { retryAfterSeconds });
+    this.name = 'ServiceUnavailableError';
+  }
+  override get httpStatus(): number {
+    return 503;
+  }
 }
 
 /** Plain error for the customer: drops operator detail and the cause chain. */
