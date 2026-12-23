@@ -56,6 +56,7 @@ export class DemoCatalogService implements OnApplicationBootstrap {
           capabilities: { ...model.capabilities },
           contextWindow: model.contextWindow,
           maxOutputTokens: model.maxOutputTokens,
+          ...(model.media ? { media: { ...model.media } } : {}),
           enabled: true,
           demo: true,
         })),

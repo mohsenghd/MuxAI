@@ -45,3 +45,19 @@ export function parseImageDataUrl(url: string): { mediaType: string; base64: str
 export function isHttpUrl(url: string): boolean {
   return /^https?:\/\//i.test(url) && URL.canParse(url);
 }
+
+/**
+ * Tool arguments as the object some protocols need. Arguments that are not a JSON object are passed on
+ * under a marker key: the caller paid for them and its own schema check will reject them.
+ */
+export function toArgumentsObject(args: string): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(args || '{}');
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      return value as Record<string, unknown>;
+    }
+  } catch {
+    // reported below
+  }
+  return { _invalid_arguments: args };
+}

@@ -14,10 +14,12 @@ import type {
   UpdateModel,
   UpdateRoute,
 } from '@muxai/contracts';
-import type { AiModel, Prisma, ProviderRoute, RouteCostVersion } from '@muxai/database';
+import { Prisma } from '@muxai/database';
+import type { AiModel, ProviderRoute, RouteCostVersion } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import {
   capabilitiesSchema,
+  mediaOf,
   overridesSchema,
   supplierPricesOf,
   toUnitCosts,
@@ -56,8 +58,8 @@ export class CatalogAdminService {
   async createModel(principal: Principal, input: CreateModel): Promise<AdminModelDto> {
     await uniqueOr('MODEL_EXISTS', 'A model with this ID exists.', () =>
       this.changes.run(principal, async (tx, note) => {
-        await tx.aiModel.create({ data: input });
-        note({
+        await tx.aiModel.create({ data: modelData(input) });
+        await note({
           action: 'model.created',
           targetType: 'model',
           targetId: input.id,
@@ -73,8 +75,8 @@ export class CatalogAdminService {
     // Name and capabilities of a demo model carry the "demo" label and must stay truthful.
     if (current.demo && Object.keys(input).some((key) => key !== 'enabled')) throw demoFixture();
     await this.changes.run(principal, async (tx, note) => {
-      await tx.aiModel.update({ where: { id }, data: defined(input) });
-      note({
+      await tx.aiModel.update({ where: { id }, data: modelData(input) });
+      await note({
         action: 'model.updated',
         targetType: 'model',
         targetId: id,
@@ -109,7 +111,7 @@ export class CatalogAdminService {
               ...defined(fields),
             },
           });
-          note({
+          await note({
             action: 'route.created',
             targetType: 'route',
             targetId: route.id,
@@ -141,7 +143,7 @@ export class CatalogAdminService {
           ...(options ? { options: defined(options) } : {}),
         },
       });
-      note({
+      await note({
         action: 'route.updated',
         targetType: 'route',
         targetId: id,
@@ -200,7 +202,7 @@ export class CatalogAdminService {
           createdBy: principal.kind === 'session' ? principal.userId : null,
         },
       });
-      note({
+      await note({
         action: 'route.cost_added',
         targetType: 'route',
         targetId: routeId,
@@ -259,6 +261,14 @@ function toOverrides(disabled: (keyof ModelCapabilities)[]): Record<string, fals
   return Object.fromEntries(disabled.map((name) => [name, false]));
 }
 
+/** A JSON column needs its own null. */
+function modelData<T extends { media?: UpdateModel['media'] }>({ media, ...fields }: T) {
+  return {
+    ...defined(fields),
+    ...(media === undefined ? {} : { media: media === null ? Prisma.DbNull : defined(media) }),
+  };
+}
+
 function toModelDto(model: ModelRow): AdminModelDto {
   return {
     id: model.id,
@@ -267,6 +277,7 @@ function toModelDto(model: ModelRow): AdminModelDto {
     capabilities: capabilitiesSchema.parse(model.capabilities),
     contextWindow: model.contextWindow,
     maxOutputTokens: model.maxOutputTokens,
+    media: mediaOf(model),
     enabled: model.enabled,
     demo: model.demo,
     routes: model.routes.map(toRouteDto),

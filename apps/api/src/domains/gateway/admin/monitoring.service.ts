@@ -33,6 +33,9 @@ interface UsageRow {
   cached: bigint;
   cache_write: bigint;
   output: bigint;
+  images: bigint;
+  audio: number;
+  video: number;
   supplier_cost: string;
   unmetered: number;
 }
@@ -157,6 +160,9 @@ export class MonitoringService {
                COALESCE(sum((usage->>'cachedInputTokens')::bigint), 0)::bigint AS cached,
                COALESCE(sum((usage->>'cacheWriteTokens')::bigint), 0)::bigint AS cache_write,
                COALESCE(sum((usage->>'outputTokens')::bigint), 0)::bigint AS output,
+               COALESCE(sum((usage->>'images')::bigint), 0)::bigint AS images,
+               COALESCE(sum((usage->>'audioSeconds')::float8), 0)::float8 AS audio,
+               COALESCE(sum((usage->>'videoSeconds')::float8), 0)::float8 AS video,
                COALESCE(sum(supplier_cost), 0)::text AS supplier_cost,
                (count(*) FILTER (WHERE reached_provider AND supplier_cost IS NULL))::int AS unmetered
           FROM gateway_attempts
@@ -180,6 +186,9 @@ export class MonitoringService {
         cachedInputTokens: Number(row?.cached ?? 0),
         cacheWriteTokens: Number(row?.cache_write ?? 0),
         outputTokens: Number(row?.output ?? 0),
+        images: Number(row?.images ?? 0),
+        audioSeconds: row?.audio ?? 0,
+        videoSeconds: row?.video ?? 0,
         supplierCost: formatNanoUsd(BigInt(row?.supplier_cost ?? '0')),
         unmeteredAttempts: row?.unmetered ?? 0,
       };

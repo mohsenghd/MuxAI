@@ -26,13 +26,17 @@
 // must not be able to pause it for everyone); failures scripted by an option do. JSON output is generated from the requested schema.
 import type {
   CanonicalChatRequest,
+  CanonicalMediaRequest,
+  CanonicalMediaResult,
   CanonicalStreamEvent,
   ProviderAdapter,
   UpstreamContext,
 } from '@muxai/contracts';
+import { emptyUsage } from '@muxai/contracts';
 import { UpstreamError } from '../errors.ts';
 import { approximateInputTokens, approximateTokens, TokenCounter } from '../tokens.ts';
 import { demoEmbedding } from './demo-embedding.ts';
+import { demoMedia } from './demo-media.ts';
 import { sampleFromSchema } from './demo-schema.ts';
 
 export const DEMO_BEHAVIORS = [
@@ -70,6 +74,7 @@ export function createDemoAdapter(): ProviderAdapter {
     kind: 'demo',
     chat,
     embed: async (req) => demoEmbedding(req),
+    media,
     healthCheck: async () => ({ ok: true, latencyMs: 0, detail: 'local demo provider' }),
   };
 }
@@ -172,6 +177,41 @@ async function* chat(
   }
 }
 
+/** Behaviours apply before the result; a media result is delivered whole, so nothing is partial. */
+async function media(
+  req: CanonicalMediaRequest,
+  ctx: UpstreamContext,
+  onProgress?: (percent: number) => void,
+): Promise<CanonicalMediaResult> {
+  const text = 'prompt' in req ? req.prompt : 'text' in req ? req.text : '';
+  const script = readScriptText(text, ctx.options);
+  if (script.behavior === 'connection_error') {
+    throw new UpstreamError('upstream_error', 'The model provider could not be reached.', {
+      reachedProvider: false,
+      detail: 'scripted connection error',
+      affectsHealth: script.byOperator,
+    });
+  }
+  const steps = 4;
+  for (let step = 0; step < steps; step += 1) {
+    onProgress?.((step * 100) / steps);
+    await delay(script.latencyMs / steps, ctx.signal).catch((cause: unknown) => {
+      // Nothing was made and nobody bills for it. (`stall` and `timeout` play a silent provider.)
+      throw new UpstreamError('upstream_error', 'The request was cancelled.', {
+        attemptResult: 'aborted',
+        failover: false,
+        knownUsage: emptyUsage('provider'),
+        cause,
+      });
+    });
+  }
+  if (script.behavior === 'timeout' || script.behavior === 'stall') await untilAborted(ctx);
+  if (script.behavior !== 'normal' && script.behavior !== 'no_usage') throw scriptedError(script);
+  const result = demoMedia(req, script.prompt);
+  onProgress?.(100);
+  return script.behavior === 'no_usage' ? { ...result, usage: emptyUsage('unknown') } : result;
+}
+
 const scriptedError = (script: Script): UpstreamError =>
   new UpstreamError('upstream_error', 'The model provider returned an error.', {
     detail: 'scripted provider error',
@@ -181,7 +221,10 @@ const scriptedError = (script: Script): UpstreamError =>
 // ---------- Script ----------
 
 function readScript(req: CanonicalChatRequest, options: Record<string, unknown>): Script {
-  const text = lastUserText(req);
+  return readScriptText(lastUserText(req), options);
+}
+
+function readScriptText(text: string, options: Record<string, unknown>): Script {
   const directives = new Map<string, number>();
   for (const match of text.matchAll(DIRECTIVE))
     directives.set(match[1] as string, Number(match[2] ?? 0));

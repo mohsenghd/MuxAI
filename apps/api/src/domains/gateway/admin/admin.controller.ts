@@ -17,6 +17,7 @@ import {
   createProviderSchema,
   createRouteCostSchema,
   createRouteSchema,
+  healthHistoryQuerySchema,
   pageQuerySchema,
   routeUsageQuerySchema,
   routingSettingsSchema,
@@ -37,11 +38,13 @@ import type {
   CreateRoute,
   CreateRouteCost,
   GatewayHealthDto,
+  HealthHistoryQuery,
   PageQuery,
   Principal,
   ProviderCheckDto,
   ProviderCreditEntryDto,
   ProviderDto,
+  ProviderHealthHistoryDto,
   ProviderKindDto,
   RouteCostDto,
   RouteUsageDto,
@@ -58,13 +61,17 @@ import { PROVIDER_KIND_LIST } from '../provider-kinds.ts';
 import { RoutingSettingsService } from '../routing-settings.service.ts';
 import { CatalogAdminService } from './catalog-admin.service.ts';
 import { MonitoringService } from './monitoring.service.ts';
+import { ProviderHealthService } from './provider-health.service.ts';
 import { ProvidersService } from './providers.service.ts';
 
 /** Suppliers. No response carries a credential. */
 @RequireOperator()
 @Controller('api/admin')
 export class ProvidersController {
-  constructor(private readonly providers: ProvidersService) {}
+  constructor(
+    private readonly providers: ProvidersService,
+    private readonly health: ProviderHealthService,
+  ) {}
 
   @Get('provider-kinds')
   kinds(): ApiData<ProviderKindDto[]> {
@@ -119,6 +126,14 @@ export class ProvidersController {
   @HttpCode(200)
   async check(@Param('id') id: string): Promise<ApiData<ProviderCheckDto>> {
     return { data: await this.providers.check(id) };
+  }
+
+  @Get('providers/:id/health-history')
+  async healthHistory(
+    @Param('id') id: string,
+    @Query(new ZodPipe(healthHistoryQuerySchema)) query: HealthHistoryQuery,
+  ): Promise<ApiData<ProviderHealthHistoryDto>> {
+    return { data: await this.health.history(id, query.hours) };
   }
 
   @Get('providers/:id/credit-entries')

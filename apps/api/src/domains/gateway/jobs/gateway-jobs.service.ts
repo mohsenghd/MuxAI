@@ -19,6 +19,7 @@ import { PrismaService } from '../../../common/prisma.service.ts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../common/tokens.ts';
 import { ProviderBalanceService } from '../admin/provider-balance.service.ts';
 import { ProviderHealthService } from '../admin/provider-health.service.ts';
+import { BATCH_JOB, BatchService } from '../batch/batch.service.ts';
 import { toUnitCosts } from '../catalog.service.ts';
 import { RequestLogService } from '../request-log.service.ts';
 
@@ -40,6 +41,7 @@ export class GatewayJobsService implements OnModuleInit {
     private readonly health: ProviderHealthService,
     private readonly balances: ProviderBalanceService,
     private readonly requests: RequestLogService,
+    private readonly batches: BatchService,
   ) {}
 
   onModuleInit(): void {
@@ -48,6 +50,8 @@ export class GatewayJobsService implements OnModuleInit {
     this.jobs.schedule('gateway.provider-health', EVERY_SECONDS);
     this.jobs.register('gateway.confirm-settlements', () => this.confirmSettlements());
     this.jobs.schedule('gateway.confirm-settlements', EVERY_SECONDS);
+    this.jobs.register(BATCH_JOB, () => this.batches.runWaiting());
+    this.jobs.schedule(BATCH_JOB, EVERY_SECONDS);
   }
 
   async watchProviders(): Promise<void> {
@@ -131,6 +135,9 @@ function storedUsage(row: GatewayRequest): NormalizedUsage {
     cacheWriteTokens: row.cacheWriteTokens,
     outputTokens: row.outputTokens,
     reasoningTokens: row.reasoningTokens,
+    images: row.images,
+    audioSeconds: row.audioSeconds,
+    videoSeconds: row.videoSeconds,
     requests: 1,
   };
 }

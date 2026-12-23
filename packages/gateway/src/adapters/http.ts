@@ -1,0 +1,247 @@
+// HTTP plumbing shared by the provider adapters: destination policy, deadlines, bounded reads and one
+// classification of failures. Upstream messages are never passed on.
+import { createParser } from 'eventsource-parser';
+import type { EventSourceMessage } from 'eventsource-parser';
+import type { ProviderKind, UpstreamContext } from '@muxai/contracts';
+import { assertUpstreamAllowed } from '../destination.ts';
+import type { GatewayMode, HostLookup } from '../destination.ts';
+import { UpstreamError } from '../errors.ts';
+
+export interface HttpAdapterConfig {
+  mode: GatewayMode;
+  kind?: ProviderKind;
+  /** Test seam for DNS. */
+  lookup?: HostLookup;
+}
+
+const MAX_ERROR_BODY = 16 * 1024;
+export const MAX_JSON_BODY = 16 * 1024 * 1024;
+const MAX_SSE_BUFFER = 4 * 1024 * 1024;
+
+/** The API key of the route; `null` only when the operator declared that none is needed. */
+export function apiKeyOf(ctx: UpstreamContext): string | null {
+  const { apiKey } = ctx.credentials;
+  if (!apiKey && ctx.options.requiresApiKey !== false) {
+    throw new UpstreamError(
+      'provider_not_configured',
+      'The provider for this model is not configured.',
+      { reachedProvider: false, affectsHealth: false, detail: 'missing apiKey credential' },
+    );
+  }
+  return apiKey || null;
+}
+
+/** What the request needs and this provider cannot do; another route may. */
+export function notOffered(message: string, detail: string): UpstreamError {
+  return new UpstreamError('capability_unsupported', message, {
+    reachedProvider: false,
+    affectsHealth: false,
+    detail,
+  });
+}
+
+export interface UpstreamCall {
+  deadline: AbortSignal;
+  /** Rejects with UpstreamError for every non-2xx answer. */
+  send(path: string, init: RequestInit): Promise<Response>;
+}
+
+export function openCall(ctx: UpstreamContext, config: HttpAdapterConfig): UpstreamCall {
+  const deadline = AbortSignal.timeout(ctx.timeoutMs);
+  const signal = ctx.signal ? AbortSignal.any([ctx.signal, deadline]) : deadline;
+  return {
+    deadline,
+    async send(path, init) {
+      const url = await endpoint(ctx, path, config);
+      const response = await fetch(url, { ...init, redirect: 'manual', signal });
+      if (!response.ok) throw await errorFromResponse(response);
+      return response;
+    },
+  };
+}
+
+export const jsonPost = (headers: Record<string, string>, body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { ...headers, 'content-type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+async function endpoint(
+  ctx: UpstreamContext,
+  path: string,
+  config: HttpAdapterConfig,
+): Promise<string> {
+  try {
+    const url = await assertUpstreamAllowed(ctx.baseUrl, config.mode, config.lookup);
+    return `${url.href.replace(/\/+$/, '')}${path}`;
+  } catch (error) {
+    throw new UpstreamError('upstream_error', 'The model provider could not be reached.', {
+      reachedProvider: false,
+      detail: error instanceof Error ? error.message : 'destination rejected',
+    });
+  }
+}
+
+export function malformed(detail: string): UpstreamError {
+  return new UpstreamError('upstream_error', 'The model provider returned an invalid response.', {
+    detail,
+  });
+}
+
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw malformed('invalid JSON from upstream');
+  }
+}
+
+/** Failures where the connection was provably never established. */
+const NOT_REACHED = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+export function classify(error: unknown, deadline: AbortSignal): UpstreamError {
+  if (error instanceof UpstreamError) return error;
+  if (deadline.aborted) {
+    return new UpstreamError('upstream_timeout', 'The model provider did not respond in time.', {
+      attemptResult: 'timeout',
+      detail: 'total timeout',
+    });
+  }
+  if (error instanceof Error && error.name === 'AbortError') {
+    return new UpstreamError('upstream_error', 'The request was cancelled.', {
+      attemptResult: 'aborted',
+      failover: false,
+    });
+  }
+  const cause =
+    error instanceof Error ? (error.cause as { code?: unknown } | undefined) : undefined;
+  const code =
+    typeof cause?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(cause.code)
+      ? cause.code
+      : 'unknown';
+  return new UpstreamError('upstream_error', 'The model provider could not be reached.', {
+    reachedProvider: !NOT_REACHED.has(code),
+    detail: `network error: ${code}`,
+  });
+}
+
+/** Reads at most `limit` bytes; anything beyond is dropped and the connection released. */
+export async function readLimited(response: Response, limit: number): Promise<string> {
+  if (!response.body) return '';
+  const decoder = new TextDecoder();
+  let text = '';
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    text += decoder.decode(chunk, { stream: true });
+    if (size >= limit) break;
+  }
+  return text;
+}
+
+export async function errorFromResponse(response: Response): Promise<UpstreamError> {
+  const { status } = response;
+  const body = await readLimited(response, MAX_ERROR_BODY).catch(() => '');
+  // Provider messages can echo keys, organization IDs or prompt text: keep only the short
+  // machine-readable code.
+  const detail = [`HTTP ${status}`, upstreamCode(body)].filter(Boolean).join(' ');
+
+  if (status === 429) {
+    const seconds = Number(response.headers.get('retry-after'));
+    return new UpstreamError('upstream_error', 'The model provider is temporarily at capacity.', {
+      attemptResult: 'rate_limited',
+      detail,
+      ...(Number.isFinite(seconds) && seconds > 0 ? { retryAfterSeconds: Math.ceil(seconds) } : {}),
+    });
+  }
+  if (status === 400 || status === 413 || status === 422) {
+    // The request itself was refused; another supplier would not help.
+    return new UpstreamError(
+      'invalid_request',
+      'The model provider rejected the request as invalid.',
+      {
+        failover: false,
+        detail,
+      },
+    );
+  }
+  if (status === 408 || status === 504) {
+    return new UpstreamError('upstream_timeout', 'The model provider did not respond in time.', {
+      attemptResult: 'timeout',
+      detail,
+    });
+  }
+  return new UpstreamError('upstream_error', 'The model provider returned an error.', { detail });
+}
+
+export function upstreamCode(body: string): string {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    // Google wraps errors of a streaming call in an array.
+    const holder: unknown = Array.isArray(parsed) ? parsed[0] : parsed;
+    const error = isRecord(holder) && isRecord(holder.error) ? holder.error : {};
+    const code = [error.code, error.status, error.type].find((v) => typeof v === 'string');
+    return typeof code === 'string' && /^[a-zA-Z0-9_.-]{1,64}$/.test(code) ? code : '';
+  } catch {
+    return '';
+  }
+}
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+export const count = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+/** Data of each server-sent event, in order. */
+export async function* sseMessages(
+  body: AsyncIterable<Uint8Array>,
+): AsyncGenerator<string, void, undefined> {
+  const queue: EventSourceMessage[] = [];
+  let overflow = false;
+  const parser = createParser({
+    onEvent: (event) => queue.push(event),
+    onError: (error) => {
+      if (error.type === 'max-buffer-size-exceeded') overflow = true;
+    },
+    maxBufferSize: MAX_SSE_BUFFER,
+  });
+  const decoder = new TextDecoder();
+  for await (const bytes of body) {
+    parser.feed(decoder.decode(bytes, { stream: true }));
+    if (overflow) throw malformed('SSE event too large');
+    for (let event = queue.shift(); event; event = queue.shift()) yield event.data;
+  }
+}
+
+export const endedEarly = (): UpstreamError =>
+  new UpstreamError('upstream_error', 'The model provider ended the response unexpectedly.', {
+    detail: 'stream closed before a finish reason',
+  });
+
+/** An authenticated GET that costs nothing. */
+export async function checkHealth(
+  ctx: UpstreamContext,
+  config: HttpAdapterConfig,
+  path: string,
+  headers: (ctx: UpstreamContext) => Record<string, string>,
+): Promise<{ ok: boolean; latencyMs: number; detail?: string }> {
+  const startedAt = performance.now();
+  const latency = (): number => Math.round(performance.now() - startedAt);
+  const call = openCall(ctx, config);
+  try {
+    const response = await call.send(path, { headers: headers(ctx) });
+    await response.body?.cancel();
+    return { ok: true, latencyMs: latency() };
+  } catch (error) {
+    const failure = classify(error, call.deadline);
+    return { ok: false, latencyMs: latency(), detail: failure.detail ?? failure.code };
+  }
+}

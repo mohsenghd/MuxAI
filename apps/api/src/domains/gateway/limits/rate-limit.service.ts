@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { CLOCK, ENTITLEMENT_PORT, principalActor } from '@muxai/contracts';
+import { CLOCK, ENTITLEMENT_PORT, GatewayError, principalActor } from '@muxai/contracts';
 import type {
   Clock,
   EntitlementPort,
@@ -12,8 +12,8 @@ import type {
   RateLimitWindow,
 } from '@muxai/contracts';
 import type { GatewayRateLimitRule } from '@muxai/database';
-import { ServiceUnavailableError } from '@muxai/gateway';
 import { PrismaService } from '../../../common/prisma.service.ts';
+import { ConfigVersionService } from '../state/config-version.service.ts';
 import { GatewayRedis } from '../state/gateway-redis.ts';
 import { WINDOWS } from './windows.ts';
 
@@ -128,13 +128,14 @@ export class RateLimitService implements RateLimitPort {
   private readonly logger = new Logger('RateLimits');
   private readonly cache = new Map<
     string,
-    { until: number; rules: Promise<GatewayRateLimitRule[]> }
+    { version: string; until: number; rules: Promise<GatewayRateLimitRule[]> }
   >();
   private warnedAboutPlans = false;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: GatewayRedis,
+    private readonly config: ConfigVersionService,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(ENTITLEMENT_PORT) private readonly entitlements: EntitlementPort,
   ) {}
@@ -246,7 +247,13 @@ export class RateLimitService implements RateLimitPort {
     });
   }
 
-  /** Called after an edit; other processes notice within a few seconds. */
+  /** Called after an edit; other processes notice within about a second. */
+  async rulesChanged(): Promise<void> {
+    this.cache.clear();
+    await this.config.changed();
+  }
+
+  /** Forgets what this process has cached. */
   invalidate(): void {
     this.cache.clear();
   }
@@ -259,8 +266,10 @@ export class RateLimitService implements RateLimitPort {
     try {
       return await this.redis.run(script, keys, args);
     } catch {
-      throw new ServiceUnavailableError(
+      throw new GatewayError(
+        'service_unavailable',
         'Usage limits cannot be verified right now. Please retry shortly.',
+        { retryAfterSeconds: 5 },
       );
     }
   }
@@ -341,14 +350,19 @@ export class RateLimitService implements RateLimitPort {
     }
   }
 
-  private rules(workspaceId: string): Promise<GatewayRateLimitRule[]> {
+  private async rules(workspaceId: string): Promise<GatewayRateLimitRule[]> {
+    const version = await this.config.current();
     const cached = this.cache.get(workspaceId);
-    if (cached && cached.until > performance.now()) return cached.rules;
+    if (cached?.version === version && cached.until > performance.now()) return cached.rules;
     if (this.cache.size >= RULE_CACHE_ENTRIES) this.cache.clear();
     const rules = this.prisma.client.gatewayRateLimitRule.findMany({
       where: { enabled: true, OR: [{ workspaceId }, { workspaceId: null }] },
     });
-    const entry = { until: performance.now() + RULE_CACHE_MS, rules: Promise.resolve(rules) };
+    const entry = {
+      version,
+      until: performance.now() + RULE_CACHE_MS,
+      rules: Promise.resolve(rules),
+    };
     this.cache.set(workspaceId, entry);
     entry.rules.catch(() => {
       if (this.cache.get(workspaceId) === entry) this.cache.delete(workspaceId);

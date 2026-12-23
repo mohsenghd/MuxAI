@@ -3,10 +3,13 @@ import type {
   CanonicalChatRequest,
   CanonicalEmbeddingRequest,
   CanonicalEmbeddingResult,
+  CanonicalMediaRequest,
+  CanonicalMediaResult,
   CanonicalStreamEvent,
   Funding,
   GatewayCallOptions,
   GatewayClient,
+  MediaCallOptions,
   ModelDescriptor,
   NanoUsd,
   Principal,
@@ -56,6 +59,30 @@ export class GatewayClientService implements GatewayClient {
       dialect: 'internal',
       ...(opts.signal ? { signal: opts.signal } : {}),
     });
+  }
+
+  media(
+    req: CanonicalMediaRequest,
+    principal: Principal,
+    opts: MediaCallOptions,
+  ): Promise<CanonicalMediaResult> {
+    return this.orchestrator.media(req, {
+      principal,
+      requestId: opts.requestId,
+      funding: opts.funding,
+      surface: opts.surface ?? 'studio_media',
+      dialect: 'internal',
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
+    });
+  }
+
+  estimateMedia(
+    req: CanonicalMediaRequest,
+    principal: Principal,
+    funding: Funding,
+  ): Promise<NanoUsd> {
+    return this.orchestrator.estimateMedia(req, principal, funding);
   }
 
   async listModels(principal: Principal): Promise<ModelDescriptor[]> {

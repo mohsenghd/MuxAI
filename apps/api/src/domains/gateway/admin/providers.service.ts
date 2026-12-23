@@ -101,7 +101,7 @@ export class ProvidersService {
                   : usdDecimalToNano(input.lowBalanceThreshold),
             },
           });
-          note({
+          await note({
             action: 'provider.created',
             targetType: 'provider',
             targetId: created.id,
@@ -152,7 +152,7 @@ export class ProvidersService {
               ...(moved ? NO_CREDENTIALS : {}),
             },
           });
-          note({
+          await note({
             action: 'provider.updated',
             targetType: 'provider',
             targetId: id,
@@ -199,7 +199,7 @@ export class ProvidersService {
           ...UNKNOWN_HEALTH,
         },
       });
-      note({
+      await note({
         action: 'provider.credentials_set',
         targetType: 'provider',
         targetId: id,
@@ -217,7 +217,7 @@ export class ProvidersService {
         where: { id },
         data: { ...NO_CREDENTIALS, ...UNKNOWN_HEALTH },
       });
-      note({
+      await note({
         action: 'provider.credentials_removed',
         targetType: 'provider',
         targetId: id,
@@ -314,7 +314,7 @@ export class ProvidersService {
       await tx.providerCreditEntry.create({
         data: { ...entry, providerId, createdByUserId: userOf(principal) },
       });
-      note({
+      await note({
         action: action,
         targetType: 'provider',
         targetId: providerId,

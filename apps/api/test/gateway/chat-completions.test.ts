@@ -573,6 +573,7 @@ describe('model listings', () => {
       'id',
       'kind',
       'maxOutputTokens',
+      'media',
       'prices',
     ]);
   });

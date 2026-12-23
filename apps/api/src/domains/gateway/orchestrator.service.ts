@@ -16,6 +16,8 @@ import type {
   CanonicalChatRequest,
   CanonicalEmbeddingRequest,
   CanonicalEmbeddingResult,
+  CanonicalMediaRequest,
+  CanonicalMediaResult,
   CanonicalStreamEvent,
   FinishReason,
   Funding,
@@ -31,13 +33,18 @@ import type {
 import { supplierCost } from '@muxai/billing';
 import {
   approximateInputTokens,
+  assertMediaSupported,
   billingToGatewayError,
   embeddingInputTokens,
   estimatedUsage,
   estimateInputTokens,
+  estimateMedia,
   executeChat,
   executeEmbedding,
+  executeMedia,
+  fallbackMediaUsage,
   ignoredByRoute,
+  mediaCapability,
   missingCapability,
   rankRoutes,
   requiredCapabilities,
@@ -48,6 +55,7 @@ import {
   type ExecuteOptions,
   type Execution,
   type GatewayEvent,
+  type MediaEvent,
 } from '@muxai/gateway';
 import { describeError } from '../../common/logging/redact.ts';
 import { ADAPTERS } from './adapters.provider.ts';
@@ -63,6 +71,19 @@ import { RouteStateService } from './state/route-state.service.ts';
 
 /** Output bound for models whose maximum is not configured. */
 const DEFAULT_MAX_OUTPUT_TOKENS = 4_096;
+const KIND_NAME: Record<CatalogModel['kind'], string> = {
+  CHAT: 'chat',
+  EMBEDDING: 'embeddings',
+  IMAGE: 'image',
+  AUDIO: 'audio',
+  VIDEO: 'video',
+};
+const MEDIA_KIND = {
+  image: 'IMAGE',
+  speech: 'AUDIO',
+  transcription: 'AUDIO',
+  video: 'VIDEO',
+} as const satisfies Record<CanonicalMediaRequest['type'], CatalogModel['kind']>;
 const SETTLE_RETRY_DELAYS_MS = [100, 400];
 
 export interface CallDescription {
@@ -86,7 +107,7 @@ export interface ChatRun extends CallDescription {
   onIgnored?: (parameters: string[]) => void;
 }
 
-/** What differs between chat and embeddings; the charging sequence is the same. */
+/** What differs between chat, embeddings and media; the charging sequence is the same. */
 interface Plan extends CallDescription {
   model: CatalogModel;
   required: CapabilityName[];
@@ -131,7 +152,8 @@ export class OrchestratorService {
 
   /**
    * Throws GatewayError for every failure before the first content event. After `start`, a failure
-   * is a terminal `error` event. When `signal` aborts the stream just ends. `usage` and `finish`
+   * is a terminal `error` event. When `signal` aborts after content, `usage` (with the charge) is
+   * the last event and there is no `finish`; before content the stream just ends. `usage` and `finish`
    * are yielded only after settlement, so a caller that has seen the end of the stream can read
    * the new balance.
    */
@@ -190,9 +212,62 @@ export class OrchestratorService {
       else if (event.type === 'error') throw event.error;
     }
     if (!embeddings || !usage) {
-      throw new GatewayError('upstream_error', 'The request was cancelled before it completed.');
+      throw cancelled();
     }
     return { embeddings, usage };
+  }
+
+  async media(
+    request: CanonicalMediaRequest,
+    { onProgress, ...call }: CallDescription & { onProgress?: (percent: number) => void },
+  ): Promise<CanonicalMediaResult> {
+    const { model, required, estimate } = await this.prepareMedia(request, call.principal);
+    let result: MediaEvent['result'] | null = null;
+    let usage: NormalizedUsage | null = null;
+    let charged: NanoUsd | undefined;
+    const events = this.run({
+      ...call,
+      model,
+      required,
+      estimate,
+      contextTokens: 0,
+      stream: false,
+      deliversPartialContent: false,
+      execute: (options) =>
+        executeMedia({ ...options, request, ...(onProgress ? { onProgress } : {}) }),
+      fallbackUsage: () => fallbackMediaUsage(request),
+    });
+    for await (const event of events) {
+      if (event.type === 'media') result = event.result;
+      else if (event.type === 'usage') ({ usage, charged } = event);
+      else if (event.type === 'error') throw event.error;
+    }
+    if (!result || !usage) throw cancelled();
+    return { ...result, usage, ...(charged === undefined ? {} : { charged }) };
+  }
+
+  async estimateMedia(
+    request: CanonicalMediaRequest,
+    principal: Principal,
+    funding: Funding,
+  ): Promise<NanoUsd> {
+    const { model, estimate } = await this.prepareMedia(request, principal);
+    try {
+      return await this.billing.estimateCost({ principal, funding, modelId: model.id, estimate });
+    } catch (error) {
+      throw toGatewayError(error);
+    }
+  }
+
+  private async prepareMedia(
+    request: CanonicalMediaRequest,
+    principal: Principal,
+  ): Promise<Pick<Plan, 'model' | 'required' | 'estimate'>> {
+    const model = await this.resolveModel(request.model, principal, MEDIA_KIND[request.type]);
+    assertMediaSupported(request, model.media);
+    const required = [mediaCapability(request)];
+    this.requireCapabilities(model, required);
+    return { model, required, estimate: estimateMedia(request) };
   }
 
   private async *run(plan: Plan): AsyncGenerator<GatewayEvent, void, undefined> {
@@ -353,6 +428,7 @@ export class OrchestratorService {
             yield event;
             break;
           case 'embeddings':
+          case 'media':
             yield event;
             break;
           case 'usage':
@@ -372,6 +448,12 @@ export class OrchestratorService {
             return;
         }
       }
+      // The caller aborted. What it received is settled and still reported, so that a stopped
+      // answer can show its charge; there is no `finish`, because the answer has none.
+      if (firstContentMs !== null) {
+        const { usage, settlement } = await finalize();
+        yield { type: 'usage', usage, ...(settlement ? { charged: settlement.charged } : {}) };
+      }
     } catch (error) {
       failure ??= toGatewayError(error);
       if (failure.code === 'internal_error')
@@ -386,7 +468,7 @@ export class OrchestratorService {
   private async resolveModel(
     modelId: string,
     principal: Principal,
-    kind: 'CHAT' | 'EMBEDDING',
+    kind: CatalogModel['kind'],
   ): Promise<CatalogModel> {
     const model = await this.catalog.findModel(modelId);
     if (!model) {
@@ -407,8 +489,8 @@ export class OrchestratorService {
     if (model.kind !== kind) {
       throw new GatewayError(
         'capability_unsupported',
-        `The requested model does not support ${kind === 'CHAT' ? 'chat completions' : 'embeddings'}.`,
-        { capability: kind === 'CHAT' ? 'chat' : 'embeddings', param: 'model' },
+        `The requested model does not support ${KIND_NAME[kind]}.`,
+        { capability: KIND_NAME[kind], param: 'model' },
       );
     }
     return model;
@@ -542,6 +624,9 @@ export class OrchestratorService {
     }
   }
 }
+
+const cancelled = (): GatewayError =>
+  new GatewayError('upstream_error', 'The request was cancelled before it completed.');
 
 function toGatewayError(error: unknown): GatewayError {
   if (error instanceof GatewayError) return error;

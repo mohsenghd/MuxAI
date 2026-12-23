@@ -3,6 +3,7 @@
 // additional data, so a blob copied to another provider row does not open.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import type { Env } from '@muxai/config';
 
 const VERSION = 1;
 const NONCE_AT = 9;
@@ -13,12 +14,22 @@ const credentialsSchema = z.record(z.string(), z.string());
 export class CredentialVault {
   private readonly keys: { id: Buffer; key: Buffer }[];
 
+  static fromEnv(
+    env: Pick<Env, 'CREDENTIALS_ENCRYPTION_KEY' | 'CREDENTIALS_ENCRYPTION_KEY_PREVIOUS'>,
+  ): CredentialVault {
+    const previous = (env.CREDENTIALS_ENCRYPTION_KEY_PREVIOUS ?? '')
+      .split(',')
+      .map((key) => key.trim())
+      .filter((key) => key !== '');
+    return new CredentialVault([env.CREDENTIALS_ENCRYPTION_KEY, ...previous]);
+  }
+
   /** The first key encrypts; every key can decrypt, which allows rotation. */
   constructor(base64Keys: readonly string[]) {
     this.keys = base64Keys.map((value) => {
       const key = Buffer.from(value, 'base64');
       if (key.length !== 32)
-        throw new Error('CREDENTIALS_ENCRYPTION_KEY must be 32 bytes in base64');
+        throw new Error('credential encryption keys must be 32 bytes in base64');
       return { id: createHash('sha256').update(key).digest().subarray(0, 8), key };
     });
     if (this.keys.length === 0) throw new Error('no credential encryption key');

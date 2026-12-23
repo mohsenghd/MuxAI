@@ -1,5 +1,6 @@
 // Orders eligible routes by weighted cost, reliability, latency and remaining capacity. Costs are
 // compared as integers; the resulting scores only rank routes and never become an amount.
+import type { UnitPrices, UsageEstimate } from '@muxai/contracts';
 import { EMPTY_SNAPSHOT } from './route-state.ts';
 import type { RouteSnapshot } from './route-state.ts';
 import type { RouteCandidate } from './router.ts';
@@ -25,13 +26,27 @@ export interface RankOptions {
   weights: RoutingWeights;
   snapshots: ReadonlyMap<string, RouteSnapshot>;
   /** Expected token mix of the request; decides how input and output costs are blended. */
-  estimate: { inputTokens: number; maxOutputTokens: number };
+  estimate: UsageEstimate;
   /** 0 <= value < 1. Injectable for tests. */
   random?: () => number;
 }
 
 /** Virtual successes added to every route, so that a single early failure is not a 100 % error rate. */
 const PRIOR_SAMPLES = 4;
+
+/** Comparable figure, scaled by 1,000,000. Seconds are rounded up. */
+function expectedCost(costs: UnitPrices, estimate: UsageEstimate): bigint {
+  const units =
+    (costs.perRequest ?? 0n) +
+    (costs.perImage ?? 0n) * BigInt(estimate.images ?? 0) +
+    (costs.perAudioSecond ?? 0n) * BigInt(Math.ceil(estimate.audioSeconds ?? 0)) +
+    (costs.perVideoSecond ?? 0n) * BigInt(Math.ceil(estimate.videoSeconds ?? 0));
+  return (
+    costs.input * BigInt(estimate.inputTokens) +
+    costs.output * BigInt(estimate.maxOutputTokens) +
+    units * 1_000_000n
+  );
+}
 
 /** 0 (best) to 100 (worst) for each route. */
 export function scoreRoutes(
@@ -40,10 +55,7 @@ export function scoreRoutes(
 ): Map<string, number> {
   const { weights, snapshots, estimate } = options;
   const blended = routes.map((route) =>
-    route.landedUnitCosts
-      ? route.landedUnitCosts.input * BigInt(estimate.inputTokens) +
-        route.landedUnitCosts.output * BigInt(estimate.maxOutputTokens)
-      : null,
+    route.landedUnitCosts ? expectedCost(route.landedUnitCosts, estimate) : null,
   );
   const dearest = blended.reduce<bigint>(
     (max, cost) => (cost !== null && cost > max ? cost : max),

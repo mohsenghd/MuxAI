@@ -169,7 +169,7 @@ describe('providers', () => {
       expect(res).toMatchObject({ status: 400, code: 'DESTINATION_NOT_ALLOWED' });
       expect(res.details?.reason).toEqual(expect.any(String));
     }
-    for (const kind of ['openai', 'demo']) {
+    for (const kind of ['bedrock', 'demo']) {
       expect(
         (await call('POST', '/providers', { kind, name: 'x', baseUrl: upstream.baseUrl })).code,
       ).toBe('PROVIDER_KIND_UNAVAILABLE');
@@ -190,19 +190,14 @@ describe('providers', () => {
     expect((await call('GET', '/providers/missing')).status).toBe(404);
   });
 
-  it('audits after the commit: a rejected change leaves no entry, a lost entry no failure', async () => {
-    const taken = await createProvider();
-    const { id } = await createProvider();
-    h.fakes.audits.length = 0;
-    expect((await call('PATCH', `/providers/${id}`, { name: taken.name })).code).toBe(
-      'PROVIDER_NAME_TAKEN',
-    );
-    expect((await call('PATCH', `/providers/${id}`, { enabled: true })).status).toBe(409);
-    expect(h.fakes.audits).toEqual([]);
+  it('stores the change and its audit entry together or not at all', async () => {
+    const { id, name } = await createProvider();
     h.fakes.auditFails = true;
-    expect((await call('PATCH', `/providers/${id}`, { name: 'changed' })).status).toBe(200);
+    expect((await call('PATCH', `/providers/${id}`, { name: 'changed' })).status).toBe(500);
     h.fakes.auditFails = false;
-    expect((await call<ProviderDto>('GET', `/providers/${id}`)).data.name).toBe('changed');
+    expect((await call<ProviderDto>('GET', `/providers/${id}`)).data.name).toBe(name);
+    expect(h.fakes.auditTransactions.length).toBeGreaterThan(0);
+    expect(h.fakes.auditTransactions.every((tx) => tx !== undefined)).toBe(true);
   });
 });
 
@@ -429,6 +424,7 @@ describe('worker jobs', () => {
         unused,
         unused,
         unused,
+        unused,
       ).onModuleInit();
       return names;
     };
@@ -438,6 +434,8 @@ describe('worker jobs', () => {
       'schedule gateway.provider-health 60',
       'register gateway.confirm-settlements',
       'schedule gateway.confirm-settlements 60',
+      'register gateway.batches',
+      'schedule gateway.batches 60',
     ]);
   });
 

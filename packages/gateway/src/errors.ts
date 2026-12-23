@@ -1,5 +1,10 @@
 import { GatewayError } from '@muxai/contracts';
-import type { GatewayErrorCode, GatewayErrorDetails, RouteAttempt } from '@muxai/contracts';
+import type {
+  GatewayErrorCode,
+  GatewayErrorDetails,
+  NormalizedUsage,
+  RouteAttempt,
+} from '@muxai/contracts';
 
 export interface UpstreamErrorOptions {
   /** Classification stored on the attempt record. */
@@ -13,6 +18,11 @@ export interface UpstreamErrorOptions {
   retryAfterSeconds?: number;
   /** false when the failure says nothing about the route's reliability. */
   affectsHealth?: boolean;
+  /**
+   * What the provider bills for the cancelled call, only when the adapter knows it (the vendor's
+   * documentation or its answer says so). Absent = unknown: the hold waits for review.
+   */
+  knownUsage?: NormalizedUsage;
   cause?: unknown;
 }
 
@@ -26,6 +36,7 @@ export class UpstreamError extends GatewayError {
   readonly failover: boolean;
   readonly detail: string | undefined;
   readonly affectsHealth: boolean;
+  readonly knownUsage: NormalizedUsage | null;
 
   constructor(code: GatewayErrorCode, message: string, options: UpstreamErrorOptions = {}) {
     const details: GatewayErrorDetails = {};
@@ -38,6 +49,7 @@ export class UpstreamError extends GatewayError {
     this.failover = options.failover ?? true;
     this.detail = options.detail;
     this.affectsHealth = options.affectsHealth ?? this.failover;
+    this.knownUsage = options.knownUsage ?? null;
     if (options.cause !== undefined) this.cause = options.cause;
   }
 }
@@ -50,17 +62,6 @@ export function toUpstreamError(error: unknown): UpstreamError {
   return new UpstreamError('upstream_error', 'The model provider returned an error.', {
     cause: error,
   });
-}
-
-/** The gateway itself cannot serve right now (for example, limits cannot be verified). HTTP 503. */
-export class ServiceUnavailableError extends GatewayError {
-  constructor(message: string, retryAfterSeconds = 5) {
-    super('internal_error', message, { retryAfterSeconds });
-    this.name = 'ServiceUnavailableError';
-  }
-  override get httpStatus(): number {
-    return 503;
-  }
 }
 
 /** Plain error for the customer: drops operator detail and the cause chain. */

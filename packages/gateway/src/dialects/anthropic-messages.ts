@@ -20,8 +20,7 @@ import type {
   NormalizedUsage,
 } from '@muxai/contracts';
 import type { CollectedResponse } from '../collector.ts';
-import { ServiceUnavailableError } from '../errors.ts';
-import { invalid, isHttpUrl, parseBody, unknownParameters } from './common.ts';
+import { invalid, isHttpUrl, parseBody, toArgumentsObject, unknownParameters } from './common.ts';
 
 const text = z.looseObject({ type: z.literal('text'), text: z.string() });
 const source = z.looseObject({
@@ -314,22 +313,6 @@ function toStopReason(reason: FinishReason): string {
   }
 }
 
-/**
- * The official format needs an object. Arguments that are not valid JSON are passed on under a
- * marker key: the caller paid for them and its own schema check will reject them.
- */
-function toInput(args: string): Record<string, unknown> {
-  try {
-    const value: unknown = JSON.parse(args || '{}');
-    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
-      return value as Record<string, unknown>;
-    }
-  } catch {
-    // reported below
-  }
-  return { _invalid_arguments: args };
-}
-
 export function toAnthropicMessage(
   identity: { id: string; model: string },
   response: CollectedResponse,
@@ -345,7 +328,7 @@ export function toAnthropicMessage(
         type: 'tool_use',
         id: call.id,
         name: call.name,
-        input: toInput(call.arguments),
+        input: toArgumentsObject(call.arguments),
       })),
     ],
     stop_reason: toStopReason(response.finishReason),
@@ -457,6 +440,7 @@ const ERROR_TYPE: Record<GatewayErrorCode, string> = {
   limit_exceeded: 'rate_limit_error',
   no_eligible_route: 'overloaded_error',
   provider_not_configured: 'api_error',
+  service_unavailable: 'overloaded_error',
   upstream_error: 'api_error',
   upstream_timeout: 'timeout_error',
   internal_error: 'api_error',
@@ -469,13 +453,11 @@ export function toAnthropicError(
   status?: number,
 ): Record<string, unknown> {
   const type =
-    error instanceof ServiceUnavailableError
-      ? 'overloaded_error'
-      : status === 404
-        ? 'not_found_error'
-        : status === 413
-          ? 'request_too_large'
-          : ERROR_TYPE[error.code];
+    status === 404
+      ? 'not_found_error'
+      : status === 413
+        ? 'request_too_large'
+        : ERROR_TYPE[error.code];
   return {
     type: 'error',
     error: { type, message: error.message },

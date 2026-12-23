@@ -5,8 +5,14 @@ import { Test } from '@nestjs/testing';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { Redis } from 'ioredis';
 import { loadEnv } from '@muxai/config';
-import { CLOCK } from '@muxai/contracts';
-import type { SessionPrincipal } from '@muxai/contracts';
+import { CLOCK, GATEWAY_CLIENT, ROUTE_COST_PORT } from '@muxai/contracts';
+import type {
+  CanonicalMediaRequest,
+  CanonicalStreamEvent,
+  GatewayClient,
+  RouteCostPort,
+  SessionPrincipal,
+} from '@muxai/contracts';
 import { customerCharge, supplierCost } from '@muxai/billing';
 import { DEMO_MODELS } from '@muxai/gateway';
 import { chunk, startMockUpstream } from '../../../../packages/gateway/test/mock-upstream.ts';
@@ -19,7 +25,9 @@ import { ENV, REDIS } from '../../src/common/tokens.ts';
 import { ReconciliationService } from '../../src/domains/billing/ledger/reconciliation.service.ts';
 import { PaymentsService } from '../../src/domains/billing/payments/payments.service.ts';
 import { PricingService } from '../../src/domains/billing/pricing/pricing.service.ts';
+import { BatchService } from '../../src/domains/gateway/batch/batch.service.ts';
 import { RateLimitService } from '../../src/domains/gateway/limits/rate-limit.service.ts';
+import { RequestLogService } from '../../src/domains/gateway/request-log.service.ts';
 import { ApiKeyService } from '../../src/domains/identity/api-keys/api-key.service.ts';
 import { IdentityProvisioningService } from '../../src/domains/identity/provisioning/identity-provisioning.service.ts';
 
@@ -257,6 +265,131 @@ describe('gateway with real billing and identity', () => {
     await expectBalanced();
   });
 
+  it('reports the charge of a stopped answer as its last event', async () => {
+    const t = await tenant(100);
+    const client = app.get<GatewayClient>(GATEWAY_CLIENT);
+    const controller = new AbortController();
+    const requestId = `stop_${randomUUID()}`;
+    const events: CanonicalStreamEvent[] = [];
+    const call = {
+      model: LARGE.id,
+      stream: true,
+      messages: [
+        { role: 'user' as const, content: '[[demo:tokens=2000]] [[demo:chunk_delay=20]]' },
+      ],
+    };
+    const options = { funding: 'wallet' as const, requestId, signal: controller.signal };
+    for await (const event of client.chat(call, t.admin, options)) {
+      events.push(event);
+      if (events.length === 4) controller.abort();
+    }
+    const [record] = await recordsOf(t);
+    expect(record).toMatchObject({ outcome: 'PARTIAL', requestId });
+    expect(record?.charged).toBeGreaterThan(0n);
+    expect(events.at(-1)).toMatchObject({ type: 'usage', charged: record?.charged });
+    expect(events.some((event) => event.type === 'finish')).toBe(false);
+    await expect(
+      client.chat(call, t.admin, options)[Symbol.asyncIterator]().next(),
+    ).rejects.toMatchObject({
+      code: 'invalid_request',
+      details: { reason: 'duplicate_request_id' },
+    });
+    await expectBalanced();
+  });
+
+  it('gives up only requests that were never dispatched, and those stay down', async () => {
+    const t = await tenant(100);
+    const log = app.get(RequestLogService);
+    const done = String((await chat(t)).headers['x-request-id']);
+    const crashed = `crash_${randomUUID()}`;
+    await log.open({
+      requestId: crashed,
+      principal: t.admin,
+      modelId: LARGE.id,
+      dialect: 'internal',
+      surface: 'studio_chat',
+      funding: 'wallet',
+      stream: true,
+    });
+    const claim = () => log.claimUndispatched([crashed, done, 'unknown']);
+    expect([...(await claim())]).toEqual([crashed]);
+    expect([...(await claim())]).toEqual([crashed]); // repeatable: billing may crash in between
+    await expect(log.dispatching(crashed, 'res')).rejects.toThrow('given up');
+  });
+
+  it('charges media by image, audio second and video second, and nothing for a failure', async () => {
+    const t = await tenant(1_000);
+    const client = app.get<GatewayClient>(GATEWAY_CLIENT);
+    const options = () => ({ funding: 'wallet' as const, requestId: `media_${randomUUID()}` });
+    const media = (request: CanonicalMediaRequest) => client.media(request, t.admin, options());
+
+    const image: CanonicalMediaRequest = {
+      type: 'image',
+      model: 'muxai-demo-image',
+      prompt: 'a cat',
+      count: 2,
+      size: '512x512',
+    };
+    const estimate = await client.estimateMedia(image, t.admin, 'wallet');
+    const images = await media(image);
+    expect(images).toMatchObject({ demo: true, charged: 40_000_000n });
+    expect(images.charged).toBe(estimate);
+    expect(images.files).toHaveLength(2);
+
+    const speech = await media({
+      type: 'speech',
+      model: 'muxai-demo-speech',
+      text: 'x'.repeat(45),
+    });
+    expect(speech).toMatchObject({ charged: 600_000n, usage: { audioSeconds: 3 } });
+    const transcript = await media({
+      type: 'transcription',
+      model: 'muxai-demo-transcribe',
+      audio: { data: new Uint8Array([1]), mediaType: 'audio/wav' },
+      durationSeconds: 1.5,
+    });
+    expect(transcript).toMatchObject({ demo: true, charged: 150_000n, files: [] });
+    const progress: number[] = [];
+    const video = await client.media(
+      { type: 'video', model: 'muxai-demo-video', prompt: 'waves', durationSeconds: 2 },
+      t.admin,
+      { ...options(), onProgress: (percent) => progress.push(percent) },
+    );
+    expect(video).toMatchObject({ charged: 200_000_000n });
+    expect(progress).toEqual([0, 25, 50, 75, 100]);
+
+    await expect(media({ ...image, prompt: '[[demo:error]]' })).rejects.toMatchObject({
+      code: 'upstream_error',
+    });
+    await expect(media({ ...image, count: 5 })).rejects.toMatchObject({ code: 'invalid_request' });
+    await expect(media({ ...image, model: 'muxai-demo-speech' })).rejects.toMatchObject({
+      code: 'capability_unsupported',
+    });
+    // A cancelled call gives the hold back when its cost is known, and keeps it when it is not.
+    for (const [prompt, status] of [
+      ['[[demo:latency=5000]]', 'RELEASED'],
+      ['[[demo:stall]]', 'RECONCILE'],
+    ] as const) {
+      const abort = new AbortController();
+      const call = { ...options(), signal: abort.signal };
+      const cancelled = client.media({ ...image, prompt }, t.admin, call);
+      setTimeout(() => abort.abort(), 100);
+      await expect(cancelled).rejects.toMatchObject({ code: 'upstream_error' });
+      expect(
+        await db.reservation.findUnique({ where: { requestId: call.requestId } }),
+      ).toMatchObject({ status });
+    }
+
+    const records = await recordsOf(t);
+    const total = records.reduce((sum, record) => sum + record.charged, 0n);
+    expect(total).toBe(40_000_000n + 600_000n + 150_000n + 200_000_000n);
+    const row = await db.gatewayRequest.findFirstOrThrow({
+      where: { workspaceId: t.workspaceId, modelId: 'muxai-demo-image', status: 'COMPLETED' },
+    });
+    expect(row.images).toBe(2);
+    await expectBalanced();
+  });
+
   it('settles a timed-out attempt with unknown cost into reconciliation, not into a charge', async () => {
     const t = await tenant(100);
     const upstream = await startMockUpstream(4116);
@@ -306,5 +439,110 @@ describe('gateway with real billing and identity', () => {
     } finally {
       await upstream.close();
     }
+  });
+});
+
+describe('other entry points with real billing', () => {
+  it('charges a batch item and a Gemini request like a normal one, and stops a revoked key', async () => {
+    const t = await tenant(500);
+    const batches = app.get(BatchService);
+    const requests = [
+      {
+        custom_id: 'a',
+        body: { model: LARGE.id, max_tokens: 50, messages: [{ role: 'user', content: 'Hello' }] },
+      },
+    ];
+    const payload = { endpoint: '/v1/chat/completions', requests };
+    const first = await send(t, '/v1/batches', payload);
+    expect(first.statusCode).toBe(200);
+    await batches.runWaiting();
+    const gemini = await send(
+      t,
+      `/v1beta/models/${LARGE.id}:generateContent`,
+      { contents: [{ parts: [{ text: 'Hello' }] }] },
+      { 'x-goog-api-key': t.key.secret },
+    );
+    expect(gemini.statusCode).toBe(200);
+    const records = await recordsOf(t);
+    expect(records.map(({ surface }) => surface)).toEqual(['batch', 'api']);
+    for (const record of records) expect(record.charged).toBeGreaterThan(0n);
+
+    const second = await send(t, '/v1/batches', payload);
+    await app.get(ApiKeyService).revoke(t.workspaceId, t.admin, t.key.id);
+    await waitFor(async () => {
+      const batch = await db.gatewayBatch.findUnique({
+        where: { id: second.json<{ id: string }>().id },
+      });
+      return batch?.status === 'CANCELLED';
+    });
+    await batches.runWaiting();
+    expect(await recordsOf(t)).toHaveLength(2);
+  });
+});
+
+describe('minimum price at publication', () => {
+  it('refuses a price below the landed cost of any active route', async () => {
+    const port = app.get<RouteCostPort>(ROUTE_COST_PORT);
+    const suffix = randomUUID();
+    const modelId = `floor-${suffix}`;
+    const provider = await db.gatewayProvider.create({
+      data: {
+        kind: 'openai_compatible',
+        name: `floor ${suffix}`,
+        baseUrl: 'http://localhost:1/v1',
+        enabled: true,
+      },
+    });
+    const route = (upstreamModel: string, enabled: boolean) => ({
+      providerId: provider.id,
+      upstreamModel,
+      enabled,
+    });
+    const { routes } = await db.aiModel.create({
+      data: {
+        id: modelId,
+        displayName: modelId,
+        capabilities: {},
+        routes: { create: [route('costed', true), route('unknown', true), route('off', false)] },
+      },
+      include: { routes: true },
+    });
+    const idOf = (name: string) => routes.find((row) => row.upstreamModel === name)!.id;
+    const cost = (routeId: string, landed: bigint, effectiveFrom: Date) => ({
+      routeId,
+      input: landed,
+      cachedInput: landed,
+      cacheWrite: landed,
+      output: landed,
+      effectiveFrom,
+    });
+    await db.routeCostVersion.createMany({
+      data: [
+        cost(idOf('costed'), 500_000_000n, new Date('2026-01-01T00:00:00Z')),
+        cost(idOf('costed'), 1_000_000_000n, new Date('2026-02-01T00:00:00Z')),
+        cost(idOf('costed'), 9_000_000_000n, new Date('2100-01-01T00:00:00Z')),
+        cost(idOf('off'), 9_000_000_000n, new Date('2026-01-01T00:00:00Z')),
+      ],
+    });
+    const costs = await port.activeRouteCosts([modelId, 'no-such-model']);
+    expect(new Map(costs.map((row) => [row.routeId, row.landedUnitCosts?.input]))).toEqual(
+      new Map([
+        [idOf('costed'), 1_000_000_000n],
+        [idOf('unknown'), undefined],
+      ]),
+    );
+
+    const pricing = app.get(PricingService);
+    const flat = (price: bigint) => ({
+      modelId,
+      prices: { input: price, cachedInput: price, cacheWrite: price, output: price },
+    });
+    await expect(pricing.publishPublicPrice(null, flat(999_999_999n))).rejects.toMatchObject({
+      code: 'PRICE_BELOW_MINIMUM',
+    });
+    expect(await db.priceEntry.count({ where: { modelId } })).toBe(0);
+    await pricing.publishPublicPrice(null, flat(5_000_000_000n));
+    await db.gatewayProvider.update({ where: { id: provider.id }, data: { enabled: false } });
+    expect(await port.activeRouteCosts([modelId])).toEqual([]);
   });
 });

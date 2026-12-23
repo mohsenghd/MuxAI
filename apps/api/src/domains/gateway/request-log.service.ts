@@ -4,6 +4,7 @@ import type {
   AuthorizeInput,
   Clock,
   Funding,
+  GatewayDispatchPort,
   NormalizedUsage,
   Principal,
   RouteAttempt,
@@ -11,11 +12,20 @@ import type {
 import { Prisma } from '@muxai/database';
 import { PrismaService } from '../../common/prisma.service.ts';
 
+/** Error code of a request given up because its process died before dispatch. */
+const ABANDONED = 'abandoned';
+
 export interface RequestDescription {
   requestId: string;
   principal: Principal;
   modelId: string;
-  dialect: 'openai_chat' | 'openai_embeddings' | 'anthropic_messages' | 'internal';
+  dialect:
+    | 'openai_chat'
+    | 'openai_responses'
+    | 'openai_embeddings'
+    | 'anthropic_messages'
+    | 'gemini'
+    | 'internal';
   surface: NonNullable<AuthorizeInput['surface']>;
   funding: Funding;
   stream: boolean;
@@ -47,7 +57,7 @@ export interface RequestResult {
  * tool data never reach this service.
  */
 @Injectable()
-export class RequestLogService {
+export class RequestLogService implements GatewayDispatchPort {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -74,7 +84,9 @@ export class RequestLogService {
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new GatewayError('invalid_request', 'This request ID has already been used.');
+        throw new GatewayError('invalid_request', 'This request ID has already been used.', {
+          reason: 'duplicate_request_id',
+        });
       }
       throw error;
     }
@@ -87,12 +99,32 @@ export class RequestLogService {
     });
   }
 
-  /** Must complete before the first upstream call: `dispatchedAt` NULL proves none was made. */
+  /**
+   * Must complete before the first upstream call: `dispatchedAt` NULL proves none was made. Fails
+   * when the request was given up meanwhile (`claimUndispatched`), so it cannot start afterwards.
+   */
   async dispatching(requestId: string, reservationId: string): Promise<void> {
-    await this.prisma.client.gatewayRequest.update({
-      where: { id: requestId },
+    const { count } = await this.prisma.client.gatewayRequest.updateMany({
+      where: { id: requestId, status: 'PENDING' },
       data: { reservationId, settlement: 'HELD', dispatchedAt: this.clock.now() },
     });
+    if (count === 0) throw new Error('the request was given up before it was dispatched');
+  }
+
+  /**
+   * Returns those of the requests that never reached a provider and, from now on, never will: they
+   * are closed here atomically. Their holds can be released without review. A request that is
+   * missing from the answer was dispatched or is unknown.
+   */
+  async claimUndispatched(requestIds: string[]): Promise<Set<string>> {
+    const rows = await this.prisma.client.$queryRaw<{ id: string }[]>`
+      UPDATE gateway_requests
+         SET status = 'FAILED', error_code = COALESCE(error_code, ${ABANDONED}),
+             completed_at = COALESCE(completed_at, ${this.clock.now()})
+       WHERE id = ANY(${requestIds}) AND dispatched_at IS NULL
+         AND (status = 'PENDING' OR error_code = ${ABANDONED})
+      RETURNING id`;
+    return new Set(rows.map((row) => row.id));
   }
 
   /** Written before settlement, so an unconfirmed settlement can be repeated from this row. */
@@ -131,6 +163,9 @@ export class RequestLogService {
           cacheWriteTokens: result.usage.cacheWriteTokens,
           outputTokens: result.usage.outputTokens,
           reasoningTokens: result.usage.reasoningTokens,
+          images: result.usage.images,
+          audioSeconds: result.usage.audioSeconds,
+          videoSeconds: result.usage.videoSeconds,
           usageSource: result.usage.source,
           firstContentMs: result.firstContentMs,
           totalMs: result.totalMs,

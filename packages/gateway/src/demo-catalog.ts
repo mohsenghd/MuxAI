@@ -1,14 +1,15 @@
 // Labelled local demonstration models. The costs and prices below are fictional fixtures: they
 // describe no real supplier or model. The seed publishes `suggestedPrices` through the billing
 // domain's pricing service; the gateway domain stores only the routes and landed costs.
-import type { ModelCapabilities, UnitPrices } from '@muxai/contracts';
+import type { MediaSupport, ModelCapabilities, UnitPrices } from '@muxai/contracts';
 
 export interface DemoModelDefinition {
   id: string;
   displayName: string;
-  kind: 'CHAT' | 'EMBEDDING';
+  kind: 'CHAT' | 'EMBEDDING' | 'IMAGE' | 'AUDIO' | 'VIDEO';
   capabilities: ModelCapabilities;
-  contextWindow: number;
+  contextWindow: number | null;
+  media?: MediaSupport;
   maxOutputTokens: number | null;
   upstreamModel: string;
   routeId: string;
@@ -42,6 +43,8 @@ const CHAT: ModelCapabilities = {
   tools: true,
   structuredOutput: true,
 };
+
+const NO_TOKENS = { input: 0n, cachedInput: 0n, cacheWrite: 0n, output: 0n };
 
 export const DEMO_MODELS: readonly DemoModelDefinition[] = [
   {
@@ -102,5 +105,66 @@ export const DEMO_MODELS: readonly DemoModelDefinition[] = [
     costVersionId: 'cost_demo_embed_v1',
     landedUnitCosts: { input: 10_000_000n, cachedInput: 0n, cacheWrite: 0n, output: 0n },
     suggestedPrices: { input: 20_000_000n, cachedInput: 0n, cacheWrite: 0n, output: 0n },
+  },
+  {
+    id: 'muxai-demo-image',
+    displayName: 'MuxAI Demo Image (local demo fixture)',
+    kind: 'IMAGE',
+    capabilities: { ...NO_CAPABILITIES, image: true },
+    contextWindow: null,
+    maxOutputTokens: null,
+    media: {
+      operations: ['image'],
+      imageEdit: true,
+      sizes: ['512x512', '1024x1024', '1024x576', '576x1024'],
+      maxCount: 4,
+    },
+    upstreamModel: 'demo-image',
+    routeId: 'route_demo_image',
+    costVersionId: 'cost_demo_image_v1',
+    landedUnitCosts: { ...NO_TOKENS, perImage: 10000000n },
+    suggestedPrices: { ...NO_TOKENS, perImage: 20000000n },
+  },
+  {
+    id: 'muxai-demo-speech',
+    displayName: 'MuxAI Demo Speech (local demo fixture)',
+    kind: 'AUDIO',
+    capabilities: { ...NO_CAPABILITIES, audio: true },
+    contextWindow: null,
+    maxOutputTokens: null,
+    media: { operations: ['speech'], voices: ['demo-low', 'demo-high'] },
+    upstreamModel: 'demo-speech',
+    routeId: 'route_demo_speech',
+    costVersionId: 'cost_demo_speech_v1',
+    landedUnitCosts: { ...NO_TOKENS, perAudioSecond: 100000n },
+    suggestedPrices: { ...NO_TOKENS, perAudioSecond: 200000n },
+  },
+  {
+    id: 'muxai-demo-transcribe',
+    displayName: 'MuxAI Demo Transcribe (local demo fixture)',
+    kind: 'AUDIO',
+    capabilities: { ...NO_CAPABILITIES, audio: true },
+    contextWindow: null,
+    maxOutputTokens: null,
+    media: { operations: ['transcription'], maxDurationSeconds: 3_600 },
+    upstreamModel: 'demo-transcribe',
+    routeId: 'route_demo_transcribe',
+    costVersionId: 'cost_demo_transcribe_v1',
+    landedUnitCosts: { ...NO_TOKENS, perAudioSecond: 50000n },
+    suggestedPrices: { ...NO_TOKENS, perAudioSecond: 100000n },
+  },
+  {
+    id: 'muxai-demo-video',
+    displayName: 'MuxAI Demo Video (local demo fixture)',
+    kind: 'VIDEO',
+    capabilities: { ...NO_CAPABILITIES, video: true },
+    contextWindow: null,
+    maxOutputTokens: null,
+    media: { operations: ['video'], sizes: ['320x192', '192x320'], maxDurationSeconds: 10 },
+    upstreamModel: 'demo-video',
+    routeId: 'route_demo_video',
+    costVersionId: 'cost_demo_video_v1',
+    landedUnitCosts: { ...NO_TOKENS, perVideoSecond: 50000000n },
+    suggestedPrices: { ...NO_TOKENS, perVideoSecond: 100000000n },
   },
 ];

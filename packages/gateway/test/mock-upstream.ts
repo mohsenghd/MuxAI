@@ -90,7 +90,11 @@ export async function startMockUpstream(port = 0): Promise<MockUpstream> {
       method: req.method ?? '',
       path: req.url ?? '',
       headers: req.headers,
-      body: text ? (JSON.parse(text) as Record<string, unknown>) : {},
+      body: req.headers['content-type']?.startsWith('multipart/')
+        ? { multipart: text }
+        : text
+          ? (JSON.parse(text) as Record<string, unknown>)
+          : {},
       clientAborted,
     });
     const response = queue.shift() ?? {
@@ -128,7 +132,10 @@ export async function startMockUpstream(port = 0): Promise<MockUpstream> {
     res.end();
   }
 
-  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', resolve);
+  });
   return {
     baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
     requests,

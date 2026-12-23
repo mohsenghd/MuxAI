@@ -5,7 +5,6 @@
 // gateway code in `code`.
 import { BillingError, GatewayError } from '@muxai/contracts';
 import type { GatewayErrorCode } from '@muxai/contracts';
-import { ServiceUnavailableError } from '../errors.ts';
 
 export interface OpenAiErrorBody {
   error: { message: string; type: string; param: string | null; code: string | null };
@@ -22,22 +21,13 @@ const ERROR_TYPE: Record<GatewayErrorCode, string> = {
   limit_exceeded: 'rate_limit_error',
   no_eligible_route: 'service_unavailable_error',
   provider_not_configured: 'service_unavailable_error',
+  service_unavailable: 'service_unavailable_error',
   upstream_error: 'server_error',
   upstream_timeout: 'server_error',
   internal_error: 'server_error',
 };
 
 export function toOpenAiError(error: GatewayError): OpenAiErrorBody {
-  if (error instanceof ServiceUnavailableError) {
-    return {
-      error: {
-        message: error.message,
-        type: 'service_unavailable_error',
-        param: null,
-        code: 'service_unavailable',
-      },
-    };
-  }
   const spending = isSpendingLimit(error);
   return {
     error: {

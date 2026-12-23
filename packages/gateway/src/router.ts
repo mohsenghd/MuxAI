@@ -4,8 +4,11 @@ import { GatewayError } from '@muxai/contracts';
 import type {
   CanonicalChatRequest,
   CanonicalEmbeddingRequest,
+  CanonicalMediaRequest,
+  CanonicalMediaResult,
   CanonicalStreamEvent,
   FinishReason,
+  NormalizedUsage,
   ModelCapabilities,
   ProviderAdapter,
   ProviderKind,
@@ -105,6 +108,8 @@ export function selectRoutes(
   return { eligible, rejected };
 }
 
+const MEDIA_CAPABILITIES = ['image', 'audio', 'video'] as const;
+
 function rejectionReason(
   route: RouteCandidate,
   criteria: SelectionCriteria,
@@ -113,6 +118,9 @@ function rejectionReason(
   if (!route.healthy) return 'unhealthy';
   const adapter = criteria.adapters.get(route.providerKind);
   if (!adapter || (criteria.required.includes('embeddings') && !adapter.embed)) return 'no_adapter';
+  if (MEDIA_CAPABILITIES.some((name) => criteria.required.includes(name)) && !adapter.media) {
+    return 'no_adapter';
+  }
   if (missingCapability(route.capabilities, criteria.required)) return 'capability';
   if (route.contextWindow !== null && (criteria.contextTokens ?? 0) > route.contextWindow) {
     return 'context_window';
@@ -132,7 +140,12 @@ export interface EmbeddingsEvent {
   type: 'embeddings';
   embeddings: number[][];
 }
-export type GatewayEvent = CanonicalStreamEvent | EmbeddingsEvent;
+/** The complete result of a media operation, delivered at once. */
+export interface MediaEvent {
+  type: 'media';
+  result: Omit<CanonicalMediaResult, 'usage' | 'charged'>;
+}
+export type GatewayEvent = CanonicalStreamEvent | EmbeddingsEvent | MediaEvent;
 
 export interface RetryPolicy {
   /** Upper bound on upstream attempts for one request, over all routes. */
@@ -179,6 +192,10 @@ export const USAGE_GRACE_MS = 5_000;
 /** Pause of a route after an upstream 429 without `Retry-After`. */
 const DEFAULT_RATE_LIMIT_PAUSE_MS = 500;
 
+/** How long a cancelled call may take to say what it cost. */
+const ABORT_GRACE_MS = 2_000;
+/** What the provider bills for the call in progress; `null` = unknown. Must not reject. */
+type UsageAfterAbort = () => Promise<NormalizedUsage | null>;
 type Open = (adapter: ProviderAdapter, ctx: UpstreamContext) => AsyncIterable<GatewayEvent>;
 
 export function executeChat(
@@ -205,15 +222,50 @@ export function executeEmbedding(
   });
 }
 
-function execute(options: ExecuteOptions, open: Open): Execution<GatewayEvent> {
+export function executeMedia(
+  options: ExecuteOptions & {
+    request: CanonicalMediaRequest;
+    onProgress?: (percent: number) => void;
+  },
+): Execution<GatewayEvent> {
+  // Nothing arrives before the finished file, so only the total timeout can apply.
+  const routes = options.routes.map((route) => ({
+    ...route,
+    firstContentTimeoutMs: route.totalTimeoutMs,
+  }));
+  let known: Promise<NormalizedUsage | null> = Promise.resolve(null);
+  const open: Open = async function* (adapter, ctx) {
+    if (!adapter.media)
+      throw new UpstreamError('capability_unsupported', 'Media generation is not supported.', {
+        reachedProvider: false,
+      });
+    const call = adapter.media(options.request, ctx, options.onProgress);
+    known = call.then(
+      ({ usage }) => (usage.source === 'unknown' ? null : usage),
+      (error: unknown) => (error instanceof UpstreamError ? error.knownUsage : null),
+    );
+    const { usage, charged: _charged, ...result } = await call;
+    yield { type: 'media', result };
+    if (usage.source !== 'unknown') yield { type: 'usage', usage };
+    yield { type: 'finish', reason: 'stop' };
+  };
+  return execute({ ...options, routes }, open, () => known);
+}
+
+function execute(
+  options: ExecuteOptions,
+  open: Open,
+  usageAfterAbort?: UsageAfterAbort,
+): Execution<GatewayEvent> {
   const attempts: RouteAttempt[] = [];
-  return { attempts, events: run(options, open, attempts) };
+  return { attempts, events: run(options, open, attempts, usageAfterAbort) };
 }
 
 async function* run(
   options: ExecuteOptions,
   open: Open,
   attempts: RouteAttempt[],
+  usageAfterAbort?: UsageAfterAbort,
 ): AsyncGenerator<GatewayEvent, void, undefined> {
   const { adapters, signal } = options;
   const policy = { ...DEFAULT_RETRY_POLICY, ...options.retry };
@@ -289,7 +341,13 @@ async function* run(
             signal,
           );
           if (step === 'aborted') {
-            if (finish === null) return;
+            if (finish === null) {
+              if (usageAfterAbort) {
+                controller.abort();
+                attempt.usage = await withinGrace(usageAfterAbort());
+              }
+              return;
+            }
             break; // the answer is already complete
           }
           if (step === 'timeout') {
@@ -399,6 +457,18 @@ async function* run(
           },
         ),
   };
+}
+
+async function withinGrace<T>(value: Promise<T | null>): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ABORT_GRACE_MS);
+  });
+  try {
+    return await Promise.race([value, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function outcomeOf(failure: UpstreamError): RouteOutcome {

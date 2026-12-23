@@ -1,24 +1,34 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { z } from 'zod';
 import type { Env } from '@muxai/config';
-import { ACCESS_PORT, CLOCK, PRICING_PORT, PROVIDER_KINDS } from '@muxai/contracts';
+import {
+  ACCESS_PORT,
+  CLOCK,
+  mediaSupportSchema,
+  PRICING_PORT,
+  PROVIDER_KINDS,
+} from '@muxai/contracts';
 import type {
   AccessPort,
   Clock,
   ModelCapabilities,
+  MediaSupport,
   ModelDescriptor,
   PricingPort,
   Principal,
+  RouteCost,
+  RouteCostPort,
   UnitPrices,
 } from '@muxai/contracts';
 import type { AiModel, GatewayProvider, ProviderRoute, RouteCostVersion } from '@muxai/database';
 import type { AdapterRegistry, RouteCandidate } from '@muxai/gateway';
 import { PrismaService } from '../../common/prisma.service.ts';
+import { defined } from './admin/support.ts';
 import { ENV } from '../../common/tokens.ts';
 import { ADAPTERS } from './adapters.provider.ts';
 import type { CredentialVault } from './credential-vault.ts';
 import { DemoCatalogService } from './demo-catalog.service.ts';
-import { hasRequiredCredentials } from './provider-kinds.ts';
+import { effectiveOptions, hasRequiredCredentials } from './provider-kinds.ts';
 import { CREDENTIAL_VAULT } from './tokens.ts';
 
 const flag = z.boolean().default(false);
@@ -46,6 +56,7 @@ export interface CatalogModel {
   capabilities: ModelCapabilities;
   contextWindow: number | null;
   maxOutputTokens: number | null;
+  media: MediaSupport | null;
   routes: CatalogRoute[];
 }
 export interface CatalogRoute extends RouteCandidate {
@@ -62,7 +73,7 @@ export interface ListedModel extends ModelDescriptor {
 type RouteRow = ProviderRoute & { provider: GatewayProvider; costVersions: RouteCostVersion[] };
 
 @Injectable()
-export class CatalogService {
+export class CatalogService implements RouteCostPort {
   private readonly logger = new Logger('Catalog');
 
   constructor(
@@ -102,6 +113,7 @@ export class CatalogService {
       capabilities,
       contextWindow: model.contextWindow,
       maxOutputTokens: model.maxOutputTokens,
+      media: mediaOf(model),
       routes: model.routes.map((route) =>
         toCandidate(route, model, capabilities, this.credentialsOf(route.provider)),
       ),
@@ -143,7 +155,34 @@ export class CatalogService {
       maxOutputTokens: model.maxOutputTokens,
       prices: prices.get(model.id) ?? null,
       demo: model.demo,
+      media: mediaOf(model),
       createdAt: model.createdAt,
+    }));
+  }
+
+  /** For billing's minimum price check. Unhealthy routes count: they come back. */
+  async activeRouteCosts(modelIds: string[]): Promise<RouteCost[]> {
+    await this.demoCatalog.ensure();
+    const routes = await this.prisma.client.providerRoute.findMany({
+      where: {
+        modelId: { in: modelIds },
+        enabled: true,
+        model: this.modeFilter(),
+        provider: { enabled: true, kind: { in: [...this.adapters.keys()] } },
+      },
+      orderBy: [{ modelId: 'asc' }, { priority: 'asc' }, { id: 'asc' }],
+      include: {
+        costVersions: {
+          where: { effectiveFrom: { lte: this.clock.now() } },
+          orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
+          take: 1,
+        },
+      },
+    });
+    return routes.map(({ id, modelId, costVersions: [cost] }) => ({
+      routeId: id,
+      modelId,
+      landedUnitCosts: cost ? toUnitCosts(cost) : null,
     }));
   }
 
@@ -179,10 +218,11 @@ function toCandidate(
   }
   const kind = providerKindSchema.safeParse(route.provider.kind);
   const cost = route.costVersions[0];
-  const options = {
-    ...objectSchema.parse(route.provider.options),
-    ...objectSchema.parse(route.options),
-  };
+  const options = effectiveOptions(
+    route.provider.kind,
+    objectSchema.parse(route.provider.options),
+    objectSchema.parse(route.options),
+  );
   return {
     routeId: route.id,
     providerId: route.providerId,
@@ -205,6 +245,10 @@ function toCandidate(
     costVersionId: cost?.id ?? null,
     supplierPrices: cost ? supplierPricesOf(cost) : null,
   };
+}
+
+export function mediaOf(model: AiModel): MediaSupport | null {
+  return model.media === null ? null : defined(mediaSupportSchema.parse(model.media));
 }
 
 export function toUnitCosts(cost: RouteCostVersion): UnitPrices {

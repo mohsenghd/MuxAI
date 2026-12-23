@@ -5,7 +5,10 @@ import { routeStateContract } from '../../../../packages/gateway/test/route-stat
 import { GatewayRedis } from '../../src/domains/gateway/state/gateway-redis.ts';
 import { RouteStateService } from '../../src/domains/gateway/state/route-state.service.ts';
 
-const redis = new Redis(loadEnv().REDIS_URL, { keyPrefix: 'nova:', maxRetriesPerRequest: 2 });
+const redis = new Redis(loadEnv().REDIS_URL, {
+  keyPrefix: process.env.REDIS_KEY_PREFIX ?? 'nova:',
+  maxRetriesPerRequest: 2,
+});
 afterAll(() => redis.disconnect());
 
 routeStateContract(

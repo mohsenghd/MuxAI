@@ -73,3 +73,29 @@ Traps: Garnet/Lua numbers need `string.format('%.0f')`. Prisma rewrites the text
 model calls; use raw SQL when a test checks the message.
 
 Next (Wave 3): vendor presets from verified documentation, native Anthropic/Gemini adapters, batch.
+
+## Wave 3 — native adapters, new dialects, media, batches, operations data (2026-12-23)
+
+Work completed:
+- `packages/gateway`: adapters `anthropic.ts`, `gemini.ts`, `openai-media.ts`, `demo-media.ts`, `demo-video.ts`
+  (shared `http.ts`), `provider-matrix.ts` (sources, notes, defaults), `media.ts`, dialects
+  `openai-responses.ts` and `gemini-generate-content.ts`.
+- Domain: `provider-kinds.ts` from the matrix (`verification: 'unverified'`), `/v1/responses`,
+  `/v1/models/{id}`, `/v1beta/models[/{id}]`, `:generateContent`, `:streamGenerateContent`,
+  `batch/` (`/v1/batches`), media client, transactional audit, key rotation, `claimUndispatched`,
+  `ROUTE_COST_PORT` (`CatalogService.activeRouteCosts`), health history, `state/config-version.service.ts`.
+
+Tests: gateway package 167 passed; `test/gateway` + `test/limits` 114 tests; whole API suite 498 passed,
+1 failed (`test/isolation/route-authorization.test.ts`: 18 unreviewed `/api/studio/*` routes of SOL).
+A built worker process ran a batch and recorded a health check through pg-boss.
+
+Decisions:
+- A batch item starts at most once; interrupted = failed, never repeated. Rate-limited items wait.
+- Batches: 1,000 items, 24 h to start, results 72 h, content encrypted with the credential keys.
+- Config edits set a random version in Redis, polled once a second; caches still expire after 5 s.
+- Azure OpenAI, Bedrock, Vertex: planned, no adapter. No live speech or video provider.
+
+Traps: inject a provider and add it to the module in one edit (shared tree). `[[demo:partial_error]]` is
+the mid-stream failure. No fourth migration needed.
+- Cancelled media call: the hold is released when the adapter knows what was billed
+  (`UpstreamError.knownUsage`; today only the demo adapter), otherwise it stays in RECONCILE.

@@ -102,8 +102,26 @@ model GatewayProvider {
 
   routes        ProviderRoute[]
   creditEntries ProviderCreditEntry[]
+  healthChecks  ProviderHealthCheck[]
 
   @@map("gateway_providers")
+}
+
+/// History of health checks, pruned after a week.
+model ProviderHealthCheck {
+  id         String   @id @default(cuid())
+  providerId String   @map("provider_id")
+  checkedAt  DateTime @map("checked_at") @db.Timestamptz(3)
+  ok         Boolean
+  latencyMs  Int      @map("latency_ms")
+  /// Sanitized detail only.
+  detail     String?
+
+  provider GatewayProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([providerId, checkedAt(sort: Desc)])
+  @@index([checkedAt])
+  @@map("provider_health_checks")
 }
 
 /// Supplier-side credit: purchases and confirmed balances, append-only. Not customer money.
@@ -170,6 +188,8 @@ model AiModel {
   kind            GatewayModelKind @default(CHAT)
   /// ModelCapabilities from @muxai/contracts.
   capabilities    Json
+  /// MediaSupport from @muxai/contracts; null for chat and embedding models.
+  media           Json?
   contextWindow   Int?             @map("context_window")
   maxOutputTokens Int?             @map("max_output_tokens")
   enabled         Boolean          @default(false)
@@ -266,6 +286,9 @@ model GatewayRequest {
   cacheWriteTokens  Int                    @default(0) @map("cache_write_tokens")
   outputTokens      Int                    @default(0) @map("output_tokens")
   reasoningTokens   Int                    @default(0) @map("reasoning_tokens")
+  images            Int                    @default(0)
+  audioSeconds      Float                  @default(0) @map("audio_seconds")
+  videoSeconds      Float                  @default(0) @map("video_seconds")
   usageSource       String?                @map("usage_source")
   createdAt         DateTime               @map("created_at") @db.Timestamptz(3)
   /// Set before the first upstream call. NULL proves nothing was dispatched.
@@ -311,4 +334,72 @@ model GatewayAttempt {
   @@index([routeId, startedAt])
   @@index([providerId, startedAt])
   @@map("gateway_attempts")
+}
+
+enum GatewayBatchStatus {
+  IN_PROGRESS
+  CANCELLING
+  COMPLETED
+  CANCELLED
+
+  @@map("gateway_batch_status")
+}
+
+enum GatewayBatchItemStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+
+  @@map("gateway_batch_item_status")
+}
+
+/// Asynchronous requests of one API key. Customer content is unavoidable here: it is kept only in
+/// `GatewayBatchItem`, encrypted, and removed on schedule.
+model GatewayBatch {
+  id          String             @id
+  workspaceId String             @map("workspace_id")
+  apiKeyId    String             @map("api_key_id")
+  ownerUserId String?            @map("owner_user_id")
+  /// Path of the synchronous endpoint each item is sent to.
+  endpoint    String
+  status      GatewayBatchStatus @default(IN_PROGRESS)
+  total       Int
+  createdAt   DateTime           @map("created_at") @db.Timestamptz(3)
+  /// Items not started by then are not run any more.
+  expiresAt   DateTime           @map("expires_at") @db.Timestamptz(3)
+  completedAt DateTime?          @map("completed_at") @db.Timestamptz(3)
+  /// Results have been deleted.
+  purgedAt    DateTime?          @map("purged_at") @db.Timestamptz(3)
+
+  items GatewayBatchItem[]
+
+  @@index([workspaceId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
+  @@map("gateway_batches")
+}
+
+model GatewayBatchItem {
+  id          String                 @id @default(cuid())
+  batchId     String                 @map("batch_id")
+  position    Int
+  customId    String                 @map("custom_id")
+  status      GatewayBatchItemStatus @default(PENDING)
+  /// AES-256-GCM blob; removed when the item is finished.
+  request     Bytes?
+  /// AES-256-GCM blob of the response or error body; removed with the results.
+  response    Bytes?
+  httpStatus  Int?                   @map("http_status")
+  /// GatewayRequest.id of the execution.
+  requestId   String?                @map("request_id")
+  startedAt   DateTime?              @map("started_at") @db.Timestamptz(3)
+  completedAt DateTime?              @map("completed_at") @db.Timestamptz(3)
+
+  batch GatewayBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, position])
+  @@unique([batchId, customId])
+  @@index([status, batchId])
+  @@map("gateway_batch_items")
 }

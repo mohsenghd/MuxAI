@@ -1,10 +1,12 @@
 // In-process app with the real gateway domain and PostgreSQL, and in-memory fakes for the ports
 // and the principal resolver other domains own.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Global, Module } from '@nestjs/common';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import type { Redis } from 'ioredis';
-import { loadDotEnv, loadEnv, type Env } from '@muxai/config';
+import { envSchema, findRepoRoot, loadDotEnv, loadEnv, type Env } from '@muxai/config';
 import {
   ACCESS_PORT,
   AUDIT_PORT,
@@ -14,6 +16,7 @@ import {
   DIRECTORY_PORT,
   ENTITLEMENT_PORT,
   EVENT_BUS,
+  JOB_REGISTRY,
   PRICING_PORT,
 } from '@muxai/contracts';
 import type {
@@ -22,15 +25,18 @@ import type {
   ApiKeyPrincipal,
   Authorization,
   AuditEntry,
+  AuditWriteOptions,
   AuthorizeInput,
   BillingPort,
   DirectoryPort,
   DomainEvent,
+  JobRegistry,
   PricingPort,
   SessionPrincipal,
   SettleInput,
   Settlement,
   UnitPrices,
+  WorkspaceCredit,
 } from '@muxai/contracts';
 import { DEMO_MODELS } from '@muxai/gateway';
 import { PrincipalResolver } from '../../src/common/auth/principal-resolver.ts';
@@ -41,12 +47,21 @@ import { ENV, REDIS } from '../../src/common/tokens.ts';
 import { GatewayDomainModule } from '../../src/domains/gateway/gateway.module.ts';
 
 // These suites truncate gateway tables: never let them near a database that is not a test one.
+const requestedPrefix = process.env.REDIS_KEY_PREFIX;
 loadDotEnv();
 if (!/\/muxai_test_[a-z0-9_]+(\?|$)/.test(process.env.DATABASE_URL ?? '')) {
   process.env.DATABASE_URL = (process.env.DATABASE_URL ?? '').replace(
     /\/[^/?]+(\?.*)?$/,
     '/muxai_test_nova$1',
   );
+}
+// The application's own prefix: from .env, or the default of the environment schema.
+const DEV_REDIS_PREFIX =
+  /^REDIS_KEY_PREFIX=["']?([^"'\r\n]*)/m.exec(
+    readFileSync(join(findRepoRoot(), '.env'), 'utf8'),
+  )?.[1] ?? envSchema.shape.REDIS_KEY_PREFIX.parse(undefined);
+// Without a prefix from the command line the suites use their own.
+if (requestedPrefix === undefined) {
   process.env.REDIS_KEY_PREFIX = 'nova:';
 }
 
@@ -96,6 +111,8 @@ export class Fakes {
   /** null = real time. */
   now: Date | null = null;
   readonly audits: AuditEntry[] = [];
+  /** One element per attempted entry. */
+  readonly auditTransactions: unknown[] = [];
   readonly events: DomainEvent[] = [];
   auditFails = false;
   allowance: AllowanceInfo | null = null;
@@ -103,15 +120,29 @@ export class Fakes {
 
   readonly clock = { now: () => this.now ?? new Date() };
   readonly audit = {
-    record: async (entry: AuditEntry) => {
+    record: async (entry: AuditEntry, options?: AuditWriteOptions) => {
+      this.auditTransactions.push(options?.transaction);
       if (this.auditFails) throw new Error('audit store is down');
       this.audits.push(entry);
     },
   };
   readonly bus = {
     publish: (event: DomainEvent) => void this.events.push(event),
-    subscribe: () => undefined,
+    subscribe: (type: string, handler: (event: never) => unknown) =>
+      void this.subscribers.push({ type, handler }),
   };
+  readonly subscribers: { type: string; handler: (event: never) => unknown }[] = [];
+  async deliver(event: DomainEvent): Promise<void> {
+    for (const { type, handler } of this.subscribers)
+      if (type === event.type) await handler(event as never);
+  }
+  readonly enqueued: string[] = [];
+  readonly jobs: JobRegistry = {
+    register: () => undefined,
+    schedule: () => undefined,
+    enqueue: async (name) => void this.enqueued.push(name),
+  };
+  inactiveMembers = new Set<string>();
   readonly entitlements = {
     getAllowance: async () => {
       if (this.allowanceError) throw this.allowanceError;
@@ -132,6 +163,7 @@ export class Fakes {
           }
         : null,
     getUsers: async (ids) => ids.map((id) => ({ id, email: `${id}@example.test`, name: id })),
+    isActiveMember: async (_workspaceId, userId) => !this.inactiveMembers.has(userId),
     listMembers: async () => [
       {
         id: 'user_1',
@@ -188,6 +220,12 @@ export class FakeBilling implements BillingPort {
   async estimateCost(): Promise<bigint> {
     return 42n;
   }
+  async getWorkspaceCredit(): Promise<Map<string, WorkspaceCredit>> {
+    return new Map();
+  }
+  async closeWallet(): Promise<WorkspaceCredit> {
+    return { available: 0n, reserved: 0n };
+  }
 }
 
 class FakeAccess implements AccessPort {
@@ -221,8 +259,10 @@ class FakeResolver extends PrincipalResolver {
   async resolveApiKey(request: {
     headers: Record<string, unknown>;
   }): Promise<ApiKeyPrincipal | null> {
+    const { headers } = request;
     return keyFor(
-      request.headers.authorization ?? `Bearer ${String(request.headers['x-api-key'])}`,
+      headers.authorization ??
+        `Bearer ${String(headers['x-api-key'] ?? headers['x-goog-api-key'])}`,
     );
   }
 }
@@ -278,6 +318,8 @@ export async function startHarness(
   })
     .overrideProvider(ENV)
     .useValue(env)
+    .overrideProvider(JOB_REGISTRY)
+    .useValue(fakes.jobs)
     .overrideProvider(CLOCK)
     .useValue(fakes.clock)
     .overrideProvider(EVENT_BUS)
@@ -286,14 +328,16 @@ export async function startHarness(
   const prisma = moduleRef.get(PrismaService).client;
   if (!options.keepData) {
     await prisma.$executeRawUnsafe(
-      'TRUNCATE gateway_attempts, gateway_requests, route_cost_versions, provider_routes, ai_models, provider_credit_entries, gateway_providers, gateway_rate_limit_rules, gateway_routing_settings',
+      'TRUNCATE gateway_attempts, gateway_requests, route_cost_versions, provider_routes, ai_models, provider_credit_entries, provider_health_checks, gateway_batch_items, gateway_batches, gateway_providers, gateway_rate_limit_rules, gateway_routing_settings',
     );
   }
   const redis = moduleRef.get<Redis>(REDIS);
   const resetRedis = async (): Promise<void> => {
     // SCAN does not add the client's key prefix, DEL does.
     const prefix = env.REDIS_KEY_PREFIX;
-    if (prefix !== 'nova:') throw new Error('refusing to clear keys of another prefix');
+    if (!prefix || prefix === DEV_REDIS_PREFIX) {
+      throw new Error('gateway tests need a REDIS_KEY_PREFIX of their own; they clear its keys');
+    }
     const keys = await redis.keys(`${prefix}gw:*`);
     if (keys.length > 0) await redis.del(...keys.map((key) => key.slice(prefix.length)));
   };

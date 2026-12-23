@@ -30,6 +30,7 @@
 //   PUT    /api/admin/providers/:id/credentials         setCredentialsSchema -> ProviderDto (write-only secret)
 //   DELETE /api/admin/providers/:id/credentials         -> ProviderDto (also disables it)
 //   POST   /api/admin/providers/:id/check               -> ProviderCheckDto (calls the provider's model list now)
+//   GET    /api/admin/providers/:id/health-history?hours=24  -> ProviderHealthHistoryDto (up to 168 hours)
 //   GET    /api/admin/providers/:id/credit-entries      page of ProviderCreditEntryDto
 //   POST   /api/admin/providers/:id/credit-purchases    createCreditPurchaseSchema -> ProviderDto
 //   POST   /api/admin/providers/:id/confirmed-balances  confirmBalanceSchema -> ProviderDto
@@ -99,7 +100,10 @@ export const mediaSupportSchema = z.object({
   operations: z.array(z.enum(MEDIA_OPERATIONS)).min(1),
   imageEdit: z.boolean().optional(),
   /** 'WxH' */
-  sizes: z.array(z.string().regex(/^[1-9]\d{1,4}x[1-9]\d{1,4}$/)).max(50).optional(),
+  sizes: z
+    .array(z.string().regex(/^[1-9]\d{1,4}x[1-9]\d{1,4}$/))
+    .max(50)
+    .optional(),
   voices: z.array(z.string().min(1).max(100)).max(200).optional(),
   maxCount: z.number().int().min(1).max(10).optional(),
   maxDurationSeconds: z.number().int().min(1).max(86_400).optional(),
@@ -212,6 +216,17 @@ export const providerKindDtoSchema = z.object({
   label: z.string(),
   /** `planned` = no adapter in this build; `demo_only` = exists only in DEMO mode. */
   availability: z.enum(['available', 'demo_only', 'planned']),
+  /**
+   * `unverified` = implemented from the vendor's documentation and tested against a local mock, never
+   * against the real service. The UI has to say so.
+   */
+  verification: z.enum(['unverified', 'not_applicable']),
+  /** Prefill for baseUrl; null = the operator has to enter it. */
+  defaultBaseUrl: z.string().nullable(),
+  /** Official documentation the adapter was written from, and the day it was read. */
+  sources: z.array(z.string()),
+  checkedOn: z.string().nullable(),
+  notes: z.array(z.string()),
   /** Credential fields to ask for. */
   credentialFields: z.array(
     z.object({ name: z.string(), label: z.string(), required: z.boolean() }),
@@ -275,12 +290,14 @@ export const providerDtoSchema = z.object({
 });
 export type ProviderDto = z.infer<typeof providerDtoSchema>;
 
-/** Options of `openai_compatible` providers and routes; unknown keys are rejected. */
+/** Options of providers and routes; they override the defaults of the kind; unknown keys are rejected. */
 export const providerOptionsSchema = z.strictObject({
   maxTokensParam: z.enum(['max_tokens', 'max_completion_tokens']).optional(),
   /** false when the server rejects `stream_options`. */
   includeUsage: z.boolean().optional(),
   requiresApiKey: z.boolean().optional(),
+  /** Claude API version; 2023-06-01 accepts temperature and top_p on models that have them. */
+  anthropicVersion: z.enum(['2023-06-01', '2026-10-21']).optional(),
   /** false when the server has no free endpoint to check. */
   healthCheck: z.boolean().optional(),
   /** Optional request parameters this server does not support. */
@@ -424,12 +441,19 @@ const modelFields = {
   /** Needed for IMAGE, AUDIO and VIDEO models. */
   media: mediaSupportSchema.nullable().optional(),
 };
-export const createModelSchema = z.object({
-  /** The ID customers send. Cannot be changed later. */
-  id: z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,127}$/, 'lowercase letters, digits and . _ : / -'),
-  kind: modelKindSchema.default('CHAT'),
-  ...modelFields,
-});
+export const createModelSchema = z
+  .object({
+    /** The ID customers send. Cannot be changed later. */
+    id: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9._:/-]{0,127}$/, 'lowercase letters, digits and . _ : / -'),
+    kind: modelKindSchema.default('CHAT'),
+    ...modelFields,
+  })
+  .refine((v) => v.kind === 'CHAT' || v.kind === 'EMBEDDING' || !!v.media, {
+    message: 'image, audio and video models need their supported operations',
+    path: ['media'],
+  });
 export type CreateModel = z.infer<typeof createModelSchema>;
 export const updateModelSchema = z.object({ ...modelFields, enabled: z.boolean() }).partial();
 export type UpdateModel = z.infer<typeof updateModelSchema>;
@@ -584,4 +608,32 @@ export const routeUsageQuerySchema = z.object({
   days: z.coerce.number().int().min(1).max(366).default(30),
 });
 export type RouteUsageQuery = z.infer<typeof routeUsageQuerySchema>;
+
+export const healthHistoryQuerySchema = z.object({
+  hours: z.coerce.number().int().min(1).max(168).default(24),
+});
+export type HealthHistoryQuery = z.infer<typeof healthHistoryQuerySchema>;
+export const providerHealthHistoryDtoSchema = z.object({
+  providerId: z.string(),
+  from: isoDateTime,
+  to: isoDateTime,
+  checks: count,
+  failures: count,
+  /** Share of successful checks in percent, one decimal, rounded down; null without checks. */
+  availability: z.number().nullable(),
+  bucketMinutes: count,
+  /** Oldest first. A period without checks has no entry: show it as unknown, not as healthy. */
+  buckets: z.array(
+    z.object({
+      start: isoDateTime,
+      checks: count,
+      failures: count,
+      averageLatencyMs: count,
+    }),
+  ),
+  /** Newest first, at most 20. */
+  recentFailures: z.array(z.object({ checkedAt: isoDateTime, detail: z.string().nullable() })),
+});
+export type ProviderHealthHistoryDto = z.infer<typeof providerHealthHistoryDtoSchema>;
+
 export const adminRateLimitsQuerySchema = z.object({ workspaceId: z.string().min(1).optional() });

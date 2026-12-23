@@ -2,7 +2,12 @@
 // (`@Inject(GATEWAY_CLIENT)`) and never import its services or tables. Owner: NOVA.
 import { Global, Module, type OnModuleInit } from '@nestjs/common';
 import type { Env } from '@muxai/config';
-import { GATEWAY_CLIENT, RATE_LIMIT_PORT } from '@muxai/contracts';
+import {
+  GATEWAY_CLIENT,
+  GATEWAY_DISPATCH,
+  RATE_LIMIT_PORT,
+  ROUTE_COST_PORT,
+} from '@muxai/contracts';
 import { ENV } from '../../common/tokens.ts';
 import { ADAPTERS, createAdapterRegistry } from './adapters.provider.ts';
 import { AuditedChanges } from './admin/audited-changes.service.ts';
@@ -13,6 +18,8 @@ import { ProviderBalanceService } from './admin/provider-balance.service.ts';
 import { ProviderHealthService } from './admin/provider-health.service.ts';
 import { ProvidersService } from './admin/providers.service.ts';
 import { AnthropicController } from './anthropic.controller.ts';
+import { BatchController } from './batch/batch.controller.ts';
+import { BatchService } from './batch/batch.service.ts';
 import { CatalogService } from './catalog.service.ts';
 import { CredentialVault } from './credential-vault.ts';
 import { DemoCatalogService } from './demo-catalog.service.ts';
@@ -31,6 +38,8 @@ import { OpenAiController } from './openai.controller.ts';
 import { OrchestratorService } from './orchestrator.service.ts';
 import { RequestLogService } from './request-log.service.ts';
 import { RoutingSettingsService } from './routing-settings.service.ts';
+import { GeminiController } from './gemini.controller.ts';
+import { ConfigVersionService } from './state/config-version.service.ts';
 import { GatewayRedis } from './state/gateway-redis.ts';
 import { RouteStateService } from './state/route-state.service.ts';
 import { CREDENTIAL_VAULT } from './tokens.ts';
@@ -40,6 +49,8 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
   controllers: [
     OpenAiController,
     AnthropicController,
+    GeminiController,
+    BatchController,
     ModelsController,
     LimitStatusController,
     WorkspaceRateLimitsController,
@@ -52,7 +63,7 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
     {
       provide: CREDENTIAL_VAULT,
       inject: [ENV],
-      useFactory: (env: Env) => new CredentialVault([env.CREDENTIALS_ENCRYPTION_KEY]),
+      useFactory: (env: Env) => CredentialVault.fromEnv(env),
     },
     DemoCatalogService,
     CatalogService,
@@ -60,6 +71,7 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
     AuditedChanges,
     RoutingSettingsService,
     GatewayRedis,
+    ConfigVersionService,
     RouteStateService,
     RateLimitService,
     RateLimitRulesService,
@@ -70,11 +82,14 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
     ProvidersService,
     CatalogAdminService,
     MonitoringService,
+    BatchService,
     GatewayJobsService,
     { provide: GATEWAY_CLIENT, useExisting: GatewayClientService },
+    { provide: GATEWAY_DISPATCH, useExisting: RequestLogService },
+    { provide: ROUTE_COST_PORT, useExisting: CatalogService },
     { provide: RATE_LIMIT_PORT, useExisting: RateLimitService },
   ],
-  exports: [GATEWAY_CLIENT, RATE_LIMIT_PORT],
+  exports: [GATEWAY_CLIENT, GATEWAY_DISPATCH, RATE_LIMIT_PORT, ROUTE_COST_PORT],
 })
 export class GatewayDomainModule implements OnModuleInit {
   onModuleInit(): void {

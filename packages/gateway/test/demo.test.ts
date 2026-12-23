@@ -165,6 +165,9 @@ describe('demo provider', () => {
         cachedInput: cap(p.cachedInput),
         cacheWrite: cap(p.cacheWrite),
         output: cap(p.output),
+        ...(p.perImage === undefined ? {} : { perImage: cap(p.perImage) }),
+        ...(p.perAudioSecond === undefined ? {} : { perAudioSecond: cap(p.perAudioSecond) }),
+        ...(p.perVideoSecond === undefined ? {} : { perVideoSecond: cap(p.perVideoSecond) }),
       };
       expect(withinMarginGuard(model.landedUnitCosts, max), model.id).toBe(true);
     }

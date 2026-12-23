@@ -4,7 +4,6 @@ import type { CanonicalStreamEvent } from '@muxai/contracts';
 import {
   AnthropicStreamSerializer,
   parseAnthropicMessagesRequest,
-  ServiceUnavailableError,
   toAnthropicError,
   toAnthropicMessage,
 } from '../src/index.ts';
@@ -250,7 +249,7 @@ describe('responses', () => {
     expect(type(new GatewayError('invalid_api_key', 'x'))).toBe('authentication_error');
     expect(type(new GatewayError('limit_exceeded', 'x'))).toBe('rate_limit_error');
     expect(type(new GatewayError('insufficient_credit', 'x'))).toBe('billing_error');
-    expect(type(new ServiceUnavailableError('x'))).toBe('overloaded_error');
+    expect(type(new GatewayError('service_unavailable', 'x'))).toBe('overloaded_error');
     expect(type(new GatewayError('invalid_request', 'x'), 404)).toBe('not_found_error');
     expect(toAnthropicError(new GatewayError('invalid_request', 'bad'), 'req')).toEqual({
       type: 'error',

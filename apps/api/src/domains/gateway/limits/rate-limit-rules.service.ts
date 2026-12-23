@@ -79,7 +79,7 @@ export class RateLimitRulesService {
               createdByUserId: principal.kind === 'session' ? principal.userId : null,
             },
           });
-          note({
+          await note({
             workspaceId: workspaceId,
             action: 'rate_limit.created',
             targetType: 'rate_limit',
@@ -89,7 +89,7 @@ export class RateLimitRulesService {
           return created;
         }),
     );
-    this.limits.invalidate();
+    await this.limits.rulesChanged();
     return this.toDto(rule);
   }
 
@@ -114,7 +114,7 @@ export class RateLimitRulesService {
         );
       }
       const updated = await tx.gatewayRateLimitRule.update({ where: { id }, data: defined(input) });
-      note({
+      await note({
         workspaceId: current.workspaceId,
         action: 'rate_limit.updated',
         targetType: 'rate_limit',
@@ -125,7 +125,7 @@ export class RateLimitRulesService {
       });
       return updated;
     });
-    this.limits.invalidate();
+    await this.limits.rulesChanged();
     return this.toDto(rule);
   }
 
@@ -133,7 +133,7 @@ export class RateLimitRulesService {
     await this.changes.run(principal, async (tx, note) => {
       const current = editable(await tx.gatewayRateLimitRule.findUnique({ where: { id } }), editor);
       await tx.gatewayRateLimitRule.deleteMany({ where: { id } });
-      note({
+      await note({
         workspaceId: current.workspaceId,
         action: 'rate_limit.deleted',
         targetType: 'rate_limit',
@@ -145,7 +145,7 @@ export class RateLimitRulesService {
         },
       });
     });
-    this.limits.invalidate();
+    await this.limits.rulesChanged();
   }
 
   /** A mistyped target would be a limit that silently never applies. */

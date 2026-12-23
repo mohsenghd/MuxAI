@@ -19,6 +19,7 @@ import {
   billingToGatewayError,
   errorHeaders,
   toAnthropicError,
+  toGeminiError,
   toOpenAiError,
 } from '@muxai/gateway';
 import { registerErrorRenderer } from '../../common/http/error-renderer.registry.ts';
@@ -97,9 +98,23 @@ export function sendAnthropicError(reply: FastifyReply, exception: unknown): voi
   });
 }
 
+export function sendGeminiError(reply: FastifyReply, exception: unknown): void {
+  send(reply, exception, toGeminiError);
+}
+
+/** The body the synchronous endpoint would have answered with. */
+export function renderDialectError(
+  exception: unknown,
+  anthropic: boolean,
+): { status: number; body: unknown } {
+  const { error, status } = normalize(exception);
+  return { status, body: anthropic ? toAnthropicError(error) : toOpenAiError(error) };
+}
+
 /** Order matters: the first matching pattern wins. */
 export function registerDialectErrors(): void {
   registerErrorRenderer(/^\/v1\/messages(\/|$)/, sendAnthropicError);
+  registerErrorRenderer(/^\/v1beta(\/|$)/, sendGeminiError);
   registerErrorRenderer(/^\/v1(\/|$)/, sendOpenAiError);
 }
 
@@ -107,6 +122,13 @@ export function registerDialectErrors(): void {
 export class OpenAiErrorFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     sendOpenAiError(host.switchToHttp().getResponse<FastifyReply>(), exception);
+  }
+}
+
+@Catch()
+export class GeminiErrorFilter implements ExceptionFilter {
+  catch(exception: unknown, host: ArgumentsHost): void {
+    sendGeminiError(host.switchToHttp().getResponse<FastifyReply>(), exception);
   }
 }
 
