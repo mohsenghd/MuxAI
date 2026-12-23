@@ -42,6 +42,7 @@
 // 0.2.8  Inside a transaction only its handle may query (pool starvation): `transaction` option
 //        on SupplyDirectoryPort.providerUsage and SupplyCapacityPort.heldCount; new
 //        SupplyCapacityPort.limitsInForce(scopes, { transaction }) / ScopeLimitsInForce.
+// 0.2.9  SupplyAccountSummary.routingEnabled (economics counts only capacity that can serve).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

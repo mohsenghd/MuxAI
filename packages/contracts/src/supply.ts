@@ -448,6 +448,8 @@ export interface SupplyAccountSummary {
   planId: string | null;
   planName: string | null;
   state: SupplyAccountState;
+  /** The operator switch. An account serves only with this on, whatever its state (0.2.9). */
+  routingEnabled: boolean;
   supplyType: SupplyType;
   dedicatedWorkspaceId: string | null;
   currentTermId: string | null;
