@@ -81,3 +81,9 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 
 - `TabsList` baseline is an inset shadow and triggers lost `-mb-px`; focus outline drawn inside. Measured in Edge on
   seven tabbed screens, en/fa at 375 and 1280: no vertical overflow, underline 2px, horizontal scroll works.
+
+## Signed Persian amounts
+
+- A negative or "+" amount in fa put the unit on the wrong side inside `<bdi>` (Intl prefixes U+200E). `formatUsd` and
+  `formatToman` now replace the mark with a LTR isolate; unsigned and English output unchanged.
+- Checks: ui 13/13; Edge, `/fa/admin` and `/fa/billing`, light/dark, 1440/375: 33 wrong per theme and width before, 0 after.

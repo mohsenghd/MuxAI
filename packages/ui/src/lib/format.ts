@@ -23,6 +23,17 @@ function numberLocale(locale: UiLocale): string {
 }
 
 /**
+ * Intl starts a signed Persian number with a left-to-right mark. `<bdi>` and `dir="auto"` take the
+ * direction of the first strong character, so that mark turned the whole amount left to right and
+ * put the Persian unit on the wrong side. The mark is replaced by a left-to-right isolate, which
+ * keeps sign and digits together and leaves the direction to the unit. (HTML does look inside
+ * isolates, so the mark itself has to go.) Unsigned and English output is returned as it is.
+ */
+function isolateSigned(number: string): string {
+  return number.startsWith('\u200e') ? `\u2066${number.slice(1)}\u2069` : number;
+}
+
+/**
  * Balances show two digits and truncate (an available balance is never overstated); under one
  * cent they keep six, so that credit which is left never reads as zero.
  * Per-request costs show up to six; anything smaller is shown as "< 0.000001".
@@ -50,7 +61,7 @@ export function formatUsd(
     format.currency = 'USD';
   }
   const text = new Intl.NumberFormat(numberLocale(locale), format).format(shown as Intl.StringNumericLiteral);
-  const withUnit = locale === 'fa' ? `${text} دلار` : text;
+  const withUnit = locale === 'fa' ? `${isolateSigned(text)} دلار` : text;
   // The "<" sign is mirrored and misplaced inside right-to-left text, so Persian says it in words.
   return tiny ? `${locale === 'fa' ? 'کمتر از' : '<'} ${withUnit}` : withUnit;
 }
@@ -62,7 +73,7 @@ export function formatInteger(value: string | number | bigint, locale: UiLocale)
 }
 
 export function formatToman(value: string | bigint, locale: UiLocale): string {
-  return `${formatInteger(value, locale)} ${locale === 'fa' ? 'تومان' : 'TOMAN'}`;
+  return `${isolateSigned(formatInteger(value, locale))} ${locale === 'fa' ? 'تومان' : 'TOMAN'}`;
 }
 
 /** TOMAN equivalent of a USD amount at the rate the API reported (truncated to whole TOMAN). */

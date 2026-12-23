@@ -73,3 +73,35 @@ describe('theme', () => {
     expect(isDark('light', true)).toBe(false);
   });
 });
+
+describe('signed amounts beside a Persian unit', () => {
+  // The number is isolated, so the unit keeps its place whatever the sign.
+  const fa = (number: string, unit = 'دلار') => `\u2066${number}\u2069 ${unit}`;
+  const cases = [
+    ['-0.280000000', {}, '-$0.28', fa('\u2212۰٫۲۸')],
+    ['0.080000000', { signed: true }, '+$0.08', fa('+۰٫۰۸')],
+    ['-1234.500000000', { signed: true }, '-$1,234.50', fa('\u2212۱٬۲۳۴٫۵۰')],
+    ['0.000000000', { signed: true }, '$0.00', '۰٫۰۰ دلار'],
+    ['12.340000000', {}, '$12.34', '۱۲٫۳۴ دلار'],
+    ['-0.000000001', { precision: 'cost' }, '< -$0.000001', `کمتر از ${fa('\u2212۰٫۰۰۰۰۰۱')}`],
+    ['0.000000001', { precision: 'cost', signed: true }, '< +$0.000001', `کمتر از ${fa('+۰٫۰۰۰۰۰۱')}`],
+    ['0.000000001', { precision: 'cost' }, '< $0.000001', 'کمتر از ۰٫۰۰۰۰۰۱ دلار'],
+  ] as const;
+
+  it('isolates a signed number in Persian and leaves English untouched', () => {
+    for (const [value, options, en, persian] of cases) {
+      expect(formatUsd(value, 'en', options)).toBe(en);
+      expect(formatUsd(value, 'fa', options)).toBe(persian);
+    }
+  });
+
+  it('leaves no left-to-right mark, which would set the direction of a <bdi>', () => {
+    for (const [value, options] of cases) expect(formatUsd(value, 'fa', options)).not.toContain('\u200e');
+  });
+
+  it('does the same for TOMAN', () => {
+    expect(formatToman('-5000', 'fa')).toBe(fa('\u2212۵٬۰۰۰', 'تومان'));
+    expect(formatToman('-5000', 'en')).toBe('-5,000 TOMAN');
+    expect(formatToman('5000', 'fa')).toBe('۵٬۰۰۰ تومان');
+  });
+});
