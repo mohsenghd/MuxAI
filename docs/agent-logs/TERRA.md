@@ -456,3 +456,75 @@ Reconciliation: zero differences. No schema change, no dependency.
 - Results, fresh database: `test/billing test/supply/economics` 342 passed, also in shuffled file order (seed 77).
   `test/supply test/billing` 963 passed, 1 failed (`one-figure.test.ts`, expects the old unknown rule). No schema change,
   no dependency.
+
+## TERRA report — month close with usage, expiry test and database size
+
+- Month close grows with the requests of the account-month, about 75 microseconds each: 200 requests 32 ms, 2,000 0.22 s,
+  50,000 3.9 s. 200,000 took 15.5 s and failed with P2028: the transaction timeout is 15 s (not 20 s, as reported
+  before). Such a month fails at every run until the timeout or the query changes. No figure is wrong.
+- Proposed, not applied: a longer timeout for this one transaction (tested with 5 minutes: closed in about 16 s, all 200
+  accounts add up to their expenses). Then a faster `AccountUsageService.lines`: `records AS MATERIALIZED` and the
+  upper bounds as one join gave equal lines on four accounts and 6.4 s instead of 15.4 s.
+- The upper-bound lookup added in the previous task is about 6 s of those 15 s.
+- `inventory/expiry.test.ts` does slow down with the database: its first case took 0.7 s alone, 3.5 s after 30 supply files,
+  21 s with 600 left accounts and more than 30 s (failed) with 80 more operators. Job time, not a lock. ORION's file.
+- `docs/SUBSCRIPTION_ACCOUNTING.md`: section "Month close after downtime". No product change, schema change or dependency.
+
+## TERRA report — P2-11 month close, D16 rates after a renewal, D17 reasons not in service
+
+- P2-11: `AllocationsService.close` may last 300 s (only this transaction). `AccountUsageService.lines` reads each request
+  once and joins upper bounds per result line. 200,000 requests in a month: 7.2 s, before 15.5 s and refused. A new
+  expense, reversal or term of an account being closed waits 5 s, then 409 `SUPPLY_EXPENSES_BUSY` (before: 19.8 s, then 500).
+- `usage-lines.test.ts`: fixture recorded with the query of commit 1560f43, before the change (`RECORD_USAGE_LINES=1`).
+  `heavy-month.test.ts`: the close outlasts the default timeout. It does not prove how long a real month takes.
+- A first version of the query was quadratic with stale statistics (32 s for 434 attempts); replaced. Without statistics
+  50,000 requests still took 188 s: run `ANALYZE` after a restore or import.
+- D16: `term-rates.service.ts` publishes derived rates again in the transaction of a new term. Stated rates stay, audit
+  entry `supply.stated_rate_kept`. No rate from the cost: a version with the one row `(no rate)`, `cost_unknown`.
+  Limit: the old allowance is assumed, so a term of another length needs a new rate from the operator.
+- D17: `service-facts.ts`, one read per overview: `NO_ACTIVE_POOL`, `CONNECTION_DISABLED`, `NO_PLANNING_RATE`, by the
+  router's conditions. DEGRADED without a pool that allows it is `ACCOUNT_STATE`.
+- `settlement.test.ts` moved from 2021 to 2018, figures unchanged: `adversarial/month-close.test.ts` books in 2021 on the
+  same database and settlement asserts exact platform totals. It failed whenever it ran second.
+- Results, fresh database: economics, billing, inventory, routing slice and six adversarial files, 493 passed, also in
+  shuffled order (seed 7). `packages/billing` 78, contracts 6, typecheck and eslint clean. No schema change, no dependency.
+
+## TERRA report — event `supply.rates_after_term`, marker constant (follow-up of D16)
+
+- After the commit of a term at another price: one event per outcome (`REPUBLISHED`, `STATED_KEPT`, `NO_RATE`), sent with the
+  margin breach. The commit is checked by transaction id (`pg_xact_status`), as stated rates leave no new row.
+- Defect of D16 found and fixed: on a card with derived and stated rates, a free term broke the CHECK on `landed_cost` and
+  the renewal failed. The version now has the marker row beside the stated rates, and the derived rates come back later.
+- An account with stated rates only compares with the previous term, not with the cost its old rate was stated at.
+- Not at-least-once: the event bus is in process. A process that dies between commit and publication sends nothing.
+- `SUPPLY_NO_RATE_MODEL_ID` replaces the local literal; `POST cost-rates` refuses it as a model (400).
+- Results, fresh database: `test/supply/economics` and `test/billing/single-connection.test.ts` 101 passed.
+
+## TERRA report — D21 to D24, rates and terms
+
+- Rule (ASTRA): a rate version belongs to a term; the latest publication for the term that covers a moment is in force.
+- D21: a manual publication takes the lock of the book first and reads the time after it. It can answer 409
+  `SUPPLY_EXPENSES_BUSY`.
+- D22: a manual rate for a term to come starts with that term; an earlier `validFrom` is refused (400, `termStartsAt`).
+- D23: a term recorded into a gap gives later terms at another cost their own version, once, in the same transaction.
+- D24: the announcement asks `pg_xact_status` in short queries with a growing pause (20 ms to 2 s), for 15 minutes at most,
+  and holds neither a connection nor the lock. Stopping waits about 6 s at most and logs account, term and version.
+- Tests: `economics/rates-and-terms.test.ts`; its case for D24 fails with the former way of waiting.
+- `adversarial/renewals.test.ts:119` expects the rate for the next term to be in force before that term. That
+  contradicts the rule; VEGA's file, reported.
+- Results, fresh database: economics, single-connection, planning-rates, in-service and month-close 119 passed. An earlier
+  run beside a heavy run of another agent had a 30 s timeout in `periods.test.ts`, and the tests after it failed with it.
+  `renewals.test.ts`: 9 of 10 in each of 5 runs, only line 119 as above. Typecheck and eslint clean.
+
+## TERRA report — D30 to D32, rates by term completed
+
+- D30: publishing a rate by hand also gives later terms at another cost their own version, once, in its transaction.
+- D31: the landed cost of a term comes from the expense book everywhere, no longer from `supply_terms.landed_cost`.
+- D32: a rate that would start inside another term with a recorded cost is refused (400 `VALIDATION_ERROR`, `field`,
+  `termId`, `termStartsAt`), judged after the wait for the lock. Inside a term without a cost it is allowed.
+- `adversarial/rates-by-term.test.ts` 18 of 18. `renewals.test.ts`, "the renewal first" of D21, is red by D32: it
+  publishes for the finished term. VEGA adapts it.
+- Not told: a card with stated rates only, published after a dearer later term was recorded, goes on into that term.
+- Results, fresh database: 289 passed, 1 failed (that case): economics, single-connection, inventory and six adversarial files.
+- The gate stopped at `packages/billing/test/money-guard.test.ts`: `Math.max` and `Math.min` on times in `economics/**`.
+  Rewritten without `Math`. Lesson: the `packages/billing` suite is part of every hand-back that touches `economics/**`.

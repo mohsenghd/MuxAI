@@ -13,9 +13,10 @@
 #
 # The synthetic subscription supplier (a test fixture, demo only) is NOT part of this file: it
 # listens on loopback only and so cannot be reached from another container. Under Compose the demo
-# data has no supplier subscriptions. The supply jobs (capacity sweep, supplier quota sync, expiry, health
-# probe, period close) run in the worker like all jobs; the migrate service applies every migration,
-# the supply tables included.
+# data has no supplier subscriptions. The supply jobs (capacity sweep, supplier quota sync, expiry,
+# supplier-key fingerprints, health probe, period close) run in the worker like all jobs; the migrate
+# service applies every migration, the supply tables included. After loading a dump into the database run
+# ANALYZE before the worker starts (docs/operations.md).
 name: muxai
 
 x-app: &app

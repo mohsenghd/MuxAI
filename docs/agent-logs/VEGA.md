@@ -122,3 +122,121 @@
 - The rule is right: attempts without a figure in billing are among those the engine booked at an upper bound, so the
   greater of the two counts names each of them once. `one-figure.test.ts` expects the upper bounds on both screens, exactly.
   Fresh database: 4 passed.
+
+## VEGA report — adversarial round 3 (Opus 5.6, `claude-opus-5-6`)
+
+- D12 (ORION, HIGH, open): archive an account in a subgroup, take the empty subgroup from under its parent, give the key to a
+  new account. `assertMayChangeParent` returns when no live account is below, and `assertNothingStands` reads the archived
+  account's groups as they are now, so a used-up limit or a hold on the former parent is not found. The new account serves.
+- D13 (ORION, HIGH, open): an account enters a subgroup while that subgroup leaves its parent. `linksOf` reads the links without
+  a lock, and each edit alone is allowed; together the account ends outside a used-up limit and serves.
+- D14 (VEGA, MEDIUM, fixed): `markDispatched` looked for holds on the groups of the reservation only. An account that joined a
+  group after the reservation was sent past a hold on it. It now also checks the groups the account is in at that moment.
+- D15 (TERRA, HIGH, being fixed by TERRA during this round): `AllocationsService.close` had the default transaction limit of 15 s. A month that takes longer to add
+  up is never closed and the account's later months wait for it. Measured here: 100,000 requests 4.6 s, 250,000 requests
+  14.5 s, and a month of 100 requests about 0.1 s.
+- Permanent tests: `restructure`, `in-service`, `planning-rates`, `month-close` (all new) and three cases in `idempotency`.
+  Red on the committed code: four cases in `restructure` (D12, D13) and one in `month-close` (D15). The last one passes with
+  TERRA's uncommitted change; one run at 19:58 local time failed all four `month-close` cases with a revenue of 0, probably on
+  a version of `account-usage.service.ts` that was saved again 40 s later. Four later runs passed.
+- Runs: 22 files on a fresh database 337 passed, 5 failed (the red cases); `crash`, `paths`, `one-figure` 36 passed;
+  `restructure` five more times, the same four red each time; capacity, crash, evasion, idempotency, in-service and
+  month-close in one run 236 passed. The whole adversarial folder was not run in one piece.
+- `overlap` of `enforcement.test.ts` moved to `overlap.ts` (`Gate`); the tests that use it are unchanged.
+- For decision, no red test: the overview counts an account as in service when it has no pool, its pool is paused or its
+  connection is off, although no request can reach it (the decided definition does not name these); and after a renewal
+  the planning rate of the ended term stays in force, so the margin guard works with the old price until a rate is published.
+- Trap: a test of a limit that is lost needs another limit on the account, or `no_quota_defined` refuses for it; a test of a
+  key that is taken over needs none, or the account's own usage refuses it.
+
+## VEGA report — re-attack of ORION's fix of D12 and D13 (Opus 5.6, claude-opus-5-6), 2026-12-23
+
+- D12 and D13 hold: the four red cases of `restructure.test.ts` pass, and so do six new variants of D12 (two levels down, own
+  used limit, all accounts archived and another used-up parent, reference instead of key in two ways, no way out of the
+  archive) and 20 rounds of a new D13 race per run (account, its group, the target group and a new group below it at once).
+- D18 (ORION, MEDIUM, open): `assertNothingStands` reads the groups of the account that receives a key or a reference before it
+  locks the counters. If that group leaves the limit and the limit is then used up, the take-over still counts the limit as
+  kept. The account ends outside the used-up limit with the key and serves.
+- D19 (ORION, MEDIUM, open; the leftover (a) ORION named): one edit with a new group and a former reference locks counters in two
+  steps and deadlocks with a request on the shared group. Forced: the request is the victim, HTTP 503 for the customer. Under
+  load the edit is the victim in every run, HTTP 500. The same load with two separate edits has no deadlock.
+- D20 (ORION, LOW, open): a group change looks at the holds of one account of the group only. A hold on another account of the
+  group does not stop it, although the rule says that nothing is restructured while a hold is under review.
+- Tests: `restructure-races.test.ts` (new, 5 of 7 red on purpose: D18 twice, D19 twice, D20), six cases in `restructure.test.ts`,
+  helpers moved to `structure.ts`.
+- Runs: `restructure` 13 passed in each of 4 runs; `restructure-races` red in the same cases every time; inventory folder 88
+  passed (pool-of-one suite included); identity, enforcement, limits and stale-selection 95 passed. Economics was not touched
+  or checked.
+
+## VEGA report — attack on TERRA's P2-11/D15, D16, D17 and ORION's D18, D19, D20 (Opus 5.6, claude-opus-5-6), 2026-12-23
+
+- P2-11/D15 and D17 hold. The new usage query equals the old one on 7,500 generated cases; a refused entry leaves nothing and its
+  idempotency key books once later; `lock_timeout` does not leak; other accounts and customers do not wait for a close. The
+  overview equals the router in 576 combinations of state and pool place.
+- D18, D19, D20 hold, and so does the lock order of a connection move. The old `update` was run once more from a scratch copy: it
+  deadlocks, and under load a customer with one source got 503. The new code: no deadlock, every request 200.
+- Requests whose capacity reservation the database ended: another source served them with its own reservation, one contact, one
+  charge. Without another source: 503, nothing sent, nothing charged. No request is served without a reservation.
+- D21 (TERRA, MEDIUM, open): `POST cost-rates` takes no book lock and fixes `now` before its transaction. A renewal in between
+  republishes the old allowance over the rate of the operator.
+- D22 (TERRA, MEDIUM, open): after an early renewal a corrected rate published "now" ends when the new term begins; the
+  automatic version with the old allowance then replaces it silently.
+- D23 (TERRA, LOW/MEDIUM, open): a cheaper term recorded into a gap keeps its rate during the later, dearer term.
+- D24 (TERRA, LOW, open, no permanent test): the announcer waits for a close with a pool connection; a close longer than 60 s
+  loses the event, and shutdown waits.
+- D25 (ORION, LOW, open): the import stores its rows and then writes a summary to the audit log. If that write is the victim of a
+  conflict the answer is 409 "Nothing was changed" although the rows exist. The repeat is safe (`ALREADY_EXISTS`).
+- D26 (ORION, LOW, open): `POST /api/public/invitations/accept` commits the user and the membership, then opens a session. A
+  conflict there says "Nothing was changed; please try again", and the repeat is refused with `INVALID_INVITATION`.
+- Tests: `renewals` (D21, D22, D23 red), `conflicts` (D25, D26 red), `connections` (new), `in-service` extended. `faults.ts` ends the
+  n-th write of a request with 40P01 and lists what was committed all the same.
+- Traps: an account without a quota of its own serves nobody once it leaves its group (`no_quota_defined`).
+- Runs: `restructure`, `restructure-races`, `connections`, `conflicts`, `renewals`, `in-service` together, four times: 49 passed and
+  the same 5 red each time. Whole `test/supply`, `test/isolation`, the pool-of-one suites and `deletion`, `http-stack` in one run
+  on a used database: 862 passed, 10 failed: the 5 red cases, 4 economics cases that need a fresh database (figures exactly
+  doubled; 95 of 95 passed on a fresh one) and one case of `one-figure`.
+- `one-figure` (own test): "more than 35 attempts" depends on callers that hang up after 30 ms to 400 ms of real time; on a slow
+  database 34 were made. Alone it passed 5 of 5. Not changed.
+
+## VEGA report — `one-figure` made independent of machine speed (Opus 5.6, claude-opus-5-6), 2026-12-23
+
+- Callers hang up at events, not after milliseconds: the request arrived at the supplier (its HTTP server's own event), the
+  supplier accepted it, the caller has read 1 or 10 pieces. The rest of the answer would take minutes. "More than 35 attempts" is
+  now: attempts = requests the supplier counted, 12 of them hang-ups, `aborted`, on both accounts; 16 successes, 2 rate limits.
+- Runs: 10 of 10 alone; with `test/supply/economics` on a fresh database under 24 busy connections 103 passed; alone
+  wholly under that load once (83 s instead of 10 s) passed.
+
+## VEGA report — re-check of ORION, attack on rates by term, remaining conflict sweeps (Opus 5.6, claude-opus-5-6), 2026-12-23
+
+- Closed: D21 to D24 (TERRA), D25 and D26 (ORION).
+- D27 (ORION, LOW/MEDIUM, open): `signIn` locks factor or session first, then user and workspace; reset, suspension and deletion
+  lock the other way round. Deadlock of about 1 s, one side gets 409, sometimes the protective action.
+- D28 (SOL, LOW/MEDIUM, open): `transcribe` and `editImage` store the upload before the job row; a failure there leaves a private
+  file that nobody can see or delete.
+- D29 (SOL, MEDIUM, open): a conflict at the final `COMPLETE` of a media job ends in FAILED: charged, file stored, not shown.
+- D30 (TERRA, MEDIUM, open): `POST cost-rates` gives a later recorded term no version of its own, so that term is served at the
+  cost of the cheaper running one (first rate after two terms; correction of the running term).
+- D31 (TERRA, LOW/MEDIUM, open): `follow` prices a later term from `supply_terms.landed_cost`, not from the corrected book.
+- D32 (TERRA, LOW/MEDIUM, open, accepted limit used to underprice): a rate of a finished term replaces the one of the dearer
+  running term, also when it only waited for the book lock across the boundary.
+- Tests: `sign-in`, `conflicts-files`, `rates-by-term` (new), `sweep.ts` moved out of `conflicts`. `renewals` line 119 follows the
+  rule of 18:12Z (a rate counts from the start of its term).
+- Traps: `at()` of `world.ts` reads the wall clock, two calls differ by milliseconds; a clock moved by days ends the session.
+- Runs: `rates-by-term` 13 passed, 5 red (D30 x2, D31, D32 x2); `sign-in` 8 passed, 3 red (D27); `conflicts-files` 3 red, or 4 when
+  the job sweep hits the final write (D28 x2, D29); `renewals` 10/10; `rates-and-terms` 4/4; `conflicts` 9/9; `planning-rates` 4/4;
+  `month-close` 4/4; economics on a fresh database 99/99; six identity files 66/66. Typecheck and ESLint clean.
+
+## VEGA report — re-check of D27 to D32 (Opus 5.6, claude-opus-5-6), 2026-12-23
+
+- D27 to D32 closed. No HIGH finding.
+- Residual R1 (ORION, LOW): a user without a workspace joins one between the workspace lock and the user lock of his sign-in, while
+  an operator deletes the account: deadlock, and the deletion gets the 409 (4 of 4 forced), not the sign-in. Nothing half
+  stored, the repeat works.
+- Residual R2 (TERRA, LOW, documented): a fee on a later term that has its own version changes nothing until a rate is published for
+  that term; a rate or a term before it does not.
+- Tests: `renewals` "the renewal first" now expects the refusal, then publishes for the term it names. New green cases:
+  `rates-by-term` 4, `conflicts-files` 2, `sign-in` 6.
+- Traps: the function of `Gate` returns NEW, so a gate on DELETE cancels the deletion; `pg_stat_activity` is frozen inside a
+  transaction, so watch from another connection.
+- Runs: `rates-by-term` 22/22 x3, `renewals` 10/10 x3, `conflicts-files` 13/13 x3, `sign-in` 17/17 x3, `conflicts` 9/9 x2,
+  `rates-and-terms` 6/6, `studio/media` 12/12, `lock-order` 3/3 x2, five identity files 56/56.

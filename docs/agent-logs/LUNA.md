@@ -204,3 +204,25 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - Removed `supply.accounts.shortUsage|weeklyUsage|monthlyUsage`.
 - Workspace audit table names resource types (`common.audit.targets.*`), unknown ones say so.
 - Checks: web tests, typecheck, eslint on my paths. No build, no real-API walk.
+
+## LUNA report — health supply label P2-13 (claude-sonnet-5-6)
+- "Subscriptions admitting requests" relabelled to quota and concurrency room (en, fa), with a hint
+  that it is not "in service" and a link to the Supply overview. New test `health-supply.test.tsx`.
+- Checks: web 16 files, 119 passed; typecheck; eslint on admin features and tests.
+
+## LUNA report — three new not-in-service reasons, D17 (claude-sonnet-5-6)
+- en/fa labels for NO_ACTIVE_POOL, CONNECTION_DISABLED, NO_PLANNING_RATE; rows link to the planning
+  rate or the pools screen. Web 16 files, 120 passed; typecheck and eslint clean. Not viewed in a browser.
+- For SOL: on the economics page the planning-rate link does not re-select the account (`picked` is
+  only initialised from `?account=`).
+
+## LUNA report — busy month, no-rate marker, rate notifications (claude-sonnet-5-6)
+- errors en/fa `SUPPLY_EXPENSES_BUSY`; PlanningRateNotice ignores the no-rate marker row (limit 100);
+  three rate notification kinds in en/fa with a link to the economics page (params carry no accountId).
+- Web 16 files, 130 passed; typecheck and eslint clean. Not viewed in a browser.
+- no_rate_after_term reworded (only models without a stated rate are blocked); 130 passed.
+
+## LUNA report — Field accessibility, H8 (claude-sonnet-5-6)
+- `packages/ui` Field now gives its control aria-invalid and aria-describedby (context, same props API);
+  borders unchanged for forms that did not mark the control. New test `packages/ui/test/field.test.tsx`.
+- Not covered: controls outside Field (ActionDialog checkbox and multi list, raw file/checkbox inputs).

@@ -280,3 +280,11 @@ Model: Sonnet 5.6 (`claude-sonnet-5-6`).
   rehearsed on `muxai_test_upgrade_atlas`, 54 tables identical on Phase 1 columns, reconciliations 0.
 - `supply-stack.mjs` now applies migrations instead of `db push`.
 - Not run: the Idempotency-Key scenario (harness changed since its last run), soak, performance (Phase B).
+
+## ATLAS report — documentation after round-3 fixes (no processes)
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). Operations guide: ANALYZE after restore/upgrade/bulk load (commands
+not yet run), renewal procedure and its three notifications, SUPPLY_EXPENSES_BUSY, CONCURRENT_CHANGE, not
+in service reasons, System Health figure. API reference: the two 409 codes of /api. SUPPLY_ARCHITECTURE:
+System Health wording. compose comment (job list, ANALYZE); ci.yml: prisma validate step, timeout 30 to
+60 min, max_connections note. Nothing executed apart from a text-editing script; no tests.

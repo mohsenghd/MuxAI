@@ -35,6 +35,47 @@ and custom units the operator states the rate. A new version replaces the whole 
 already served keep their version. A refund or new fee does not change a published rate: publish a
 new one.
 
+**A rate version belongs to a term.** At any moment the latest publication for the term that covers that
+moment is in force. Within a term, what an operator published last wins over the automatic version.
+
+- A rate published for a term that has not begun counts from the start of that term. An earlier
+  `validFrom` is refused.
+- A rate published for the running term counts from now and **ends when the version of the next term
+  begins**. To correct the next term as well, publish a rate for that term.
+- A term recorded into a gap prices that gap only, and a published rate prices its own term only: a later
+  term that costs something else gets its own version from its start, in the same transaction. Operators
+  are told as after a renewal.
+- The cost of a term is always the sum of its entries in the expense book, with fees and reversals.
+- A rate is refused when it would start inside **another** term that has a recorded cost, for example
+  because the next term began meanwhile. The answer names that term: publish the rate for it.
+- During a term **without** a recorded cost a rate can be published for a term that is over. It counts from
+  now. This is the only way to state a rate during a free term.
+- While a month of the account is being closed, publishing waits 5 s and is then refused with
+  `SUPPLY_EXPENSES_BUSY`, like any entry.
+
+**A renewal at another price** publishes the derived rates of the account again, in the transaction that
+records the term: same allowance, unit and target, cost of the new term, same rounding.
+
+- It counts from the start of the new term, or from now when the term is recorded after it began.
+- It happens once per term, also when the request is repeated. It books no expense.
+- At the same price, for a term that is already over, or for an account without a rate, nothing is published.
+- A rate the operator **stated** stays as it is. The audit log says so (`supply.stated_rate_kept`).
+- When no rate follows from the cost (a free term), the derived rates end: the version has a row for model
+  `(no rate)` in their place, and the router answers `cost_unknown` for every model without a stated rate.
+  Without any stated rate the overview lists `NO_PLANNING_RATE`. The next term with a cost brings the rates
+  back.
+- The margin breach is announced after the renewal is stored. It is listed once the new term begins.
+
+**Limitation: the old allowance is reused.** The system does not know whether the renewal bought the same
+plan for the same time. For a shorter term or a smaller plan the republished rate is too **low**, and the
+margin guard lets requests through below the target margin until an operator publishes a correct rate. For
+a longer term or a larger plan it is too high.
+
+Operators are therefore told to review after every term at another price. The event is
+`supply.rates_after_term`, once per term and outcome: `REPUBLISHED`, `STATED_KEPT` or `NO_RATE`. An account
+with derived and stated rates gets two. At the same price there is none. It is sent after the renewal is
+stored; a process that stops at that moment sends nothing, and the audit log still has the entry.
+
 A source is refused by the margin guard unless every price of the model, after the target margin
 (40 % by default), covers the source's rate. Without a rate its cost is unknown and it is not used.
 
@@ -66,10 +107,6 @@ rate it is null. It is an estimate, not an expense.
 
 - A period is a UTC month, closed one hour after it ends by `supply.close-periods`, and never
   reopened. A cost recorded later for a closed month goes into the next open one.
-- Each account-month is closed in a transaction of its own and committed. After downtime the job closes
-  every open month, and an interrupted run goes on where it stopped; two workers are safe. An almost empty
-  account-month took about 6 ms here (2,380 in 13.3 s); months with much usage were not measured. The job's
-  pg-boss lease is 15 minutes, and what happens when a run outlasts it has not been tested.
 - The recognized fixed cost of the month is split over models and customers in proportion to the
   units they consumed; the integer remainder goes to the largest share; each share is capped at its
   planning value. What no usage carries is **unused capacity cost**, shown as its own line and never
@@ -82,14 +119,54 @@ rate it is null. It is an estimate, not an expense.
 - Attributed revenue is paid credit net of refunds. Promotional and subscription usage are shown
   apart. Results and forecasts are separate fields and are never added.
 
+## Month close after downtime
+
+`supply.close-periods` runs every hour and closes every month that is due, oldest first per account.
+
+- One transaction per account-month, committed before the next one starts. A run that is interrupted goes
+  on where it stopped.
+- Two workers are safe: the account is locked, and a month that is already closed is left alone.
+- An account whose month cannot be closed is reported and the job fails visibly; the other accounts are
+  still closed. The later months of that account wait, and the next run tries again.
+
+Measured on the development machine (PostgreSQL 18, 128 MB shared buffers): 200 accounts with three open
+months each, about 490,000 requests in all, statistics up to date.
+
+| Requests in the account-month | Time to close |
+|---|---|
+| almost none | 6 ms |
+| 200 | 29 ms on average, 1.0 s at most |
+| 2,000 | 0.20 s on average, 0.39 s at most |
+| 50,000 | 2.7 s for its usage query; the whole close was not timed |
+| 200,000 | 7.2 s |
+
+This one transaction may last 5 minutes instead of 15 s. By extrapolation that is several million
+requests in one account-month. Only the account's book is locked meanwhile: customers' requests do not
+wait, and a new expense, reversal or term of that account waits at most 5 s and is then refused with
+`SUPPLY_EXPENSES_BUSY` (409). Nothing was recorded; try again.
+
+The job's pg-boss lease is 15 minutes. The whole run took 37 s, so the lease too is reached only by many
+millions of requests in open months together.
+
+**Run `ANALYZE` after a restore or bulk import.** Directly after a bulk load, without statistics, a month
+of 2,000 requests took 2.4 s and one of 50,000 took 188 s.
+
+Not measured: a run that outlasts its lease, a cold disk cache, customer traffic at the same time.
+
 ## Capacity in service on the overview
 
 `active`, the capacity totals, the forecast and the pace of consumption on the overview count only
 accounts the router can use now: routable state, a paid term running, routing on, an approved agreement
-inside its validity range and no open enforcement hold. Every other account that is not archived is listed
+inside its validity range, no open enforcement hold, an enabled place in an active pool, a provider
+connection that is switched on, and a planning rate for at least one model. Every other account that is not archived is listed
 in `accounts.notInService` with all its reasons: `AGREEMENT_NOT_APPROVED`, `AGREEMENT_SUSPENDED`,
-`AGREEMENT_NOT_VALID_NOW`, `ACCOUNT_STATE`, `NO_CURRENT_TERM`, `ROUTING_OFF`, `ENFORCEMENT_HOLD`. Its
+`AGREEMENT_NOT_VALID_NOW`, `ACCOUNT_STATE`, `NO_CURRENT_TERM`, `ROUTING_OFF`, `ENFORCEMENT_HOLD`,
+`NO_ACTIVE_POOL`, `CONNECTION_DISABLED`, `NO_PLANNING_RATE`. Its
 quota is in none of the totals. Recorded cost is unaffected: a bought term costs the same when unused.
+
+A `DEGRADED` account counts only when one of its active pools allows degraded accounts. An account whose
+quota ran out or was reset can be listed up to 60 s late, until its stored state follows.
+What depends on the single request (model, workspace, a blocked model) is not judged here.
 
 ## Why economics and the capacity engine can differ
 

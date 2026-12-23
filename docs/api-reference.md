@@ -578,6 +578,14 @@ The path decides the shape, also for errors such as 401 and 404. Branch on `code
 - On `/v1/batches` a key that was used for a different batch is a 400, not a 422.
 - Validation stops at the first problem.
 
+The console API under `/api` (signed-in session, not the API-key endpoints above) answers
+`{"error":{"code","message","details"}}`. Two 409 codes there mean that nothing is wrong with the request:
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `CONCURRENT_CHANGE` | it collided with another change at the same moment | repeat the request |
+| `SUPPLY_EXPENSES_BUSY` | operators only: the account's book is busy, usually because a month is being closed; an expense, reversal, purchase, renewal or cost rate was not recorded | try again after `details.retryAfterSeconds` |
+
 ### 3.7 Rate limits
 
 Administrators set request and token limits per workspace, member, key and model, over sliding windows of

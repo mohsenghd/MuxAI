@@ -47,7 +47,8 @@ then are active again, so repeat those changes too.
 2. Move the live `.data\postgres`, `storage\` and `.env` aside. Do not delete them until the restored
    system has been checked.
 3. Copy the backed-up `.data\postgres`, `.data\postgres.password`, `storage\` and `.env` back to the
-   same places.
+   same places. A copy of the folder carries the database's statistics with it; for any other way of
+   loading data, run [`ANALYZE`](#after-a-restore-upgrade-or-bulk-load-run-analyze) before the next step.
 4. Start without installing or building:
 
    ```powershell
@@ -57,6 +58,32 @@ then are active again, so repeat those changes too.
 5. Check the ledger and the stack: `powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1`.
    `supplier account identity` must pass: `could not run` means the restored database and `.env` do
    not belong together.
+
+### After a restore, upgrade or bulk load: run ANALYZE
+
+A database loaded from a dump, or filled in bulk, has no planner statistics until PostgreSQL has
+gathered them. Gather them **before the worker runs the month close**: measured without statistics, an
+account-month of 50,000 requests took 188 s to close, against 2.7 to 3.9 s with them. The close
+transaction may last at most 300 s
+(see [Month close after downtime](SUBSCRIPTION_ACCOUNTING.md#month-close-after-downtime)).
+
+Load the data while the application is stopped, run `ANALYZE`, then start the application.
+
+Embedded PostgreSQL (it ships no `psql`), from the repository root; the address is read from `.env`:
+
+```powershell
+pnpm services:start
+node --env-file=.env -e "const{Client}=require('pg');const c=new Client({connectionString:process.env.DATABASE_URL});c.connect().then(()=>c.query('ANALYZE')).then(()=>{console.log('ANALYZE done');return c.end()}).catch(e=>{console.error(e.message);process.exit(1)})"
+```
+
+Your own PostgreSQL server, with its client tools (it asks for the password, or reads `PGPASSWORD` or
+the password file):
+
+```powershell
+psql -h <host> -p <port> -U <user> -d <database> -c "ANALYZE"
+```
+
+Neither command has been run for this guide yet.
 
 ### What was exercised
 
@@ -100,6 +127,10 @@ were 0 afterwards. The data is tiny, so the times say nothing about a large data
 The two Phase 2 migrations only add tables and columns. Back up first (above), then run `start.ps1`: it
 applies pending migrations before it starts the services. Old API keys, sessions and credentials keep
 working with the same `.env`.
+
+An upgrade in place keeps the database's statistics. If the upgrade goes through a dump into another
+database, run [`ANALYZE`](#after-a-restore-upgrade-or-bulk-load-run-analyze) after loading it and before
+`start.ps1` starts the worker.
 
 Rehearsed on 2026-12-23 on a copy of a Phase 1 database (828 rows in 54 tables, 5 wallets, 162 ledger
 legs): `prisma migrate deploy` of both migrations took 3.8 s including making the copy; every Phase 1
@@ -299,11 +330,63 @@ they apply to the synthetic one only (see [SUPPLIER_INTEGRATION.md](SUPPLIER_INT
 | Configure capacity pools | **Capacity Pools**: add a pool, add accounts with weight and priority; optionally list the workspaces it serves or dedicate it to one. Shared limits: quota groups |
 | Set limits | on the account, group or agreement (quota definitions). An account without one never routes |
 | Configure routing | **Routing**: new draft for a pool (strategy) or model (hybrid policy), preview, activate. Try the simulator. To undo, activate a draft with the older content |
-| Monitor usage | **Usage**, the account's quota tab, **Incidents**, System Health. Estimates are marked as such. The overview lists accounts not in service with their reasons |
+| Monitor usage | **Usage**, the account's quota tab, **Incidents**, System Health. Estimates are marked as such. The overview lists accounts [not in service](#not-in-service) with their reasons |
 | Review profitability | **Economics**: per account and summary, with unused capacity shown apart; margin breaches and the procurement plan (advice only, nothing is bought) |
 | After a supplier refusal | **Incidents**: read it, settle the matter with the supplier, then lift the hold with a reason. Resolving the incident alone lifts nothing |
 
-A renewal records what an operator has paid. MuxAI never buys or renews at a supplier.
+A renewal records what an operator has paid. MuxAI never buys or renews at a supplier. A CSV import or
+another bulk load of many rows should be followed by
+[`ANALYZE`](#after-a-restore-upgrade-or-bulk-load-run-analyze) if a month close is due.
+
+### Renewing a subscription
+
+1. Renew at the supplier, outside MuxAI.
+2. Under **Subscriptions**, record the renewal: term and price. An operator with a second factor is asked for a fresh code.
+3. If the price differs from the previous one, operators are notified. Act on it:
+
+| Notification | What happened | What to do |
+|---|---|---|
+| `supply.rates_republished` | The planning rates were recomputed from the cost of the new term and the **previous** allowance | Review the rate if the plan or the term length changed; publish a correct one. Until then it can be too low |
+| `supply.stated_rate_kept` | A rate an operator had stated was left as it is | Review the stated rate |
+| `supply.no_rate_after_term` | No rate follows from the new term; models without a stated rate cannot be routed | Publish a rate |
+
+The rule is in [Cost rates and the margin guard](SUBSCRIPTION_ACCOUNTING.md#cost-rates-and-the-margin-guard).
+The notifications are sent in process after the renewal is stored and can be lost if the API dies at
+that instant. The audit log has the entry: `supply.cost_rate_created` (cause `term_recorded`) or
+`supply.stated_rate_kept`.
+
+### While a month is being closed
+
+A new expense, reversal, purchase, renewal or cost rate on an account whose month is being closed waits
+5 s and is then refused with `409 SUPPLY_EXPENSES_BUSY` (`details.retryAfterSeconds`). Nothing is
+recorded. Enter it again a few minutes later. Customers' requests do not wait.
+
+### `CONCURRENT_CHANGE` in the log
+
+`409 CONCURRENT_CHANGE` means that a change collided with another one at the same moment; repeat the
+request. When the database caused it (a deadlock or a serialization failure), the API log has a warning
+with the database's error. It is expected to be rare. A single one needs no action; a rising count means
+a lock order is wrong somewhere: report it as a defect, with the log lines.
+
+### Not in service
+
+The overview lists every account that is not archived and that the router cannot use now, with all its
+reasons:
+
+| Reason | Look at |
+|---|---|
+| `AGREEMENT_NOT_APPROVED`, `AGREEMENT_SUSPENDED`, `AGREEMENT_NOT_VALID_NOW` | the agreement: status and validity dates |
+| `ACCOUNT_STATE` | the account's state (a degraded account also needs a pool that allows degraded ones) |
+| `NO_CURRENT_TERM` | no paid term is running: record the renewal |
+| `ROUTING_OFF` | routing is disabled on the account |
+| `ENFORCEMENT_HOLD` | **Incidents**: a hold on the account, its quota group or its agreement |
+| `NO_ACTIVE_POOL` | the account has no enabled place in an active pool |
+| `CONNECTION_DISABLED` | the provider connection is switched off or missing |
+| `NO_PLANNING_RATE` | publish a cost rate |
+
+After a quota reset an exhausted account is still listed until the next sweep, 60 s at most.
+The **System Health** figure "Subscriptions with quota and concurrency room" counts capacity room only,
+over the first 500 accounts; it does not say that an account is in service. That is on the Supply overview.
 
 ## Chaos and soak
 

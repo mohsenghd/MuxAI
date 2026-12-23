@@ -367,3 +367,43 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - The mail queue stays inside the transactions that create a link: it uses pg-boss's own connections, so it cannot starve the Prisma pool, and after the commit a crash could lose the mail.
 - `secret-text.ts`: random 32-byte base64 keys with few capitals passed (about 1 in 13,000, which also made `secret-text.test.ts` fail at random). Now about 1 in 700,000 (3 of 2,000,000). The test uses a fixed corpus; new random keys only on request: `SECRET_SWEEP=1000000 pnpm exec vitest run test/identity/secret-text.test.ts` in `apps/api`.
 - Results: see the hand-back of this task.
+
+## ORION report — cost of the expiry job, P2-12
+
+- The account selection is unchanged. One run reads all open accounts in one bulk query: 2,400 accounts with 3 terms each, 80 operators, nothing due: 6 queries, about 65 ms. TERRA's 21 s came from the test's clock: it moved every leftover account past its term end, so all of them really were due.
+- 100 notices due: 2.0 s and 2,106 queries, of which delivery 1.4 s, 902 queries (9 per notice, one insert with a row per operator).
+- Delivery has time limits (`DELIVERY_LIMITS`: 10 s per notice, 30 s per run). What does not fit stays open for the next run. Before, a subscriber that hung blocked the job of that process for ever. Open: oldest first, so three or more notices that always hang would use up every run's 30 s and hold back newer ones.
+- `archiveLeftovers` in the inventory harness: suites that move the clock by weeks and run the job (`expiry`, `accounts`, `test1-inventory`) archive every account in the test database first. Use it in any new suite of that kind.
+- Results: see the hand-back of this task.
+
+## ORION report — D12, D13: limits survive archiving and overlapping edits
+
+- D12: a parent change counts archived accounts below the group, too (`assertMayChangeParent`). An archived account cannot be edited, an agreement of an account never changes and groups are never deleted, so its groups stay what they were while a limit is used or a hold is open on them. No migration.
+- D13: `lockGroupLinks` (agreement row, `FOR NO KEY UPDATE`) before the group links are read for a decision: change of an account's group, change of a parent, creation with a parent.
+- Lock order of the inventory: account row, `lockGroupLinks`, identity lock, counters (all at once, sorted), group row. Whoever holds the agreement waits only for the later ones. An edit of group and reference together used to take counters before the identity lock, against the order of setting a key.
+- The mail queue stays inside the transaction that creates a link: see `MailQueue.queue`. After the commit a crash would lose the mail; inside, a rollback leaves a job that finds no link and ends. pg-boss has its own pool and never waits for one of ours.
+- Results: see the hand-back of this task.
+
+## ORION report — D18, D19, D20 and the notification about rates after a term
+
+- D18: `assertNothingStands` reads the groups of the receiving account after the counters are locked. Every parent change of a group with accounts takes the counters of its groups, so it is over before that read or waits for the end of the take-over. No new lock in the take-over paths.
+- D19: an edit with a new group and a former reference locks the counters of both accounts in one call (`regrouping`). One order for the whole inventory, written at `lockGroupLinks`: account row, group links, providers, identity, counters, group row. An edit that moved the connection took identity before providers, against the order of setting a key.
+- D20: any open hold on an account in the group or below it (archived ones included), on those groups, above them or on the agreement refuses every change of the parent. A group without any account is free.
+- `common/database-conflict.ts`: a deadlock or serialization failure is 409 `CONCURRENT_CHANGE` (inventory work, rows of bulk and import, general filter of `/api`), with a warning in the log. A transaction that runs out of time (P2028) is still a 500.
+- `supply.rates_after_term` -> kinds `supply.rates_republished`, `supply.stated_rate_kept`, `supply.no_rate_after_term` (`accountName`), once per operator, account, term and outcome.
+- Results: see the hand-back of this task.
+
+## ORION report — D25, D26: a conflict after something was stored
+
+- D26 and the same in the sign-in with a second factor: `AuthService.openSession` runs in the transaction that uses up the proof (`tx`). An invitation, a TOTP step or a recovery code is not spent without a session. `SecondFactorService.signIn` replaces `checkSignIn`.
+- D25 and `refresh-quota`: `InventoryWork.runAfter` writes what follows a committed change. It repeats a conflict up to five times and never fails the request; what still cannot be written is an error in the log. Every imported account has its own audit entry in its own transaction.
+- `CONCURRENT_CHANGE` no longer says that nothing was changed.
+- New code that commits twice in one request: put both in one transaction, or use `runAfter` for the second.
+- Results: see the hand-back of this task.
+
+## ORION report — D27: a sign-in and an administrative change at once
+
+- The identity lock order is written once, at the top of `identity/database.ts`: workspaces, users, then what belongs to them. `shareWorkspacesOf` and `lockUser` take the first two; a sign-in takes both before it uses up the code.
+- After the wait the sign-in checks the account again: deleted, or another password since -> `INVALID_CREDENTIALS`; second factor turned on since -> `SECOND_FACTOR_REQUIRED`.
+- Two more paths were against the order and lost the deletion of the account in the same way: the password reset (link before user) and the workspace switch (session before workspace). `test/identity/lock-order.test.ts` holds both. Accepting an invitation, as a new or an existing user, already followed it.
+- Results: see the hand-back of this task.

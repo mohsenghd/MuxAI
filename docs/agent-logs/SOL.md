@@ -296,3 +296,28 @@ read-only rate history; `?account=<id>` opens one account on the economics page;
 Tests: web 115/115, web typecheck and eslint clean. Browser pass on own stack (3111/4131/4132) in fa/en at 1440/375.
 Integration stack: rejection `cost_unknown` present before publishing and gone after (then `margin`, sample figures).
 My "SOL walk" accounts there have routing disabled and their pools paused.
+
+## SOL report — economics page follows `?account=` links (model Sonnet 5.6, claude-sonnet-5-6)
+Work completed: PerAccount selects and scrolls to the linked account while mounted, then removes `?account=`
+so that the next click on the same link works too. 0.2.10 reason codes render (covered by the existing list test).
+Tests: web 121/121, web typecheck and eslint clean; own-stack link walk en/fa at 1440/375, no page errors.
+
+## SOL report — busy-month refusal and `(no rate)` rows (model Sonnet 5.6, claude-sonnet-5-6)
+Work completed: cost-rate list and missing-rate warning treat the `(no rate)` row as no rate; plain en/fa sentence
+for SUPPLY_EXPENSES_BUSY in the planning-rate form. Not mine: errors.json entry, PlanningRateNotice.
+Tests: web 124/124, web typecheck and eslint clean. Stub tests only; no browser walk.
+
+## SOL report — `(no rate)` beside stated rates (model Sonnet 5.6, claude-sonnet-5-6)
+The marker now speaks only of the other models when its version also holds real rows; no missing-rate warning then.
+
+## SOL report — planning-rate form: a rate belongs to a term (model Sonnet 5.6, claude-sonnet-5-6)
+New start hint and term hint, next-term line, start-field refusal with the term's start date. Stubbed tests only.
+
+## SOL report — D28/D29 media writes (model Sonnet 5.6, claude-sonnet-5-6)
+D28: an upload is discarded when its job row cannot be written; a job that cannot be enqueued is marked NOT_QUEUED.
+D29: the paid result is kept (no post-settlement release exists): storage and the final write are retried; never
+reported FAILED once all files are stored. Tests: conflicts-files 11/11 x3, studio media 12/12, web green,
+api typecheck and eslint clean.
+
+## SOL report — D32 "another term covers this moment" (model Sonnet 5.6, claude-sonnet-5-6)
+Planning-rate form tells the three start refusals apart by `details` and offers to select the covering term. Stubbed tests.

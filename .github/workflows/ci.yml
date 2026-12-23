@@ -3,6 +3,8 @@
 # The synthetic supplier (a test fixture, not a real provider) is started by the tests themselves on
 # loopback. The browser tests and the chaos scripts (tests/chaos) are not part of this workflow.
 # No step contacts an AI provider.
+# Known difference from the local setup: PostgreSQL here has the image's max_connections (100), the
+# local one is started with 200.
 name: ci
 on:
   push:
@@ -12,7 +14,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The local gate run took 22 minutes on the development machine (API tests are most of it).
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:18
@@ -53,6 +56,7 @@ jobs:
       - name: Write .env
         run: env | grep -E '^(MUXAI_MODE|DATABASE_URL|REDIS_URL|API_KEY_PEPPER|CREDENTIALS_ENCRYPTION_KEY)=' > .env
       - run: pnpm db:generate
+      - run: pnpm --filter @muxai/database run validate
       - run: pnpm db:migrate
       - run: pnpm typecheck
       - run: pnpm lint

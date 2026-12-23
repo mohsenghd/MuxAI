@@ -102,7 +102,9 @@ The System Health screen lists every queue with its last run, waiting jobs and l
 
 `GET /api/admin/system/health` (the screen) and `GET /api/admin/system/metrics` (the same supply
 totals and counters, for a monitor) need a platform operator's session. Supply totals: accounts and
-how many admit a request, the fullest window, requests in flight, open capacity and enforcement
+how many have quota and concurrency room ("Subscriptions with quota and concurrency room": capacity
+only, over the first 500 accounts; whether an account is in service is on the Supply overview, see
+[operations.md](operations.md#not-in-service)), the fullest window, requests in flight, open capacity and enforcement
 holds, reservations waiting for a figure, sweeper lag, open incidents and the number of differences
 of the four reconciliations (repeated at most once a minute). They name no account or customer.
 Process counters are per API process and reset on restart. There is no external metrics exporter.
