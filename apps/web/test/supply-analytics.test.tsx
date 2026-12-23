@@ -17,6 +17,7 @@ import { HistoryTab } from '../src/features/admin/supply-analytics/account-tabs.
 import { ProfitBasis } from '../src/features/admin/supply-analytics/marks.tsx';
 import { UsageFigures } from '../src/features/admin/supply-analytics/usage-report.tsx';
 import { QuotaTable } from '../src/features/admin/supply-analytics/quota-table.tsx';
+import { MarginFindings } from '../src/features/admin/supply-analytics/economics-screen.tsx';
 import { intervalOf } from '../src/features/admin/supply-analytics/ranges.ts';
 
 afterEach(() => {
@@ -349,5 +350,44 @@ describe('found in the browser pass', () => {
     view(<QuotaTable cards windows={[window()]} owner={() => 'Account one'} />);
     expect(screen.getByTestId('quota-cards')).toBeTruthy();
     expect(screen.queryByRole('table')).toBeNull();
+  });
+});
+
+describe('margin breaches and warnings', () => {
+  const finding = (accountName: string) => ({
+    accountId: accountName,
+    accountName,
+    modelId: 'm1',
+    agreementId: 'g1',
+    supplierId: 's1',
+    costRateId: 'c1',
+    routeIds: null,
+    prices: [{ scope: 'PUBLIC', workspaceId: null, targetMarginBps: 4000, discountBps: 0, dimensions: [{ dimension: 'input', unitCost: '2.000000000', maximumUnitCost: '1.000000000' }] }],
+  });
+  const answer = (body: object) => async (url: string) =>
+    url.includes('margin/breaches') ? new Response(JSON.stringify({ data: { checkedAt: '2026-12-23T10:00:00.000Z', ...body } })) : emptyList(url);
+  const text = analytics.breaches;
+
+  it('shows a breach and a warning apart, each worded on its row', async () => {
+    view(<MarginFindings />, answer({ breaches: [finding('Over account')], warnings: [finding('Close account')] }));
+    const breaches = within((await screen.findByRole('heading', { name: text.breach.title })).parentElement!);
+    const warnings = within(screen.getByRole('heading', { name: text.warning.title }).parentElement!);
+    expect(breaches.getAllByText(text.breach.badge).length).toBeGreaterThan(0);
+    expect(breaches.queryByText('Close account')).toBeNull();
+    expect(warnings.getAllByText(text.warning.badge).length).toBeGreaterThan(0);
+    expect(warnings.queryByText('Over account')).toBeNull();
+    expect(warnings.getAllByText('Close account').length).toBeGreaterThan(0);
+  });
+
+  it('says there is none of either when both lists are empty', async () => {
+    view(<MarginFindings />, answer({ breaches: [], warnings: [] }));
+    expect(await screen.findByText(text.breach.empty)).toBeTruthy();
+    expect(screen.getByText(text.warning.empty)).toBeTruthy();
+  });
+
+  it('does not claim there are no warnings when the answer carries none at all', async () => {
+    view(<MarginFindings />, answer({ breaches: [] }));
+    expect(await screen.findByText(text.warning.notReported)).toBeTruthy();
+    expect(screen.queryByText(text.warning.empty)).toBeNull();
   });
 });

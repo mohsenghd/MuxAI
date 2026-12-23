@@ -223,20 +223,32 @@
     "nothingRecorded": "No purchase or term is recorded for this account, so it has no cost figures yet."
   },
   "breaches": {
-    "title": "Margin breaches",
-    "hint": "Sources whose cost is above what a price list allows. The router refuses them for that price list.",
+    "title": "Margin breaches and warnings",
     "checkedAt": "Checked {time}",
-    "empty": "No margin breaches",
     "account": "Account",
     "model": "Model",
-    "detail": "Price limits exceeded",
+    "detail": "Price limits",
     "cost": "cost",
-    "limit": "maximum",
     "target": "target margin",
     "scopes": {
       "PUBLIC": "Public prices",
       "RESELLER": "Reseller prices",
       "WORKSPACE": "Workspace prices"
+    },
+    "breach": {
+      "title": "Breaches",
+      "badge": "Breach",
+      "hint": "Cost is above what a price list allows. The router refuses the source for that price list.",
+      "empty": "No margin breaches",
+      "limit": "maximum"
+    },
+    "warning": {
+      "title": "Warnings",
+      "badge": "Warning",
+      "hint": "Still used, but the margin is close to the target.",
+      "empty": "No margin warnings",
+      "limit": "warning threshold",
+      "notReported": "The server did not report warnings"
     }
   },
   "tabs": {

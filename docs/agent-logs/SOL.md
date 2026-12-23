@@ -260,3 +260,8 @@ Also: apps/web/src and messages were edited by others after my browser runs, so 
   `termId`), render Unknown with a reason, and say why a target is missing when refunds exceed the cost.
 - Estimated usage (after P2-5): economics and usage both use `SourceMark`, so no code change was needed.
 - web vitest, typecheck and eslint on own paths clean. No browser run (not requested).
+
+## SOL report — Phase 2: margin warnings on the Economics screen (2026-12-23)
+- The margin card now lists breaches and warnings separately (heading, worded badge per row, tone), same columns,
+  own empty states, fa/en. A response without `warnings` reads "not reported", not "none".
+- web vitest 91 passed; typecheck and eslint on own paths clean. No browser run (not requested).

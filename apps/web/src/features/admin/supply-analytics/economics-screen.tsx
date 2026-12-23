@@ -1,7 +1,7 @@
 'use client';
 
 import { supplyMarginBreachesSchema, supplyOverviewSchema, type SupplyEconomicsRowDto, type SupplyMarginBreachDto } from '@muxai/contracts';
-import { Card, CardBody, CardHeader, formatDateTime, formatInteger, Ltr, Select } from '@muxai/ui';
+import { Badge, Card, CardBody, CardHeader, formatDateTime, formatInteger, Ltr, Select } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -232,50 +232,76 @@ function PerAccount() {
   );
 }
 
-function Breaches() {
+/** Breaches and warnings share their columns; the heading and a worded badge on every row tell them apart. */
+function MarginTable({ kind, rows }: { kind: 'breach' | 'warning'; rows: SupplyMarginBreachDto[] }) {
+  const t = useTranslations('supply-analytics.breaches');
+  const models = useAdminModels();
+  return (
+    <DataTable<SupplyMarginBreachDto>
+      label={t(`${kind}.title`)}
+      rows={rows}
+      rowKey={(b) => `${b.accountId}:${b.modelId}:${b.costRateId}`}
+      empty={t(`${kind}.empty`)}
+      columns={[
+        {
+          header: t('account'),
+          cell: (b) => (
+            <span className="grid justify-items-start gap-1">
+              <bdi>{b.accountName ?? b.accountId}</bdi>
+              <Badge tone={kind === 'breach' ? 'danger' : 'warning'}>{t(`${kind}.badge`)}</Badge>
+            </span>
+          ),
+        },
+        { header: t('model'), cell: (b) => <bdi>{models.data?.find((m) => m.id === b.modelId)?.displayName ?? b.modelId}</bdi> },
+        {
+          header: t('detail'),
+          cell: (b) => (
+            <ul className="grid gap-1 text-xs">
+              {b.prices.flatMap((p) =>
+                p.dimensions.map((d) => (
+                  <li key={`${p.scope}:${p.workspaceId}:${d.dimension}`}>
+                    {`${t(`scopes.${p.scope}`)} · `}
+                    <Ltr>{d.dimension}</Ltr>
+                    {` · ${t('cost')} `}
+                    <Amount value={d.unitCost} />
+                    {` · ${t(`${kind}.limit`)} `}
+                    <Amount value={d.maximumUnitCost} />
+                    {` · ${t('target')} `}
+                    <Percent bps={p.targetMarginBps} />
+                  </li>
+                )),
+              )}
+            </ul>
+          ),
+        },
+      ]}
+    />
+  );
+}
+
+export function MarginFindings() {
   const t = useTranslations('supply-analytics.breaches');
   const locale = useUiLocale();
-  const models = useAdminModels();
   const query = useQuery({ queryKey: [...KEY, 'breaches'], queryFn: () => apiData(`${BASE}/margin/breaches`, supplyMarginBreachesSchema), retry: false });
   return (
     <Card>
-      <CardHeader title={t('title')} description={t('hint')} />
+      <CardHeader title={t('title')} />
       <CardBody>
         <QueryState query={query}>
-          {({ checkedAt, breaches }) => (
-            <div className="grid grid-cols-1 gap-2">
+          {({ checkedAt, breaches, warnings }) => (
+            <div className="grid grid-cols-1 gap-4">
               <p className="text-xs text-fg-muted">{t('checkedAt', { time: formatDateTime(checkedAt, locale) })}</p>
-              <DataTable<SupplyMarginBreachDto>
-                label={t('title')}
-                rows={breaches}
-                rowKey={(b) => `${b.accountId}:${b.modelId}:${b.costRateId}`}
-                empty={t('empty')}
-                columns={[
-                  { header: t('account'), cell: (b) => <bdi>{b.accountName ?? b.accountId}</bdi> },
-                  { header: t('model'), cell: (b) => <bdi>{models.data?.find((m) => m.id === b.modelId)?.displayName ?? b.modelId}</bdi> },
-                  {
-                    header: t('detail'),
-                    cell: (b) => (
-                      <ul className="grid gap-1 text-xs">
-                        {b.prices.flatMap((p) =>
-                          p.dimensions.map((d) => (
-                            <li key={`${p.scope}:${p.workspaceId}:${d.dimension}`}>
-                              {`${t(`scopes.${p.scope}`)} · `}
-                              <Ltr>{d.dimension}</Ltr>
-                              {` · ${t('cost')} `}
-                              <Amount value={d.unitCost} />
-                              {` · ${t('limit')} `}
-                              <Amount value={d.maximumUnitCost} />
-                              {` · ${t('target')} `}
-                              <Percent bps={p.targetMarginBps} />
-                            </li>
-                          )),
-                        )}
-                      </ul>
-                    ),
-                  },
-                ]}
-              />
+              <section className="grid grid-cols-1 gap-2">
+                <h3 className="font-medium">{t('breach.title')}</h3>
+                <p className="text-sm text-fg-muted">{t('breach.hint')}</p>
+                <MarginTable kind="breach" rows={breaches} />
+              </section>
+              <section className="grid grid-cols-1 gap-2">
+                <h3 className="font-medium">{t('warning.title')}</h3>
+                <p className="text-sm text-fg-muted">{t('warning.hint')}</p>
+                {/* Optional in the contract: absent is "not reported", not "none". */}
+                {warnings === undefined ? <Unknown reason={t('warning.notReported')} /> : <MarginTable kind="warning" rows={warnings} />}
+              </section>
             </div>
           )}
         </QueryState>
@@ -292,7 +318,7 @@ function Economics() {
       <PageHeader title={t('title')} description={t('subtitle')} />
       <SyntheticNotice show={synthetic.size > 0} />
       <Totals />
-      <Breaches />
+      <MarginFindings />
       <Capacity />
       <PerAccount />
     </div>
