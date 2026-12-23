@@ -74,7 +74,7 @@ skipped by design, 0 failed. Identical to the Phase 1 final counts. This is the 
 | ORION (opus) | a6db7d4c2fb2ca010 | Wave 1 items 1–6 done and committed f64472e (ASTRA re-ran 83 tests). Now: contract additions (providerUsage, permittedRoutingStrategies), then Wave 2 inventory (renewals, warnings, CSV, bulk, Test 1). Migration waits for ASTRA's signal | running since 09:20Z |
 | VEGA (opus) | a209f425a8db23d06 | Wave 1: quota engine, reservations, sweeper, Tests 4–7 | running since 09:03Z |
 | NOVA (opus) | a0ae42d4aa5358183 | Wave 1: sources, agreement gate, strategies, synthetic adapter, orchestrator | running since 09:05Z |
-| TERRA (opus) | a834325522ca6c3fc | Wave 1: procurement book, recognition, cost rates, settlement cost basis | running since 09:05Z |
+| TERRA (opus, reported Opus 5.6) | a834325522ca6c3fc | Wave 1 done and committed (ASTRA re-ran billing 71, economics 32, test/billing 229). Now Wave 2: unit economics, allocation, margin protection, planning, overview, Tests 11, 12, 15 | running since 09:27Z |
 | ATLAS (sonnet) | a237a86d734fe6009 | Done: synthetic supplier cb58912, script wiring c4e5f29 (ASTRA to run at S-G2), H12 5f3885c. Now: chaos harness tests/chaos (a, b proven on short runs; c written, run later). Supply seed waits for ASTRA's signal | running since 09:20Z |
 | LUNA (sonnet) | a6c0fe1a4548b597c | Supply nav, Suppliers and agreements, Subscriptions table and forms, Pools | running since 09:20Z |
 | SOL (sonnet) | — | not started (Wave 2) | |
@@ -123,6 +123,16 @@ TERRA still to state theirs in their first hand-back; ATLAS reported Sonnet 5.6.
     producer and test keeps compiling unchanged.
 
 ## Open decisions and notes for integration (ASTRA)
+
+- DEVIATION from S06 §7 ("one rounding rule for both"), decided 09:25Z: the customer ledger keeps
+  its Phase 1 rule (`grossMarginBps` rounds down, "a margin is never overstated", stored per usage
+  record); supply unit-economics ratios round half up, as SPEC §14's own example requires (47.83 %,
+  91.67 %). Reason: changing a stored financial figure's rule in the tested ledger for a 1 bps
+  cosmetic alignment is a regression risk with no benefit. Both rules must be stated in
+  `docs/SUBSCRIPTION_ACCOUNTING.md`.
+- TERRA rules accepted: a fixed-capacity attempt whose fees are all zero costs exactly 0;
+  `INCREMENTAL_USAGE` expenses are refused in term expenses and are only for fees not metered per
+  request; a cost-rate version is the account's complete rate card and is replaced, never edited.
 
 - An account stores its own `supplyType` and the provider has `supply_type`: the provider's is
   authoritative for routing; ORION restricts account types to capacity types; check for a
