@@ -25,6 +25,7 @@ import {
   startHarness,
   usd,
   USD,
+  waitForBlockedBackends,
   type Harness,
 } from '../harness.ts';
 
@@ -539,6 +540,33 @@ describe('revenue, renewal, cancellation and refunds', () => {
       { kind: 'PROMO', expiresAt: new Date('2027-02-28T10:00:00.000Z') },
     ]);
     expect(await summary(ws)).toMatchObject({ creditGranted: '5.000000000' });
+  });
+
+  it('answers repeats when every connection of the pool waits for the allowance', async () => {
+    const ws = id('ws');
+    await assign(ws, await subscribe(ws, (await createPlan()).id), 'ann');
+    const input = authorizeInput(ws, modelId, cents(10), {
+      funding: 'subscription',
+      principal: member(ws, 'ann'),
+    });
+    const { reservationId } = await h.billing.authorize(input);
+    const { allowanceMeterId } = await h.prisma.reservation.findUniqueOrThrow({
+      where: { id: reservationId },
+    });
+    let repeats: Promise<string[]> | undefined;
+    await h.observer.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM allowance_meters WHERE id = ${allowanceMeterId} FOR UPDATE`;
+        repeats = Promise.all(
+          Array.from({ length: 40 }, async () => (await h.billing.authorize(input)).reservationId),
+        );
+        repeats.catch(() => undefined); // reported by the await below
+        await waitForBlockedBackends(h, 20); // the pool of the API is full
+      },
+      { timeout: 15_000 },
+    );
+    expect(new Set(await repeats)).toEqual(new Set([reservationId]));
+    await h.billing.release(reservationId, 'DONE');
   });
 
   it('ends the request when its first payment is rejected and frees the seat of leavers', async () => {

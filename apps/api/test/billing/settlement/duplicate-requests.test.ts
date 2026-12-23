@@ -18,6 +18,7 @@ import {
   providerUsage,
   startHarness,
   USD,
+  waitForBlockedBackends,
   type Harness,
 } from '../harness.ts';
 
@@ -111,11 +112,31 @@ it('20 concurrent whole requests with one ID are charged once', async () => {
     ),
   );
   // A repeat that arrives after the settlement is refused; the others share the one result.
-  const settled = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value.usageRecordId] : []));
-  expect(new Set(settled).size).toBe(1);
   for (const result of results)
     if (result.status === 'rejected')
-      expect(result.reason).toMatchObject({ code: 'REQUEST_ID_CONFLICT' });
+      expect(result.reason, String(result.reason)).toMatchObject({ code: 'REQUEST_ID_CONFLICT' });
+  const settled = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value.usageRecordId] : []));
+  expect(new Set(settled).size).toBe(1);
+  await expectChargedOnce();
+});
+
+it('repeats answer when every connection of the pool waits for the wallet', async () => {
+  const { reservationId } = await h.billing.authorize(input);
+  let repeats: Promise<string[]> | undefined;
+  await h.observer.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT workspace_id FROM wallet_balances WHERE workspace_id = ${ws} FOR UPDATE`;
+      repeats = Promise.all(
+        Array.from({ length: 40 }, async () => (await h.billing.authorize(input)).reservationId),
+      );
+      repeats.catch(() => undefined); // reported by the await below
+      await waitForBlockedBackends(h, 20); // the pool of the API is full
+    },
+    { timeout: 15_000 },
+  );
+  // Whoever gets the wallet must finish on the connection it has: there is no second one.
+  expect(new Set(await repeats)).toEqual(new Set([reservationId]));
+  await settle(reservationId);
   await expectChargedOnce();
 });
 

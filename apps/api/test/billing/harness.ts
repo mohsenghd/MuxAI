@@ -57,6 +57,7 @@ import { PricingService } from '../../src/domains/billing/pricing/pricing.servic
 import { ResellerCreditService } from '../../src/domains/billing/reseller/reseller-credit.service.ts';
 import { SubscriptionsService } from '../../src/domains/billing/subscriptions/subscriptions.service.ts';
 import { BillingSettingsService } from '../../src/domains/billing/settings.service.ts';
+import { keepSharedState } from './shared-state.ts';
 
 export const USD = 1_000_000_000n;
 /** Wire format of a USD amount: exactly nine fraction digits. */
@@ -227,6 +228,7 @@ export async function startHarness(extension: HarnessExtension = {}): Promise<Ha
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
   const observer = createPrismaClient({ connectionString: url, max: 3 });
+  const restoreSharedState = await keepSharedState(observer);
   return {
     app,
     fakes,
@@ -250,6 +252,7 @@ export async function startHarness(extension: HarnessExtension = {}): Promise<Ha
       await handler({ workspaceId: null, payload: {} });
     },
     close: async () => {
+      await restoreSharedState();
       await observer.$disconnect();
       await app.close();
       await rm(storageDir, { recursive: true, force: true });

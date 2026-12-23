@@ -388,3 +388,52 @@ with their values). With `DATABASE_URL` set:
 Tests executed (private database `muxai_test_terra`): `test/billing` 250 passed, `test/supply/economics` 66,
 `test/supply/inventory` 76, `packages/billing` 78, gateway real-modules and idempotency 40. D4 and D5 green, unchanged.
 Reconciliation: zero differences. No schema change, no dependency.
+
+## TERRA report — D9: economics admits what only the capacity engine knows
+
+- Attempts the engine counted without a usage record on that account now count in `unknownUsageAttempts` and lower the
+  confidence, on the account, the summary (every grouping) and the overview. Their tokens are in no consumption figure
+  and carry no revenue: they are shown apart, as `capacityComparison.unrecordedTokens`.
+- `capacityComparison` (account economics and summary, same range as the figures):
+
+| Field | Difference |
+|---|---|
+| `unrecordedAttempts`, `unrecordedTokens` | counted by the engine, no usage record (D9); upper bounds are not in the tokens |
+| `upperBoundAttempts` | nobody counted; the engine holds the most the attempt may have used |
+| `parkedHolds` | the customer's credit is still held, so revenue may still come |
+| `operatorCorrections` | an operator decided the usage in the engine only |
+| `acrossRangeEdge` | one side counted inside the range, the other outside |
+
+- Between the engine's settlement and billing's, a running request counts as unrecorded for a moment. That is true then.
+- Not covered: a closed month keeps its split without a flag (it would need a column); `capacityComparison` is not in the
+  overview or the procurement plan, where only confidence and `unknownUsageAttempts` tell.
+- Economics reads `supply_usage_events` and `supply_capacity_reservations` (read-only SQL). No schema change.
+- Refused attempts (429 or another definitive error before any answer) carry the estimate the engine books. They cost no
+  fee and leave no cost open, unless the supplier reports usage for the failure. Broken-off answers still cost what was
+  delivered; silence, and an error without a usage figure, stay unknown. Same rule for metered and fixed supply.
+- Their tokens are capacity consumption: in `consumedTokens`, labelled ESTIMATED / LOW, with a planning value, exactly as
+  in the usage route, and without revenue. So they lower revenue per 1M tokens and take a share of a month's split.
+- Plan input refuses secrets too, through the shared pipe.
+- Tests: `test/supply/economics/capacity-comparison.test.ts`; D9 of `defects.test.ts` unchanged.
+- Results: `test/supply/economics` 72 passed, `test/billing` 260, `packages/billing` 78, gateway real-modules, idempotency,
+  routing slice and isolation 103. No schema change, no dependency.
+- `margin-routing.test.ts` failed whenever a suite that prices the second synthetic model ran before it on the same
+  database (a second, correct breach event). It now looks at its own model only.
+- Test files share one database. `test/billing/shared-state.ts` puts the billing settings and the volume discounts back
+  after a file; the billing harness does it for every suite that uses it. The failures ASTRA saw came from a workspace
+  discount of 16.66 % that `minimum-and-discounts.test.ts` left in force: it raises the minimum public price everywhere.
+
+## TERRA report — suites independent of file order; pool deadlock on repeated requests
+
+- Defect found by the combined run: a repeat of a request read its price on a second pool connection while its transaction
+  held the wallet (or allowance) lock. With every other connection of the pool (20) waiting for that lock, all of them
+  stood still until the 20 s transaction timeout and failed with P2028. `QuoteService.repeated` and
+  `PricingService.pricesOf` now use the open transaction. Rule: inside `inTransaction`, only the `tx` may query.
+- Tests: `duplicate-requests.test.ts` (wallet) and `subscriptions.test.ts` (allowance) fill the pool while the lock is
+  held; both fail without the fix. The older case of 20 whole requests failed in 4 of 25 runs before, in 0 of 25 after;
+  it now checks the refusal reasons before the count, so a failure names its cause.
+- Combined run (`test/billing test/supply/economics test/supply/inventory test/supply/adversarial/second-factor.test.ts`),
+  fresh database each time: 425 passed, twice. Pair orders on one database: all passed.
+- A second combined run on the same, not recreated database fails 13 cases in `financial-report`, `planning` and
+  `settlement` (economics): most show doubled totals, as they expect exact platform totals and the ledger is append-only.
+- `PlanPipe` is gone; plans use the shared `OperatorTextPipe`.

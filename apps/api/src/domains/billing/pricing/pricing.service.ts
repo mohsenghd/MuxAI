@@ -22,7 +22,7 @@ import {
 import { assertPrices, discountedPrices, MAX_TARGET_MARGIN_BPS } from '@muxai/billing';
 import type { PriceEntry, PriceScope, PriceVersion } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
-import { afterCursor, inTransaction, NEWEST_FIRST } from '../database.ts';
+import { afterCursor, inTransaction, NEWEST_FIRST, type Tx } from '../database.ts';
 
 import { watchingMargins } from './margin-watch.ts';
 import { MinimumPriceGuard, type PriceViolation } from './minimum-price.guard.ts';
@@ -423,25 +423,32 @@ export class PricingService implements PricingPort {
     );
   }
 
-  getVersion(priceVersionId: string, modelId: string): Promise<PriceRow> {
-    return this.prisma.client.priceEntry.findUniqueOrThrow({
+  getVersion(
+    priceVersionId: string,
+    modelId: string,
+    db: Tx = this.prisma.client,
+  ): Promise<PriceRow> {
+    return db.priceEntry.findUniqueOrThrow({
       where: { priceVersionId_modelId: { priceVersionId, modelId } },
       include: { priceVersion: true },
     });
   }
 
   /** Unit prices exactly as published in a version, whatever is current now. */
-  async getVersionPrices(priceVersionId: string, modelId: string): Promise<UnitPrices> {
-    return toUnitPrices(await this.getVersion(priceVersionId, modelId));
+  async getVersionPrices(priceVersionId: string, modelId: string, db?: Tx): Promise<UnitPrices> {
+    return toUnitPrices(await this.getVersion(priceVersionId, modelId, db));
   }
 
-  /** What a reserved request costs: its price version less the discount it was authorized with. */
-  async pricesOf(request: {
-    priceVersionId: string;
-    modelId: string;
-    discountBps: number;
-  }): Promise<UnitPrices> {
-    const prices = await this.getVersionPrices(request.priceVersionId, request.modelId);
+  /**
+   * What a reserved request costs: its price version less the discount it was authorized with.
+   * Inside a transaction pass it as `db`: a caller that holds a row lock and asks the pool for a
+   * second connection waits forever when the others in the pool wait for that lock.
+   */
+  async pricesOf(
+    request: { priceVersionId: string; modelId: string; discountBps: number },
+    db?: Tx,
+  ): Promise<UnitPrices> {
+    const prices = await this.getVersionPrices(request.priceVersionId, request.modelId, db);
     return discountedPrices(prices, request.discountBps);
   }
 

@@ -72,7 +72,7 @@ export class EntitlementService implements EntitlementPort {
         if (!active) throw noSubscription();
         const meter = await this.lockCurrentMeter(tx, active);
         const existing = await tx.reservation.findUnique({ where: { requestId: input.requestId } });
-        if (existing) return this.quotes.repeated(existing, prepared, 'SUBSCRIPTION');
+        if (existing) return this.quotes.repeated(tx, existing, prepared, 'SUBSCRIPTION');
 
         const remaining = meter.limitAmount - meter.consumed - meter.reserved;
         if (remaining < prepared.maximum) {

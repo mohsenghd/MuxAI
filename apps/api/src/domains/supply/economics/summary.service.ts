@@ -9,6 +9,7 @@ import {
 } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import type { SupplyFinancialsPort, SupplyFixedCost } from '../../billing/supply-ports.ts';
+import { AccountUsageService } from './account-usage.service.ts';
 import { AllocationsService, splitCost } from './allocations.service.ts';
 import {
   addFigures,
@@ -31,6 +32,7 @@ export class SupplySummaryService implements SupplyFinancialsPort {
   constructor(
     private readonly prisma: PrismaService,
     private readonly figures: SupplyFiguresService,
+    private readonly usage: AccountUsageService,
     private readonly allocations: AllocationsService,
     private readonly directory: SupplyDirectoryLookup,
   ) {}
@@ -38,9 +40,10 @@ export class SupplySummaryService implements SupplyFinancialsPort {
   async summary(query: SupplyEconomicsSummaryQuery): Promise<SupplyEconomicsSummaryDto> {
     const { groupBy } = query;
     const { from, to } = this.figures.range(query);
-    const [periods, accounts] = await Promise.all([
+    const [periods, accounts, capacityComparison] = await Promise.all([
       this.figures.between(from, to),
       this.directory.accounts(),
+      this.usage.capacityComparison(this.prisma.client, null, from, to),
     ]);
     const parts =
       groupBy === 'model'
@@ -63,6 +66,7 @@ export class SupplySummaryService implements SupplyFinancialsPort {
         purchaseCost: formatNanoUsd(periods.reduce((sum, p) => sum + p.inService.purchase, 0n)),
         landedCost: formatNanoUsd(periods.reduce((sum, p) => sum + p.inService.landed, 0n)),
       },
+      capacityComparison,
       rows: [...rows.values()]
         .sort((a, b) => {
           const named = Number(b.of.line === 'GROUP') - Number(a.of.line === 'GROUP'); // non-money: order

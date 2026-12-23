@@ -133,6 +133,7 @@ export class QuoteService {
    * out its closed reservation would let the caller execute again without paying.
    */
   async repeated(
+    tx: Tx,
     existing: Reservation,
     prepared: PreparedRequest,
     funding: BillingFunding,
@@ -148,7 +149,7 @@ export class QuoteService {
     ) {
       throw requestIdConflict();
     }
-    return toAuthorization(existing, await this.pricing.pricesOf(existing));
+    return toAuthorization(existing, await this.pricing.pricesOf(existing, tx));
   }
 }
 

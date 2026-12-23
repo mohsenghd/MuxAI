@@ -74,12 +74,13 @@ export class AccountEconomicsService {
       const { start, end } = term.period;
       window = { from: start, to: earlier(end, until) };
     }
-    const [entries, usage, terms] = await Promise.all([
+    const [entries, usage, terms, capacityComparison] = await Promise.all([
       this.prisma.client.supplyExpense.findMany({
         where: { accountId, ...(termId ? { termId } : {}) },
       }),
       this.usage(accountId, window.from, window.to),
       this.book.terms(this.prisma.client, [accountId]),
+      this.accountUsage.capacityComparison(this.prisma.client, [accountId], window.from, window.to),
     ]);
     const landedCost = totalLandedCost(entries);
     // Without a term nobody recorded what the capacity cost. That is unknown, not free.
@@ -127,6 +128,7 @@ export class AccountEconomicsService {
         costPerMillionTokens: ifKnown(perMillionUnits(recognizedExpense, tokens)),
         revenuePerMillionTokens: optional(perMillionUnits(usage.revenue, tokens)),
       },
+      capacityComparison,
       targets: {
         breakEvenRevenue: ifKnown(landedCost),
         targetMarginBps,

@@ -1,6 +1,7 @@
-// What supply accounts processed and earned, from usage records and their attempts. Reads only.
+// What supply accounts processed and earned, from usage records and their attempts, and what the
+// capacity engine counted that has no such record. Reads only.
 import { Injectable } from '@nestjs/common';
-import type { NanoUsd } from '@muxai/contracts';
+import type { NanoUsd, SupplyCapacityComparisonDto } from '@muxai/contracts';
 import type { BillableQuantities } from '@muxai/billing';
 import { Prisma } from '@muxai/database';
 import type { Reader } from './database.ts';
@@ -12,7 +13,10 @@ export interface UsageLine {
   workspaceId: string;
   /** Consumption of every attempt on the account, failed ones included. */
   quantities: BillableQuantities;
-  /** Attempts that reached the supplier and left no usable usage figure. */
+  /**
+   * Attempts that reached the supplier and left no usable usage figure here, those only the
+   * capacity engine knows included. In no quantity.
+   */
   unknownUsage: number;
   estimatedUsage: number;
   /** Paid credit, net of refunds. */
@@ -73,6 +77,15 @@ const count = (key: string) =>
 const total = (key: string) => Prisma.sql`COALESCE(SUM(${count(key)}), 0)`;
 const millis = (key: string) => Prisma.sql`COALESCE(SUM(round(${count(key)} * 1000)), 0)`;
 
+/** What the engine counts today: an estimate that was replaced later no longer does. */
+const COUNTED = Prisma.sql`(e.kind = 'USAGE' OR (e.kind = 'RECOVERED' AND NOT EXISTS (
+  SELECT 1 FROM supply_usage_events x WHERE x.reservation_id = e.reservation_id AND x.kind = 'REVERSAL')))`;
+/** When billing recorded the attempts of the event's request on its account; NULL = it did not. */
+const RECORDED_AT = Prisma.sql`(
+  SELECT MIN(u.created_at) FROM usage_records u JOIN usage_attempts a ON a.usage_record_id = u.id
+  WHERE u.request_id = e.request_id AND a.supply_account_id = e.account_id)`;
+
+type Unrecorded = Pick<UsageLine, 'accountId' | 'modelId' | 'workspaceId'> & { attempts: number };
 type Row = Record<keyof BillableQuantities | (typeof AMOUNTS)[number], string> &
   Record<(typeof COUNTS)[number], number> &
   Pick<UsageLine, 'accountId' | 'modelId' | 'workspaceId'>;
@@ -147,7 +160,7 @@ export class AccountUsageService {
         SUM(allocated)::text AS allocated, SUM(unallocated)::int AS unallocated,
         SUM(unrated)::int AS unrated
       FROM records GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`;
-    return rows.map((row) => {
+    const lines = rows.map((row): UsageLine => {
       const quantities = { ...NO_QUANTITIES };
       for (const key of DIMENSIONS) quantities[key] = BigInt(row[key]);
       return {
@@ -167,5 +180,81 @@ export class AccountUsageService {
         unrated: row.unrated,
       };
     });
+    for (const { attempts, ...key } of await this.unrecorded(db, accountIds, from, to)) {
+      const line = lines.find(
+        ({ accountId, modelId, workspaceId }) =>
+          accountId === key.accountId && modelId === key.modelId && workspaceId === key.workspaceId,
+      );
+      if (line) line.unknownUsage += attempts;
+      else lines.push({ ...key, ...sumUsage([]), unknownUsage: attempts });
+    }
+    return lines;
+  }
+
+  /**
+   * Attempts the capacity engine counted without a usage record behind them: the process died before
+   * billing heard of the request, or an operator closed its hold. Nothing was earned with them.
+   */
+  private unrecorded(
+    db: Reader,
+    accountIds: readonly string[] | null,
+    from: Date,
+    to: Date,
+  ): Promise<Unrecorded[]> {
+    return db.$queryRaw<Unrecorded[]>`
+      SELECT e.account_id AS "accountId", e.model_id AS "modelId", e.workspace_id AS "workspaceId",
+             COUNT(*)::int AS attempts
+      FROM supply_usage_events e
+      WHERE ${COUNTED} AND e.occurred_at >= ${from} AND e.occurred_at < ${to}
+        ${eventsOf(accountIds)} AND ${RECORDED_AT} IS NULL
+      GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`;
+  }
+
+  /** Every known reason why these figures and those of the capacity engine differ. */
+  async capacityComparison(
+    db: Reader,
+    accountIds: readonly string[] | null,
+    from: Date,
+    to: Date,
+  ): Promise<SupplyCapacityComparisonDto> {
+    const only = accountIds
+      ? Prisma.sql`AND a.supply_account_id = ANY(${[...accountIds]})`
+      : Prisma.empty;
+    const [row] = await db.$queryRaw<SupplyCapacityComparisonDto[]>`
+      WITH counted AS (
+        SELECT e.request_id, e.upper_bound, ${RECORDED_AT} AS recorded_at,
+               e.input_tokens + e.cached_input_tokens + e.cache_write_tokens + e.output_tokens AS tokens
+        FROM supply_usage_events e
+        WHERE ${COUNTED} AND e.occurred_at >= ${from} AND e.occurred_at < ${to} ${eventsOf(accountIds)}
+      ),
+      recorded AS (
+        SELECT u.request_id, a.supply_account_id AS account_id
+        FROM usage_attempts a JOIN usage_records u ON u.id = a.usage_record_id
+        WHERE a.supply_account_id IS NOT NULL ${only} AND u.created_at >= ${from} AND u.created_at < ${to}
+        GROUP BY 1, 2
+      )
+      SELECT
+        (SELECT COUNT(*) FROM counted WHERE recorded_at IS NULL)::int AS "unrecordedAttempts",
+        (SELECT COALESCE(SUM(tokens), 0) FROM counted
+          WHERE recorded_at IS NULL AND NOT upper_bound)::text AS "unrecordedTokens",
+        (SELECT COUNT(*) FROM counted WHERE upper_bound)::int AS "upperBoundAttempts",
+        (SELECT COUNT(*) FROM reservations r
+          WHERE r.status = 'RECONCILE' AND r.request_id IN (
+            SELECT request_id FROM counted UNION SELECT request_id FROM recorded))::int AS "parkedHolds",
+        (SELECT COUNT(DISTINCT e.reservation_id)
+          FROM supply_usage_events e JOIN supply_capacity_reservations r ON r.id = e.reservation_id
+          WHERE r.state_reason = 'RESOLVED_BY_OPERATOR'
+            AND e.occurred_at >= ${from} AND e.occurred_at < ${to} ${eventsOf(accountIds)}
+        )::int AS "operatorCorrections",
+        ((SELECT COUNT(*) FROM counted WHERE recorded_at < ${from} OR recorded_at >= ${to})
+          + (SELECT COUNT(*) FROM recorded r JOIN supply_usage_events e
+               ON e.request_id = r.request_id AND e.account_id = r.account_id
+              WHERE ${COUNTED} AND (e.occurred_at < ${from} OR e.occurred_at >= ${to})))::int
+          AS "acrossRangeEdge"`;
+    if (!row) throw new Error('an aggregate without a row');
+    return row;
   }
 }
+
+const eventsOf = (accountIds: readonly string[] | null) =>
+  accountIds ? Prisma.sql`AND e.account_id = ANY(${[...accountIds]})` : Prisma.empty;

@@ -42,7 +42,7 @@ export class AdminPlansController {
   @Post('plans')
   async create(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(planInputSchema)) body: PlanInput,
+    @Body(new OperatorTextPipe(planInputSchema)) body: PlanInput,
   ) {
     return { data: await this.plans.create(asSession(principal), body) };
   }
@@ -52,7 +52,7 @@ export class AdminPlansController {
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(planInputSchema)) body: PlanInput,
+    @Body(new OperatorTextPipe(planInputSchema)) body: PlanInput,
   ) {
     return { data: await this.plans.update(asSession(principal), id, body) };
   }

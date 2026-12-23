@@ -28,6 +28,21 @@ afterAll(async () => {
   await h.close();
 });
 
+const plan = (over: object = {}) => ({
+  name: 'Team',
+  description: '',
+  monthlyPrice: '12',
+  annualPrice: null,
+  seatCount: 1,
+  allowancePerSeat: '1',
+  allowedModels: null,
+  tools: [],
+  rateLimits: [],
+  renewalRule: 'MANUAL',
+  apiCreditGrant: '0',
+  ...over,
+});
+
 it('refuses a key in every free text, naming the field and never the text', async () => {
   const base = { amount: '1', reason: KEY, idempotencyKey: id('key') };
   const payment = await h.payments.create(session(ws), {
@@ -61,9 +76,18 @@ it('refuses a key in every free text, naming the field and never the text', asyn
       ['POST', '/api/admin/pricing/withdraw', { ...list, note: KEY }, 'note'],
       ['POST', '/api/admin/subscriptions/x/cancel', { reason: KEY }, 'reason'],
     ];
+  for (const [field, over] of [
+    ['name', { name: KEY }],
+    ['description', { description: KEY }],
+    ['allowedModels.0', { allowedModels: [KEY] }],
+  ] as const) {
+    requests.push(['POST', '/api/admin/plans', { ...plan(), ...over }, field]);
+    requests.push(['PUT', '/api/admin/plans/x', { ...plan(), ...over }, field]);
+  }
   const before = [
     await h.prisma.ledgerTransaction.count(),
     await h.prisma.priceVersion.count(),
+    await h.prisma.plan.count(),
     h.fakes.audits.length,
   ];
   for (const [method, path, body, field] of requests) {
@@ -75,6 +99,7 @@ it('refuses a key in every free text, naming the field and never the text', asyn
   expect([
     await h.prisma.ledgerTransaction.count(),
     await h.prisma.priceVersion.count(),
+    await h.prisma.plan.count(),
     h.fakes.audits.length,
   ]).toEqual(before);
 });
@@ -98,5 +123,26 @@ it('accepts account numbers and payment references', async () => {
       idempotencyKey: id('key'),
     });
     expect(status, `${reason}: ${body}`).toBe(201);
+  }
+});
+
+it('accepts the names of plans and models', async () => {
+  const allowedModels = [
+    'claude-3-5-sonnet-20241022',
+    'meta-llama/Llama-3.3-70B-Instruct-Turbo',
+    modelId,
+  ];
+  for (const [name, description] of [
+    ['Basic subscription', 'Basic subscription renewal, 12 months'],
+    ['پلن پایه ۲۰۲۶', 'Key: 25 seats. Token: 12345 (bank slip)'],
+  ]) {
+    const { status, body } = await call(
+      h,
+      operator,
+      'POST',
+      '/api/admin/plans',
+      plan({ name, description, allowedModels }),
+    );
+    expect(status, `${name}: ${body}`).toBe(201);
   }
 });

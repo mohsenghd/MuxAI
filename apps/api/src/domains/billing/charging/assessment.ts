@@ -65,6 +65,19 @@ function validUsage(usage: NormalizedUsage | null): NormalizedUsage | null {
   }
 }
 
+/**
+ * Refused before any answer: nobody is billed for that unless the supplier reports usage for it.
+ * What the gateway notes as usage then is an estimate of the capacity taken, not of work done.
+ * An answer that broke off has a first byte, and a silent supplier (timeout) refused nothing.
+ */
+const isRefusedFreeOfCharge = ({ result, firstByteMs, usage }: RouteAttempt): boolean => {
+  const source = usage === null ? null : validUsage(usage)?.source;
+  return (
+    (result === 'rate_limited' && (source === 'estimated' || source === 'unknown')) ||
+    (result === 'error' && source === 'estimated' && firstByteMs === null)
+  );
+};
+
 function costOfAttempt(attempt: RouteAttempt): { cost: NanoUsd | null; estimated: boolean } {
   if (!attempt.reachedProvider) return { cost: 0n, estimated: false };
   const usage = validUsage(attempt.usage);
@@ -103,7 +116,7 @@ function costOfFixedAttempt(attempt: RouteAttempt): { cost: NanoUsd | null; esti
   return costOfAttempt({ ...attempt, landedUnitCosts: complete });
 }
 
-/** Usage at the planning rate; `null` when either is not known. */
+/** Usage at the planning rate, that of a refusal included: it took capacity. `null` = not known. */
 function allocatedCost(attempt: RouteAttempt): NanoUsd | null {
   if (!attempt.planningUnitCosts) return null;
   return costOfAttempt({ ...attempt, landedUnitCosts: attempt.planningUnitCosts }).cost;
@@ -119,7 +132,11 @@ export function assess(input: Omit<SettleInput, 'reservationId'>, prices: UnitPr
   let known = 0n;
   for (const attempt of input.attempts) {
     const fixed = attempt.costBasis === 'FIXED_CAPACITY';
-    const { cost, estimated } = fixed ? costOfFixedAttempt(attempt) : costOfAttempt(attempt);
+    const { cost, estimated } = isRefusedFreeOfCharge(attempt)
+      ? { cost: 0n, estimated: false }
+      : fixed
+        ? costOfFixedAttempt(attempt)
+        : costOfAttempt(attempt);
     if (cost === null) reasons.add('SUPPLIER_COST_UNKNOWN');
     else known += cost;
     if (estimated) reasons.add('SUPPLIER_COST_ESTIMATED');

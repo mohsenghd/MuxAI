@@ -196,13 +196,19 @@ describe('Test 11: the running product', () => {
 
     // The first account is now expected to be used 0.01 %: $20 per 1M tokens.
     await card(first.id, first.termId, 1);
-    const own = (accountId: string) =>
-      ok<SupplyMarginBreachesDto>('GET', `/margin/breaches?accountId=${accountId}`);
-    expect((await own(first.id)).breaches).toMatchObject([
+    // Other suites of this database may have priced further models of the provider.
+    const ofModel = <T extends { modelId: string }>(found: T[]) =>
+      found.filter(({ modelId }) => modelId === MODEL);
+    const own = async (accountId: string) =>
+      ofModel(
+        (await ok<SupplyMarginBreachesDto>('GET', `/margin/breaches?accountId=${accountId}`))
+          .breaches,
+      );
+    expect(await own(first.id)).toMatchObject([
       { accountId: first.id, modelId: MODEL, agreementId, supplierId },
     ]);
-    expect((await own(second.id)).breaches).toEqual([]);
-    expect(events).toMatchObject([{ accountId: first.id, modelId: MODEL }]);
+    expect(await own(second.id)).toEqual([]);
+    expect(ofModel(events)).toMatchObject([{ accountId: first.id, modelId: MODEL }]);
     expect(await servedBy(4)).toEqual(new Set([second.id]));
 
     // With both in breach nothing is sold at a loss, and the customer learns no reason.

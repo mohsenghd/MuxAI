@@ -47,7 +47,7 @@ export class BillingService implements BillingPort {
       return await inTransaction(this.prisma.client, async (tx) => {
         const { wallets, wallet } = await this.ledger.lockWallet(tx, workspaceId);
         const existing = await tx.reservation.findUnique({ where: { requestId: input.requestId } });
-        if (existing) return this.quotes.repeated(existing, prepared, 'WALLET');
+        if (existing) return this.quotes.repeated(tx, existing, prepared, 'WALLET');
 
         assertOpen(wallets);
         await this.credits.expireLots(tx, wallets, workspaceId, now);

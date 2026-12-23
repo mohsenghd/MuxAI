@@ -9,7 +9,6 @@ import {
   type BillingPort,
   type SessionPrincipal,
 } from '@muxai/contracts';
-import type { BillingSettings } from '@muxai/database';
 import { ReconciliationService } from '../../src/domains/billing/ledger/reconciliation.service.ts';
 import { PaymentsService } from '../../src/domains/billing/payments/payments.service.ts';
 import { PricingService } from '../../src/domains/billing/pricing/pricing.service.ts';
@@ -26,17 +25,17 @@ import {
 } from '../identity/helpers.ts';
 import { FactoredOperator, fingerprint } from '../supply/adversarial/second-factor.ts';
 import { attempt, authorizeInput, cents, DOLLAR_PRICES, providerUsage, usd } from './harness.ts';
+import { keepSharedState } from './shared-state.ts';
 
 type Request = [method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: object];
 type Actors = { operator: SessionPrincipal; reseller: SessionPrincipal };
 let t: TestApp;
 let modelId: string;
-/** Shared by all test files of the database: put back at the end. */
-let settings: BillingSettings | null;
+let restoreSharedState: () => Promise<void>;
 const service = <T>(type: new (...args: never[]) => T): T => t.app.get<T>(type);
 beforeAll(async () => {
   t = await startTestApp();
-  settings = await t.db.billingSettings.findUnique({ where: { id: 'default' } });
+  restoreSharedState = await keepSharedState(t.db);
 });
 beforeEach(async () => {
   t.clock.reset();
@@ -44,9 +43,8 @@ beforeEach(async () => {
   await service(PricingService).publishPublicPrice(null, { modelId, prices: DOLLAR_PRICES });
 });
 afterAll(async () => {
+  await restoreSharedState();
   expect(await service(ReconciliationService).findDifferences()).toEqual([]);
-  await t.db.billingSettings.deleteMany();
-  if (settings) await t.db.billingSettings.create({ data: settings });
   await t.app.close();
 });
 

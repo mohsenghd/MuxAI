@@ -19,6 +19,7 @@ import { PaymentsService } from '../../../src/domains/billing/payments/payments.
 import { PricingService } from '../../../src/domains/billing/pricing/pricing.service.ts';
 import { PROOF_TTL_MS } from '../../../src/domains/identity/auth/second-factor.service.ts';
 import { DOLLAR_PRICES, spend, type Harness } from '../../billing/harness.ts';
+import { keepSharedState } from '../../billing/shared-state.ts';
 import { createUser, createWorkspaceWith } from '../../identity/helpers.ts';
 import {
   activeAccount,
@@ -32,8 +33,10 @@ const SETTINGS = '/api/admin/billing/settings';
 let i: Inventory;
 let admin: SessionPrincipal;
 let account: SupplyAccountDto;
+let restoreSharedState: () => Promise<void>;
 beforeAll(async () => {
   i = await startInventory({ realCosts: true });
+  restoreSharedState = await keepSharedState(i.t.db);
   const user = await createUser(i.t);
   admin = {
     kind: 'session',
@@ -47,6 +50,7 @@ beforeAll(async () => {
   account = await activeAccount(i, (await approved(i)).id);
 });
 afterAll(async () => {
+  await restoreSharedState();
   expect(await i.t.app.get(ReconciliationService).findDifferences()).toEqual([]);
   await i.t.app.close();
 });
