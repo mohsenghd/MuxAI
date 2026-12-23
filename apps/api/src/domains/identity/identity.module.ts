@@ -32,6 +32,9 @@ import {
 import { DeletionService } from './deletion/deletion.service.ts';
 import { InvitationService } from './invitations/invitation.service.ts';
 import { IdentityPurgeJob } from './jobs/purge.job.ts';
+import { SendMailJob } from './jobs/send-mail.job.ts';
+import { mailPortProvider } from './mail/mail-drivers.ts';
+import { MailQueue } from './mail/mail-queue.ts';
 import { NotificationController } from './notifications/notification.controller.ts';
 import { NotificationService } from './notifications/notification.service.ts';
 import { IdentityProvisioningService } from './provisioning/identity-provisioning.service.ts';
@@ -84,6 +87,9 @@ import { WorkspaceService } from './workspaces/workspace.service.ts';
     AccessRequestService,
     DeletionService,
     IdentityPurgeJob,
+    mailPortProvider,
+    MailQueue,
+    SendMailJob,
     IdentityProvisioningService,
     { provide: PrincipalResolver, useClass: IdentityPrincipalResolver },
     { provide: DIRECTORY_PORT, useClass: DirectoryService },

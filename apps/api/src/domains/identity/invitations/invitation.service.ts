@@ -8,6 +8,7 @@ import {
   type CreatedInvitation,
   type InvitationDto,
   type InvitationPreview,
+  type MailDelivery,
   type MeResponse,
   type PageQuery,
   type SessionPrincipal,
@@ -24,11 +25,15 @@ import type { ClientInfo } from '../auth/client-info.ts';
 import { OneTimeLinks } from '../auth/one-time-links.ts';
 import { PasswordService } from '../auth/password.service.ts';
 import { isUniqueViolation, lockWorkspace } from '../database.ts';
+import { MailQueue } from '../mail/mail-queue.ts';
 
 export const INVITATION_TTL_MS = 7 * 24 * 3_600_000;
 
 const WITH_INVITER = { invitedBy: { select: { name: true } } } satisfies Prisma.InvitationInclude;
 type InvitationRow = Prisma.InvitationGetPayload<{ include: typeof WITH_INVITER }>;
+
+/** `nonce` exists only when the link is sent by mail. */
+type NewToken = { token: string; tokenHash: string; nonce?: string };
 
 const OPEN = { acceptedAt: null, revokedAt: null } as const;
 
@@ -41,6 +46,7 @@ export class InvitationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly links: OneTimeLinks,
+    private readonly mails: MailQueue,
     private readonly audit: AuditService,
     private readonly limiter: AttemptLimiter,
     private readonly passwords: PasswordService,
@@ -55,7 +61,8 @@ export class InvitationService {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: query.limit + 1,
     });
-    return toPage(rows, query.limit, (r) => r.createdAt, (row) => this.toDto(row));
+    const mails = await this.mailsOf(rows);
+    return toPage(rows, query.limit, (r) => r.createdAt, (row) => this.toDto(row, mails.get(row.id)));
   }
 
   async listOpen(workspaceId: string): Promise<InvitationDto[]> {
@@ -64,7 +71,28 @@ export class InvitationService {
       include: WITH_INVITER,
       orderBy: { createdAt: 'desc' },
     });
-    return rows.map((row) => this.toDto(row));
+    const mails = await this.mailsOf(rows);
+    return rows.map((row) => this.toDto(row, mails.get(row.id)));
+  }
+
+  /**
+   * For a reseller: how the first-admin mail of each customer went. Only customers without any
+   * member are looked at; afterwards invitations are the customer's own business.
+   */
+  async adminMailOfEmptyCustomers(resellerWorkspaceId: string): Promise<Map<string, MailDelivery>> {
+    const result = new Map<string, MailDelivery>();
+    if (!this.mails.enabled) return result;
+    const rows = await this.prisma.client.invitation.findMany({
+      where: { ...OPEN, workspace: { resellerWorkspaceId, memberships: { none: {} } } },
+      include: WITH_INVITER,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const mails = await this.mailsOf(rows);
+    for (const row of rows) {
+      const mail = mails.get(row.id);
+      if (mail) result.set(row.workspaceId, mail);
+    }
+    return result;
   }
 
   async create(
@@ -96,20 +124,20 @@ export class InvitationService {
       where: { workspaceId, email, ...OPEN, expiresAt: { lte: now } },
       data: { revokedAt: now },
     });
-    const { token, tokenHash } = this.links.newToken();
+    const link = this.newToken();
     const row = await tx.invitation.create({
       data: {
         workspaceId,
         email,
         role,
-        tokenHash,
+        tokenHash: link.tokenHash,
         invitedByUserId: principal.userId,
         createdAt: now,
         expiresAt: new Date(now.getTime() + INVITATION_TTL_MS),
       },
       include: WITH_INVITER,
     });
-    return this.deliver(tx, principal, row, token, 'invitation.created');
+    return this.deliver(tx, principal, row, link, 'invitation.created');
   }
 
   /**
@@ -133,21 +161,21 @@ export class InvitationService {
 
   async resend(workspaceId: string, principal: SessionPrincipal, id: string): Promise<CreatedInvitation> {
     return this.prisma.client.$transaction(async (tx) => {
-      const { token, tokenHash } = this.links.newToken();
+      const link = this.newToken();
       const { count } = await tx.invitation.updateMany({
         where: { id, workspaceId, ...OPEN },
-        data: { tokenHash, expiresAt: new Date(this.clock.now().getTime() + INVITATION_TTL_MS) },
+        data: { tokenHash: link.tokenHash, expiresAt: new Date(this.clock.now().getTime() + INVITATION_TTL_MS) },
       });
       const row = await this.findIn(tx, workspaceId, id);
       if (count === 0) throw AppError.conflict('INVITATION_CLOSED', 'The invitation was already accepted or revoked');
       await this.assertNotMember(tx, workspaceId, row.email);
-      return this.deliver(tx, principal, row, token, 'invitation.resent');
+      return this.deliver(tx, principal, row, link, 'invitation.resent');
     });
   }
 
   /** Idempotent for revoked invitations; an accepted one can no longer be revoked. */
   async revoke(workspaceId: string, principal: SessionPrincipal, id: string): Promise<InvitationDto> {
-    return this.prisma.client.$transaction(async (tx) => {
+    const revoked = await this.prisma.client.$transaction(async (tx) => {
       const { count } = await tx.invitation.updateMany({
         where: { id, workspaceId, ...OPEN },
         data: { revokedAt: this.clock.now() },
@@ -155,8 +183,9 @@ export class InvitationService {
       const row = await this.findIn(tx, workspaceId, id);
       if (row.acceptedAt) throw AppError.conflict('INVITATION_CLOSED', 'The invitation was already accepted');
       if (count > 0) await this.record(tx, principal, row, 'invitation.revoked');
-      return this.toDto(row);
+      return row;
     });
+    return this.toDto(revoked, (await this.mailsOf([revoked])).get(id));
   }
 
   async preview(token: string, client: ClientInfo): Promise<InvitationPreview> {
@@ -280,14 +309,37 @@ export class InvitationService {
     return row;
   }
 
+  private newToken(): NewToken {
+    return this.mails.enabled ? this.mails.newToken() : this.links.newToken();
+  }
+
+  private mailsOf(rows: InvitationRow[]): Promise<Map<string, MailDelivery>> {
+    // The latest link of an invitation was issued one lifetime before it expires.
+    const oldest = Math.min(...rows.map((row) => row.expiresAt.getTime())) - INVITATION_TTL_MS;
+    return this.mails.deliveries('INVITATION', rows.map((row) => row.id), new Date(rows.length > 0 ? oldest : 0));
+  }
+
+  /**
+   * With a mail service the link goes to the invited address only: returning it as well would let
+   * the inviter accept in the name of that address. Without one, the inviter passes it on.
+   */
   private async deliver(
     tx: Prisma.TransactionClient,
     principal: SessionPrincipal,
     row: InvitationRow,
-    token: string,
+    { token, nonce }: NewToken,
     action: string,
   ): Promise<CreatedInvitation> {
     const inviter = await tx.user.findUniqueOrThrow({ where: { id: principal.userId }, select: { locale: true } });
+    if (nonce !== undefined) {
+      await this.mails.limitInvitation(principal.userId, principal.workspaceId, row.email);
+      const recipient = await tx.user.findUnique({ where: { email: row.email }, select: { locale: true } });
+      const locale = recipient?.locale ?? inviter.locale;
+      const mailId = await this.mails.queue(row.workspaceId, { kind: 'INVITATION', nonce, locale });
+      await this.record(tx, principal, row, action, { mailId });
+      const mail: MailDelivery = { status: 'QUEUED', reason: null, at: this.clock.now().toISOString() };
+      return { invitation: this.toDto(row, mail), inviteUrl: null };
+    }
     const inviteUrl = this.links.url('invite', inviter.locale, token);
     await this.links.recordMail(tx, {
       kind: 'INVITATION',
@@ -306,6 +358,7 @@ export class InvitationService {
     principal: SessionPrincipal,
     row: InvitationRow,
     action: string,
+    extra: Record<string, string> = {},
   ): Promise<void> {
     return this.audit.recordIn(tx, {
       principal,
@@ -313,7 +366,7 @@ export class InvitationService {
       action,
       targetType: 'invitation',
       targetId: row.id,
-      metadata: { email: row.email, role: row.role },
+      metadata: { email: row.email, role: row.role, ...extra },
     });
   }
 
@@ -323,7 +376,7 @@ export class InvitationService {
     return row.expiresAt <= this.clock.now() ? 'EXPIRED' : 'PENDING';
   }
 
-  private toDto(row: InvitationRow): InvitationDto {
+  private toDto(row: InvitationRow, mail: MailDelivery | null = null): InvitationDto {
     return {
       id: row.id,
       email: row.email,
@@ -332,6 +385,7 @@ export class InvitationService {
       createdAt: row.createdAt.toISOString(),
       expiresAt: row.expiresAt.toISOString(),
       invitedByName: row.invitedBy?.name ?? null,
+      mail,
     };
   }
 }

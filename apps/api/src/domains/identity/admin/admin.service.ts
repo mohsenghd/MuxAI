@@ -3,6 +3,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   AppError,
+  CLOCK,
   EVENT_BUS,
   type AdminCreatedWorkspace,
   type AdminCreateWorkspaceRequest,
@@ -12,8 +13,10 @@ import {
   type AdminWorkspaceDto,
   type AdminWorkspacesQuery,
   type ApiPage,
+  type Clock,
   type CreatedInvitation,
   type EventBus,
+  type MailDelivery,
   type SessionPrincipal,
 } from '@muxai/contracts';
 import type { Prisma } from '@muxai/database';
@@ -23,6 +26,7 @@ import { AuditService } from '../audit/audit.service.ts';
 import { lockWorkspace } from '../database.ts';
 import { assertNotDeleted } from '../deletion/deletion.service.ts';
 import { InvitationService } from '../invitations/invitation.service.ts';
+import { MailQueue } from '../mail/mail-queue.ts';
 import { MemberService } from '../workspaces/member.service.ts';
 import { ResellerLinks } from '../workspaces/reseller-links.ts';
 import { ResellerService } from '../workspaces/reseller.service.ts';
@@ -51,7 +55,10 @@ function toWorkspaceDto(row: WorkspaceRow): AdminWorkspaceDto {
   };
 }
 
-function toUserDto(row: UserRow): AdminUserDto {
+/** How long the result of an operator's reset mail stays visible in the list. */
+const RESET_MAIL_VISIBLE_MS = 7 * 24 * 3_600_000;
+
+function toUserDto(row: UserRow, resetMail: MailDelivery | null = null): AdminUserDto {
   return {
     id: row.id,
     email: row.email,
@@ -65,6 +72,7 @@ function toUserDto(row: UserRow): AdminUserDto {
       role: m.role,
       status: m.status,
     })),
+    resetMail,
   };
 }
 
@@ -77,7 +85,9 @@ export class AdminService {
     private readonly members: MemberService,
     private readonly links: ResellerLinks,
     private readonly resellers: ResellerService,
+    private readonly mails: MailQueue,
     @Inject(EVENT_BUS) private readonly events: EventBus,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   async listWorkspaces(query: AdminWorkspacesQuery): Promise<ApiPage<AdminWorkspaceDto>> {
@@ -204,7 +214,8 @@ export class AdminService {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: query.limit + 1,
     });
-    return toPage(rows, query.limit, (r) => r.createdAt, toUserDto);
+    const mails = await this.resetMailsOf(rows);
+    return toPage(rows, query.limit, (r) => r.createdAt, (row) => toUserDto(row, mails.get(row.id)));
   }
 
   async setOperator(principal: SessionPrincipal, userId: string, enabled: boolean): Promise<AdminUserDto> {
@@ -229,7 +240,12 @@ export class AdminService {
       });
     });
     const row = await this.prisma.client.user.findUniqueOrThrow({ where: { id: userId }, include: USER_INCLUDE });
-    return toUserDto(row);
+    return toUserDto(row, (await this.resetMailsOf([row])).get(userId));
+  }
+
+  private resetMailsOf(rows: UserRow[]): Promise<Map<string, MailDelivery>> {
+    const since = new Date(this.clock.now().getTime() - RESET_MAIL_VISIBLE_MS);
+    return this.mails.deliveries('PASSWORD_RESET', rows.map((row) => row.id), since);
   }
 
   private async findWorkspace(id: string): Promise<AdminWorkspaceDto> {

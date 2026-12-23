@@ -1,6 +1,7 @@
 // Single-use links (invitation, password reset) and the development mailbox.
 // Only the SHA-256 of a token is stored with the invitation or reset. The mailbox holds the full
-// link, so it is written in demo mode only. Nothing is ever emailed.
+// link, so it is written in demo mode only, and only when no mail service sends the link
+// (MAIL_DRIVER=none). Sending is in ../mail.
 import { Inject, Injectable } from '@nestjs/common';
 import type { Env } from '@muxai/config';
 import { CLOCK, type ApiPage, type Clock, type DevMailDto, type Locale, type PageQuery } from '@muxai/contracts';
@@ -30,6 +31,7 @@ export class OneTimeLinks {
     return this.env.MUXAI_MODE === 'demo';
   }
 
+  /** For a link that is handed over; mailed links use `MailQueue.newToken`. */
   newToken(): { token: string; tokenHash: string } {
     const token = randomToken();
     return { token, tokenHash: sha256Hex(token) };

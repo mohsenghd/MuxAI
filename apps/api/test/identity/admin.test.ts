@@ -160,6 +160,7 @@ describe('operator and reseller administration', () => {
 
     // Customer data: the list has no members or keys, and the workspace cannot be entered.
     expect(Object.keys((await admin.request('GET', CUSTOMERS)).json().data[0]).sort()).toEqual([
+      'adminMail', // delivery state of the reseller's own invitation, no address
       'createdAt',
       'id',
       'name',

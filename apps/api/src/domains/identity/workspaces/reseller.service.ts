@@ -8,6 +8,7 @@ import {
   type CreatedCustomer,
   type CreatedInvitation,
   type EventBus,
+  type MailDelivery,
   type ResellerCustomerDto,
   type SessionPrincipal,
 } from '@muxai/contracts';
@@ -18,8 +19,8 @@ import { lockWorkspace } from '../database.ts';
 import { assertNotDeleted } from '../deletion/deletion.service.ts';
 import { InvitationService } from '../invitations/invitation.service.ts';
 
-function toCustomerDto(row: Workspace): ResellerCustomerDto {
-  return { id: row.id, name: row.name, status: row.status, createdAt: row.createdAt.toISOString() };
+function toCustomerDto(row: Workspace, adminMail: MailDelivery | null = null): ResellerCustomerDto {
+  return { id: row.id, name: row.name, status: row.status, createdAt: row.createdAt.toISOString(), adminMail };
 }
 
 @Injectable()
@@ -32,11 +33,14 @@ export class ResellerService {
   ) {}
 
   async listCustomers(resellerWorkspaceId: string): Promise<ResellerCustomerDto[]> {
-    const rows = await this.prisma.client.workspace.findMany({
-      where: { resellerWorkspaceId },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    });
-    return rows.map(toCustomerDto);
+    const [rows, mails] = await Promise.all([
+      this.prisma.client.workspace.findMany({
+        where: { resellerWorkspaceId },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+      this.invitations.adminMailOfEmptyCustomers(resellerWorkspaceId),
+    ]);
+    return rows.map((row) => toCustomerDto(row, mails.get(row.id)));
   }
 
   async createCustomer(principal: SessionPrincipal, input: CreateCustomerRequest): Promise<CreatedCustomer> {
@@ -57,7 +61,7 @@ export class ResellerService {
         email: input.adminEmail,
         role: 'ADMIN',
       });
-      return { customer: toCustomerDto(workspace), adminInvitation };
+      return { customer: toCustomerDto(workspace, adminInvitation.invitation.mail), adminInvitation };
     });
     this.events.publish({ type: 'workspace.created', workspaceId: created.customer.id });
     return created;

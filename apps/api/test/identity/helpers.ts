@@ -149,7 +149,8 @@ export function publicPost(t: TestApp, url: string, payload: object, remoteAddre
 }
 
 /** The one-time token in the fragment of an invitation or reset link. */
-export function tokenOf(link: string): string {
+export function tokenOf(link: string | null): string {
+  if (link === null) throw new Error('the link was mailed, not returned');
   const token = new URL(link).hash.replace('#token=', '');
   if (!token) throw new Error('no token in link');
   return token;

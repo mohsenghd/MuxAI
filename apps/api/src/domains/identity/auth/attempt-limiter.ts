@@ -22,6 +22,8 @@ export const ATTEMPT_POLICIES = {
   password_reset_request: { windowMs: 60 * MINUTE, perIp: 20, perSubject: 5 },
   password_reset_confirm: { windowMs: 15 * MINUTE, perIp: 20, perSubject: 10 },
   invitation: { windowMs: 15 * MINUTE, perIp: 60, perSubject: 30 },
+  /** Mails that members cause; here the "ip" is the sending user, see MailQueue.limitInvitation. */
+  invitation_mail: { windowMs: 60 * MINUTE, perIp: 200, perSubject: 5 },
   access_request: { windowMs: 60 * MINUTE, perIp: 10, perSubject: 5 },
 } satisfies Record<string, Policy>;
 export type AttemptKind = keyof typeof ATTEMPT_POLICIES;

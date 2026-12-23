@@ -225,3 +225,11 @@ Implemented with a test (active, revoked, expired to the millisecond, other work
 - `test/identity/create-operator.test.ts` runs the built program, including a live production configuration and an unreachable database.
 - `test/scaffold.test.ts test/identity test/isolation` on a migrations-built database: 21 files, 213 passed, 0 failed.
 - The hidden prompt is tested with a simulated terminal, not yet by hand in a real console.
+
+## ORION report — Outgoing mail (MAIL_DRIVER=smtp), verified against a local SMTP sink only
+
+- `apps/api/src/domains/identity/mail/**` (port, drivers, SMTP_URL parsing, templates, queue) and `jobs/send-mail.job.ts`. Dependency: nodemailer 10.6.8 (MIT-0); 11.x was hours old and would have needed an exemption from the minimum release age.
+- The job holds a random nonce; the token is an HMAC of it under a key derived from API_KEY_PEPPER. Retries 10 s, 1, 5, 15 min (5 attempts), counted in the payload. No schema change: the audit entry that issues a link has a `mailId`, the worker writes `*.mail_sent` / `*.mail_failed` with the same one.
+- With smtp `inviteUrl` and `resetUrl` are null; `InvitationDto.mail`, `AdminUserDto.resetMail` and `ResellerCustomerDto.adminMail` show QUEUED, SENT or FAILED. With none the links are returned as before and these fields are null.
+- Remote smtp:// requires STARTTLS; loopback uses none; URL parameters are refused. Invitation mails: 5 per hour per workspace and address, 200 per hour per sender.
+- `test/scaffold.test.ts test/identity test/isolation` on a migrations-built database: 22 files, 237 passed, 0 failed.

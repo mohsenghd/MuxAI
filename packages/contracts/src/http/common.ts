@@ -41,5 +41,7 @@ export type MuxaiMode = z.infer<typeof modeSchema>;
 export const metaSchema = z.object({
   mode: modeSchema,
   version: z.string(),
+  /** Outgoing mail. With "smtp", invitation and reset links are mailed and never returned. */
+  mail: z.enum(['none', 'smtp']).default('none'),
 });
 export type Meta = z.infer<typeof metaSchema>;

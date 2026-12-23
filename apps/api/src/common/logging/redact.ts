@@ -25,13 +25,18 @@ export const PINO_REDACT_PATHS: string[] = [
 
 const API_KEY_SECRET = /\b(mux_[A-Za-z0-9]+)_[A-Za-z0-9_-]{16,}/g;
 const AUTH_SCHEME = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
-const QUERY_SECRET = /([?&](?:key|api_key|apikey|token|access_token|secret|password)=)[^&\s"'\\]+/gi;
+/** `#token=` is the fragment of an invitation or reset link. */
+const QUERY_SECRET = /([?&#](?:key|api_key|apikey|token|access_token|secret|password)=)[^&\s"'\\]+/gi;
 
-/** Remove API key secrets, authorization values and secret query parameters from free text. */
+/** Login part of a URL, e.g. of DATABASE_URL or SMTP_URL. */
+const URL_LOGIN = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@"']+@/gi;
+
+/** Remove API key secrets, authorization values, URL logins and secret URL parameters from free text. */
 export function redactText(text: string): string {
   return text
     .replace(API_KEY_SECRET, `$1_${REDACTED}`)
     .replace(AUTH_SCHEME, `$1 ${REDACTED}`)
+    .replace(URL_LOGIN, `$1${REDACTED}@`)
     .replace(QUERY_SECRET, `$1${REDACTED}`);
 }
 

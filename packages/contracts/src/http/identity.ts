@@ -90,8 +90,9 @@
 //   GET    /api/dev/mailbox                            page of DevMailDto. An operator sees every
 //          message; a workspace ADMIN only those they triggered in the active workspace.
 //
-// NO EMAIL IS EVER SENT. MuxAI has no email service: invitation and reset links must be passed on
-// by the person who receives them in the response. The UI must not say "email sent".
+// MAIL. With MAIL_DRIVER=none (default) nothing is sent: `inviteUrl` and `resetUrl` hold the link and
+// the person who gets it passes it on; the UI must not say "email sent". With MAIL_DRIVER=smtp both
+// are null, the link goes to the recipient only, and `mail` tells how the delivery went.
 //
 // Error codes
 //   400 VALIDATION_ERROR, EXPIRY_IN_PAST, OWNER_NOT_A_MEMBER,
@@ -226,9 +227,10 @@ export const passwordResetRequestedSchema = z.object({
   ok: z.literal(true),
   /**
    * Where a link would appear; depends on the server mode only. `dev_mailbox` (demo): an operator
-   * can open it there. `none` (live): nothing is delivered; ask an operator for a reset link.
+   * can open it there. `mail`: if the account exists, a link is on its way to the address. `none`:
+   * nothing is delivered; ask an operator for a reset link.
    */
-  delivery: z.enum(['dev_mailbox', 'none']),
+  delivery: z.enum(['dev_mailbox', 'mail', 'none']),
 });
 export type PasswordResetRequested = z.infer<typeof passwordResetRequestedSchema>;
 
@@ -284,6 +286,20 @@ export const updateMemberRequestSchema = z.object({
 export type UpdateMemberRequest = z.infer<typeof updateMemberRequestSchema>;
 
 // ---------- Invitations ----------
+/** Delivery of the latest mailed link. */
+export const mailDeliverySchema = z.object({
+  /** SENT: the mail server accepted the message; whether it reached the inbox is not known. */
+  status: z.enum(['QUEUED', 'SENT', 'FAILED']),
+  /**
+   * Only with FAILED. RECIPIENT_REJECTED: check the address. SERVER_UNAVAILABLE: every attempt
+   * failed. NOT_PROCESSED: no result after an hour; it may still arrive later.
+   */
+  reason: z.enum(['RECIPIENT_REJECTED', 'SERVER_UNAVAILABLE', 'NOT_PROCESSED']).nullable(),
+  /** Time of the result, or of the request while there is none. */
+  at: isoDateTime,
+});
+export type MailDelivery = z.infer<typeof mailDeliverySchema>;
+
 export const invitationDtoSchema = z.object({
   id: z.string(),
   email: z.string(),
@@ -292,6 +308,8 @@ export const invitationDtoSchema = z.object({
   createdAt: isoDateTime,
   expiresAt: isoDateTime,
   invitedByName: z.string().nullable(),
+  /** null: the link was handed over, not mailed. After FAILED, resend or correct the address. */
+  mail: mailDeliverySchema.nullable().default(null),
 });
 export type InvitationDto = z.infer<typeof invitationDtoSchema>;
 
@@ -304,10 +322,11 @@ export type CreateInvitationRequest = z.infer<typeof createInvitationRequestSche
 export const createdInvitationSchema = z.object({
   invitation: invitationDtoSchema,
   /**
-   * The single-use link, returned exactly once. No email is sent: show it with a copy button and
-   * say that the admin has to pass it on. If it is lost, resend to get a new one.
+   * The single-use link, returned exactly once: show it with a copy button and say that the admin
+   * has to pass it on. If it is lost, resend to get a new one. null: it is sent by mail instead
+   * and nobody but the recipient sees it.
    */
-  inviteUrl: z.string(),
+  inviteUrl: z.string().nullable(),
 });
 export type CreatedInvitation = z.infer<typeof createdInvitationSchema>;
 
@@ -390,6 +409,8 @@ export const resellerCustomerDtoSchema = z.object({
   name: z.string(),
   status: memberStatusSchema,
   createdAt: isoDateTime,
+  /** Mail of the first-admin invitation, while nobody has joined the customer. */
+  adminMail: mailDeliverySchema.nullable().default(null),
 });
 export type ResellerCustomerDto = z.infer<typeof resellerCustomerDtoSchema>;
 
@@ -478,11 +499,16 @@ export const adminUserDtoSchema = z.object({
       status: memberStatusSchema,
     }),
   ),
+  /** Latest reset link an operator had mailed in the last 7 days. */
+  resetMail: mailDeliverySchema.nullable().default(null),
 });
 export type AdminUserDto = z.infer<typeof adminUserDtoSchema>;
 
-/** Single-use link, returned exactly once and valid for one hour. The operator passes it on. */
-export const createdPasswordResetSchema = z.object({ resetUrl: z.string(), expiresAt: isoDateTime });
+/**
+ * Single-use link, returned exactly once and valid for one hour. The operator passes it on.
+ * null: it is mailed to the account's address instead; see `AdminUserDto.resetMail`.
+ */
+export const createdPasswordResetSchema = z.object({ resetUrl: z.string().nullable(), expiresAt: isoDateTime });
 export type CreatedPasswordReset = z.infer<typeof createdPasswordResetSchema>;
 
 // ---------- Data deletion ----------

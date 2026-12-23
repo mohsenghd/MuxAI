@@ -3,6 +3,8 @@ import type { Env } from '@muxai/config';
 
 const PLACEHOLDER = /change.?me|example|placeholder|password|passwd|secret|default|insecure|dummy|test|dev.?key/i;
 const WEAK_DB_PASSWORDS = new Set(['', 'muxai', 'postgres', 'admin', 'root']);
+/** Narrower than PLACEHOLDER: a provider's random key may contain such a word by chance. */
+const PLACEHOLDER_LOGIN = /change.?me|placeholder|your.?password|^(password|secret|test)$/i;
 const KEY_BYTES = 32;
 
 /** True when the text is one short unit repeated, e.g. "abcabcabc" or "0000". */
@@ -46,6 +48,15 @@ export function productionProblems(env: Env): string[] {
   }
   if (databasePassword !== null && (WEAK_DB_PASSWORDS.has(databasePassword) || PLACEHOLDER.test(databasePassword))) {
     problems.push('DATABASE_URL has no password, or a weak or placeholder one');
+  }
+  // An smtp:// URL needs no check here: the driver refuses to log in without STARTTLS.
+  if (env.MAIL_DRIVER === 'smtp') {
+    try {
+      const password = decodeURIComponent(new URL(env.SMTP_URL ?? '').password);
+      if (PLACEHOLDER_LOGIN.test(password)) problems.push('SMTP_URL has a placeholder password');
+    } catch {
+      problems.push('SMTP_URL is not a valid URL');
+    }
   }
   for (const name of ['WEB_ORIGIN', 'API_PUBLIC_URL'] as const) {
     // Plain http stays possible on this machine only, e.g. the local compose stack.

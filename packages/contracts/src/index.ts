@@ -19,6 +19,7 @@
 // 0.1.8  DirectoryPort.isApiKeyActive (batch items re-check their key before they start).
 // 0.1.9  CanonicalEmbeddingResult.charged; usdAmountInputSchema / positiveUsdAmountInputSchema (one
 //        request schema for typed money: 1 to 9 fraction digits, normalised to the wire form).
+// 0.1.10 Meta.mail ('none' | 'smtp', default 'none'): the web app words link dialogs by it.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

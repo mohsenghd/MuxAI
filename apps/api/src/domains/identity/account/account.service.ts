@@ -24,6 +24,7 @@ import type { ClientInfo } from '../auth/client-info.ts';
 import { OneTimeLinks } from '../auth/one-time-links.ts';
 import { PasswordService } from '../auth/password.service.ts';
 import { SessionService } from '../auth/session.service.ts';
+import { MailQueue } from '../mail/mail-queue.ts';
 
 export const RESET_TTL_MS = 3_600_000;
 
@@ -42,6 +43,7 @@ export class AccountService implements OnModuleDestroy {
     private readonly passwords: PasswordService,
     private readonly limiter: AttemptLimiter,
     private readonly links: OneTimeLinks,
+    private readonly mails: MailQueue,
     private readonly audit: AuditService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -104,27 +106,30 @@ export class AccountService implements OnModuleDestroy {
 
   /**
    * The link is created after the response is on its way, so neither content nor timing tells
-   * whether the account exists. In live mode no channel could deliver it, so none is created;
-   * operators issue links with `createResetLink`.
+   * whether the account exists. Without a mail service or the demo mailbox nothing could deliver
+   * it, so none is created; operators issue links with `createResetLink`.
    */
   async requestReset(email: string, client: ClientInfo): Promise<PasswordResetRequested> {
     await this.limiter.consume('password_reset_request', client.ip, email);
-    if (!this.links.mailboxEnabled) return { ok: true, delivery: 'none' };
+    if (!this.mails.enabled && !this.links.mailboxEnabled) return { ok: true, delivery: 'none' };
     const work: Promise<void> = this.issueForEmail(email)
       .catch((error: unknown) => this.logger.error(`password reset failed: ${describeError(error)}`))
       .finally(() => this.pending.delete(work));
     this.pending.add(work);
-    return { ok: true, delivery: 'dev_mailbox' };
+    return { ok: true, delivery: this.mails.enabled ? 'mail' : 'dev_mailbox' };
   }
 
-  /** Operator only. */
+  /**
+   * Operator only. With a mail service the link goes to the account's address and not to the
+   * operator: whoever holds it can take over the account.
+   */
   async createResetLink(principal: SessionPrincipal, userId: string): Promise<CreatedPasswordReset> {
     return this.prisma.client.$transaction(async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId } });
       if (!user) throw AppError.notFound('User not found');
       if (user.status !== 'ACTIVE') throw AppError.conflict('USER_NOT_ACTIVE', 'The user is not active');
-      const link = await this.issue(tx, user, principal);
-      await this.record(tx, principal, 'auth.password_reset_issued', 'user', userId);
+      const { mailId, ...link } = await this.issue(tx, user, principal);
+      await this.record(tx, principal, 'auth.password_reset_issued', 'user', userId, mailId ? { mailId } : undefined);
       return link;
     });
   }
@@ -172,11 +177,16 @@ export class AccountService implements OnModuleDestroy {
     tx: Prisma.TransactionClient,
     user: User,
     operator: SessionPrincipal | null,
-  ): Promise<CreatedPasswordReset> {
-    const { token, tokenHash } = this.links.newToken();
+  ): Promise<CreatedPasswordReset & { mailId?: string }> {
+    const mail = this.mails.enabled ? this.mails.newToken() : null;
+    const { token, tokenHash } = mail ?? this.links.newToken();
     const now = this.clock.now();
     const expiresAt = new Date(now.getTime() + RESET_TTL_MS);
     await tx.passwordResetToken.create({ data: { userId: user.id, tokenHash, createdAt: now, expiresAt } });
+    if (mail) {
+      const mailId = await this.mails.queue(null, { kind: 'PASSWORD_RESET', nonce: mail.nonce, locale: user.locale });
+      return { resetUrl: null, expiresAt: expiresAt.toISOString(), mailId };
+    }
     const resetUrl = this.links.url('reset-password', user.locale, token);
     // No workspace context: only an operator can read reset links in the mailbox.
     await this.links.recordMail(tx, {
@@ -208,8 +218,9 @@ export class AccountService implements OnModuleDestroy {
     action: string,
     targetType: string,
     targetId: string,
+    metadata?: Record<string, string>,
   ): Promise<void> {
     // Account actions belong to the person, not to the workspace that happens to be active.
-    return this.audit.recordIn(tx, { principal, workspaceId: null, action, targetType, targetId });
+    return this.audit.recordIn(tx, { principal, workspaceId: null, action, targetType, targetId, ...(metadata ? { metadata } : {}) });
   }
 }

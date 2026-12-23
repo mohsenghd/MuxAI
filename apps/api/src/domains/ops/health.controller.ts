@@ -46,6 +46,8 @@ export class HealthController {
   @Get('api/meta')
   meta(): { data: Meta & { zero: string } } {
     // `zero` proves the shared money formatter is importable at runtime (gate G1).
-    return { data: { mode: this.env.MUXAI_MODE, version: API_VERSION, zero: formatNanoUsd(0n) } };
+    return {
+      data: { mode: this.env.MUXAI_MODE, version: API_VERSION, mail: this.env.MAIL_DRIVER, zero: formatNanoUsd(0n) },
+    };
   }
 }
