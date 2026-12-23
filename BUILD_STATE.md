@@ -29,7 +29,7 @@ Concise and current. Update after every integration milestone and before context
 
 ## Current phase
 
-Wave 1 — vertical slice. Five engineers running (ORION, TERRA, NOVA, LUNA, ATLAS phase 1). SOL not started yet (waits for chat streaming). See `docs/planning/03-agent-plan.md` §4.
+Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; LUNA and ATLAS finishing Wave 1; SOL on chat + playground. G2 (slice run by ASTRA) waits for ORION's first migration, ATLAS's seed and LUNA's screens.
 
 ## Gates
 
@@ -50,6 +50,7 @@ Wave 1 — vertical slice. Five engineers running (ORION, TERRA, NOVA, LUNA, ATL
 | TERRA (opus) | a2f8fd7a51f0e5163 | Wave 2: subscriptions + EntitlementPort, budgets/caps, credit lots, reseller transfers, refunds/reversals, sweeper + reconciliation, operator pricing endpoints, Tests F G | H0:42 | running (Wave 1 accepted H0:41) |
 | NOVA (opus) | a110756eda10c8b1a | Wave 2: routing engine, circuit breaker, health job, rate limits (Lua), tools/structured output, /v1/embeddings, /v1/messages, provider admin API with encrypted credentials, Tests H I | H0:45 | running (Wave 1 accepted H0:44) |
 | ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Wave 1 phase 1: JobRegistry pg-boss driver, worker entrypoint, start/stop/verify.ps1, ops health, e2e harness, CI, compose | H0:27 | running |
+| SOL (sonnet) | af0582638dc4316ae | studio.prisma, chat backend (SSE, temp chats, attachments), chat UI, playground | H0:46 | running |
 | LUNA (sonnet) | a7d13c003291184d0 | Wave 1: brand, tokens, components, fa/en shell, sign-in, Overview, API Access, Usage & Billing, Admin Payments | H0:24 | running |
 
 ## Architecture decisions (deviations from docs/planning only)
