@@ -2,7 +2,10 @@
 // Usage: node packages/database/scripts/test-db.mjs <name> [--push] [--keep]
 //   <name>  -> database muxai_test_<name> (engineers use their own name)
 //   --push  -> `prisma db push` from the schema files instead of `prisma migrate deploy`
-//              (only before the first migration exists; triggers/CHECKs live in migrations)
+//              and then apply every apps/api/src/domains/*/sql/*.sql file in name order.
+//              Use this until ORION has cut a migration that contains your tables: put the
+//              triggers / CHECK constraints Prisma cannot express in your domain's sql/ folder
+//              (idempotent SQL); ORION copies them verbatim into the migration.
 //   --keep  -> do not drop an existing database first
 // Prints the DATABASE_URL to use (stdout, last line).
 import { spawnSync } from 'node:child_process';
@@ -36,4 +39,25 @@ const url = env.DATABASE_URL.replace(/\/[^/?]+(\?.*)?$/, `/${db}$1`);
 const prismaArgs = args.includes('--push') ? ['db', 'push'] : ['migrate', 'deploy'];
 const prismaBin = path.join(pkgDir, 'node_modules', 'prisma', 'build', 'index.js');
 run(process.execPath, [prismaBin, ...prismaArgs], { cwd: pkgDir, env: { ...process.env, DATABASE_URL: url } });
+if (args.includes('--push')) {
+  const domains = path.join(root, 'apps', 'api', 'src', 'domains');
+  const files = fs.readdirSync(domains).flatMap((d) => {
+    const dir = path.join(domains, d, 'sql');
+    return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().map((f) => path.join(dir, f)) : [];
+  });
+  if (files.length > 0) {
+    const { createRequire } = await import('node:module');
+    const { Client } = createRequire(path.join(root, 'package.json'))('pg');
+    const client = new Client({ connectionString: url });
+    await client.connect();
+    try {
+      for (const file of files) {
+        await client.query(fs.readFileSync(file, 'utf8'));
+        console.error(`applied ${path.relative(root, file)}`);
+      }
+    } finally {
+      await client.end();
+    }
+  }
+}
 console.log(url);

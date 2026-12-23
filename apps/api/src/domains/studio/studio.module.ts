@@ -1,12 +1,15 @@
 // Studio domain module. Register this domain's controllers, providers and port implementations
-// here; no shared file needs editing. Other domains are reached only through ports from
-// @muxai/contracts (export the port providers from this module).
-import { Module } from '@nestjs/common';
+// here; no shared file needs editing. The module is global: other domains inject this domain's
+// ports by token (`@Inject(TOKEN)`) and never import its services or tables.
+import { Global, Module } from '@nestjs/common';
 
+@Global()
 @Module({
   imports: [],
   controllers: [],
-  providers: [],
+  providers: [
+
+  ],
   exports: [],
 })
 export class StudioDomainModule {}

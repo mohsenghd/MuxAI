@@ -3,11 +3,13 @@ import type { FastifyReply } from 'fastify';
 import type { Redis } from 'ioredis';
 import type { Env } from '@muxai/config';
 import { formatNanoUsd, type Health, type Meta } from '@muxai/contracts';
+import { Public } from '../../common/auth/decorators.ts';
 import { PrismaService } from '../../common/prisma.service.ts';
 import { ENV, REDIS } from '../../common/tokens.ts';
 
 export const API_VERSION = '0.1.0';
 
+@Public()
 @Controller()
 export class HealthController {
   constructor(

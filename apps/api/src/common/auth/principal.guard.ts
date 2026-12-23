@@ -1,0 +1,42 @@
+// Global guard: resolves the Principal once per request and enforces the route's AccessRule.
+// Owner: ORION (scaffolded by ASTRA). Default for unannotated routes: any active session.
+import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import type { FastifyRequest } from 'fastify';
+import { AppError, GatewayError } from '@muxai/contracts';
+import { ACCESS_KEY, type AccessRule, type RequestWithPrincipal } from './decorators.ts';
+import { PrincipalResolver } from './principal-resolver.ts';
+
+@Injectable()
+export class PrincipalGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly resolver: PrincipalResolver,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    if (context.getType() !== 'http') return true;
+    const rule = this.reflector.getAllAndOverride<AccessRule | undefined>(ACCESS_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]) ?? { kind: 'session' };
+    if (rule.kind === 'public') return true;
+
+    const request = context.switchToHttp().getRequest<FastifyRequest & RequestWithPrincipal>();
+
+    if (rule.kind === 'api_key') {
+      const principal = await this.resolver.resolveApiKey(request);
+      if (!principal) throw new GatewayError('invalid_api_key', 'Missing, invalid, revoked or expired API key.');
+      request.principal = principal;
+      return true;
+    }
+
+    const principal = await this.resolver.resolveSession(request);
+    if (!principal) throw AppError.unauthenticated();
+    if (rule.operator && !principal.isPlatformOperator) throw AppError.forbidden();
+    if (rule.role === 'ADMIN' && principal.role !== 'ADMIN') throw AppError.forbidden();
+    if (rule.reseller && !principal.workspaceIsReseller) throw AppError.forbidden();
+    request.principal = principal;
+    return true;
+  }
+}

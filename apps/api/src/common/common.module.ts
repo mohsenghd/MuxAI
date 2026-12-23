@@ -3,7 +3,12 @@
 import { Global, Module, type OnModuleDestroy, Inject } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { loadEnv, type Env } from '@muxai/config';
-import { CLOCK } from '@muxai/contracts';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { CLOCK, EVENT_BUS, JOB_REGISTRY, STORAGE_PORT } from '@muxai/contracts';
+import { PrincipalGuard } from './auth/principal.guard.ts';
+import { DenyAllPrincipalResolver, PrincipalResolver } from './auth/principal-resolver.ts';
+import { AppExceptionFilter } from './http/app-exception.filter.ts';
+import { notImplementedPort } from './not-implemented.ts';
 import { PrismaService } from './prisma.service.ts';
 import { SystemClock } from './system-clock.ts';
 import { ENV, PROCESS_ROLE, REDIS, type ProcessRole } from './tokens.ts';
@@ -24,8 +29,16 @@ import { ENV, PROCESS_ROLE, REDIS, type ProcessRole } from './tokens.ts';
     },
     { provide: CLOCK, useClass: SystemClock },
     PrismaService,
+    // Replaced by the identity domain's resolver (cookie session + CSRF, API keys).
+    { provide: PrincipalResolver, useClass: DenyAllPrincipalResolver },
+    { provide: APP_GUARD, useClass: PrincipalGuard },
+    { provide: APP_FILTER, useClass: AppExceptionFilter },
+    // Stubs until their owners register real implementations (ORION: storage, events; ATLAS: jobs).
+    { provide: STORAGE_PORT, useValue: notImplementedPort('StoragePort') },
+    { provide: EVENT_BUS, useValue: notImplementedPort('EventBus') },
+    { provide: JOB_REGISTRY, useValue: notImplementedPort('JobRegistry') },
   ],
-  exports: [ENV, PROCESS_ROLE, REDIS, CLOCK, PrismaService],
+  exports: [ENV, PROCESS_ROLE, REDIS, CLOCK, PrismaService, PrincipalResolver, STORAGE_PORT, EVENT_BUS, JOB_REGISTRY],
 })
 export class CommonModule implements OnModuleDestroy {
   constructor(@Inject(REDIS) private readonly redis: Redis) {}

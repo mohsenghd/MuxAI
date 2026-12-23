@@ -42,3 +42,26 @@ describe('scaffold (gate G1)', () => {
     await prisma.scaffoldProbe.delete({ where: { id: row.id } });
   });
 });
+
+describe('auth seam (gate G1)', () => {
+  it('rejects unauthenticated access to a default-protected route with the error envelope', async () => {
+    const { Controller, Get, Module } = await import('@nestjs/common');
+    @Controller('api/_probe')
+    class ProbeController {
+      @Get()
+      get() {
+        return { data: 'secret' };
+      }
+    }
+    @Module({ imports: [AppModule], controllers: [ProbeController] })
+    class ProbeModule {}
+    const moduleRef = await Test.createTestingModule({ imports: [ProbeModule] }).compile();
+    const probeApp = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    await probeApp.init();
+    await probeApp.getHttpAdapter().getInstance().ready();
+    const res = await probeApp.inject({ method: 'GET', url: '/api/_probe' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual({ error: { code: 'UNAUTHENTICATED', message: 'Authentication required' } });
+    await probeApp.close();
+  });
+});
