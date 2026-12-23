@@ -38,18 +38,31 @@ export async function lockCounters(tx: Tx, scopes: AccountScopes): Promise<void>
     INSERT INTO supply_capacity_scope_states (scope, scope_id)
     SELECT 'ACCOUNT'::supply_quota_scope, ${accountId}
     ON CONFLICT DO NOTHING`;
-  if (quotaGroupIds.length > 0) {
-    await tx.$executeRaw`
-      INSERT INTO supply_capacity_scope_states (scope, scope_id)
-      SELECT 'QUOTA_GROUP'::supply_quota_scope, id FROM unnest(${quotaGroupIds}::text[]) AS t(id) ORDER BY id
-      ON CONFLICT DO NOTHING`;
-  }
+  await createGroupCounters(tx, quotaGroupIds);
   await tx.$queryRaw`
     SELECT scope_id FROM supply_capacity_scope_states
      WHERE (scope = 'ACCOUNT' AND scope_id = ${accountId})
         OR (scope = 'QUOTA_GROUP' AND scope_id = ANY(${quotaGroupIds}))
      ORDER BY scope, scope_id
        FOR UPDATE`;
+}
+
+/** The rows of groups alone, for a decision about a group that comes from no account. */
+export async function lockGroups(tx: Tx, quotaGroupIds: string[]): Promise<void> {
+  await createGroupCounters(tx, quotaGroupIds);
+  await tx.$queryRaw`
+    SELECT scope_id FROM supply_capacity_scope_states
+     WHERE scope = 'QUOTA_GROUP' AND scope_id = ANY(${quotaGroupIds})
+     ORDER BY scope_id
+       FOR UPDATE`;
+}
+
+async function createGroupCounters(tx: Tx, quotaGroupIds: string[]): Promise<void> {
+  if (quotaGroupIds.length === 0) return;
+  await tx.$executeRaw`
+    INSERT INTO supply_capacity_scope_states (scope, scope_id)
+    SELECT 'QUOTA_GROUP'::supply_quota_scope, id FROM unnest(${quotaGroupIds}::text[]) AS t(id) ORDER BY id
+    ON CONFLICT DO NOTHING`;
 }
 
 /**

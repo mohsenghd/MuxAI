@@ -42,6 +42,8 @@ export interface Customer {
   apiKey: string;
   admin: SessionClient;
   member: SessionClient;
+  /** The admin, for calls to the services themselves. */
+  principal: SessionPrincipal;
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -195,9 +197,14 @@ export class World {
       allowanceUnit: 'TOKENS_TOTAL',
       targetUtilizationBps: 8_000,
     });
-    expect(await this.ok<{ ok: boolean }>('POST', `/accounts/${id}/verify`)).toMatchObject({
-      ok: true,
-    });
+    const check = await this.ok<{ ok: boolean; detail: string | null }>(
+      'POST',
+      `/accounts/${id}/verify`,
+    );
+    // Some connections have no free check; then the operator says that the account is ready.
+    if (check.detail === 'connection_check_not_supported')
+      await this.ok('POST', `/accounts/${id}/transition`, { to: 'READY', reason: 'checked' });
+    else expect(check, JSON.stringify(check)).toMatchObject({ ok: true });
     await this.ok('PUT', `/pools/${input.poolId}/members/${id}`, input.member ?? {});
     if (input.activate !== false) await this.activate(id);
     return id;
@@ -271,15 +278,7 @@ export class World {
       isPlatformOperator: false,
       workspaceIsReseller: false,
     };
-    if (options.funded !== false) {
-      const payments = t.app.get(PaymentsService);
-      const payment = await payments.create(principal, {
-        purpose: 'TOPUP',
-        amountToman: '30000000',
-      });
-      await payments.submit(principal, payment.id, `ref-${randomUUID()}`);
-      await payments.approve({ ...principal, isPlatformOperator: true }, payment.id);
-    }
+    if (options.funded !== false) await this.fund({ principal });
     const other = await addMember(t, workspaceId);
     if (options.seats) {
       // Studio is paid by a subscription seat, never by the wallet.
@@ -293,7 +292,15 @@ export class World {
       apiKey: key.secret,
       admin: await login(t, user),
       member: await login(t, other),
+      principal,
     };
+  }
+
+  async fund({ principal }: Pick<Customer, 'principal'>): Promise<void> {
+    const payments = this.t.app.get(PaymentsService);
+    const payment = await payments.create(principal, { purpose: 'TOPUP', amountToman: '30000000' });
+    await payments.submit(principal, payment.id, `ref-${randomUUID()}`);
+    await payments.approve({ ...principal, isPlatformOperator: true }, payment.id);
   }
 
   chat(customer: Pick<Customer, 'apiKey'>, extra: object = {}) {
@@ -318,6 +325,13 @@ export class World {
     const found = accounts.find((account) => account.id === supplierName(accountId));
     if (!found) throw new Error(`the supplier does not know ${accountId}`);
     return found;
+  }
+
+  /** The same for the connections of ordinary metered routes. */
+  async supplierSideOf(...routes: { supplierAccount: string }[]): Promise<{ accepted: number }> {
+    const names = new Set(routes.map((route) => route.supplierAccount));
+    const { accounts } = await this.control.state();
+    return { accepted: accounts.reduce((n, a) => n + (names.has(a.id) ? a.accepted : 0), 0) };
   }
 
   /** Requests the supplier accepted, over all the accounts named. */

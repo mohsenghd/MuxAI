@@ -246,3 +246,42 @@ describe('credentials', () => {
     expect(await storedIn(id)).toContain('supply_accounts.id');
   }, 60_000);
 });
+
+it('a key pasted into a reason or a note is refused, not stored', async () => {
+  const { accounts, agreementId, poolId, supplierId } = await w.supply(customer, 1);
+  const [id = ''] = accounts;
+  const key = 'syn_somebody_0123456789abcdef0123456789abcdef';
+  const expense = {
+    kind: 'VERIFICATION',
+    amount: '1',
+    currency: 'USD',
+    paidAt: at(-0.5),
+    accountId: id,
+    recognition: 'IMMEDIATE',
+  };
+  const texts: [method: 'POST' | 'PATCH', path: string, body: object][] = [
+    [
+      'POST',
+      '/accounts/bulk',
+      { action: 'transition', accountIds: [id], to: 'SUSPENDED', reason: key },
+    ],
+    ['POST', `/accounts/${id}/transition`, { to: 'ACTIVE', reason: key }],
+    ['PATCH', `/suppliers/${supplierId}`, { notes: key }],
+    ['PATCH', `/pools/${poolId}`, { description: key }],
+    ['POST', '/quota-groups', { agreementId, name: 'Another', notes: key }],
+    ['POST', '/expenses', { ...expense, idempotencyKey: `note-${id}`, note: key }],
+    [
+      'POST',
+      '/routing/policies',
+      { scope: 'POOL', scopeId: poolId, strategy: 'ROUND_ROBIN', note: key },
+    ],
+    ['POST', `/agreements/${agreementId}/suspend`, { reason: key }],
+  ];
+  const accepted: string[] = [];
+  for (const [method, path, body] of texts) {
+    const res = await w.raw(method, path, body);
+    if (res.statusCode < 300 && !res.body.includes('"ok":false'))
+      accepted.push(`${method} ${path.replaceAll(/[a-z0-9]{20,}/g, ':id')}`);
+  }
+  expect(accepted).toEqual([]);
+});

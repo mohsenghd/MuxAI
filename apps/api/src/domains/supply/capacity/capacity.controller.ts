@@ -45,7 +45,13 @@ import type {
   SupplyUsageQuery,
   UpdateQuotaDefinition,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import {
+  asSession,
+  CurrentPrincipal,
+  RequireOperator,
+  RequireSecondFactor,
+} from '../../../common/auth/decorators.ts';
+import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { CapacityInvariantsService } from './capacity-invariants.service.ts';
@@ -62,7 +68,6 @@ import {
   snapshotDto,
 } from './capacity.dto.ts';
 import { EnforcementHoldsService } from './enforcement-holds.service.ts';
-import { OperatorTextPipe } from './operator-text.pipe.ts';
 import { QuotaDefinitionsService } from './quota-definitions.service.ts';
 import { SupplierReportsService } from './supplier-reports.service.ts';
 
@@ -84,6 +89,10 @@ function toPage<R extends { id: string }, D>(
   };
 }
 
+/**
+ * Whatever changes how much is served, or what counts against a limit, asks for the second factor.
+ * Placing a hold does not: it only stops, and has to work at once.
+ */
 @RequireOperator()
 @Controller('api/admin/supply')
 export class SupplyCapacityController {
@@ -115,6 +124,7 @@ export class SupplyCapacityController {
     return toPage(rows, query.limit, definitionDto);
   }
 
+  @RequireSecondFactor()
   @Post('quota-definitions')
   async createDefinition(
     @CurrentPrincipal() principal: Principal,
@@ -128,6 +138,7 @@ export class SupplyCapacityController {
     return { data: definitionDto(await this.definitions.get(id)) };
   }
 
+  @RequireSecondFactor()
   @Patch('quota-definitions/:id')
   async updateDefinition(
     @CurrentPrincipal() principal: Principal,
@@ -137,6 +148,7 @@ export class SupplyCapacityController {
     return { data: definitionDto(await this.definitions.update(principal, id, input)) };
   }
 
+  @RequireSecondFactor()
   @Post('quota-definitions/:id/archive')
   @HttpCode(200)
   async archiveDefinition(
@@ -170,6 +182,7 @@ export class SupplyCapacityController {
     return toPage(rows, query.limit, snapshotDto);
   }
 
+  @RequireSecondFactor()
   @Post('accounts/:id/snapshots')
   @HttpCode(200)
   async confirmQuota(
@@ -229,6 +242,7 @@ export class SupplyCapacityController {
     return { data: holdDto(hold) };
   }
 
+  @RequireSecondFactor()
   @Post('holds/:id/lift')
   @HttpCode(200)
   async liftHold(
@@ -275,6 +289,7 @@ export class SupplyCapacityController {
     return toPage(rows, query.limit, reservationDto);
   }
 
+  @RequireSecondFactor()
   @Post('capacity/reservations/:id/resolve')
   @HttpCode(200)
   async resolveReservation(

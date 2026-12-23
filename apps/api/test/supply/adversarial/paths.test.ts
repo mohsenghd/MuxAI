@@ -129,6 +129,58 @@ it('the supplier does not answer in time', async () => {
   await w.retire(poolId);
 }, 60_000);
 
+it('we stop waiting in the middle of an answer: the whole hold counts, the customer pays what arrived', async () => {
+  const HOLD = 4_000;
+  const customer = await w.customer();
+  const { accounts, poolId } = await w.supply(customer, 1, {
+    quota: [{ unit: 'TOKENS_OUTPUT', allowance: '100000' }],
+  });
+  await w.t.db.providerRoute.updateMany({
+    where: { id: SYNTHETIC_MODELS[0]!.routeId },
+    data: { idleTimeoutMs: 500 },
+  });
+  await w.control.faults({ chunkDelayMs: 2_000 });
+  const res = await send(customer, { stream: true, max_tokens: HOLD });
+  const delivered = [...(await res.text()).matchAll(/"content":"[^"]/g)].length;
+  expect(delivered).toBeGreaterThan(0);
+
+  const { workspaceId } = customer;
+  const settled = async () => (await w.t.db.usageRecord.count({ where: { workspaceId } })) === 1;
+  await until('the request is charged', settled);
+  // The supplier may have gone on without us.
+  expect(await w.reservations(accounts)).toMatchObject([
+    { state: 'SETTLED', usageSource: 'ESTIMATED' },
+  ]);
+  const event = await w.t.db.supplyUsageEvent.findFirst({
+    where: { accountId: { in: accounts }, kind: 'USAGE' },
+  });
+  expect(event).toMatchObject({
+    outputTokens: BigInt(HOLD),
+    usageSource: 'ESTIMATED',
+    upperBound: true,
+  });
+  const window = (await w.capacity.availability(accounts)).get(accounts[0]!)?.windows[0];
+  expect(window?.consumed).toBe(BigInt(HOLD));
+
+  // What is known to have arrived is something else, and that is what the customer pays.
+  const attempts = await attemptsOf(customer);
+  expect(attempts).toMatchObject([
+    { result: 'timeout', usage: { outputTokens: delivered, source: 'estimated' } },
+  ]);
+  const record = await w.t.db.usageRecord.findFirstOrThrow({
+    where: { workspaceId },
+    include: { priceVersion: { include: { entries: true } } },
+  });
+  expect(record).toMatchObject({ outputTokens: BigInt(delivered), usageSource: 'ESTIMATED' });
+  const { input, output } = record.priceVersion.entries.find((e) => e.modelId === record.modelId)!;
+  // Prices are per million tokens; the sum is rounded up once.
+  const exact = record.inputTokens * input + BigInt(delivered) * output;
+  expect(record.charged).toBe((exact + 999_999n) / 1_000_000n);
+  expect(record.charged).toBeGreaterThan(0n);
+  await w.expectClosedBooks(customer, accounts);
+  await w.retire(poolId);
+}, 60_000);
+
 it('the supplier cuts the stream, or fails once and another account answers', async () => {
   const customer = await w.customer();
   const first = await w.supply(customer, 2);
@@ -195,6 +247,20 @@ it('the database refuses the charge: the customer still has the answer, and pays
   const jobs = w.t.app.get(GatewayJobsService);
   await Promise.all(Array.from({ length: 5 }, () => jobs.confirmSettlements()));
   expect(await charges(customer)).toBe(1);
+  await w.expectClosedBooks(customer, accounts);
+  await w.retire(poolId);
+});
+
+it('the database refuses the capacity hold: nothing is sent, held, charged or left to explain', async () => {
+  const customer = await w.customer();
+  const { accounts, poolId } = await w.supply(customer, 1);
+  await breaks(CAPACITY, 'INSERT');
+  const res = await send(customer);
+  expect(res.status, await res.text()).toBeGreaterThanOrEqual(500);
+  await healed();
+  expect(await w.accepted(accounts)).toBe(0);
+  expect(await w.reservations(accounts)).toEqual([]);
+  expect(await charges(customer)).toBe(0);
   await w.expectClosedBooks(customer, accounts);
   await w.retire(poolId);
 });

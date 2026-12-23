@@ -9,7 +9,13 @@
 // Lock order: the reservation, then quota definitions by ID, then counters, then enforcement holds.
 // Every transition is one transaction, so a crash leaves either the old state or the new one.
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { AppError, AUDIT_PORT, CLOCK, isCapacitySupplyType } from '@muxai/contracts';
+import {
+  AppError,
+  AUDIT_PORT,
+  CLOCK,
+  isCapacitySupplyType,
+  ROUTABLE_ACCOUNT_STATES,
+} from '@muxai/contracts';
 import type {
   AuditPort,
   CapacityEstimate,
@@ -84,6 +90,9 @@ interface Closing {
   demands: Demand[];
   now: Date;
 }
+
+/** QUOTA_EXHAUSTED and AWAITING_RESET only show the block that `reserve` has decided about. */
+const MAY_SEND: string[] = [...ROUTABLE_ACCOUNT_STATES, 'QUOTA_EXHAUSTED', 'AWAITING_RESET'];
 
 @Injectable()
 export class CapacityReservationsService {
@@ -212,8 +221,11 @@ export class CapacityReservationsService {
   }
 
   /**
-   * One statement decides against the sweeper, and against an enforcement hold placed since the
-   * reservation was taken.
+   * One statement decides against the sweeper, and against an enforcement hold, a suspended
+   * agreement or an account taken out of service since the source was chosen: whatever an operator
+   * stopped before this statement is not used after it.
+   * An account that turned DEGRADED meanwhile may still send: that is a preference of the pool about
+   * quality, answered when the source was chosen, and no limit of what the agreement covers.
    */
   async markDispatched(reservationId: string): Promise<boolean> {
     const now = this.clock.now();
@@ -225,7 +237,14 @@ export class CapacityReservationsService {
             WHERE h.lifted_at IS NULL
               AND ((h.scope = 'ACCOUNT' AND h.scope_id = r.account_id)
                 OR (h.scope = 'QUOTA_GROUP' AND h.scope_id = ANY(r.quota_group_ids))
-                OR (h.scope = 'AGREEMENT' AND h.scope_id = r.agreement_id)))`;
+                OR (h.scope = 'AGREEMENT' AND h.scope_id = r.agreement_id)))
+         AND NOT EXISTS (
+           SELECT 1 FROM supplier_agreements g
+            WHERE g.id = r.agreement_id AND g.status <> 'APPROVED')
+         AND NOT EXISTS (
+           SELECT 1 FROM supply_accounts a
+            WHERE a.id = r.account_id
+              AND (NOT a.routing_enabled OR a.state::text <> ALL(${MAY_SEND})))`;
     return changed === 1;
   }
 
@@ -688,7 +707,7 @@ function decidedBy(decision: ResolveCapacityReservation, reservation: Reservatio
 
 /** Reported usage always wins. Without it, an attempt counts as much as it may have used. */
 function findingOf(input: CapacitySettleInput, reservation: Reservation): Finding {
-  const { usage, failure, definitiveError } = input;
+  const { usage, definitiveError } = input;
   if (usage?.source === 'provider') {
     return { quantities: quantitiesOf(usage), source: 'MEASURED', fromEstimate: false };
   }
@@ -699,9 +718,9 @@ function findingOf(input: CapacitySettleInput, reservation: Reservation): Findin
       fromEstimate: true,
     };
   }
-  // The gateway counts what it delivered. When the attempt failed, the supplier may have
-  // produced more than that.
-  if (usage?.source === 'estimated' && failure === undefined) {
+  // The gateway counts what was delivered when the answer ended on the supplier's side. When nobody
+  // knows what the supplier went on to produce, it states no usage, and the whole hold counts.
+  if (usage?.source === 'estimated') {
     return { quantities: quantitiesOf(usage), source: 'ESTIMATED', fromEstimate: true };
   }
   return wholeHold(reservation);

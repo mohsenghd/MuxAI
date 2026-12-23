@@ -57,3 +57,48 @@
 - Traps: capacity suites remove reservations, so their harness also removes FIXED_CAPACITY attempts, or every later
   invariants check in that database fails. A race test that only hopes to hit the moment proves nothing: the first
   hold race let the mutant live; locking `supply_credentials` stops a request between reserve and dispatch.
+
+## VEGA report — Phase 2 Round 2: attacking everyone's work
+
+- Final runs (own database, fresh): `test/supply/capacity` 170 passed (11 files); `test/supply/adversarial` 190 passed,
+  2 failed (15 files; both failures are D11, open on purpose); `test/supply/routing` 138 passed. The invariant query
+  was corrected after the adversarial run (NULL error code); capacity and `crash.test.ts` (24) were run again after it.
+- New suites: `write-ahead`, `evasion`, `identity`, `second-factor` (+ `route-classes.ts`), `one-figure`,
+  `stale-selection`, `idempotency`, `capacity/replacement`. `defects.test.ts` holds open defects only.
+- Fixed in the engine:
+  - A DEGRADED account is not moved to QUOTA_EXHAUSTED: the health probe never set DEGRADED again in the same outage.
+  - A new quota definition starts with what its scope already used (`opening-usage.ts`); a definition the supplier called
+    used up cannot be archived. Before, archive + create forgot both.
+  - `markDispatched` also refuses a non-approved agreement and an account out of service.
+  - Hold placement locks the counters of the account and its groups, so a hold and an edit that leaves the group exclude
+    each other.
+  - A counted estimate is taken also for a failed attempt; the whole hold only when no usage is given.
+  - Invariant 4 excludes one case only: FAILED + `abandoned` + no dispatch mark + RESOLVED_BY_OPERATOR + ESTIMATED.
+  - Second factor on limits, manual confirmation, reservation resolve and lifting a hold; not on placing one.
+- D11, open at that time, closed in the follow-up below (packages/gateway/src/router.ts): supplier cut -> pass the count; caller left or own timeout -> pass null.
+- Lock order: reservation row -> quota definitions by ID -> their windows and the counters (account, groups) -> advisory
+  lock of holds. `markDispatched` locks only the reservation row and reads agreement, account and holds without a lock.
+- Traps: two runs of a suite on a fixed port meet (now a free port and a build folder per process). `NOT (a AND b)` in SQL
+  is NULL, not true, when a column is NULL: an exclusion like that hides rows; use `IS NOT TRUE`. A trigger that waits
+  inside an UPDATE holds the row lock; to model a sleeping process, stop it in the process, not in the database.
+
+## VEGA report — Phase 2 Round 2 follow-up: state list at dispatch
+
+- Final runs (fresh database): `test/supply/capacity` 170 passed (11 files); `test/supply/adversarial` 206 passed,
+  0 failed (14 files). Typecheck of `@muxai/api` and ESLint on the VEGA paths clean.
+- `markDispatched` uses a positive list: ACTIVE, LIMITED, EXPIRING, DEGRADED, QUOTA_EXHAUSTED, AWAITING_RESET. Every
+  other state refuses. Still one statement, no extra lock. A state added later refuses until it is listed.
+- DEGRADED may send: the minimum health of a pool is a preference answered at selection, not a limit of the agreement.
+- `stale-selection.test.ts` commits each of the 14 account states between reserve and dispatch. Without the state clause
+  7 of them fail (PENDING_SETUP, PENDING_VERIFICATION, READY, MAINTENANCE, EXPIRED, SUSPENDED, DISABLED).
+- Second-factor matrix: guarded for transition to ACTIVE (single, bulk) and bulk `enable_routing`; unguarded for READY,
+  PENDING_VERIFICATION, MAINTENANCE, SUSPENDED, DISABLED and for disabling routing.
+- D11 is closed by NOVA's change. Its two cases moved to `one-figure.test.ts`; `defects.test.ts` is removed, because no
+  defect is open. New defects get a new file of that name.
+- Deferred until after S-G2: the `limitsInForce` port method.
+- Check of the move, asked for by ASTRA: D7 had lost one variant (key shared with an account under ANOTHER agreement, hold
+  afterwards). Restored in `identity.test.ts` as 3 more cases (identity 34, adversarial 209 in total). The five suites that
+  hold the moved cases, and one-figure, were run again and pass; the whole folder was not run again after it.
+- After ASTRA's answers: the mixed run of `one-figure` tolerates an upper bound for `aborted` only; new case in
+  `paths.test.ts`: our own timeout in the middle of an answer (whole hold counted, customer pays what arrived). Whole
+  adversarial folder run again on a fresh database: 210 passed, 0 failed (14 files).

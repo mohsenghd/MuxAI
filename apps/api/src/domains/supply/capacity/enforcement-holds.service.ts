@@ -15,7 +15,7 @@ import { PrismaService } from '../../../common/prisma.service.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
 import { inTransaction, type Tx } from './database.ts';
 import type { AccountScopes } from './quota-state.ts';
-import { inScopes, scopeKeys, type ScopeKey } from './scope-state.ts';
+import { inScopes, lockCounters, lockGroups, scopeKeys, type ScopeKey } from './scope-state.ts';
 
 interface Placement {
   cause: EnforcementHoldCause;
@@ -42,9 +42,13 @@ export class EnforcementHoldsService {
     const { scope, scopeId, ...rest } = input;
     const accountId = rest.originAccountId ?? (scope === 'ACCOUNT' ? scopeId : null);
     const origin = accountId === null ? null : await this.scopes.of(accountId);
-    return inTransaction(this.prisma.client, (tx) =>
-      this.placeIn(tx, { scope, scopeId }, { ...rest, origin }, principal),
-    );
+    return inTransaction(this.prisma.client, async (tx) => {
+      // An account may be leaving a group at this moment. Whoever moves it holds these rows until
+      // it has moved, so afterwards either that change sees the hold or the hold came after it.
+      if (origin) await lockCounters(tx, origin);
+      else if (scope === 'QUOTA_GROUP') await lockGroups(tx, [scopeId]);
+      return this.placeIn(tx, { scope, scopeId }, { ...rest, origin }, principal);
+    });
   }
 
   /** Last step of a transaction: nothing else may be locked after it. */

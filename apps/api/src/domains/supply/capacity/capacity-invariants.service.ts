@@ -79,7 +79,10 @@ export class CapacityInvariantsService {
 
   /**
    * A finished gateway request and its capacity reservations tell the same story. A reservation
-   * without an attempt row is normal only when it was released or recovered after a crash.
+   * without an attempt row is normal only when it was released or recovered after a crash. A
+   * request given up without a dispatch mark sent nothing; when an operator has closed what was
+   * recovered of it by keeping the estimate, that is no attempt either. Stated or measured usage
+   * of such a request is a contradiction and stays a difference.
    */
   private async attemptsWithoutReservation(
     tx: Pick<PrismaService['client'], '$queryRaw'>,
@@ -97,6 +100,9 @@ export class CapacityInvariantsService {
         FROM supply_capacity_reservations r
         JOIN gateway_requests g ON g.id = r.request_id AND g.completed_at IS NOT NULL
        WHERE r.state = 'SETTLED'
+         AND (g.status = 'FAILED' AND g.error_code = 'abandoned' AND g.dispatched_at IS NULL
+              AND r.state_reason = 'RESOLVED_BY_OPERATOR'
+              AND r.usage_source = 'ESTIMATED') IS NOT TRUE
          AND NOT EXISTS (SELECT 1 FROM gateway_attempts a
                           WHERE a.request_id = r.request_id AND a.sequence = r.attempt)`;
   }

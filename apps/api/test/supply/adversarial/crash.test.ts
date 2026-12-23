@@ -3,7 +3,10 @@
 // waiting for an advisory lock this test holds) stops the process at an exact statement, so the
 // steps do not depend on timing.
 import '../../gateway/harness.ts'; // Points DATABASE_URL at the private test database.
+import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -12,18 +15,22 @@ import { ReservationsService } from '../../../src/domains/billing/charging/reser
 import { GatewayJobsService } from '../../../src/domains/gateway/jobs/gateway-jobs.service.ts';
 import { InterruptedRequestsJob } from '../../../src/domains/gateway/jobs/interrupted-requests.job.ts';
 import { CapacityReservationsService } from '../../../src/domains/supply/capacity/capacity-reservations.service.ts';
+import { plainRoute, type PlainRoute } from './plain-route.ts';
 import { chatBody, World, type Customer } from './world.ts';
 
 const API_DIR = path.resolve(import.meta.dirname, '../../..');
-const DIST = 'dist-vega';
-const PORT = 4152;
-const API = `http://127.0.0.1:${PORT}`;
+/** Its own build and port, so that two runs of this suite never meet. */
+const DIST = `dist-vega-${process.pid}`;
+let port = 0;
+let API = '';
 /** Any number nothing else uses as an advisory lock. */
 const GATE = 415_200_013;
 
 let w: World;
 let customer: Customer;
 let accounts: string[];
+/** An ordinary metered connection: no supplier account of ours, no capacity hold. */
+let plain: PlainRoute;
 let gate: Client;
 let api: ChildProcess | null = null;
 
@@ -32,7 +39,7 @@ const env = (): NodeJS.ProcessEnv => ({
   MUXAI_MODE: 'demo',
   MUXAI_AGENT: 'vega',
   API_HOST: '127.0.0.1',
-  API_PORT: String(PORT),
+  API_PORT: String(port),
   API_PUBLIC_URL: API,
   DATABASE_URL: w.t.env.DATABASE_URL,
   REDIS_KEY_PREFIX: w.t.env.REDIS_KEY_PREFIX,
@@ -49,7 +56,17 @@ async function until(what: string, check: () => Promise<unknown>, ms = 60_000): 
   throw new Error(`not reached: ${what}`);
 }
 
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port: free } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return free;
+}
+
 async function startApi(): Promise<void> {
+  port = await freePort();
+  API = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, [path.join(DIST, 'main.js')], {
     cwd: API_DIR,
     env: env(),
@@ -108,6 +125,7 @@ beforeAll(async () => {
     { cwd: API_DIR, encoding: 'utf8' },
   );
   expect(build.status, build.stderr).toBe(0);
+  plain = await plainRoute(w);
   gate = new Client({ connectionString: w.t.env.DATABASE_URL });
   await gate.connect();
   await gate.query(`CREATE OR REPLACE FUNCTION vega_gate() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -124,13 +142,18 @@ afterEach(async () => {
 afterAll(async () => {
   await gate.query('DROP FUNCTION IF EXISTS vega_gate() CASCADE');
   await gate.end();
+  rmSync(path.join(API_DIR, DIST), { recursive: true, force: true });
   await w.stop();
 });
 
-const send = (extra: object = {}): Promise<Response> =>
+const send = (key: string, extra: object = {}): Promise<Response> =>
   fetch(`${API}/v1/chat/completions`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${customer.apiKey}`, 'content-type': 'application/json' },
+    headers: {
+      authorization: `Bearer ${customer.apiKey}`,
+      'content-type': 'application/json',
+      'idempotency-key': key,
+    },
     body: JSON.stringify(chatBody(extra)),
   });
 
@@ -160,52 +183,87 @@ interface Step {
   request?: object;
   /** Reached when there is no gate. */
   moment?: () => Promise<unknown>;
+  /** Over the metered connection. */
+  plain?: true;
   supplierAccepts: 0 | 1;
+  /** What our own window counts, when that is more than the supplier's. */
+  counted?: 1;
   capacity: ('RELEASED' | 'RECONCILE' | 'SETTLED')[];
   customer: 'RECONCILE' | 'SETTLED' | 'RELEASED';
   charges: 0 | 1;
 }
 
+/** Requests the supplier accepted from this test's customer. */
+let plainBefore = 0;
+const served = async (metered: boolean): Promise<number> =>
+  metered ? (await w.supplierSideOf(plain)).accepted - plainBefore : w.accepted(accounts);
+
 const CAPACITY = 'supply_capacity_reservations';
+const MARK = 'OLD.dispatched_at IS NULL AND NEW.dispatched_at IS NOT NULL';
+/** The answers of the supplier are slow, so that the process dies while it waits. */
+const WAITING = {
+  gate: null,
+  faults: { chunkDelayMs: 2_000 },
+  moment: async () => (await served(true)) + (await served(false)) > 0,
+  supplierAccepts: 1,
+  customer: 'RECONCILE',
+  charges: 0,
+} as const;
 const STEPS: Step[] = [
   {
-    name: 'before the customer hold is linked to the request',
-    gate: [
-      'gateway_requests',
-      'UPDATE',
-      'OLD.dispatched_at IS NULL AND NEW.dispatched_at IS NOT NULL',
-    ],
+    name: 'after the customer hold, before the capacity hold',
+    gate: [CAPACITY, 'INSERT', 'true'],
     supplierAccepts: 0,
     capacity: [],
     customer: 'RELEASED',
     charges: 0,
   },
   {
-    name: 'after the customer hold, before the capacity hold',
-    gate: [CAPACITY, 'INSERT', 'true'],
+    name: 'after the capacity hold, before its mark',
+    gate: [CAPACITY, 'UPDATE', MARK],
     supplierAccepts: 0,
-    capacity: [],
-    customer: 'RECONCILE',
+    capacity: ['RELEASED'],
+    customer: 'RELEASED',
     charges: 0,
   },
   {
-    name: 'after the capacity hold, before dispatch',
-    gate: [CAPACITY, 'UPDATE', 'OLD.dispatched_at IS NULL AND NEW.dispatched_at IS NOT NULL'],
+    // Marked and never sent: the capacity stays counted, the customer has the money back.
+    name: 'between the mark of the capacity and the mark of the request',
+    gate: ['gateway_requests', 'UPDATE', MARK],
     supplierAccepts: 0,
-    capacity: ['RELEASED'],
-    customer: 'RECONCILE',
+    counted: 1,
+    capacity: ['RECONCILE'],
+    customer: 'RELEASED',
     charges: 0,
+  },
+  {
+    name: 'on a metered connection, before the mark of the request',
+    plain: true,
+    gate: ['gateway_requests', 'UPDATE', MARK],
+    supplierAccepts: 0,
+    capacity: [],
+    customer: 'RELEASED',
+    charges: 0,
+  },
+  {
+    ...WAITING,
+    name: 'on a metered connection, after dispatch',
+    plain: true,
+    request: { stream: false },
+    capacity: [],
+  },
+  {
+    ...WAITING,
+    name: 'on a metered connection, after dispatch of a stream',
+    plain: true,
+    request: { stream: true },
+    capacity: [],
   },
   {
     name: 'after dispatch, before the first byte',
-    gate: null,
-    faults: { chunkDelayMs: 2_000 },
+    ...WAITING,
     request: { stream: false },
-    moment: async () => (await w.accepted(accounts)) === 1,
-    supplierAccepts: 1,
     capacity: ['RECONCILE'],
-    customer: 'RECONCILE',
-    charges: 0,
   },
   {
     name: 'in the middle of the stream',
@@ -260,11 +318,21 @@ describe.each<Order>(['capacity first', 'billing first'])('recovery, %s', (order
       const supply = await w.supply(customer, 1);
       ({ accounts } = supply);
       const [accountId = ''] = accounts;
+      const wallet = () =>
+        db.walletBalance.findUniqueOrThrow({
+          where: { workspaceId: customer.workspaceId },
+          select: { available: true, reserved: true },
+        });
+      const funds = await wallet();
+      plainBefore = 0;
+      plainBefore = await served(true);
+      const key = randomUUID();
+      const model = step.plain ? { model: plain.modelId } : {};
       await startApi();
       if (step.faults) await w.control.faults(step.faults);
       if (step.gate) await closeGate(...step.gate);
 
-      const answer = send(step.request).then(
+      const answer = send(key, { ...model, ...step.request }).then(
         (res) => res,
         () => null,
       );
@@ -295,7 +363,8 @@ describe.each<Order>(['capacity first', 'billing first'])('recovery, %s', (order
 
       await recover(order);
 
-      expect(await w.accepted(accounts)).toBe(step.supplierAccepts);
+      expect(await served(step.plain ?? false)).toBe(step.supplierAccepts);
+      expect(await served(!step.plain)).toBe(0);
       const reservations = await w.reservations(accounts);
       expect(reservations.map((r) => r.state)).toEqual(step.capacity);
       const [hold, ...others] = await db.reservation.findMany({
@@ -310,13 +379,18 @@ describe.each<Order>(['capacity first', 'billing first'])('recovery, %s', (order
         });
       expect(await charges()).toBe(step.charges);
 
+      const consumed = step.plain ? 0n : BigInt(step.counted ?? step.supplierAccepts);
       // What the supplier counted, we counted: at least once, and with nothing left reserved.
       const window = (await w.capacity.availability(accounts)).get(accountId)?.windows[0];
-      expect(window).toMatchObject({ consumed: BigInt(step.supplierAccepts), reserved: 0n });
+      expect(window).toMatchObject({ consumed, reserved: 0n });
       const request = await db.gatewayRequest.findFirstOrThrow({
         where: { workspaceId: customer.workspaceId },
       });
       expect(request.status).not.toBe('PENDING');
+      if (step.customer === 'RELEASED') {
+        expect(request).toMatchObject({ status: 'FAILED', errorCode: 'abandoned' });
+        expect(await wallet()).toEqual(funds);
+      }
 
       // An operator closes what a machine must not guess, and nothing is open any more.
       for (const reservation of reservations.filter((r) => r.state === 'RECONCILE')) {
@@ -347,7 +421,9 @@ describe.each<Order>(['capacity first', 'billing first'])('recovery, %s', (order
       // The service comes back, and the capacity that is left serves the same customer.
       w.t.clock.reset();
       await startApi();
-      const again = await send();
+      // Nothing was delivered and nothing charged: the same key may do it now. Otherwise a new one.
+      const free = step.customer === 'RELEASED';
+      const again = await send(free ? key : randomUUID(), { ...model, ...(free && step.request) });
       expect(again.status, await again.text()).toBe(200);
       expect(await charges()).toBe(step.charges + 1);
       await w.expectClosedBooks(customer, accounts);

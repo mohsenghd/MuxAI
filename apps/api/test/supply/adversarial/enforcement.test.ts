@@ -2,6 +2,7 @@
 // another account of the same group or agreement: not by failover, not under any strategy, not by
 // an operator's side door, and not by a request that was already on its way.
 import '../../gateway/harness.ts'; // Points DATABASE_URL at the private test database.
+import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ROUTING_STRATEGIES } from '@muxai/contracts';
 import type { SupplyHoldDto } from '@muxai/contracts';
@@ -193,5 +194,133 @@ describe('side doors around a hold', () => {
     expect(await openHolds([id])).toHaveLength(1);
     expect(await attempts(accounts)).toHaveLength(1);
     await w.retire(poolId);
+  });
+});
+
+it('an account cannot leave a held quota group and go on serving', async () => {
+  const supplierId = await w.supplierId();
+  const agreementId = await w.agreement(supplierId);
+  const poolId = await w.pool([customer.workspaceId]);
+  const { id: quotaGroupId } = await w.ok('POST', '/quota-groups', { agreementId, name: 'G' });
+  const id = await w.account({ agreementId, poolId, account: { quotaGroupId } });
+  await w.ok('POST', '/holds', {
+    scope: 'QUOTA_GROUP',
+    scopeId: quotaGroupId,
+    detail: 'the supplier restricted the group',
+  });
+  expect((await w.chat(customer)).statusCode).toBe(503);
+  await w.raw('PATCH', `/accounts/${id}`, { quotaGroupId: null });
+  const res = await w.chat(customer);
+  expect({ status: res.statusCode, accepted: await w.accepted([id]) }).toEqual({
+    status: 503,
+    accepted: 0,
+  });
+});
+
+it('an account cannot leave a used-up quota group and go on serving', async () => {
+  const supplierId = await w.supplierId();
+  const agreementId = await w.agreement(supplierId);
+  const poolId = await w.pool([customer.workspaceId]);
+  const { id: quotaGroupId } = await w.ok('POST', '/quota-groups', { agreementId, name: 'G' });
+  await w.quota(quotaGroupId, { allowance: '2' }, 'QUOTA_GROUP');
+  const id = await w.account({ agreementId, poolId, account: { quotaGroupId } });
+  for (let i = 0; i < 2; i += 1) expect((await w.chat(customer)).statusCode).toBe(200);
+  expect((await w.chat(customer)).statusCode).not.toBe(200);
+  await w.raw('PATCH', `/accounts/${id}`, { quotaGroupId: null });
+  expect((await w.chat(customer)).statusCode).not.toBe(200);
+  expect(await w.accepted([id])).toBe(2);
+});
+
+describe('leaving a group at the moment it is held', () => {
+  const GATE = 415_200_015;
+  let gate: Client;
+  beforeAll(async () => {
+    gate = new Client({ connectionString: w.t.env.DATABASE_URL });
+    await gate.connect();
+  });
+  afterAll(async () => {
+    await gate.end();
+  });
+
+  /** Stops the first request at its statement, starts the second one, and says whether it waited. */
+  async function overlap<A, B>(
+    [table, event, when]: [table: string, event: string, when: string],
+    first: () => Promise<A>,
+    second: () => Promise<B>,
+  ) {
+    const blocked = async (what: string): Promise<number> => {
+      const { rows } = await gate.query<{ n: number }>(
+        `SELECT COUNT(*)::int AS n FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+          WHERE NOT l.granted AND a.datname = current_database() AND ${what}`,
+      );
+      return rows[0]!.n;
+    };
+    const until = async (check: () => Promise<boolean>) => {
+      for (let i = 0; !(await check()); i += 1) {
+        expect(i, 'the moment is reached').toBeLessThan(400);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    await gate.query('SELECT pg_advisory_lock($1)', [GATE]);
+    await gate.query(`CREATE FUNCTION vega_moment() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN PERFORM pg_advisory_xact_lock(${GATE}); RETURN NEW; END $$`);
+    await gate.query(`CREATE TRIGGER vega_moment BEFORE ${event} ON ${table}
+      FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION vega_moment()`);
+    let done = false;
+    const one = first();
+    let two: Promise<B>;
+    let waited: boolean;
+    try {
+      const atGate = `l.locktype = 'advisory' AND l.objid = ${GATE}`;
+      await until(async () => (await blocked(atGate)) > 0);
+      two = second().finally(() => (done = true));
+      await until(async () => done || (await blocked(`NOT (${atGate})`)) > 0);
+      waited = !done;
+    } finally {
+      await gate.query('SELECT pg_advisory_unlock($1)', [GATE]);
+    }
+    const answers = [await one, await two] as const;
+    await gate.query('DROP FUNCTION vega_moment() CASCADE');
+    return { waited, answers };
+  }
+
+  async function grouped() {
+    await w.retireAll();
+    const agreementId = await w.agreement(await w.supplierId());
+    const poolId = await w.pool([customer.workspaceId]);
+    const { id: quotaGroupId } = await w.ok('POST', '/quota-groups', { agreementId, name: 'G' });
+    const id = await w.account({ agreementId, poolId, account: { quotaGroupId } });
+    const leave = () => w.raw('PATCH', `/accounts/${id}`, { quotaGroupId: null });
+    const hold = () =>
+      w.raw('POST', '/holds', {
+        scope: 'QUOTA_GROUP',
+        scopeId: quotaGroupId,
+        detail: 'the supplier called',
+      });
+    return { id, leave, hold };
+  }
+
+  it('the hold is not in force before the account has left', async () => {
+    const { leave, hold } = await grouped();
+    const { waited, answers } = await overlap(
+      ['supply_accounts', 'UPDATE', 'OLD.quota_group_id IS DISTINCT FROM NEW.quota_group_id'],
+      leave,
+      hold,
+    );
+    expect(waited).toBe(true);
+    expect(answers.map((res) => res.statusCode)).toEqual([200, 201]);
+  });
+
+  it('and once it is on its way the account stays under it', async () => {
+    const { id, leave, hold } = await grouped();
+    const { waited, answers } = await overlap(
+      ['supply_enforcement_holds', 'INSERT', 'true'],
+      hold,
+      leave,
+    );
+    expect(waited).toBe(true);
+    expect(answers.map((res) => res.statusCode)).toEqual([201, 409]);
+    expect((await w.chat(customer)).statusCode).toBe(503);
+    expect(await w.accepted([id])).toBe(0);
   });
 });

@@ -91,13 +91,16 @@ export class FactoredOperator {
     for (const route of privilegedRoutes(this.t)) {
       if (!surfaces.includes(route.access)) continue;
       if (!(SENSITIVE as readonly unknown[]).includes(route.class)) continue;
-      const res = await this.session.request(
-        route.method as 'POST',
-        route.path.replaceAll(/:\w+/g, 'nothing'),
-        route.body,
-      );
-      const refused = res.statusCode === 403 && res.body.includes('"SECOND_FACTOR_STEP_UP"');
-      if (!refused) open.push(`${route.name} (${route.class}): ${res.statusCode}`);
+      for (const body of route.bodies) {
+        const res = await this.session.request(
+          route.method as 'POST',
+          route.path.replaceAll(/:\w+/g, 'nothing'),
+          body,
+        );
+        const refused = res.statusCode === 403 && res.body.includes('"SECOND_FACTOR_STEP_UP"');
+        const what = `${route.name} ${JSON.stringify(body)} (${route.class})`;
+        if (!refused) open.push(`${what}: ${res.statusCode}`);
+      }
     }
     return open;
   }

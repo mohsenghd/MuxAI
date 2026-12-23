@@ -287,4 +287,55 @@ describe('invariants', () => {
     await db.supplyCapacityScopeState.updateMany({ data: { inFlight: 0 } });
     await db.supplyQuotaWindow.updateMany({ data: { reserved: 0n } });
   });
+
+  it('misses the attempt of a request, unless it was given up before anything was sent', async () => {
+    const { db, capacity } = engine();
+    const account = world.account();
+    await call('POST', 'quota-definitions', minute(account));
+    const id = await serve(capacity, account);
+    const { requestId } = await db.supplyCapacityReservation.findUniqueOrThrow({ where: { id } });
+    const abandoned = { status: 'FAILED', errorCode: 'abandoned', dispatchedAt: null } as const;
+    const kept = { stateReason: 'RESOLVED_BY_OPERATOR', usageSource: 'ESTIMATED' } as const;
+    await db.gatewayRequest.create({
+      data: {
+        ...abandoned,
+        id: requestId,
+        workspaceId: 'ws',
+        principalKind: 'session',
+        modelId: 'model',
+        dialect: 'internal',
+        surface: 'API',
+        funding: 'WALLET',
+        stream: false,
+        createdAt: START,
+        completedAt: START,
+      },
+    });
+    const missed = async (request: object, reservation: object) => {
+      await db.gatewayRequest.update({
+        where: { id: requestId },
+        data: { ...abandoned, ...request },
+      });
+      await db.supplyCapacityReservation.update({
+        where: { id },
+        data: { ...kept, ...reservation },
+      });
+      const rows = await capacity.invariants();
+      return rows.filter((row) => row.subject === `reservation ${id}`).length;
+    };
+    try {
+      expect(await missed({}, {})).toBe(0);
+      // Sent, or settled by a living request, or with usage that somebody knows of.
+      expect(await missed({ dispatchedAt: START }, {})).toBe(1);
+      expect(await missed({ status: 'COMPLETED' }, {})).toBe(1);
+      expect(await missed({ errorCode: 'upstream_error' }, {})).toBe(1);
+      expect(await missed({ errorCode: null }, {})).toBe(1);
+      expect(await missed({}, { stateReason: null })).toBe(1);
+      expect(await missed({}, { stateReason: 'SETTLED_LATE' })).toBe(1);
+      expect(await missed({}, { usageSource: 'MEASURED' })).toBe(1);
+      expect(await missed({}, { usageSource: 'MANUALLY_CONFIRMED' })).toBe(1);
+    } finally {
+      await db.gatewayRequest.delete({ where: { id: requestId } });
+    }
+  });
 });

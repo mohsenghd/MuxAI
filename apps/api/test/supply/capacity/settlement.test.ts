@@ -65,14 +65,14 @@ describe('settle', () => {
       { state: 'SETTLED', usageSource: 'ESTIMATED', confidence: 'LOW' },
     ],
     [
-      'a cut stream of which the gateway saw a part: the whole hold',
+      'a cut stream whose content the gateway counted: the count',
       {
         usage: { ...usage({ inputTokens: 10, outputTokens: 5 }), source: 'estimated' },
         failure: 'TEMPORARY_UPSTREAM',
       },
-      100n,
+      15n,
       1n,
-      { usageSource: 'ESTIMATED' },
+      { usageSource: 'ESTIMATED', confidence: 'LOW' },
     ],
     [
       'reported usage of a failed attempt wins',

@@ -4,9 +4,17 @@
 import { listRoutes, type Route } from '../../isolation/route-map.ts';
 import type { TestApp } from '../../identity/helpers.ts';
 
-/** The first four need a recent proof of the second factor. */
-export const SENSITIVE = ['money', 'purchase', 'agreement', 'credential'] as const;
+/** These need a recent proof of the second factor. */
+export const SENSITIVE = [
+  'money',
+  'price',
+  'purchase',
+  'agreement',
+  'credential',
+  'capacity',
+] as const;
 export type RouteClass =
+  /** `price`: changes what somebody will owe; `capacity`: how much a supplier will be asked for. */
   | (typeof SENSITIVE)[number]
   /** Limits, pools and routing. */
   | 'limits'
@@ -14,8 +22,8 @@ export type RouteClass =
   | 'protective'
   | 'other';
 
-/** `[class, body]`: the body for which a route with a condition has to ask for the proof. */
-type Entry = RouteClass | [RouteClass, object];
+/** `[class, ...bodies]`: a route with a condition has to ask for the proof for each of them. */
+type Entry = RouteClass | [RouteClass, ...object[]];
 
 const ADMIN = '/api/admin';
 const SUPPLY = '/api/admin/supply';
@@ -37,7 +45,18 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${ADMIN}/workspaces/:id/suspend`]: 'protective',
   [`POST ${ADMIN}/workspaces/:id/unlink-reseller`]: 'other',
   // ---------- Operator: billing ----------
-  [`PATCH ${ADMIN}/billing/settings`]: ['money', { payee: {} }],
+  [`PATCH ${ADMIN}/billing/settings`]: [
+    'price',
+    { payee: {} },
+    { tomanPerUsd: '1' },
+    { taxBps: 0 },
+    { defaultTargetMarginBps: 0 },
+    { confirmExchangeRate: true },
+    { exchangeRate: {} },
+    // Hidden behind something harmless, or a field nobody has thought about yet.
+    { alerts: {}, taxBps: 0 },
+    { somethingNew: 1 },
+  ],
   [`POST ${ADMIN}/billing/adjustments`]: 'money',
   [`POST ${ADMIN}/billing/grants`]: 'money',
   // Both charge a customer or give held money back, and record what the supplier cost.
@@ -49,20 +68,21 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${ADMIN}/payments/:id/refund`]: 'money',
   [`POST ${ADMIN}/payments/:id/reject`]: 'protective',
   [`POST ${ADMIN}/subscriptions/:id/cancel`]: 'protective',
-  [`POST ${ADMIN}/plans`]: 'other',
-  [`PUT ${ADMIN}/plans/:id`]: 'other',
-  [`POST ${ADMIN}/plans/:id/status`]: 'other',
-  [`POST ${ADMIN}/pricing`]: 'other',
-  [`POST ${ADMIN}/pricing/volume-discounts`]: 'other',
-  [`POST ${ADMIN}/pricing/withdraw`]: 'other',
-  [`PUT ${ADMIN}/pricing/models/:modelId/margin`]: 'other',
+  [`POST ${ADMIN}/plans`]: 'price',
+  [`PUT ${ADMIN}/plans/:id`]: 'price',
+  // Only taking a plan off sale works at once.
+  [`POST ${ADMIN}/plans/:id/status`]: ['price', { active: true }, {}, { active: 'false' }],
+  [`POST ${ADMIN}/pricing`]: 'price',
+  [`POST ${ADMIN}/pricing/volume-discounts`]: 'price',
+  [`POST ${ADMIN}/pricing/withdraw`]: 'price',
+  [`PUT ${ADMIN}/pricing/models/:modelId/margin`]: 'price',
   // ---------- Operator: providers and catalog ----------
   // Creating stores no key, and a new address drops the stored one.
   [`POST ${ADMIN}/providers`]: 'other',
-  [`PATCH ${ADMIN}/providers/:id`]: 'other',
+  [`PATCH ${ADMIN}/providers/:id`]: ['credential', { baseUrl: 'https://example.invalid/v1' }],
   [`POST ${ADMIN}/providers/:id/check`]: 'other',
   [`PUT ${ADMIN}/providers/:id/credentials`]: 'credential',
-  [`DELETE ${ADMIN}/providers/:id/credentials`]: 'protective',
+  [`DELETE ${ADMIN}/providers/:id/credentials`]: 'credential',
   [`POST ${ADMIN}/providers/:id/credit-purchases`]: 'purchase',
   // Books the difference to the recorded balance as a correction of what was bought.
   [`POST ${ADMIN}/providers/:id/confirmed-balances`]: 'purchase',
@@ -70,7 +90,7 @@ const CLASSES: Record<string, Entry> = {
   [`PATCH ${ADMIN}/models/:id`]: 'other',
   [`POST ${ADMIN}/routes`]: 'limits',
   [`PATCH ${ADMIN}/routes/:id`]: 'limits',
-  [`POST ${ADMIN}/routes/:id/costs`]: 'other',
+  [`POST ${ADMIN}/routes/:id/costs`]: 'price',
   [`PUT ${ADMIN}/routing`]: 'limits',
   [`POST ${ADMIN}/rate-limits`]: 'limits',
   [`PATCH ${ADMIN}/rate-limits/:id`]: 'limits',
@@ -90,17 +110,22 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${SUPPLY}/accounts`]: 'other',
   [`PATCH ${SUPPLY}/accounts/:id`]: 'limits',
   [`POST ${SUPPLY}/accounts/:id/archive`]: 'protective',
-  [`POST ${SUPPLY}/accounts/:id/transition`]: 'limits',
-  [`POST ${SUPPLY}/accounts/:id/routing`]: 'limits',
+  // Only what brings an account into service; taking it out works at once.
+  [`POST ${SUPPLY}/accounts/:id/transition`]: ['capacity', { to: 'ACTIVE' }],
+  [`POST ${SUPPLY}/accounts/:id/routing`]: ['capacity', { enabled: true }],
   [`POST ${SUPPLY}/accounts/:id/verify`]: 'other',
   [`POST ${SUPPLY}/accounts/:id/refresh-quota`]: 'other',
-  [`POST ${SUPPLY}/accounts/:id/snapshots`]: 'limits',
+  [`POST ${SUPPLY}/accounts/:id/snapshots`]: 'capacity',
   [`POST ${SUPPLY}/accounts/:id/terms`]: 'purchase',
   [`POST ${SUPPLY}/accounts/:id/renewals`]: 'purchase',
   [`PUT ${SUPPLY}/accounts/:id/credential`]: 'credential',
   [`POST ${SUPPLY}/accounts/:id/credential/link`]: 'credential',
   [`DELETE ${SUPPLY}/accounts/:id/credential`]: 'protective',
-  [`POST ${SUPPLY}/accounts/bulk`]: 'limits',
+  [`POST ${SUPPLY}/accounts/bulk`]: [
+    'capacity',
+    { action: 'enable_routing' },
+    { action: 'transition', to: 'ACTIVE' },
+  ],
   [`POST ${SUPPLY}/accounts/import`]: 'purchase',
   [`POST ${SUPPLY}/pools`]: 'limits',
   [`PATCH ${SUPPLY}/pools/:id`]: 'limits',
@@ -108,12 +133,12 @@ const CLASSES: Record<string, Entry> = {
   [`DELETE ${SUPPLY}/pools/:id/members/:accountId`]: 'protective',
   [`POST ${SUPPLY}/quota-groups`]: 'limits',
   [`PATCH ${SUPPLY}/quota-groups/:id`]: 'limits',
-  [`POST ${SUPPLY}/quota-definitions`]: 'limits',
-  [`PATCH ${SUPPLY}/quota-definitions/:id`]: 'limits',
-  [`POST ${SUPPLY}/quota-definitions/:id/archive`]: 'limits',
-  [`POST ${SUPPLY}/capacity/reservations/:id/resolve`]: 'limits',
+  [`POST ${SUPPLY}/quota-definitions`]: 'capacity',
+  [`PATCH ${SUPPLY}/quota-definitions/:id`]: 'capacity',
+  [`POST ${SUPPLY}/quota-definitions/:id/archive`]: 'capacity',
+  [`POST ${SUPPLY}/capacity/reservations/:id/resolve`]: 'capacity',
   [`POST ${SUPPLY}/holds`]: 'protective',
-  [`POST ${SUPPLY}/holds/:id/lift`]: 'limits',
+  [`POST ${SUPPLY}/holds/:id/lift`]: 'capacity',
   [`POST ${SUPPLY}/incidents/:id/acknowledge`]: 'other',
   [`POST ${SUPPLY}/incidents/:id/resolve`]: 'other',
   [`POST ${SUPPLY}/routing/policies`]: 'limits',
@@ -126,12 +151,12 @@ const CLASSES: Record<string, Entry> = {
   [`PUT ${SUPPLY}/workspace-profiles/:workspaceId`]: 'other',
   [`POST ${SUPPLY}/expenses`]: 'purchase',
   [`POST ${SUPPLY}/expenses/:id/reverse`]: 'purchase',
-  [`POST ${SUPPLY}/cost-rates`]: 'purchase',
+  [`POST ${SUPPLY}/cost-rates`]: 'price',
   // ---------- Workspace admins and resellers ----------
   'POST /api/reseller/credit/transfers': 'money',
   'POST /api/reseller/customers': 'other',
   'POST /api/reseller/customers/:id/admin-invitation': 'other',
-  // Paid from the wallet at once.
+  // Checkout and renewal issue a payment request that an operator approves; the wallet is not debited.
   'POST /api/subscriptions': 'money',
   'POST /api/subscriptions/:id/renew': 'money',
   'POST /api/subscriptions/:id/cancel': 'protective',
@@ -167,7 +192,8 @@ const CLASSES: Record<string, Entry> = {
 
 export interface ClassifiedRoute extends Route {
   class: RouteClass | null;
-  body: object;
+  /** With each of them the route has to ask for the proof, if its class needs one. */
+  bodies: object[];
 }
 
 /** Every route that changes something and belongs to an operator, an admin or a reseller. */
@@ -176,8 +202,11 @@ export function privilegedRoutes(t: TestApp): ClassifiedRoute[] {
   return listRoutes(t)
     .filter((route) => route.method !== 'GET' && surfaces.includes(route.access))
     .map((route) => {
-      const [name, body] = [CLASSES[route.name] ?? null].flat() as [RouteClass | null, object?];
-      return { ...route, class: name, body: body ?? {} };
+      const [name, ...bodies] = [CLASSES[route.name] ?? null].flat() as [
+        RouteClass | null,
+        ...object[],
+      ];
+      return { ...route, class: name, bodies: bodies.length > 0 ? bodies : [{}] };
     });
 }
 
