@@ -95,6 +95,9 @@ Base URL `http://localhost:4000/v1`, with `Authorization: Bearer <API key>`. Cre
 **API Access**. Executed examples for cURL, PowerShell, Python, JavaScript and the OpenAI SDK are
 in [docs/api-examples](docs/api-examples/README.md).
 
+The gateway serves `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`,
+`/v1/batches`, the Anthropic-style `/v1/messages` and the Gemini-style `/v1beta/models`.
+
 ## Configuring a real provider
 
 Real vendor adapters exist but **none has ever been called against the vendor** (see
@@ -104,7 +107,7 @@ Real vendor adapters exist but **none has ever been called against the vendor** 
 2. On the provider's page choose **Set credentials** and enter the key. It is write-only: it is
    stored encrypted (AES-256-GCM) and never shown again. Never put a provider key in `.env`, in a
    file in this folder, in a command line or in a chat.
-3. **Check connection** calls the provider's model list.
+3. **Check connection** makes a free, read-only call with the key (usually the provider's model list).
 4. Under **Models & Pricing** add a model, a route, its supplier cost and a customer price.
 5. **Enable** the provider and the route.
 
@@ -145,6 +148,7 @@ A second, separate stack (own ports, database, logs and credentials file) is sta
   them. In demo mode they are also listed in the demo mailbox.
 - **Docker Compose is untested.** `compose.yaml` and `infra/docker` were written without Docker on
   the build machine and have never been run.
+- **Video generation has no real provider.** Only the demo provider produces video.
 - **CI is untested.** The workflow in `.github` has never run.
 - **Background jobs use PostgreSQL (pg-boss).** The BullMQ driver is not available: the local
   Redis-compatible server (Garnet) has no Redis streams.

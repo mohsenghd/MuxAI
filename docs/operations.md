@@ -72,8 +72,8 @@ Use a new, empty database: a database that has held demo data keeps it.
 
 Run on the build machine, on a private database: migrations creating a new database, the start
 script in live mode, the command (the `node` form) and a sign-in through the API. Steps 4 and 5 were
-not run with a real provider, and the start without the script was not run as a whole. The script
-ends with a line saying demo credentials are "not generated yet"; in live mode none are created.
+not run with a real provider, and the start without the script was not run as a whole. In live mode
+the script ends by saying that no demo accounts exist and how to create the operator.
 
 ### The operator command
 

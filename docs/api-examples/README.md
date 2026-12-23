@@ -20,6 +20,9 @@ $env:MUXAI_API_KEY = '<your key>'
 | `POST /v1/embeddings` | OpenAI |
 | `POST /v1/messages` | Anthropic, key in `x-api-key` |
 
+The gateway also serves `POST /v1/responses`, `/v1/batches` and the Gemini-style `/v1beta/models`.
+No example of those was run for this page.
+
 ## Errors
 
 OpenAI-shaped endpoints answer `{"error":{"message","type","param","code"}}`. `/v1/messages` answers

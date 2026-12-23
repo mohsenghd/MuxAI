@@ -28,9 +28,16 @@ function Show-Urls($State) {
     Write-Host "  API:        http://localhost:$($State.apiPort)"
     Write-Host "  Readiness:  http://localhost:$($State.apiPort)/health/ready"
     Write-Host "  Logs:       $($Script:LogDir)"
-    $credentials = Join-Path $Script:Root ".local\demo-credentials$($Script:Instance).txt"
-    if (Test-Path -LiteralPath $credentials) { Write-Host "  Demo sign-in credentials: $credentials" }
-    else { Write-Host "  Demo sign-in credentials: not generated yet (demo seed not available)" }
+    if ($State.muxaiMode -eq 'live') {
+        $createOperator = 'pnpm operator:create'
+        if ($State.apiDist -ne 'dist') { $createOperator = "node apps/api/$($State.apiDist)/create-operator.js" }
+        Write-Host "  Live mode: no demo accounts exist. If there is no operator yet, create one with:"
+        Write-Host "    $createOperator --email <address>"
+    } else {
+        $credentials = Join-Path $Script:Root ".local\demo-credentials$($Script:Instance).txt"
+        if (Test-Path -LiteralPath $credentials) { Write-Host "  Demo sign-in credentials: $credentials" }
+        else { Write-Host "  Demo sign-in credentials: not generated yet (demo seed not available)" }
+    }
     Write-Host "  Stop with:  powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1"
 }
 
@@ -234,7 +241,7 @@ try {
     $database = Get-UrlTarget $env:DATABASE_URL
     $redis = Get-UrlTarget $env:REDIS_URL
     $state = [pscustomobject]@{
-        apiPort = $api; webPort = $web; dataServices = $mode; apiDist = $apiDist
+        apiPort = $api; webPort = $web; dataServices = $mode; apiDist = $apiDist; muxaiMode = $env:MUXAI_MODE
         databaseServer = $database.Server; databasePath = $database.Path
         redisServer = $redis.Server; redisPath = $redis.Path; redisKeyPrefix = $env:REDIS_KEY_PREFIX
     }
