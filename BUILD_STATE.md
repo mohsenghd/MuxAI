@@ -7,7 +7,7 @@ Concise and current. Update after every integration milestone and before context
 - Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
 - Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
 - Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
-- Elapsed at last update: H0:45 (ORION Wave 1 accepted; TERRA, NOVA, LUNA, ATLAS running)
+- Elapsed at last update: H0:45 (ORION, TERRA, NOVA Wave 1 accepted and committed; all three on Wave 2; first migration requested from ORION)
 
 ## Runtime verification
 
@@ -47,8 +47,8 @@ Wave 1 — vertical slice. Five engineers running (ORION, TERRA, NOVA, LUNA, ATL
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
 | ORION (opus) | acafe2ea1f59e82f5 | Wave 2: invitations + dev mailbox, members, sessions/password, reseller + operator admin, audit, access requests, JobRegistry swap, Test B suite; cuts first migration on ASTRA's message | H0:45 | running (Wave 1 accepted H0:42) |
-| TERRA (opus) | a2f8fd7a51f0e5163 | Wave 1: packages/billing math, billing.prisma, ledger, wallet, BillingPort, pricing v1, manual payments, Tests C D E J | H0:24 | running |
-| NOVA (opus) | a110756eda10c8b1a | Wave 1: packages/gateway, demo provider, OpenAI-compatible transport, /v1/models, /v1/chat/completions, GatewayClient | H0:24 | running |
+| TERRA (opus) | a2f8fd7a51f0e5163 | Wave 2: subscriptions + EntitlementPort, budgets/caps, credit lots, reseller transfers, refunds/reversals, sweeper + reconciliation, operator pricing endpoints, Tests F G | H0:42 | running (Wave 1 accepted H0:41) |
+| NOVA (opus) | a110756eda10c8b1a | Wave 2: routing engine, circuit breaker, health job, rate limits (Lua), tools/structured output, /v1/embeddings, /v1/messages, provider admin API with encrypted credentials, Tests H I | H0:45 | running (Wave 1 accepted H0:44) |
 | ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Wave 1 phase 1: JobRegistry pg-boss driver, worker entrypoint, start/stop/verify.ps1, ops health, e2e harness, CI, compose | H0:27 | running |
 | LUNA (sonnet) | a7d13c003291184d0 | Wave 1: brand, tokens, components, fa/en shell, sign-in, Overview, API Access, Usage & Billing, Admin Payments | H0:24 | running |
 
@@ -67,6 +67,8 @@ Wave 1 — vertical slice. Five engineers running (ORION, TERRA, NOVA, LUNA, ATL
 
 - Planning pack prepared before build start (docs/planning, .claude/agents).
 - Wave 0: preflight, model probes, repository scaffold, contracts v0.1.0, data services, G1.
+- TERRA Wave 1 (commit 57f6c50): packages/billing integer math, billing.prisma + append-only triggers, ledger posting under wallet row lock, BillingPort (authorize/settle/release/estimate), pricing v1, manual payments with idempotent approval. ASTRA re-ran 34/34 + 48/48 (Tests C, D, E ×100, J included) and read ledger, billing and payment approval code. Fixed a 3.5 h timestamp shift by pinning DB sessions to UTC.
+- NOVA Wave 1 (commit 0f44380): packages/gateway (OpenAI chat dialect, demo adapter, OpenAI-compatible adapter, router v1 with margin guard), gateway.prisma, orchestrator (authorize → route → settle once), /v1/models, /v1/chat/completions, GatewayClient. ASTRA re-ran 92/92 + 33/33 and read orchestrator and router.
 - ORION Wave 1 (commit f0e67ae): core.prisma, argon2id login with Lua attempt limiter, hashed sessions with idle/absolute expiry, CSRF + Origin check, API keys (HMAC verifier, show-once), Directory/Access/Audit/Notification ports, event bus, local storage, HTTP hardening. ASTRA re-ran 50/50 tests and read the critical code.
 
 ## Remaining tasks
@@ -79,10 +81,14 @@ Wave 1 — vertical slice. Five engineers running (ORION, TERRA, NOVA, LUNA, ATL
 - compose.yaml cannot be verified on this machine (no Docker).
 - Low free RAM (~2.5–5 GB): watch memory with five engineers running.
 - Login: 10 failed attempts lock an email for up to 15 minutes (anyone can trigger it) — accepted for the MVP, listed as a risk.
+- Timeouts after dispatch park the customer's hold in RECONCILE until an operator or the sweeper resolves it (by design, 05 §4); operator resolution endpoints arrive in TERRA Wave 2.
+- OpenAI-compatible adapter is implemented but unverified against any real provider (no credentials, no paid requests).
+- API key spending limit is stored but not enforced until TERRA Wave 2 budgets land.
 - Session CSRF secret is stored in clear in the sessions table (token itself is hashed) — acceptable for MVP; note in security review.
 
 ## Test results (latest run only; history lives in QA_REPORT.md)
 
+- H0:45 by ASTRA on fresh `muxai_test_astra`: identity+isolation 50/50; packages/billing 34/34; api billing 48/48; packages/gateway 92/92; api gateway 33/33.
 - H0:20 G1: `pnpm typecheck` 8/8 ok · `pnpm lint` clean · `pnpm test` 9 passed · `pnpm build` ok.
 
 ## Next executable actions

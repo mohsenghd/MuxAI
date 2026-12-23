@@ -95,3 +95,16 @@ Spikes:
 - Command (ASTRA, fresh database `muxai_test_astra` built with `test-db.mjs astra --push`): `DATABASE_URL=… REDIS_KEY_PREFIX=astra: pnpm --filter @muxai/api exec vitest run test/scaffold.test.ts test/identity test/isolation` → 6 files, 50 passed, 0 failed.
 - Read line by line: `common/auth/principal.guard.ts`, `domains/identity/auth/identity-principal-resolver.ts`, `api-keys/api-key-verifier.ts`, `auth/session.service.ts`, `auth/auth.service.ts`, `auth/login-limiter.ts`, `common/security/{csrf,crypto}.ts`, `common/http/configure-app.ts`, `domains/identity/sql/01-core-constraints.sql`.
 - Findings: no defect requiring a fix. Noted risks: per-email login lockout can be triggered by a third party; CSRF secret stored unhashed; state-changing requests without an Origin header are accepted when the CSRF token is valid (non-browser clients).
+
+### TERRA Wave 1 review (H0:41)
+
+- `pnpm --filter @muxai/billing test` → 34 passed. `DATABASE_URL=<muxai_test_astra> REDIS_KEY_PREFIX=astra: pnpm --filter @muxai/api exec vitest run test/billing` → 3 files, 48 passed, 0 failed (default session time zone, after the UTC fix).
+- Defect found by TERRA, fixed by ASTRA: timestamps were written 3.5 h off because the pg driver adapter sends UTC text without offset while sessions ran in Asia/Tehran. Fix: `options: '-c TimeZone=UTC'` in `packages/database/src/index.ts`. Regression: the previously failing daily-spend test passes.
+- Read line by line: `ledger/ledger.service.ts`, `charging/billing.service.ts`, `payments/payments.service.ts` (approve/reject/audit/announce).
+- Findings: design is sound (wallet row lock → idempotent ledger transaction → cached balance in one DB transaction; closing postings share one idempotency key; approval is a conditional UPDATE). Follow-up sent to TERRA: written-off amounts must not count as revenue in reports.
+
+### NOVA Wave 1 review (H0:44)
+
+- `pnpm --filter @muxai/gateway test` → 6 files, 92 passed. `… vitest run test/gateway` → 2 files, 33 passed.
+- Read line by line: `domains/gateway/orchestrator.service.ts`, `packages/gateway/src/router.ts` (attempt loop, failover, abort, timeouts).
+- Findings: settle/release happens on every path including consumer abandonment (finally block); failover only before first content; usage/finish are emitted after settlement. Not yet run against the real billing and identity modules together — that is the G2 slice run.
