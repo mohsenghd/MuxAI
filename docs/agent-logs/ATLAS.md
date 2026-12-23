@@ -115,3 +115,13 @@ Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 5
 
 ## ATLAS report summary — operator notifications documentation (2026-12-23)
 - docs/operations.md "Provider notifications" matched to platform-notifications.ts and notification.controller.ts. No "four migrations" text in docs or READMEs. Nothing else needed changing.
+
+## ATLAS report summary — intermittent first-run seed failure (2026-12-23)
+- NOT reproduced: 83 demo seed runs on emptied or newly recreated `muxai_test_atlas`, no non-zero exit among completed runs
+  (seed alone 28; seed started with a booting API+worker 8 + 6; API+worker already running 14; database recreated 16;
+  recreated under CPU load 7, the loop was cut by its time limit after run 7; full `start.ps1 -SkipInstall -SkipBuild` 4).
+- Not tested: full build immediately before the seed, memory pressure, an instance named `luna`, LUNA's own commands
+  (no output of the failure was captured).
+- Change: `packages/database/seed/run.mjs` now also appends the seed output to `.data/logs[-agent]/seed.log`, with start and
+  exit markers, so the failing step survives a successful second run.
+- Scratch scripts and logs: `.data/atlas-seedloop/`.
