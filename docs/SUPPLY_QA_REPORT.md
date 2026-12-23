@@ -63,6 +63,8 @@ snapshot (`node .local/phase1-dump.mjs snapshot <db>`).
 | 10:47 | TERRA Wave 3 (50b2c46) | billing package; `vitest run test/billing`; `vitest run test/supply/economics` | 78; 20 files, 240 passed; 9 files, 53 passed |
 | 10:52–10:56 | NOVA follow-ups (c86065c) and ATLAS ops metrics + redaction proof (3f2d2d3) | gateway package; `test/gateway`; `test/supply/routing`; `test/limits`; `test/ops`; eslint; typecheck | 405; 153; 123; 22; 8 files, 42 passed (redaction test included); clean. Code read: `packages/gateway/src/secrets.ts` |
 | 11:00 | SOL browser pass on real data (a5cebd3) | `pnpm --filter @muxai/web test`, typecheck, eslint | 13 files, 78 passed; clean. SOL's own claims (not re-run by ASTRA): 420 requests on its own stack, 126 browser steps clean in fa/en at 1440 and 375, Test 15 hand recomputation for one account equal to the API to the nano-USD |
+| 11:03–11:11 | ORION follow-ups (cf585a5): second factor on terms, renewals and real imports; sequential reads in transactions; margin notifications | `vitest run test/identity test/isolation test/scaffold.test.ts`; `vitest run test/supply/inventory`; eslint | 30 files, 285 passed, no `pg` deprecation warning in the output; 9 files, 63 passed (suite now fails on the warning); clean. Code read: controller guards, `RequireSecondFactor` rule (only a literal `dryRun: true` is exempt) |
+| 11:12 | LUNA batch 2 (0e711a0) and SOL null-cost rendering (6eaa23c) | `pnpm --filter @muxai/web test`, typecheck, eslint | 14 files, 88 passed; clean. Code read: `proxy.ts` (no route, public file or rewrite has a dot in its path; dynamic segments are IDs). Browser only against LUNA's mock |
 
 ## 4. Acceptance tests 1–16
 
