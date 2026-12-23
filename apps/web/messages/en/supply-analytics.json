@@ -214,7 +214,12 @@
     "stated": "Stated by an operator",
     "computed": "Computed from landed cost",
     "validFrom": "Valid from",
-    "costScope": "Purchase and landed cost are the whole cost of what was in service in this range, not only the part that falls into it, so they do not add up over adjacent ranges. Recognised expense is the part that falls into the range."
+    "costScope": "Purchase and landed cost are the whole cost of what was in service in this range, not only the part that falls into it, so they do not add up over adjacent ranges. Recognised expense is the part that falls into the range.",
+    "expense": "Expense",
+    "perMillion": "Per 1M tokens",
+    "cost": "Cost",
+    "revenueShort": "Revenue",
+    "nothingRecorded": "No purchase or term is recorded for this account, so it has no cost figures yet."
   },
   "breaches": {
     "title": "Margin breaches",

@@ -44,10 +44,10 @@ export function UsageTab({ account }: TabProps) {
   const range = useRange('today');
   const summary = useUsage('account', range.interval);
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <SyntheticNotice show={synthetic.has(account.id)} />
       <h3 className="font-medium">{t('windowsTitle')}</h3>
-      <QuotaWindows accounts={[account]} />
+      <QuotaWindows accounts={[account]} cards />
       <h3 className="font-medium">{t('tokensTitle')}</h3>
       <RangePicker state={range} />
       {range.interval && (
@@ -78,7 +78,7 @@ export function UsageTab({ account }: TabProps) {
 export function EconomicsTab({ account }: TabProps) {
   const synthetic = useSyntheticAccounts();
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <SyntheticNotice show={synthetic.has(account.id)} />
       <AccountEconomics accountId={account.id} />
     </div>
@@ -120,7 +120,7 @@ export function HistoryTab({ account }: TabProps) {
   const id = account.id;
   const whole = (value: string | null) => (value === null ? <Unknown /> : <bdi>{formatInteger(value, locale)}</bdi>);
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <h3 className="font-medium">{t('financial')}</h3>
       <PagedTable<SupplyExpenseDto>
         label={t('financial')}

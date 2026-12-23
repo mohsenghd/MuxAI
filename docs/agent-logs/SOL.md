@@ -243,3 +243,14 @@ Also: apps/web/src and messages were edited by others after my browser runs, so 
 - Fixtures completed; the assertions for the removed browser-side per-million function went with the function and are
   replaced by a test that the server's figure is shown. Request-history tests added.
 - web vitest 69 passed, typecheck and eslint clean. Not yet seen in a browser (waits for ASTRA's signal and the seed).
+
+## SOL report — Phase 2: browser pass on real data, Test 15 screen side (2026-12-23)
+- Own stack (db `muxai_test_sol`, kept), real API and worker, synthetic supplier, 420 routed requests. fa/en at
+  1440 and 375: usage (six ranges, six groupings, time series), economics, three drawer tabs, routing Activity.
+- Test 15, "Synthetic shared account 3": revenue 0.013984000, recognized 0.001070001, gross profit 0.012913999,
+  margin 92.35%, utilisation 0.04 bps (7,748 of 2e9 tokens). DB rows, API and both screens agree.
+- Fixed in own files: page and drawer overflow, quota cards in the drawer, table width, small amounts truncated to
+  2 decimals, zero cost shown for an account with no term, unlabelled duplicate routing rows, narrow capacity tiles.
+- web vitest 78 passed; typecheck, eslint and web build clean.
+- Open (others): economics counts estimated attempts as "unknown usage" and leaves their tokens out, the usage
+  route includes them (TERRA/VEGA); account without a term gets "0" costs instead of null (TERRA).

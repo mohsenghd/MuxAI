@@ -202,6 +202,27 @@ describe('routing charts', () => {
     expect(screen.getByText(analytics.routing.reasons.capacity)).toBeTruthy();
   });
 
+  it('names the model of every row, so two routes of one account do not read as duplicates', async () => {
+    const capabilities = { streaming: true, tools: false, structuredOutput: false, vision: false, embeddings: false, image: false, audio: false, video: false };
+    const route = (id: string, modelId: string) => ({ id, modelId, providerId: 'p1', providerName: 'P', upstreamModel: modelId, enabled: true, priority: 1, disabledCapabilities: [], contextWindow: null, maxConcurrency: null, firstContentTimeoutMs: 1, idleTimeoutMs: 1, totalTimeoutMs: 1, options: {}, currentCost: null });
+    const models = ['one', 'two'].map((n, i) => ({ id: `m${i}`, displayName: `Model ${n}`, kind: 'CHAT', capabilities, contextWindow: null, maxOutputTokens: null, media: null, enabled: true, demo: true, routes: [route(`r${i}`, `m${i}`)], updatedAt: '2026-12-23T00:00:00.000Z' }));
+    const row = (routeId: string) => ({ routeId, providerId: 'p1', accountId: 'a1', poolId: null, attempts: 1, successes: 1, failures: 0, shareBps: 5000, averageLatencyMs: 3, averageFirstContentMs: null });
+    view(
+      <Distribution
+        data={routingDistributionSchema.parse({
+          from: '2026-12-22T10:00:00.000Z',
+          to: '2026-12-23T10:00:00.000Z',
+          requests: { served: 2, failed: 0, noRoute: 0, withFailover: 0 },
+          rows: [row('r0'), row('r1')],
+          refusals: [],
+        })}
+      />,
+      async (url) => (url.includes('/api/admin/models') ? new Response(JSON.stringify({ data: models })) : emptyList(url)),
+    );
+    expect(await screen.findByText('Model one')).toBeTruthy();
+    expect(screen.getByText('Model two')).toBeTruthy();
+  });
+
   it('says "not available yet" when the distribution route does not exist', async () => {
     const me = { user: { id: 'u', email: 'o@mock.test', name: 'Op', locale: 'en', isPlatformOperator: true }, memberships: [], activeWorkspaceId: null, csrfToken: 'x', mode: 'demo' };
     view(<RoutingCharts />, async (url) => {
@@ -293,5 +314,26 @@ describe('request history', () => {
     view(<HistoryTab account={account} />, async (url) => (url.includes('routing/decisions') ? notFound() : emptyList(url)));
     expect(await screen.findByText(analytics.history.requestsBody)).toBeTruthy();
     expect(screen.queryByText('req_history_1')).toBeNull();
+  });
+});
+
+describe('found in the browser pass', () => {
+  it('shows fractions of a cent to six places and keeps the exact amount', () => {
+    view(<AccountFigures data={economics({ grossProfit: '0.012913999' })} />);
+    expect(screen.getByText('$0.012914').getAttribute('title')).toBe('0.012913999 USD');
+  });
+
+  it('does not show a cost or a target of zero for an account with nothing purchased', () => {
+    const zero = '0.000000000';
+    const data = economics({ purchaseCost: zero, landedCost: zero, recognizedExpense: zero });
+    view(<AccountFigures data={{ ...data, targets: { breakEvenRevenue: zero, targetMarginBps: 4000, targetRevenue: zero } }} />);
+    expect(screen.getByText(analytics.economics.nothingRecorded)).toBeTruthy();
+    expect(screen.getAllByText(analytics.economics.whyNoCost).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('draws quota windows as cards in a narrow container', () => {
+    view(<QuotaTable cards windows={[window()]} owner={() => 'Account one'} />);
+    expect(screen.getByTestId('quota-cards')).toBeTruthy();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 });

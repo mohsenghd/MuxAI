@@ -79,7 +79,7 @@ export function UsageFigures({ data, groupBy }: { data: SupplyUsageDto; groupBy:
     return row.label ?? (groupBy === 'model' ? models.data?.find((m) => m.id === row.key)?.displayName : names.get(row.key)) ?? row.key;
   };
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <Stats>
         <Stat label={t('requests')}>{count(totals.requests)}</Stat>
         <Stat label={t('inputTokens')}>{count(totals.inputTokens)}</Stat>

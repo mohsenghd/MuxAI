@@ -26,7 +26,7 @@ function Totals() {
   return (
     <Card>
       <CardHeader title={t('overall')} description={t('overallHint')} />
-      <CardBody className="grid gap-4">
+      <CardBody className="grid grid-cols-1 gap-4">
         <RangePicker state={range} />
         <label className="grid max-w-sm gap-1 text-sm">
           {t('groupBy')}
@@ -43,7 +43,7 @@ function Totals() {
             {({ totals, rows }) => {
               const margin = <Percent bps={totals.grossMarginBps} reason={totals.pendingCostRecords > 0 ? t('whyPending') : t('whyNoRevenue')} />;
               return (
-                <div className="grid gap-4">
+                <div className="grid grid-cols-1 gap-4">
                   <Stats>
                     <Stat label={t('procurementPaid')}><Amount value={totals.procurementPaid} /></Stat>
                     <Stat label={t('purchaseCost')}><Amount value={totals.purchaseCost} /></Stat>
@@ -86,21 +86,28 @@ function Totals() {
                         ),
                       },
                       { header: t('procurementPaid'), cell: (r) => <Amount value={r.procurementPaid} /> },
-                      { header: t('recognized'), cell: (r) => <Amount value={r.recognizedExpense} /> },
-                      { header: t('incremental'), cell: (r) => <Amount value={r.incrementalExpense} /> },
+                      {
+                        header: t('expense'),
+                        cell: (r) => (
+                          <span className="grid">
+                            <span>{t('recognized')}: <Amount value={r.recognizedExpense} /></span>
+                            <span>{t('incremental')}: <Amount value={r.incrementalExpense} /></span>
+                          </span>
+                        ),
+                      },
                       { header: t('revenue'), cell: (r) => <Amount value={r.attributedNetRevenue} /> },
                       {
                         header: t('grossProfit'),
                         cell: (r) => (
-                          <span>
+                          <span className="grid">
                             <Amount value={r.grossProfit} />
+                            <span>
+                              {t('grossMargin')}: <Percent bps={r.grossMarginBps} reason={r.pendingCostRecords > 0 ? t('whyPending') : t('whyNoRevenue')} />
+                            </span>
                             <ProfitBasis basis={r.grossProfitBasis} pending={r.pendingCostRecords} />
+                            {r.pendingCostRecords > 0 && <span className="text-xs">{t('pending')}: {formatInteger(r.pendingCostRecords, locale)}</span>}
                           </span>
                         ),
-                      },
-                      {
-                        header: t('grossMargin'),
-                        cell: (r) => <Percent bps={r.grossMarginBps} reason={r.pendingCostRecords > 0 ? t('whyPending') : t('whyNoRevenue')} />,
                       },
                       {
                         header: t('tokens'),
@@ -112,9 +119,15 @@ function Totals() {
                           </span>
                         ),
                       },
-                      { header: t('costPerMillion'), cell: (r) => <Amount value={r.costPerMillionTokens} reason={t('whyNoTokens')} /> },
-                      { header: t('revenuePerMillion'), cell: (r) => <Amount value={r.revenuePerMillionTokens} reason={t('whyNoTokens')} /> },
-                      { header: t('pending'), cell: (r) => formatInteger(r.pendingCostRecords, locale) },
+                      {
+                        header: t('perMillion'),
+                        cell: (r) => (
+                          <span className="grid">
+                            <span>{t('cost')}: <Amount value={r.costPerMillionTokens} reason={t('whyNoTokens')} /></span>
+                            <span>{t('revenueShort')}: <Amount value={r.revenuePerMillionTokens} reason={t('whyNoTokens')} /></span>
+                          </span>
+                        ),
+                      },
                     ]}
                   />
                 </div>
@@ -138,16 +151,18 @@ function Capacity() {
       <CardBody>
         <QueryState query={query}>
           {({ capacity, forecast }) => (
-            <div className="grid gap-4">
+            <div className="grid grid-cols-1 gap-4">
               {capacity === null ? (
                 <Unknown reason={t('noCapacityAnswer')} />
               ) : (
                 <>
                   {capacity.byUnit.length === 0 && <p className="text-fg-muted">{t('noCapacity')}</p>}
                   {capacity.byUnit.map((u) => (
-                    <div key={u.unit} className="grid justify-items-start gap-2">
+                    <div key={u.unit} className="grid grid-cols-1 gap-2">
                       <h3 className="font-medium">{`${label(u.unit)} · ${t('accountsCount', { count: formatInteger(u.accounts, locale) })}`}</h3>
-                      <SourceMark source={u.usageSource} confidence={u.confidence} />
+                      <div>
+                        <SourceMark source={u.usageSource} confidence={u.confidence} />
+                      </div>
                       <Stats>
                         <Stat label={t('allowance')}>{formatInteger(u.allowance, locale)}</Stat>
                         <Stat label={t('consumed')}>{formatInteger(u.consumed, locale)}</Stat>
@@ -189,13 +204,13 @@ function PerAccount() {
   return (
     <Card>
       <CardHeader title={t('perAccount')} description={t('perAccountHint')} />
-      <CardBody className="grid gap-4">
+      <CardBody className="grid grid-cols-1 gap-4">
         <QueryState query={accounts}>
           {({ rows, more }) => {
             const id = picked || rows[0]?.id;
             if (!id) return <p className="text-fg-muted">{t('noAccounts')}</p>;
             return (
-              <div className="grid gap-4">
+              <div className="grid grid-cols-1 gap-4">
                 <label className="grid max-w-sm gap-1 text-sm">
                   {t('account')}
                   <Select value={id} onChange={(e) => setPicked(e.target.value)}>
@@ -228,7 +243,7 @@ function Breaches() {
       <CardBody>
         <QueryState query={query}>
           {({ checkedAt, breaches }) => (
-            <div className="grid gap-2">
+            <div className="grid grid-cols-1 gap-2">
               <p className="text-xs text-fg-muted">{t('checkedAt', { time: formatDateTime(checkedAt, locale) })}</p>
               <DataTable<SupplyMarginBreachDto>
                 label={t('title')}
@@ -273,7 +288,7 @@ function Economics() {
   const t = useTranslations('supply-analytics.economics');
   const synthetic = useSyntheticAccounts();
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <PageHeader title={t('title')} description={t('subtitle')} />
       <SyntheticNotice show={synthetic.size > 0} />
       <Totals />

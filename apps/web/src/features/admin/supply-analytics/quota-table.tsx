@@ -3,14 +3,23 @@
 import type { QuotaWindowDto } from '@muxai/contracts';
 import { Badge, formatDateTime, formatInteger } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
-import type { ReactNode } from 'react';
-import { DataTable } from '@/components/data-table';
+import { Fragment, type ReactNode } from 'react';
+import { DataTable, type Column } from '@/components/data-table';
 import { useUiLocale } from '@/lib/locale';
 import { useValueLabel } from '../supply/shared.tsx';
 import { isEstimated, SourceMark, Unknown } from './marks.tsx';
 
 /** One row per quota window: what is used, held and left, and how sure the figure is. */
-export function QuotaTable({ windows, owner }: { windows: QuotaWindowDto[]; owner: (window: QuotaWindowDto) => ReactNode }) {
+export function QuotaTable({
+  windows,
+  owner,
+  cards = false,
+}: {
+  windows: QuotaWindowDto[];
+  owner: (window: QuotaWindowDto) => ReactNode;
+  /** One card per window at every width, for narrow containers such as the drawer. */
+  cards?: boolean;
+}) {
   const t = useTranslations('supply-analytics.quota');
   const label = useValueLabel();
   const locale = useUiLocale();
@@ -27,15 +36,7 @@ export function QuotaTable({ windows, owner }: { windows: QuotaWindowDto[]; owne
     const [unit, length] = s % 86_400 === 0 ? (['day', s / 86_400] as const) : s % 3600 === 0 ? (['hour', s / 3600] as const) : s % 60 === 0 ? (['minute', s / 60] as const) : (['second', s] as const);
     return new Intl.NumberFormat(locale === 'fa' ? 'fa-IR' : 'en-US', { style: 'unit', unit, unitDisplay: 'long' }).format(length);
   };
-  return (
-    <DataTable<QuotaWindowDto>
-      label={t('title')}
-      testId="quota-table"
-      rows={windows}
-      rowKey={(w) => w.definitionId}
-      empty={t('empty')}
-      emptyBody={t('emptyBody')}
-      columns={[
+  const columns: Column<QuotaWindowDto>[] = [
         { header: t('owner'), cell: owner },
         {
           header: t('window'),
@@ -43,6 +44,9 @@ export function QuotaTable({ windows, owner }: { windows: QuotaWindowDto[]; owne
             <span>
               {[label(w.unit), t(`kinds.${w.windowKind}`), size(w)].filter(Boolean).join(' · ')}
               {w.label && <bdi className="block text-xs text-fg-muted">{w.label}</bdi>}
+              <span className="block text-xs text-fg-muted">
+                {t('reset')}: {w.nextResetAt ? formatDateTime(w.nextResetAt, locale) : <Unknown />}
+              </span>
             </span>
           ),
         },
@@ -71,8 +75,34 @@ export function QuotaTable({ windows, owner }: { windows: QuotaWindowDto[]; owne
             </span>
           ),
         },
-        { header: t('reset'), cell: (w) => (w.nextResetAt ? formatDateTime(w.nextResetAt, locale) : <Unknown />) },
-      ]}
+  ];
+  if (cards && windows.length > 0) {
+    return (
+      <ul className="grid grid-cols-1 gap-3" aria-label={t('title')} data-testid="quota-cards">
+        {windows.map((w) => (
+          <li key={w.definitionId} className="rounded-lg border border-border p-3">
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+              {columns.map((column) => (
+                <Fragment key={column.header}>
+                  <dt className="text-fg-muted">{column.header}</dt>
+                  <dd className="min-w-0 break-words">{column.cell(w)}</dd>
+                </Fragment>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <DataTable<QuotaWindowDto>
+      label={t('title')}
+      testId="quota-table"
+      rows={windows}
+      rowKey={(w) => w.definitionId}
+      empty={t('empty')}
+      emptyBody={t('emptyBody')}
+      columns={columns}
     />
   );
 }

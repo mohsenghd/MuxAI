@@ -17,7 +17,7 @@ import { UsageReport, type UsageGroup } from './usage-report.tsx';
 const SCOPES: UsageGroup[] = ['account', 'pool', 'group', 'agreement', 'supplier', 'model'];
 
 /** Current quota windows of the chosen accounts. A shared window is listed once. */
-export function QuotaWindows({ accounts }: { accounts: SupplyAccountDto[] }) {
+export function QuotaWindows({ accounts, cards }: { accounts: SupplyAccountDto[]; cards?: boolean }) {
   const t = useTranslations('supply-analytics.quota');
   const locale = useUiLocale();
   const agreements = useAgreements();
@@ -56,11 +56,11 @@ export function QuotaWindows({ accounts }: { accounts: SupplyAccountDto[] }) {
     );
   };
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       {unread.length === 0 && <p className="text-sm">{t('inFlight', { count: formatInteger(inFlight, locale) })}</p>}
       {unread.length > 0 && <p role="alert" className="text-sm font-medium">{t('unread', { names: names(unread) })}</p>}
       {undefinedQuota.length > 0 && <p className="text-sm">{t('undefined', { names: names(undefinedQuota) })}</p>}
-      {(windows.size > 0 || unread.length === 0) && <QuotaTable windows={[...windows.values()]} owner={owner} />}
+      {(windows.size > 0 || unread.length === 0) && <QuotaTable windows={[...windows.values()]} owner={owner} cards={cards} />}
     </div>
   );
 }
@@ -78,7 +78,7 @@ function Windows({ scope }: { scope: 'account' | 'pool' | 'group' | 'agreement' 
   const accounts = useAccounts(filterKey && id ? { [filterKey]: id } : {});
   if (scope !== 'account' && options?.length === 0) return <p className="text-fg-muted">{t(`none.${scope}`)}</p>;
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       {scope !== 'account' && (
         <label className="grid max-w-sm gap-1 text-sm">
           {t(`scopes.${scope}`)}
@@ -111,7 +111,7 @@ function Usage() {
   const [scope, setScope] = useState<UsageGroup>('account');
   const synthetic = useSyntheticAccounts();
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <PageHeader title={t('title')} description={t('subtitle')} />
       <SyntheticNotice show={synthetic.size > 0} />
       <label className="grid max-w-sm gap-1 text-sm">
@@ -126,7 +126,7 @@ function Usage() {
       </label>
       <Card>
         <CardHeader title={t('tokensTitle')} description={t('tokensHint')} />
-        <CardBody className="grid gap-3">
+        <CardBody className="grid grid-cols-1 gap-3">
           <RangePicker state={range} />
           <UsageReport groupBy={scope} interval={range.interval} />
         </CardBody>

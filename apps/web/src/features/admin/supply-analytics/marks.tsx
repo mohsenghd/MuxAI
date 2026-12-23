@@ -24,7 +24,8 @@ export function Amount({ value, reason }: { value: string | null; reason?: strin
   if (value === null) return <Unknown reason={reason} />;
   return (
     <bdi className="tabular-nums" title={`${value} USD`}>
-      {formatUsd(value, locale)}
+      {/* Under one dollar, up to six decimals: unit economics are often fractions of a cent. */}
+      {formatUsd(value, locale, { precision: /^-?0\./.test(value) ? 'cost' : 'balance' })}
     </bdi>
   );
 }
@@ -93,7 +94,7 @@ export function UnknownAttempts({ count }: { count: number | string }) {
 /** Forecasts and planning figures sit apart from results, in a dashed box with a label. */
 export function EstimateBox({ title, badge, children }: { title: string; badge: string; children: ReactNode }) {
   return (
-    <section className="grid gap-3 rounded-lg border-2 border-dashed border-border-strong p-4" data-testid="estimate-box">
+    <section className="grid grid-cols-1 gap-3 rounded-lg border-2 border-dashed border-border-strong p-4" data-testid="estimate-box">
       <h3 className="flex flex-wrap items-center gap-2 font-medium">
         {title} <Badge tone="neutral">{`≈ ${badge}`}</Badge>
       </h3>
@@ -131,7 +132,7 @@ export function RangePicker({ state }: { state: ReturnType<typeof useRange> }) {
   const locale = useUiLocale();
   const interval: Interval | null = state.interval;
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-1 gap-2">
       <div role="group" aria-label={t('label')} className="flex flex-wrap gap-2">
         {RANGES.map((range) => (
           <Button key={range} size="sm" variant={state.range === range ? 'primary' : 'secondary'} aria-pressed={state.range === range} onClick={() => state.pick(range)}>
@@ -140,7 +141,7 @@ export function RangePicker({ state }: { state: ReturnType<typeof useRange> }) {
         ))}
       </div>
       {state.range === 'custom' && (
-        <div className="grid gap-2 sm:grid-cols-2 sm:max-w-xl">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:max-w-xl">
           {(['from', 'to'] as const).map((side) => (
             <label key={side} className="grid gap-1 text-sm">
               {t(side)}
@@ -161,7 +162,7 @@ export function RangePicker({ state }: { state: ReturnType<typeof useRange> }) {
 /** Horizontal bars with the value written beside each, so the list is its own text alternative. */
 export function BarList({ label, items }: { label: string; items: { key: string; name: ReactNode; share: number; value: string }[] }) {
   return (
-    <ul aria-label={label} className="grid gap-2" data-testid="bar-list">
+    <ul aria-label={label} className="grid grid-cols-1 gap-2" data-testid="bar-list">
       {items.map((item) => (
         <li key={item.key} className="grid gap-1 text-sm">
           <span className="flex flex-wrap items-baseline justify-between gap-2">

@@ -70,18 +70,22 @@ export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
   const locale = useUiLocale();
   const a = data.actual;
   const pending = a.pendingCostRecords;
+  // The server sums the recorded entries; with none, its zeros mean "nothing recorded".
+  const unrecorded = data.termId === null && /^0\.0+$/.test(a.purchaseCost) && /^0\.0+$/.test(a.landedCost);
+  const cost = (value: string | null) => <Amount value={unrecorded ? null : value} reason={t('whyNoCost')} />;
   const marginReason = pending > 0 ? t('whyPending') : t('whyNoRevenue');
   const u = data.utilization;
   const f = data.forecast;
   const quantity = (value: string | null) => (value === null ? <Unknown /> : <bdi className="tabular-nums">{formatInteger(value, locale)}</bdi>);
   const governing = data.capacity?.governing;
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <p className="text-xs text-fg-muted">{t('asOf', { time: formatDateTime(data.asOf, locale) })}</p>
+      {unrecorded && <p className="text-sm font-medium">{t('nothingRecorded')}</p>}
       <h3 className="font-medium">{t('actual')}</h3>
       <Stats>
-        <Stat label={t('purchaseCost')}><Amount value={a.purchaseCost} /></Stat>
-        <Stat label={t('landedCost')}><Amount value={a.landedCost} /></Stat>
+        <Stat label={t('purchaseCost')}>{cost(a.purchaseCost)}</Stat>
+        <Stat label={t('landedCost')}>{cost(a.landedCost)}</Stat>
         <Stat label={t('recognized')}><Amount value={a.recognizedExpense} /></Stat>
         <Stat label={t('incremental')}><Amount value={a.incrementalExpense} /></Stat>
         <Stat label={t('revenue')}><Amount value={a.attributedNetRevenue} /></Stat>
@@ -107,9 +111,9 @@ export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
 
       <h3 className="font-medium">{t('targets')}</h3>
       <Stats>
-        <Stat label={t('breakEven')}><Amount value={data.targets.breakEvenRevenue} /></Stat>
+        <Stat label={t('breakEven')}>{cost(data.targets.breakEvenRevenue)}</Stat>
         <Stat label={t('targetMargin')}><Percent bps={data.targets.targetMarginBps} /></Stat>
-        <Stat label={t('targetRevenue')}><Amount value={data.targets.targetRevenue} /></Stat>
+        <Stat label={t('targetRevenue')}>{cost(data.targets.targetRevenue)}</Stat>
       </Stats>
 
       <h3 className="font-medium">{t('utilization')}</h3>
