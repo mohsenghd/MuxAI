@@ -78,6 +78,7 @@ Wave 3 (P1 breadth) for ORION, TERRA, NOVA, SOL; LUNA on Wave 2 items 4–6; ATL
 
 ## Known issues
 
+- EXPOSURE INCIDENT (≈H1:20, reported by SOL): SOL's `next dev` on port 3110 listened on all interfaces for a few minutes because the command in CLAUDE.md (written by ASTRA) had no `--hostname`. Stopped by SOL; CLAUDE.md command fixed to `--hostname 127.0.0.1`; no listener on 0.0.0.0 for project ports at H1:22 (netstat). Other engineers who used the old command before LUNA pinned the package scripts may have done the same. Owner informed.
 - No mail channel: invitation and reset links are returned to the inviter/operator (dev mailbox in demo mode); e-mail addresses are unverified. Accepted MVP limitation; must appear in the final report.
 - AuditPort records outside the caller's transaction: domains record audit entries after commit (rule sent to TERRA, NOVA).
 - Migration 2 status (H1:12): TERRA schema settled; waiting for NOVA and SOL to confirm, then ORION cuts.

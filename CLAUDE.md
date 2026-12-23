@@ -164,7 +164,7 @@ Run from the repository root unless stated.
 | Apply migrations to the shared dev DB (ORION, ASTRA) | `pnpm db:migrate` |
 | Private test database | `node packages/database/scripts/test-db.mjs <name>` → prints the URL of `muxai_test_<name>` with migrations applied (`--push` before the first migration exists) |
 | Run API for yourself | `MUXAI_AGENT=<name> API_PORT=<your port> DATABASE_URL=<your test db> REDIS_KEY_PREFIX=<name>: pnpm dev:api` |
-| Run web for yourself | `NEXT_DIST_DIR=.next-<name> pnpm --filter @muxai/web exec next dev --port <your port>` |
+| Run web for yourself | `NEXT_DIST_DIR=.next-<name> pnpm --filter @muxai/web exec next dev --hostname 127.0.0.1 --port <your port>` (always pass `--hostname 127.0.0.1`: Next listens on all interfaces by default, which is public exposure) |
 | Integration run (ASTRA only) | API on 4000, web on 3000 |
 
 Integration tests: set `DATABASE_URL` to your private test database and `REDIS_KEY_PREFIX=<name>:`
