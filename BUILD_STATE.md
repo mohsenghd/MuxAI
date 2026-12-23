@@ -10,7 +10,7 @@ Phase 1 (MVP) is complete; its final state file and QA report are archived in
 - Phase 2 start: 2026-12-23T08:40:44Z (12:10 Asia/Tehran)
 - Hard deadline (start + 24h): 2026-12-24T08:40Z
 - Feature freeze (start + 20h): 2026-12-24T04:40Z
-- Elapsed at last update: H0:40 (09:20Z). Wave 1 running with six engineers.
+- Finished: 2026-12-23T23:30Z (H14:50), before the freeze. Final acceptance given; see the gate table.
 
 ## Runtime verification (Phase 2)
 
@@ -45,8 +45,8 @@ Phase 1 (MVP) is complete; its final state file and QA report are archived in
 | S-G2 vertical slice, Tests 4 5 6 | H6 | PASSED; closed at H7:00 (15:41Z) with a fully green run (api 1628 passed, 0 failed; `.local/gates/s-g2b/`) | Gate run 13:48–14:10Z: all green except api Test 12 (30 s stall, 1574 passed / 1 failed; with TERRA). Stack on the in-place upgraded muxai_dev, verify 16/16, slice over HTTP 16/16 (`node .local/p2-slice.mjs`), reconciliations 0. `.local/gates/s-g2/` |
 | S-G3 Tests 1–15, Supply UI | H12 | PASSED at H11:34 (20:14Z) | Gate `s-g3b` fully green (api 1786 passed, 0 failed). ASTRA's own checks: Tests 1–12, 14, 15 on the real stack (15:43–16:03Z), Test 13 by the seven chaos scenarios (19:43–20:06Z, each 8/8 probes), Test 16 (suite counts above the Wave 0 floor, Phase 1 browser suite 59/3/0 on a fresh database, no test file deleted). Supply UI walked in the browser in en and fa (15:58–16:03Z, 16:30Z, 19:38–19:43Z). `docs/SUPPLY_QA_REPORT.md` §3–§5 |
 | S-G4 H1 and H2 verified, hardening statuses | H17 | PASSED at H13:16 (21:57Z) | Every item H1–H18 has a status with evidence in `docs/COMMERCIAL_READINESS.md` §3: H1–H13 verified locally (H1 on the real stack and again after a kill; H2 by the automated rebinding test and code reading; H3 in the browser, attacked by VEGA at 21:00Z, D33–D35 fixed; H10 rehearsal and H11 chaos by ASTRA, soak 25,880 requests by ATLAS with the report read by ASTRA), H14–H16 and H18 blocked by what the machine or the owner must provide, H17 implemented but unverified. RC gate Performance measured (six runs) |
-| S-G5 feature freeze, Test 16, upgrade, performance, chaos | H20 | | |
-| Final acceptance by ASTRA | H24 | | |
+| S-G5 feature freeze, Test 16, upgrade, performance, chaos | H20 | PASSED at H14:50 (23:30Z) | Freeze: no code after 8b1feb0 (committed 22:11Z). Test 16 on the final code: gate `final-3` api 1865 passed, 2 skipped, 0 failed; Phase 1 browser suite from a `git archive` copy 59/3/0; no Phase 1 test file missing. Upgrade repeated on the final commit: 828 rows in 55 tables, none different. Performance measured on cd9d8a1 (later commits touch console routes only). Chaos (7 scenarios) and the H10 rehearsal repeated on the final code 22:52–23:15Z, 8 of 8 each. QA §3 |
+| Final acceptance by ASTRA | H24 | ACCEPTED at H14:50 (23:30Z) as a release candidate for local demonstration, not for commercial use | Archive start verify 16/16; own acceptance checks on the final build 96 passed, 0 failed, reconciliations 0/0/0/0; Supply browser suite 52/52 (ATLAS, log read); all six changed edit forms seen in a browser. Blocked or unverified: H14–H18 (`docs/COMMERCIAL_READINESS.md`) |
 
 ## Regression baseline (Phase 1 tree, commit d07556f, tag `phase1-final`)
 
@@ -90,7 +90,16 @@ Deferred until after S-G2: `limitsInForce(scopes, {transaction})` on SupplyCapac
 Running 13:05Z: NOVA (D11), ORION (transition guard, pipe: `*Models` fields and `model_<uuid>`), VEGA (markDispatched), TERRA (settings leak). Idle with work in the tree, verified by ASTRA but UNCOMMITTED until the backend they depend on is committed: LUNA (final batch + follow-ups) and SOL (capacityComparison block) — ASTRA 13:02Z: web 14 files 102 passed, typecheck and eslint clean. ATLAS idle, waits for the signal (scenario c, soak, performance, H10, e2e re-runs).
 TERRA's D9 / refused-attempt / plan-pipe work and VEGA's round 2 are in the tree, UNCOMMITTED, not yet re-run green by ASTRA.
 
-STATUS 22:54Z (H14:13) — newest; supersedes the entries below where they differ.
+STATUS 23:31Z (H14:50) — PHASE 2 FINISHED. Newest; supersedes the entries below where they differ.
+No code changed after 8b1feb0; the commits after it are documents. Gates S-G1 to S-G5 passed, final acceptance given (table above, QA §3).
+DONE since 22:54Z by ASTRA: chaos (seven scenarios) and the H10 rehearsal on the final code, 8 of 8 each (22:52–23:15Z); own acceptance checks on the real stack, 96 passed, 0 failed, verify 16/16, reconciliations 0/0/0/0 (23:16–23:24Z); browser: provider, model, route, supplier account and API key edit forms send only the changed field, Persian text of the waiting notification (23:24–23:28Z); `muxai_dev` rebuilt from nothing, verify 16/16 (23:28Z). ATLAS (Sonnet 5.6): Persian README in line with the English one, open-by-decision actions named in the guides (committed e79b7d5).
+STATE LEFT FOR THE OWNER: stack UP on 127.0.0.1 — web 3000, API 4000, synthetic supplier 4500 — on a freshly seeded `muxai_dev`; data services running (PostgreSQL 54320, Garnet 63790). Demo accounts in `.local/demo-credentials.txt`. Stop with `scripts/stop.ps1 -Services`.
+Models used in Phase 2, as each engineer reported: ORION, NOVA, TERRA, VEGA on Opus 5.6; LUNA, SOL, ATLAS on Sonnet 5.6; ASTRA on Fable 5.2. No substitution, no Haiku, no built-in agent.
+Not done, by rule: no real supplier or AI provider was contacted and no paid request was made (no authorization was given).
+Left in place, not deleted: `.local/archive-final` (the copy used for the archive start), `.local/atlas p2 copy`, `apps/api/dist-atlas`, `.data/atlas space test/` (all git-ignored); outside the repository, made by engineers and not removed by rule: `C:\Users\User\AppData\Local\Temp\tmp.PdUHn8r9bW` (TERRA), `C:\Users\User\AppData\Local\Temp\luna-real\` (LUNA).
+Open for the owner: the decision on subscription keys entered as a metered or generic-kind provider (outside what the software can check; readiness §5); everything in readiness §7.
+
+STATUS 22:54Z (H14:13) — superseded by 23:31Z above.
 HEAD ce67674. Uncommitted: CLAUDE.md (second-factor rule, time-of-day rule, results docs in the read order), BUILD_STATE, QA report, readiness doc, ATLAS log; ATLAS is bringing README.fa.md in line (docs only).
 DONE since 22:13Z, all by ASTRA unless said: full gate `final-3` on 8b1feb0 FULLY GREEN 22:11–22:38Z (api 1865 passed, 2 skipped, 0 failed; web 172; gateway 413; billing 78); start from a `git archive HEAD` copy in `.local/archive-final` on the default ports (shared services stopped meanwhile): start exit 0, verify 16/16, Phase 1 browser suite from the copy 59/3/0; pool form checked in the browser against the real API (partial PATCH accepted, pause sends only status, untouched form sends nothing); copy stopped with its services; shared services restarted, `muxai_dev` REBUILT from nothing 22:45Z and kept CLEAN for the owner (verify 16/16, stack UP on 3000/4000/4500); upgrade proof on HEAD (`muxai_test_upgrade_5`: 55 tables, 828 rows, none different; reconciliations 0); no test file deleted since `phase1-final`; Supply browser suite on ce67674 by ATLAS 52/52 (log read).
 RUNNING: ASTRA's chaos re-run on the final code + H10 rehearsal, background task since 22:52Z (`.local/chaos-astra/summary.txt`; the 19:43Z summary is in `summary-1943-2005.txt`); about 25 minutes. Nothing else heavy may run.

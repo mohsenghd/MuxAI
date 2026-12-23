@@ -8,7 +8,9 @@ Tests 1–16, release-candidate gates, defect log, changes to existing tests, AS
 review — and the status of every hardening item and feature is in
 [`docs/COMMERCIAL_READINESS.md`](docs/COMMERCIAL_READINESS.md). Everything below is the Phase 1
 report, unchanged: Tests A–L were not weakened, and Phase 2's Test 16 re-ran the Phase 1 suites
-(api 729 → 1786 passed, browser suite 59 passed / 3 skipped / 0 failed on a fresh database).
+(api 729 → 1865 passed on the final code, browser suite 59 passed / 3 skipped / 0 failed on a fresh
+database started from a copy of the final commit). Phase 2 was accepted on 2026-12-23 at 23:30Z as a
+release candidate for local demonstration, not for commercial use.
 
 Status vocabulary (SPEC §25): Verified locally · Verified with live integration ·
 Implemented but unverified · Blocked · Deferred.
