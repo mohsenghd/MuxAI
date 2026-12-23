@@ -13,7 +13,11 @@
 //   POST /api/admin/payments/:id/reject         rejectPaymentRequestSchema -> { data: AdminPaymentDto }
 import { z } from 'zod';
 import { isoDateTime } from './common.ts';
-import { moneyStringSchema, nonNegativeMoneyStringSchema, wholeAmountStringSchema } from '../money.ts';
+import {
+  moneyStringSchema,
+  nonNegativeMoneyStringSchema,
+  wholeAmountStringSchema,
+} from '../money.ts';
 
 export const walletDtoSchema = z.object({
   available: nonNegativeMoneyStringSchema,
@@ -29,7 +33,13 @@ export const billingOverviewDtoSchema = z.object({
   spend30d: nonNegativeMoneyStringSchema,
   requests30d: z.number().int().nonnegative(),
   /** One point per UTC day, oldest first. */
-  dailySpend: z.array(z.object({ date: z.string(), amount: nonNegativeMoneyStringSchema, requests: z.number().int() })),
+  dailySpend: z.array(
+    z.object({
+      date: z.string(),
+      amount: nonNegativeMoneyStringSchema,
+      requests: z.number().int(),
+    }),
+  ),
 });
 export type BillingOverviewDto = z.infer<typeof billingOverviewDtoSchema>;
 
@@ -62,7 +72,11 @@ export const ledgerTransactionDtoSchema = z.object({
   relatedRequestId: z.string().nullable(),
   /** Original currency snapshot for payments. */
   original: z
-    .object({ amount: wholeAmountStringSchema, currency: z.enum(['TOMAN', 'IRR', 'USD']), tomanPerUsd: wholeAmountStringSchema })
+    .object({
+      amount: wholeAmountStringSchema,
+      currency: z.enum(['TOMAN', 'IRR', 'USD']),
+      tomanPerUsd: wholeAmountStringSchema,
+    })
     .nullable(),
   note: z.string().nullable(),
 });
@@ -124,13 +138,23 @@ export const adminPaymentDtoSchema = paymentDtoSchema.extend({
   requestedByEmail: z.string().nullable(),
   decidedByEmail: z.string().nullable(),
   ledgerTransactionId: z.string().nullable(),
+  /** Warning for the operator: another workspace has submitted the same bank reference. */
+  referenceUsedElsewhere: z.boolean(),
 });
 export type AdminPaymentDto = z.infer<typeof adminPaymentDtoSchema>;
+
+/** Upper bound of one top-up request, whole TOMAN. */
+export const MAX_TOPUP_TOMAN = 1_000_000_000_000n;
 
 export const createPaymentRequestSchema = z.object({
   purpose: z.literal('TOPUP').default('TOPUP'),
   /** Whole TOMAN before tax. */
-  amountToman: wholeAmountStringSchema.refine((v) => BigInt(v) > 0n, 'amount must be positive'),
+  amountToman: wholeAmountStringSchema
+    .max(15)
+    .refine(
+      (v) => /^\d+$/.test(v) && BigInt(v) > 0n && BigInt(v) <= MAX_TOPUP_TOMAN,
+      'amount is out of range',
+    ),
 });
 export type CreatePaymentRequest = z.infer<typeof createPaymentRequestSchema>;
 
@@ -149,3 +173,4 @@ export const adminPaymentsQuerySchema = z.object({
   cursor: z.string().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(25),
 });
+export type AdminPaymentsQuery = z.infer<typeof adminPaymentsQuerySchema>;

@@ -1,0 +1,92 @@
+# TERRA — agent log
+
+## TERRA report — Wave 1: ledger, wallet, reservations, pricing v1, manual payments
+
+Status: deliverables 1-8 are in place. One integration test fails with the default database session
+because of a timestamp defect in `packages/database/src/index.ts` (ORION's file). It passes when the
+session time zone is UTC. See Integration requirements, item 1.
+
+Work completed:
+- `packages/billing`: pure bigint math (conversion, tax line, charge, supplier cost, maximum cost,
+  landed cost, margin, minimum price, margin guard). A syntax-tree guard test fails on
+  number-typed money, `parseFloat`/`Number`/`Math.*`, fractional literals and Float/Decimal columns,
+  in `packages/billing/src`, `domains/billing` and `billing.prisma`.
+- `billing.prisma` and `domains/billing/sql/01-billing-constraints.sql`: append-only triggers
+  (UPDATE, DELETE, TRUNCATE) on ledger and price tables, immutable payment snapshot, CHECKs,
+  platform accounts and the default settings row.
+- `LedgerService` (sole writer of legs and balances), `CreditService` (credits, grants, lot
+  consumption), `ReconciliationService` (7 checks in one SQL snapshot), `PricingService`,
+  `BillingService` (BILLING_PORT), `PaymentsService`, `WalletReportsService`,
+  `BillingSettingsService`, and every endpoint in the header of `http/billing.ts`.
+
+Behaviour to review:
+- `authorize` with the request ID of a finished reservation throws 409 `REQUEST_ID_CONFLICT`. The
+  brief says idempotent on `requestId`; that holds only while the hold is open, because returning a
+  closed reservation would allow a second, unpaid execution.
+- Maximum cost takes all input at the dearest of input / cachedInput / cacheWrite, not the plain
+  input price, so cache writes cannot exceed the hold.
+- `settle` on `RECONCILE` with no usage record settles (late usage). `settle` after `release` moves
+  no money and stores a pending usage record.
+- Timeout or abort with no usage, or unknown usage, keeps the hold (`RECONCILE`). A provider error
+  with no usage releases the customer and leaves supplier cost pending.
+- Uncollectable excess posts `WRITE_OFF -> REVENUE_USAGE`; `Settlement.charged` is what was collected.
+- Audit is written inside the financial transaction, so an audit failure rolls the change back. The
+  audit port uses its own connection: a failed COMMIT could leave an audit entry with no change.
+- MEMBER sees the wallet and own usage/spend only; transactions and payments are ADMIN.
+- Chosen defaults: tax 0 bps, margin target 4000 bps (the SPEC example), hold expiry 900 s.
+
+Files modified:
+- `packages/billing/{src,test}/**`
+- `packages/database/prisma/schema/billing.prisma`
+- `packages/contracts/src/http/billing.ts`: added `referenceUsedElsewhere` to `AdminPaymentDto`,
+  `MAX_TOPUP_TOMAN` (10^12) and `AdminPaymentsQuery`
+- `apps/api/src/domains/billing/**`, `apps/api/test/billing/**`
+
+Dependencies added: none.
+
+Tests executed (exact commands):
+- `pnpm --filter @muxai/billing test`
+- `pnpm --filter @muxai/billing typecheck`, `pnpm --filter @muxai/api typecheck`
+- `pnpm exec eslint packages/billing apps/api/src/domains/billing apps/api/test/billing packages/contracts/src/http/billing.ts`
+- `pnpm --filter @muxai/database run validate`
+- `node packages/database/scripts/test-db.mjs terra --push`, then
+  `DATABASE_URL=<muxai_test_terra> REDIS_KEY_PREFIX=terra: pnpm --filter @muxai/api exec vitest run test/billing`,
+  with and without `PGOPTIONS='-c TimeZone=UTC'`
+
+Actual results:
+- `packages/billing`: 34 passed. Typecheck (billing, api), lint and validate clean.
+- Integration with `PGOPTIONS='-c TimeZone=UTC'`: 48 passed, 0 failed (5 runs, each on a fresh database).
+- Integration without it: 47 passed, 1 failed: "customer reports > shows usage and spend...",
+  today's `dailySpend` is `0.000000000` instead of `1.250000000` (usage lands on the previous UTC day).
+- C, D, E and J pass in both configurations. E: 100 rounds, plus one round with both reserves
+  confirmed blocked on the same wallet lock through `pg_stat_activity`; C has the same lock proof.
+- Reconciliation returned zero differences at the end of all three integration files, and a test
+  proves that it detects a 1 nUSD drift.
+- One temporary test (removed) booted the full `AppModule` with ORION's real audit and directory
+  and completed create, submit and approve. The production build was not run.
+
+Known limitations:
+- API key `spendingLimit` is NOT enforced yet, although the key UI already references it.
+  Budgets and caps are Wave 2.
+- No sweeper yet: a crash leaves a hold in `HELD`, and nothing resolves `RECONCILE` or pending records.
+- Only public prices resolve. The table supports workspace and reseller scopes.
+- No proof upload, printable invoice, `PaymentProvider` interface, or HTTP endpoints for prices and
+  settings. A rejected payment keeps its bank reference, so the workspace cannot reuse it.
+
+Integration requirements:
+1. ORION, high priority, affects every domain. PostgreSQL sessions run in Asia/Tehran, and
+   `@prisma/adapter-pg` writes timestamps as UTC text without an offset, so every `timestamptz` is
+   stored 3.5 h early. Prisma reads hide it; SQL `now()`, date grouping and DB defaults do not.
+   Fix in `createPrismaClient`:
+   `new PrismaPg({ connectionString: options.connectionString, max: options.max ?? 20, options: '-c TimeZone=UTC' })`.
+   I tested the setting through `PGOPTIONS`, not this exact edit. Rows already written stay shifted;
+   recreate the dev database.
+2. ORION: copy `sql/01-billing-constraints.sql` verbatim into the first migration. It also inserts
+   the platform ledger accounts, without which any payment or settlement fails.
+3. NOVA: pass every attempt with `usage` and `landedUnitCosts`; use `emptyUsage('unknown')` when
+   usage is unknown; use a server-generated unique `requestId`. If a route has a landed cost in a
+   dimension missing from `maxLandedUnitCosts`, treat the route as ineligible.
+4. ATLAS: seed with `PricingService.publishPublicPrice` and `PaymentsService` create/submit/approve;
+   `verify.ps1` can call `ReconciliationService.findDifferences()`.
+5. ASTRA: decide whether to hide the key spending limit in the UI until Wave 2 enforces it. No
+   changes needed in ASTRA-owned contract files.

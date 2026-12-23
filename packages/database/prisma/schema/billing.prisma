@@ -1,2 +1,403 @@
 // Billing domain models: ledger, wallets, reservations, usage records, prices, payments,
 // invoices, subscriptions, budgets, credit lots. Owner: TERRA.
+//
+// Money is BIGINT nano-USD (1 USD = 1_000_000_000). TOMAN amounts are BIGINT whole TOMAN.
+// References to other domains (workspace, user, API key, model) are plain string columns.
+// Triggers and CHECK constraints live in apps/api/src/domains/billing/sql/*.sql.
+
+enum LedgerAccountKind {
+  WALLET_AVAILABLE
+  WALLET_RESERVED
+  EXTERNAL_PAYMENTS
+  PROMO_FUNDING
+  REVENUE_USAGE
+  SUBSCRIPTION_DEFERRED
+  REVENUE_SUBSCRIPTION
+  BREAKAGE
+  ADJUSTMENTS
+  WRITE_OFF
+}
+
+enum LedgerTransactionKind {
+  PAYMENT
+  GRANT
+  RESERVE
+  SETTLE
+  RELEASE
+  TRANSFER
+  EXPIRY
+  REFUND
+  REVERSAL
+  ADJUSTMENT
+  SUBSCRIPTION_PAYMENT
+  REVENUE_RECOGNITION
+}
+
+enum BillingCurrency {
+  USD
+  TOMAN
+  IRR
+}
+
+enum BillingFunding {
+  WALLET
+  SUBSCRIPTION
+}
+
+enum ReservationStatus {
+  HELD
+  SETTLED
+  RELEASED
+  RECONCILE
+}
+
+enum UsageOutcome {
+  COMPLETED
+  PARTIAL
+  FAILED
+}
+
+enum UsageSource {
+  PROVIDER
+  ESTIMATED
+  UNKNOWN
+}
+
+enum ReconciliationStatus {
+  NONE
+  PENDING
+  RESOLVED
+}
+
+enum PriceScope {
+  PUBLIC
+  RESELLER
+  WORKSPACE
+}
+
+enum CreditLotKind {
+  TRIAL
+  PROMO
+  PAID
+}
+
+enum PaymentPurpose {
+  TOPUP
+  SUBSCRIPTION
+}
+
+enum PaymentStatus {
+  REQUESTED
+  SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+/// Deterministic IDs: "platform:<KIND>", "wallet:<workspaceId>:available|reserved".
+model LedgerAccount {
+  id          String            @id
+  kind        LedgerAccountKind
+  /// Null for platform accounts.
+  workspaceId String?           @map("workspace_id")
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  legsOut LedgerLeg[] @relation("LegFrom")
+  legsIn  LedgerLeg[] @relation("LegTo")
+
+  @@unique([workspaceId, kind])
+  @@map("ledger_accounts")
+}
+
+/// Append-only (trigger). One or more legs, written in the same database transaction.
+model LedgerTransaction {
+  id                      String                @id @default(cuid())
+  type                    LedgerTransactionKind
+  /// Workspace the transaction belongs to (the sender for transfers). Null = platform only.
+  workspaceId             String?               @map("workspace_id")
+  /// Receiving workspace of a transfer.
+  counterpartyWorkspaceId String?               @map("counterparty_workspace_id")
+  idempotencyKey          String                @unique @map("idempotency_key")
+  externalReference       String?               @map("external_reference")
+  relatedRequestId        String?               @map("related_request_id")
+  /// Original transaction for reversals and corrections.
+  relatedTransactionId    String?               @map("related_transaction_id")
+  /// Original currency snapshot (payments). Whole units of originalCurrency.
+  originalAmount          BigInt?               @map("original_amount")
+  originalCurrency        BillingCurrency?      @map("original_currency")
+  tomanPerUsd             BigInt?               @map("toman_per_usd")
+  actorUserId             String?               @map("actor_user_id")
+  actorApiKeyId           String?               @map("actor_api_key_id")
+  /// Customer-visible note. Never supplier cost or margin.
+  note                    String?
+  /// Internal audit metadata. Never returned to customers.
+  metadata                Json?
+  createdAt               DateTime              @map("created_at") @db.Timestamptz(3)
+
+  legs               LedgerLeg[]
+  relatedTransaction LedgerTransaction?  @relation("Correction", fields: [relatedTransactionId], references: [id], onDelete: Restrict)
+  corrections        LedgerTransaction[] @relation("Correction")
+  creditLots         CreditLot[]
+
+  @@index([workspaceId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([counterpartyWorkspaceId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([relatedRequestId])
+  @@index([relatedTransactionId])
+  @@map("ledger_transactions")
+}
+
+/// Append-only (trigger). amount > 0 (CHECK).
+model LedgerLeg {
+  id            String @id @default(cuid())
+  transactionId String @map("transaction_id")
+  position      Int
+  fromAccountId String @map("from_account_id")
+  toAccountId   String @map("to_account_id")
+  amount        BigInt
+
+  transaction LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  fromAccount LedgerAccount     @relation("LegFrom", fields: [fromAccountId], references: [id], onDelete: Restrict)
+  toAccount   LedgerAccount     @relation("LegTo", fields: [toAccountId], references: [id], onDelete: Restrict)
+
+  @@unique([transactionId, position])
+  @@index([fromAccountId])
+  @@index([toAccountId])
+  @@map("ledger_legs")
+}
+
+/// Cache of the two wallet account balances. Changed only together with ledger legs, under
+/// SELECT ... FOR UPDATE on this row.
+model WalletBalance {
+  workspaceId String   @id @map("workspace_id")
+  available   BigInt   @default(0)
+  reserved    BigInt   @default(0)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("wallet_balances")
+}
+
+/// Bookkeeping on top of the ledger: which kind of credit is left in a wallet.
+model CreditLot {
+  id                  String        @id @default(cuid())
+  workspaceId         String        @map("workspace_id")
+  kind                CreditLotKind
+  originalAmount      BigInt        @map("original_amount")
+  remaining           BigInt
+  expiresAt           DateTime?     @map("expires_at") @db.Timestamptz(3)
+  sourceTransactionId String        @map("source_transaction_id")
+  createdAt           DateTime      @map("created_at") @db.Timestamptz(3)
+
+  sourceTransaction LedgerTransaction @relation(fields: [sourceTransactionId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, expiresAt])
+  @@index([sourceTransactionId])
+  @@map("credit_lots")
+}
+
+model Reservation {
+  id              String            @id @default(cuid())
+  /// One reservation per logical request; idempotency key of authorize.
+  requestId       String            @unique @map("request_id")
+  workspaceId     String            @map("workspace_id")
+  userId          String?           @map("user_id")
+  apiKeyId        String?           @map("api_key_id")
+  modelId         String            @map("model_id")
+  surface         String
+  funding         BillingFunding
+  status          ReservationStatus @default(HELD)
+  /// Amount held (maximum authorized cost).
+  amount          BigInt
+  priceVersionId  String            @map("price_version_id")
+  /// Margin target in force at authorization.
+  targetMarginBps Int               @map("target_margin_bps")
+  /// UsageEstimate the hold was computed from.
+  estimate        Json
+  /// Stored settlement result.
+  charged         BigInt?
+  released        BigInt?
+  statusReason    String?           @map("status_reason")
+  expiresAt       DateTime          @map("expires_at") @db.Timestamptz(3)
+  createdAt       DateTime          @map("created_at") @db.Timestamptz(3)
+  closedAt        DateTime?         @map("closed_at") @db.Timestamptz(3)
+
+  priceVersion PriceVersion @relation(fields: [priceVersionId], references: [id], onDelete: Restrict)
+  usageRecord  UsageRecord?
+
+  @@index([workspaceId, status])
+  @@index([status, expiresAt])
+  @@index([apiKeyId, status])
+  @@map("reservations")
+}
+
+/// One per settled request. Supplier cost and margin are operator-only.
+model UsageRecord {
+  id                    String               @id @default(cuid())
+  reservationId         String               @unique @map("reservation_id")
+  requestId             String               @unique @map("request_id")
+  workspaceId           String               @map("workspace_id")
+  userId                String?              @map("user_id")
+  apiKeyId              String?              @map("api_key_id")
+  modelId               String               @map("model_id")
+  funding               BillingFunding
+  surface               String
+  outcome               UsageOutcome
+  usageSource           UsageSource          @map("usage_source")
+  inputTokens           BigInt               @map("input_tokens")
+  cachedInputTokens     BigInt               @map("cached_input_tokens")
+  cacheWriteTokens      BigInt               @map("cache_write_tokens")
+  outputTokens          BigInt               @map("output_tokens")
+  reasoningTokens       BigInt               @map("reasoning_tokens")
+  images                BigInt
+  audioMs               BigInt               @map("audio_ms")
+  videoMs               BigInt               @map("video_ms")
+  requests              BigInt
+  priceVersionId        String               @map("price_version_id")
+  /// Customer price of the usage at the recorded price version.
+  computedCharge        BigInt               @map("computed_charge")
+  /// Collected from the customer. computedCharge = charged + writtenOff once resolved.
+  charged               BigInt
+  writtenOff            BigInt               @default(0) @map("written_off")
+  /// Split of `charged` by the credit lots that funded it.
+  chargedPaid           BigInt               @default(0) @map("charged_paid")
+  chargedPromo          BigInt               @default(0) @map("charged_promo")
+  /// Null while any attempt's landed cost is unknown.
+  supplierCost          BigInt?              @map("supplier_cost")
+  /// Sum of the attempts whose cost is known; a lower bound while supplierCost is null.
+  knownSupplierCost     BigInt               @map("known_supplier_cost")
+  grossProfit           BigInt?              @map("gross_profit")
+  grossMarginBps        Int?                 @map("gross_margin_bps")
+  reconciliation        ReconciliationStatus @default(NONE)
+  reconciliationReasons String[]             @map("reconciliation_reasons")
+  createdAt             DateTime             @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  reservation  Reservation    @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  priceVersion PriceVersion   @relation(fields: [priceVersionId], references: [id], onDelete: Restrict)
+  attempts     UsageAttempt[]
+
+  @@index([workspaceId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([workspaceId, userId, createdAt(sort: Desc)])
+  @@index([apiKeyId, createdAt])
+  @@index([modelId, createdAt])
+  @@index([reconciliation, createdAt])
+  @@map("usage_records")
+}
+
+/// Supplier cost of every upstream attempt, including failed ones. Operator-only.
+model UsageAttempt {
+  id               String  @id @default(cuid())
+  usageRecordId    String  @map("usage_record_id")
+  position         Int
+  routeId          String  @map("route_id")
+  providerId       String  @map("provider_id")
+  upstreamModel    String  @map("upstream_model")
+  result           String
+  reachedProvider  Boolean @map("reached_provider")
+  costVersionId    String? @map("cost_version_id")
+  /// Snapshot of the landed unit costs, money as digit strings (nano-USD).
+  landedUnitCosts  Json?   @map("landed_unit_costs")
+  /// Normalized usage reported by the provider.
+  usage            Json?
+  /// Null = unknown.
+  supplierCost     BigInt? @map("supplier_cost")
+
+  usageRecord UsageRecord @relation(fields: [usageRecordId], references: [id], onDelete: Restrict)
+
+  @@unique([usageRecordId, position])
+  @@index([routeId])
+  @@index([providerId])
+  @@map("usage_attempts")
+}
+
+/// Immutable (trigger). A price change is a new version.
+model PriceVersion {
+  id               String     @id @default(cuid())
+  scope            PriceScope
+  /// Reseller or customer workspace for non-public scopes (CHECK).
+  scopeWorkspaceId String?    @map("scope_workspace_id")
+  /// Publication order; breaks ties between equal effective times.
+  sequence         BigInt     @unique @default(autoincrement())
+  effectiveAt      DateTime   @map("effective_at") @db.Timestamptz(3)
+  createdAt        DateTime   @map("created_at") @db.Timestamptz(3)
+  createdByUserId  String?    @map("created_by_user_id")
+  note             String?
+
+  entries      PriceEntry[]
+  reservations Reservation[]
+  usageRecords UsageRecord[]
+
+  @@index([scope, scopeWorkspaceId, effectiveAt])
+  @@map("price_versions")
+}
+
+/// Immutable (trigger). nUSD per 1M tokens, or per image / second / request.
+/// A null optional price means "not sold", never "free".
+model PriceEntry {
+  id              String  @id @default(cuid())
+  priceVersionId  String  @map("price_version_id")
+  modelId         String  @map("model_id")
+  input           BigInt
+  cachedInput     BigInt  @map("cached_input")
+  cacheWrite      BigInt  @map("cache_write")
+  output          BigInt
+  perImage        BigInt? @map("per_image")
+  perAudioSecond  BigInt? @map("per_audio_second")
+  perVideoSecond  BigInt? @map("per_video_second")
+  perRequest      BigInt? @map("per_request")
+  /// Per-model gross margin target. Null = global default.
+  targetMarginBps Int?    @map("target_margin_bps")
+
+  priceVersion PriceVersion @relation(fields: [priceVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([priceVersionId, modelId])
+  @@index([modelId])
+  @@map("price_entries")
+}
+
+/// Single row, id = "default" (CHECK).
+model BillingSettings {
+  id                     String   @id @default("default")
+  tomanPerUsd            BigInt   @default(300000) @map("toman_per_usd")
+  /// Tax presentation on invoices. Never part of the credit.
+  taxBps                 Int      @default(0) @map("tax_bps")
+  defaultTargetMarginBps Int      @default(4000) @map("default_target_margin_bps")
+  reservationTtlSeconds  Int      @default(900) @map("reservation_ttl_seconds")
+  updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedByUserId        String?  @map("updated_by_user_id")
+
+  @@map("billing_settings")
+}
+
+/// A payment request and its pro forma invoice. The financial snapshot (amount, tax, rate,
+/// credit) is immutable after creation (trigger).
+model Payment {
+  id                  String         @id @default(cuid())
+  /// Source of the human-readable invoice number.
+  invoiceSequence     Int            @unique @default(autoincrement()) @map("invoice_sequence")
+  workspaceId         String         @map("workspace_id")
+  provider            String         @default("manual_bank_transfer")
+  purpose             PaymentPurpose
+  status              PaymentStatus  @default(REQUESTED)
+  amountToman         BigInt         @map("amount_toman")
+  taxBps              Int            @map("tax_bps")
+  taxToman            BigInt         @map("tax_toman")
+  totalToman          BigInt         @map("total_toman")
+  tomanPerUsd         BigInt         @map("toman_per_usd")
+  creditAmount        BigInt         @map("credit_amount")
+  bankReference       String?        @map("bank_reference")
+  proofObjectId       String?        @map("proof_object_id")
+  rejectionReason     String?        @map("rejection_reason")
+  subscriptionId      String?        @map("subscription_id")
+  requestedByUserId   String?        @map("requested_by_user_id")
+  decidedByUserId     String?        @map("decided_by_user_id")
+  ledgerTransactionId String?        @unique @map("ledger_transaction_id")
+  createdAt           DateTime       @map("created_at") @db.Timestamptz(3)
+  submittedAt         DateTime?      @map("submitted_at") @db.Timestamptz(3)
+  decidedAt           DateTime?      @map("decided_at") @db.Timestamptz(3)
+
+  @@unique([workspaceId, bankReference])
+  @@index([workspaceId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([status, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([bankReference])
+  @@map("payments")
+}
