@@ -71,15 +71,17 @@ skipped by design, 0 failed. Identical to the Phase 1 final counts. This is the 
 
 | Name | Agent ID | Current task | Status |
 |------|----------|--------------|--------|
-| ORION (opus, Opus 5.6) | a6db7d4c2fb2ca010 | Committed cf585a5: second factor on terms, renewals and real CSV imports (dry run exempt), pg overlapping-query warning fixed (sequential reads, `findFirst`), margin notifications (ASTRA re-ran identity+isolation+scaffold 285, inventory 63). Migration `phase2_supply` PREPARED; cut command: `node packages/database/scripts/cut-migration.mjs phase2_supply --enum-values=gateway_settlement_state.UNKNOWN,gateway_request_status.INTERRUPTED --constraints=billing_alerts.billing_alerts_values_check`. WAITS for ASTRA's signal (VEGA schema final) | idle since 11:10Z |
-| VEGA (opus, Opus 5.6) | a209f425a8db23d06 | Wave 1 committed ec151a7. Wave 2 in progress (uncommitted in tree): pool concurrency, QUOTA_EXHAUSTED transitions, usage route, snapshots/stale policy/manual reconciliation, crash recovery (Test 13), Tests 8, 14, adversarial suite, H13. Must report when `supply-capacity.prisma` is final | running since 09:55Z |
-| NOVA (opus, Opus 5.6) | a0ae42d4aa5358183 | Committed c86065c: P2-3 fix, H9 log IDs, reliability port, two-process H1 test, charge port for duplicates (ASTRA re-ran gateway 405, test/gateway 153, supply/routing 123, limits 22). Now: reduce per-request SQL queries on the supply path (NOVA measured ~126 queries per request, ~22 req/s at 20 clients) without touching the authoritative checks | running since 10:50Z |
-| TERRA (opus, Opus 5.6) | a834325522ca6c3fc | Committed 50b2c46: Wave 3 (H5, second factor on payment decisions, request charge port; ASTRA re-ran billing 78, test/billing 240, supply/economics 53). Now: second factor on refunds/grants/adjustments/reversals and bank-account changes, margin events on price-list change, duplicate-request tests, worked accounting example. To be told: inject SUPPLY_RELIABILITY_PORT into the procurement plan | running since 10:48Z |
+| ORION (opus, Opus 5.6) | a6db7d4c2fb2ca010 | Migration `20261223111423_phase2_supply` CUT and committed d9e717f (ASTRA proved it on the Phase 1 clone). Now: catalog comparison deploy vs push, then defects D2 (limit evasion by edit) and D3 (secrets in free text, shared rule in common/) | running since 11:14Z |
+| VEGA (opus, Opus 5.6) | a209f425a8db23d06 | Wave 2 + adversarial suite committed f1b568e (ASTRA re-ran capacity 159; adversarial 62 passed + 4 red-on-purpose defect reproductions D1, D2 x2, D3). Now round 2: second-factor coverage over the whole route table, limit evasion, one-request-one-figure invariant, stale-selection safety with two processes, idempotency attacks | running since 11:17Z |
+| NOVA (opus, Opus 5.6) | a0ae42d4aa5358183 | Committed c86065c. In tree (uncommitted): query reduction (caches of cost rates, sources, incidents, metered costs removed on ASTRA's order; only model/route/provider settings cached 5 s with invalidation), P2-5 fix. Now: D1, QUOTA_EXHAUSTED decided by the engine, release of never-dispatched holds, D3, measurements | running since 10:50Z |
+| TERRA (opus, Opus 5.6) | a834325522ca6c3fc | Committed 50b2c46. In tree: second factor on remaining money routes, margin watch, batched cost read, null cost for accounts without a term, worked example. Now also: P2-5 cross-check, D3, billing port for releasing a never-dispatched hold | running since 10:48Z |
 | ATLAS (sonnet, Sonnet 5.6) | a237a86d734fe6009 | Committed 3f2d2d3 (ops supply metrics + redaction proof; ASTRA re-ran test/ops 42). Now: lost-factor doc fix, Supply e2e specs on its own stack, kill-with-idempotency-key chaos, supply-chain re-run, api-reference Idempotency-Key lines, chaos probe expects INTERRUPTED/UNKNOWN. Scenario (c), 30-minute soak, recorded perf, H10 wait for ASTRA's signal | running since 10:39Z |
 | LUNA (sonnet, Sonnet 5.6) | a6c0fe1a4548b597c | Committed 0e711a0 (batch 2; ASTRA re-ran web 88). Next: reliability figures in the procurement plan once TERRA hands back; real-API browser pass on ASTRA's signal | idle since 11:11Z |
-| SOL (sonnet, Sonnet 5.6) | a58759d165d7394e9 | Committed a5cebd3, 6eaa23c. Now: margin warnings in the Economics breaches view | running since 11:13Z |
+| SOL (sonnet, Sonnet 5.6) | a58759d165d7394e9 | Committed a5cebd3, 6eaa23c, 2d34964 (ASTRA re-ran web 91). Idle | idle since 11:15Z |
 
-Five engineers are running (VEGA, NOVA, TERRA, ATLAS, SOL). ORION and LUNA are idle.
+Five engineers are running (ORION, VEGA, NOVA, TERRA, ATLAS). LUNA and SOL are idle.
+Open defects: D1 (NOVA), D2 high (ORION), D3 (ORION, TERRA, NOVA), P2-5 (NOVA, TERRA). `test/supply/adversarial/defects.test.ts` is red on purpose until they are fixed.
+Decisions 11:14Z: (1) the router no longer refuses `QUOTA_EXHAUSTED` on status alone, the engine's block decides at reserve; (2) a request provably never dispatched (no write-ahead dispatch mark) has its customer hold released by `gateway.close-interrupted` through the billing port; anything dispatched stays RECONCILE.
 Contract 0.2.6 (131699e): `SupplyCostPort.effectiveUnitCostsOf`, batched and never cached. Decision: cost rates, margin inputs, agreement/account/pool/term status, holds, quota state and capacity are never cached across requests (NOVA's 2 s cost-rate cache broke TERRA's Test 11 and was ordered out).
 Decision: a real CSV import needs the second factor like terms and renewals; a dry run does not.
 Open defect P2-5 (estimated usage not stored on the served attempt; economics and usage screen disagree): NOVA and TERRA, sent 11:03Z.
@@ -208,8 +210,8 @@ pgvector. Details in `CLAUDE.md` and `docs/history/phase1/BUILD_STATE.md`.
 
 1. VEGA's Wave 2 hand-back: read the new capacity code, run `test/supply/capacity` and
    `test/supply/adversarial`, assign defects it found to their owners.
-2. When VEGA confirms `supply-capacity.prisma` is final: signal ORION to cut `phase2_supply`
-   (command in the agents table); verify with `node .local/p2-upgrade.mjs <n>` and commit.
+2. DONE 11:15Z: migration `20261223111423_phase2_supply` cut, proven on the Phase 1 clone, committed d9e717f.
+   The gate script no longer needs `--push`.
 3. Gate S-G2: quiet tree, `bash .local/p2-gate.sh s-g2`; reset `muxai_dev`; run start/verify/stop
    scripts on 3000/4000/4500 with the supply seed; S03 §4 slice by hand over HTTP; Tests 4, 5, 6;
    all reconciliations zero. Then LUNA and SOL real-API browser pass; ATLAS scenario (c), soak,
