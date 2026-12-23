@@ -2074,8 +2074,9 @@ const usageCertainty = {
   /** LOW while any usage is estimated or unknown. */
   confidence: z.enum(USAGE_CONFIDENCE),
   /**
-   * Attempts that reached the supplier without a usable usage figure in billing, those only the
-   * capacity engine recorded included: in no consumption figure.
+   * Attempts that reached the supplier and whose usage nobody counted, as in the usage report:
+   * without a usable figure in billing, recorded by the capacity engine only, or held there at the
+   * most they may have used. Consumption has at most what was delivered of them.
    */
   unknownUsageAttempts: z.number().int(),
 };
@@ -2092,7 +2093,10 @@ export const supplyCapacityComparisonSchema = z.object({
   unrecordedAttempts: z.number().int(),
   /** Their tokens as the engine measured or estimated them; upper bounds excluded. */
   unrecordedTokens: wholeAmountStringSchema,
-  /** Attempts nobody counted: the engine holds the most they may have used, economics less. */
+  /**
+   * Attempts nobody counted: the engine holds the most they may have used, economics what was
+   * delivered or nothing. Part of `unknownUsageAttempts`.
+   */
   upperBoundAttempts: z.number().int(),
   /** Requests whose customer credit is still held: an operator may yet charge them. */
   parkedHolds: z.number().int(),
@@ -2374,11 +2378,38 @@ export const supplyEconomicsSummarySchema = z.object({
 });
 export type SupplyEconomicsSummaryDto = z.infer<typeof supplyEconomicsSummarySchema>;
 
+/** Why the router cannot use an account now, whatever the request. */
+export const SUPPLY_NOT_IN_SERVICE_REASONS = [
+  'AGREEMENT_NOT_APPROVED',
+  'AGREEMENT_SUSPENDED',
+  /** Approved, but before its first or after its last day. */
+  'AGREEMENT_NOT_VALID_NOW',
+  /** Not in a routable state; the account says which one it is in. */
+  'ACCOUNT_STATE',
+  'NO_CURRENT_TERM',
+  'ROUTING_OFF',
+  /** Open on the account, one of its quota groups or its agreement. */
+  'ENFORCEMENT_HOLD',
+] as const;
+export type SupplyNotInServiceReason = (typeof SUPPLY_NOT_IN_SERVICE_REASONS)[number];
+
 export const supplyOverviewSchema = z.object({
   asOf: isoDateTime,
   accounts: z.object({
-    /** Capacity accounts in a routable state with a paid term running now. */
+    /**
+     * Capacity accounts the router can use now: a routable state, a paid term running, routing on,
+     * an approved agreement inside its validity range, and no open enforcement hold.
+     */
     active: z.number().int(),
+    /** Every other capacity account that is not archived, with all that stands against it. */
+    notInService: z.array(
+      z.object({
+        accountId: z.string(),
+        accountName: z.string(),
+        /** Never empty. */
+        reasons: z.array(z.enum(SUPPLY_NOT_IN_SERVICE_REASONS)),
+      }),
+    ),
     /** Of the active ones: ending within 14 days, or marked EXPIRING. */
     expiring: z.number().int(),
     /** Not archived, in state DEGRADED or under an open enforcement hold. */
@@ -2389,8 +2420,9 @@ export const supplyOverviewSchema = z.object({
   capacity: z
     .object({
       /**
-       * Active accounts by the unit of their tightest quota window; a window several accounts share
-       * counts once. Units are never added to each other.
+       * Active accounts only, by the unit of their tightest quota window; a window several accounts
+       * share counts once. Units are never added to each other. Quota of accounts in `notInService`
+       * is in no figure here, nor in the forecast.
        */
       byUnit: z.array(
         z.object({

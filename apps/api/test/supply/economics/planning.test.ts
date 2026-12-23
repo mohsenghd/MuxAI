@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import {
   supplyOverviewSchema,
   supplyProcurementPlanSchema,
+  type AgreementView,
   type AvailabilityView,
   type QuotaWindowView,
   type SupplyAccountSummary,
@@ -303,12 +304,15 @@ describe('overview', () => {
 
     const shared = quota({ definitionId: 'shared', available: 7_000_000n, confidence: 'LOW' });
     answers(running, shared);
-    answers(held, shared, 1);
+    answers(held, shared);
+    // More of the shared quota, but nobody can be served from it.
+    const blocked = await subscription({}, '2035-09-01', 60, null);
+    answers(blocked, quota({ definitionId: 'blocked', available: 9_000_000n }), 1);
     answers(requests, quota({ unit: 'REQUESTS', allowance: 0n, usageSource: 'ESTIMATED' }));
     h.fakes.now = date('2035-09-17');
     const result = await overview();
     expect(result.accounts).toMatchObject({ active: 4, expiring: 2, degraded: 2 });
-    expect(result.accounts.degradedAccountIds).toContain(held.id);
+    expect(result.accounts.degradedAccountIds).toContain(blocked.id);
     expect(result.capacity).toEqual({
       byUnit: [
         {
@@ -338,10 +342,10 @@ describe('overview', () => {
     });
     expect(result.month).toMatchObject({
       from: '2035-09-01T00:00:00.000Z',
-      // 16 days: $64 of the 30-day term and $32 of each of the four 60-day terms.
-      recognizedExpense: '192.000000000',
+      // 16 days: $64 of the 30-day term and $32 of each of the five 60-day terms.
+      recognizedExpense: '224.000000000',
       attributedNetRevenue: '14.000000000',
-      grossProfit: '-178.000000000',
+      grossProfit: '-210.000000000',
       consumedTokens: '14000000',
     });
     // 14M tokens in seven days: 2M a day.
@@ -354,6 +358,56 @@ describe('overview', () => {
         daysOfCover: 3,
       },
     ]);
+  });
+
+  it('counts only what the router can use now, and says why the rest is out', async () => {
+    const [start, days] = ['2035-10-01', 60] as const;
+    const at = '2035-10-10';
+    h.fakes.now = date(at);
+    const add = async (
+      over: Partial<SupplyAccountSummary> = {},
+      agreement?: Partial<AgreementView>,
+      holds = 0,
+    ) => {
+      const account = await subscription(over, start, days, null);
+      if (agreement) h.agreements.set(account.agreementId, agreement);
+      const window = quota({ definitionId: account.id, available: 1_000n });
+      answers(account, window, holds);
+      return account;
+    };
+    const serving = await add();
+    const last = date(at).toISOString();
+    const out: [SupplyAccountSummary, string[]][] = [
+      [await add({ routingEnabled: false }), ['ROUTING_OFF']],
+      [await add({}, { status: 'SUSPENDED' }), ['AGREEMENT_SUSPENDED']],
+      [
+        await add({ routingEnabled: false }, { status: 'PENDING_VERIFICATION' }),
+        ['AGREEMENT_NOT_APPROVED', 'ROUTING_OFF'],
+      ],
+      [await add({}, { status: 'EXPIRED' }), ['AGREEMENT_NOT_APPROVED']],
+      [await add({}, { validTo: last }), ['AGREEMENT_NOT_VALID_NOW']], // the end is exclusive
+      [await add({}, { validFrom: null }), ['AGREEMENT_NOT_VALID_NOW']],
+      [await add({}, {}, 1), ['ENFORCEMENT_HOLD']],
+      [await add({ state: 'SUSPENDED' }), ['ACCOUNT_STATE']],
+      [await add({ termEndsAt: last }), ['NO_CURRENT_TERM']],
+    ];
+    const result = await overview();
+    expect(result.accounts).toMatchObject({ active: 1, expiring: 0 });
+    expect(
+      new Map(result.accounts.notInService.map((row) => [row.accountId, row.reasons])),
+    ).toEqual(new Map(out.map(([account, reasons]) => [account.id, reasons])));
+    expect(result.capacity).toMatchObject({
+      byUnit: [{ accounts: 1, allowance: '100', available: '1000' }],
+      accountsWithoutQuota: 0,
+    });
+    expect(result.forecast.capacityReserve).toMatchObject([{ available: '1000' }]);
+
+    // The day the last obstacle goes, the account counts.
+    h.agreements.clear();
+    h.accounts.get(out[2]![0].id)!.routingEnabled = true;
+    expect((await overview()).accounts.active).toBe(1 + 5);
+    h.accounts.delete(serving.id);
+    expect((await overview()).accounts.active).toBe(5);
   });
 
   it('is for operators only', async () => {

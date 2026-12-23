@@ -25,7 +25,7 @@ import {
   type SupplyHarness,
 } from './harness.ts';
 
-const START = new Date('2029-03-01T00:00:00Z');
+const START = new Date('2021-03-01T00:00:00Z');
 const REQUESTS = 60;
 let h: SupplyHarness;
 const nano = (usd: string) => BigInt(usd.replace('.', ''));
@@ -56,7 +56,7 @@ it('Test 12: books the subscription once, however much it serves', async () => {
   expect(purchased.reduce((sum, row) => sum + row.amount, 0n)).toBe(124n * USD);
 
   // Truly parallel requests; every tenth carries a usage fee.
-  h.fakes.now = new Date('2029-03-10T00:00:00Z');
+  h.fakes.now = new Date('2021-03-10T00:00:00Z');
   const model = await pricedModel(h);
   const ws = await fundedWorkspace(h, 50_000);
   const records = await Promise.all(
@@ -90,7 +90,7 @@ it('Test 12: books the subscription once, however much it serves', async () => {
   });
 
   // Month end: used and unused capacity carry the whole cost, and nothing is added to the book.
-  h.fakes.now = new Date('2029-04-02T00:00:00Z');
+  h.fakes.now = new Date('2021-04-02T00:00:00Z');
   await h.runJob(CLOSE_PERIODS_JOB);
   const lines = await h.prisma.supplyRevenueAllocation.findMany({
     where: { accountId: account.id, periodStart: START },
@@ -102,7 +102,7 @@ it('Test 12: books the subscription once, however much it serves', async () => {
   expect(await book()).toEqual(purchased);
 
   // The three reports against the rows of the book.
-  const range = 'from=2029-03-01T00:00:00Z&to=2029-04-01T00:00:00Z';
+  const range = 'from=2021-03-01T00:00:00Z&to=2021-04-01T00:00:00Z';
   const listed = await call<SupplyExpenseDto[]>(
     h,
     operator,
@@ -184,7 +184,7 @@ it('Test 12: books the subscription once, however much it serves', async () => {
 
 it('keeps the whole cost of a term apart from the part of a shorter range', async () => {
   // Ten of the 31 days of March: the term is in service, its cost is recognized in part.
-  const range = 'from=2029-03-11T00:00:00Z&to=2029-03-21T00:00:00Z';
+  const range = 'from=2021-03-11T00:00:00Z&to=2021-03-21T00:00:00Z';
   const { totals } = await read<SupplyEconomicsSummaryDto>(h, `/economics/summary?${range}`);
   expect(totals).toMatchObject({
     purchaseCost: '100.000000000',
@@ -194,26 +194,26 @@ it('keeps the whole cost of a term apart from the part of a shorter range', asyn
     costPerMillionTokens: null,
     revenuePerMillionTokens: null,
   });
-  const after = 'from=2029-04-01T00:00:00Z&to=2029-04-02T00:00:00Z';
+  const after = 'from=2021-04-01T00:00:00Z&to=2021-04-02T00:00:00Z';
   expect(
     (await read<SupplyEconomicsSummaryDto>(h, `/economics/summary?${after}`)).totals,
   ).toMatchObject({ purchaseCost: '0.000000000', landedCost: '0.000000000' });
 });
 
 it('keeps costs that belong to no account in the total', async () => {
-  h.fakes.now = new Date('2029-06-10T00:00:00Z');
+  h.fakes.now = new Date('2021-06-10T00:00:00Z');
   const [inPool, inTwo] = [
     addAccount(h, { poolIds: ['pool_a'] }),
     addAccount(h, { poolIds: ['pool_a', 'pool_b'] }),
   ];
-  const june = new Date('2029-06-01T00:00:00Z');
+  const june = new Date('2021-06-01T00:00:00Z');
   await recordTerm(h, termInput(inPool, [line('PURCHASE', '30')], 30, june));
   await recordTerm(h, termInput(inTwo, [line('PURCHASE', '60')], 30, june));
   const fee = await call(h, operator, 'POST', `${BASE}/expenses`, {
     kind: 'OTHER_FEE',
     amount: '5',
     currency: 'USD',
-    paidAt: '2029-06-05T00:00:00.000Z',
+    paidAt: '2021-06-05T00:00:00.000Z',
     agreementId: inPool.agreementId,
     recognition: 'IMMEDIATE',
     idempotencyKey: id('legal'),
@@ -247,7 +247,7 @@ it('keeps costs that belong to no account in the total', async () => {
       ['NOT_ATTRIBUTED', '5.000000000'],
     ]),
   );
-  const later = `${BASE}/economics/summary?to=2029-07-01T00:00:00Z`;
+  const later = `${BASE}/economics/summary?to=2021-07-01T00:00:00Z`;
   expect((await call(h, operator, 'GET', later)).status).toBe(400);
   expect(await h.procurement.findDifferences()).toEqual([]);
 });

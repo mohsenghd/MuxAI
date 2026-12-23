@@ -98,7 +98,7 @@ it('in a mixed run every place has the same figure for every attempt', async () 
   const wrong: unknown[] = [];
   const seen = new Set<string>();
   const totals = new Map(
-    accounts.map((id) => [id, { tokens: 0, unknown: 0, upperBounds: 0, estimated: false }]),
+    accounts.map((id) => [id, { tokens: 0, upperBounds: 0, estimated: false }]),
   );
   const attempts = await db.gatewayAttempt.findMany({
     where: { request: { workspaceId } },
@@ -150,8 +150,7 @@ it('in a mixed run every place has the same figure for every attempt', async () 
     if (distinct.size > 1) wrong.push({ kind, ...places });
     if (supplyAccountId && event) {
       const total = totals.get(supplyAccountId)!;
-      if (capacity) total.tokens += capacity.tokens;
-      else total.unknown += 1;
+      total.tokens += capacity?.tokens ?? 0;
       if (event.upperBound) total.upperBounds += 1;
       total.estimated ||= event.usageSource === 'ESTIMATED';
     }
@@ -167,7 +166,7 @@ it('in a mixed run every place has the same figure for every attempt', async () 
     const total = totals.get(id)!;
     expect(actual).toMatchObject({
       consumedTokens: String(total.tokens),
-      unknownUsageAttempts: total.unknown,
+      unknownUsageAttempts: total.upperBounds,
       usageSource: total.estimated ? 'ESTIMATED' : 'MEASURED',
     });
     const row = usage.rows.find(({ key }) => key === id)!;

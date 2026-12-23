@@ -57,6 +57,7 @@ import { PricingService } from '../../src/domains/billing/pricing/pricing.servic
 import { ResellerCreditService } from '../../src/domains/billing/reseller/reseller-credit.service.ts';
 import { SubscriptionsService } from '../../src/domains/billing/subscriptions/subscriptions.service.ts';
 import { BillingSettingsService } from '../../src/domains/billing/settings.service.ts';
+import { withSingleConnection } from '../single-connection.ts';
 import { keepSharedState } from './shared-state.ts';
 
 export const USD = 1_000_000_000n;
@@ -184,6 +185,8 @@ export interface Harness {
 export interface HarnessExtension {
   modules?: Type[];
   ports?: Extract<Provider, { provide: unknown }>[];
+  /** A pool of one: a query beside the open transaction then fails with every run. */
+  singleConnection?: boolean;
 }
 
 export async function startHarness(extension: HarnessExtension = {}): Promise<Harness> {
@@ -209,9 +212,12 @@ export async function startHarness(extension: HarnessExtension = {}): Promise<Ha
   @Module({ providers: fakePorts, exports: fakePorts.map((p) => p.provide) })
   class FakePortsModule {}
 
-  const moduleRef = await Test.createTestingModule({
+  const builder = Test.createTestingModule({
     imports: [CommonModule, FakePortsModule, BillingDomainModule, ...(extension.modules ?? [])],
-  })
+  });
+  if (extension.singleConnection ?? process.env.TEST_SINGLE_CONNECTION === '1')
+    withSingleConnection(builder);
+  const moduleRef = await builder
     .overrideProvider(EVENT_BUS)
     .useValue(fakes.bus)
     .overrideProvider(CLOCK)

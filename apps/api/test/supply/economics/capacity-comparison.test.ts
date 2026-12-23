@@ -182,6 +182,29 @@ it('shows an attempt nobody counted, and the figure an operator gave it', async 
   expect(actual).toMatchObject({ confidence: 'LOW', unknownUsageAttempts: 1 });
 });
 
+it('counts an answer nobody measured to its end as unknown, like the usage report', async () => {
+  // The customer left: billing charges what arrived, the engine keeps the most it can have been.
+  const settle = w.capacity.settle.bind(w.capacity);
+  vi.spyOn(w.capacity, 'settle').mockImplementationOnce((input) =>
+    settle({ ...input, usage: null }),
+  );
+  const before = await economics();
+  expect((await w.chat(customer)).statusCode).toBe(200);
+  const { actual, capacityComparison } = await economics();
+  const recorded = await w.t.db.usageRecord.findUniqueOrThrow({
+    where: { requestId: (await events()).at(-1)!.requestId },
+  });
+  expect(capacityComparison).toEqual({ ...AGREED, upperBoundAttempts: 1 });
+  expect(actual).toMatchObject({ confidence: 'LOW', unknownUsageAttempts: 1 });
+  // What was delivered still counts and is still paid for.
+  expect(BigInt(actual.consumedTokens)).toBe(
+    BigInt(before.actual.consumedTokens) + recorded.inputTokens + recorded.outputTokens,
+  );
+  const from = new Date(w.t.clock.now().getTime() - 12 * HOUR).toISOString();
+  const { rows } = await w.ok<SupplyUsageDto>('GET', `/usage?groupBy=account&from=${from}`);
+  expect(rows.find((row) => row.key === id)?.unknownUsageAttempts).toBe('1');
+});
+
 it('takes back the warning when the operator finds that nothing was sent', async () => {
   await killed((stopped) => vi.spyOn(w.capacity, 'settle').mockImplementationOnce(stopped));
   const { id: reservationId } = await w.t.db.supplyCapacityReservation.findFirstOrThrow({

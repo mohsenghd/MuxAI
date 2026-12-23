@@ -347,7 +347,7 @@ Decisions:
 
 | Step | Figure | How | Query |
 |---|---|---|---|
-| Purchase, 1 June 2028, 30 days | 100.00 | tax 12.50 and verification 7.50 are entries of their own | 1 |
+| Purchase, 1 June 2022, 30 days | 100.00 | tax 12.50 and verification 7.50 are entries of their own | 1 |
 | Landed cost | 120.00 | 100 + 12.50 + 7.50 | 2 |
 | Recognized by 11 June (10 full days) | 40.00 | 120 x 10 / 30, whatever was used | 3 |
 | Planning rate per 1M tokens | 1.00 | 120 / (200M x 60 %) | 4 |
@@ -364,8 +364,8 @@ with their values). With `DATABASE_URL` set:
     node apps/api/test/supply/economics/worked-example.queries.ts --account "Synthetic shared account 1" --as-of 2027-01-10T00:00:00Z
     node apps/api/test/supply/economics/worked-example.queries.ts --account "Synthetic shared account 1" --sql
 
-- The table above: run the test on a private test database, then the script there with `--as-of 2028-07-01T01:00:00Z`
-  (`--as-of 2028-06-11` for the 40.00).
+- The table above: run the test on a private test database, then the script there with `--as-of 2022-07-01T01:00:00Z`
+  (`--as-of 2022-06-11` for the 40.00).
 - The seeded database has other figures: 240.00 for 365 days, planning rates stated by the operator (0.10 and 0.01;
   derived would be 0.15). It has no requests on supply accounts and no closed month: send requests first; query 7 is
   empty until the first close (one hour into the next UTC month). The open month is at `accounts/:id/allocations`.
@@ -437,3 +437,22 @@ Reconciliation: zero differences. No schema change, no dependency.
 - A second combined run on the same, not recreated database fails 13 cases in `financial-report`, `planning` and
   `settlement` (economics): most show doubled totals, as they expect exact platform totals and the ledger is append-only.
 - `PlanPipe` is gone; plans use the shared `OperatorTextPipe`.
+
+## TERRA report — Test 12 stall, pool of one, capacity in service
+
+- Test 12 did not wait for a lock or a connection. Its clock stood at 2029, so the month-close job also closed every open
+  month of every account that earlier files had left: 4,048 short transactions, more than the 30 s limit.
+  `settlement`, `worked-example` and `periods` now use dates before all other test data. No figure or timeout changed.
+- Cost of the job: 2,380 almost empty account-months of leftover accounts in 13.3 s (5.6 ms each); a second run 2 ms.
+  Months with much usage cost more and were not measured. One transaction per month, so an interrupted run goes on where
+  it stopped. The pg-boss lease is 15 minutes.
+- `test/billing/single-connection.test.ts`: every write route of billing and economics, authorize, repeat, settle and
+  release, the month close and the billing jobs, on a pool of ONE connection. It fails with P2028 when the
+  `QuoteService.repeated` defect is put back.
+- Overview: `active`, `capacity` and the forecast count only accounts in service (`economics/in-service.ts`). The others
+  are in `accounts.notInService` with every reason. The pace of consumption is that of the accounts in service.
+- `unknownUsageAttempts` in economics includes upper-bound attempts, like the usage report: the greater of the two counts.
+- These suites need a fresh database: exact platform totals multiply when they are repeated on append-only data.
+- Results, fresh database: `test/billing test/supply/economics` 342 passed, also in shuffled file order (seed 77).
+  `test/supply test/billing` 963 passed, 1 failed (`one-figure.test.ts`, expects the old unknown rule). No schema change,
+  no dependency.

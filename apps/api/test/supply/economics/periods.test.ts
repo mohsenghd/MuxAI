@@ -35,7 +35,7 @@ import {
 let h: SupplyHarness;
 beforeAll(async () => {
   h = await startSupplyHarness();
-  h.fakes.now = new Date('2027-01-01T00:00:00Z');
+  h.fakes.now = new Date('2023-01-01T00:00:00Z');
 });
 afterAll(async () => {
   expect(await h.procurement.findDifferences()).toEqual([]);
@@ -80,7 +80,7 @@ it('adds up in every month and over all of them, for generated data', async () =
   const accounts = Array.from({ length: 4 }, () => addAccount(h));
   const models = [await pricedModel(h), await pricedModel(h), await pricedModel(h)];
   const customers = [await fundedWorkspace(h, 500_000), await fundedWorkspace(h, 500_000)];
-  const months = ['2027-01', '2027-02', '2027-03', '2027-04'];
+  const months = ['2023-01', '2023-02', '2023-03', '2023-04'];
   const amount = () => `${String(next(300) + 1)}.${String(next(1_000_000_000)).padStart(9, '0')}`;
 
   for (const month of months) {
@@ -90,9 +90,9 @@ it('adds up in every month and over all of them, for generated data', async () =
       const paidAt = h.fakes.now.toISOString();
       // The last account is bought in March for a term that began in January.
       const late = index === 3;
-      if (!late || month === '2027-03') {
+      if (!late || month === '2023-03') {
         const begin = late
-          ? new Date('2027-01-10T00:00:00Z')
+          ? new Date('2023-01-10T00:00:00Z')
           : new Date(start.getTime() + next(9) * DAY);
         const lines = [line('PURCHASE', amount(), { paidAt }), line('PROCUREMENT_TAX', amount())];
         if (next(2) === 0)
@@ -143,8 +143,8 @@ it('adds up in every month and over all of them, for generated data', async () =
       sum += total(closed);
       used += closed.lines.filter((l) => nano(l.allocatedCost) > 0n).length;
     }
-    expect(sum).toBe(await recognizedBy(account.id, new Date('2027-05-01T00:00:00Z')));
-    const open = await allocation(account.id, '2027-05');
+    expect(sum).toBe(await recognizedBy(account.id, new Date('2023-05-01T00:00:00Z')));
+    const open = await allocation(account.id, '2023-05');
     expect(sum + total(open)).toBe(await recognizedBy(account.id, new Date(now.getTime() + 1)));
   }
   expect(used).toBeGreaterThan(10);
@@ -157,29 +157,29 @@ it('adds up in every month and over all of them, for generated data', async () =
 });
 
 it('puts a cost that arrives after the close into the next open month', async () => {
-  h.fakes.now = new Date('2027-05-10T00:00:00Z');
+  h.fakes.now = new Date('2023-05-10T00:00:00Z');
   const account = addAccount(h);
-  const input = termInput(account, [line('PURCHASE', '62')], 62, new Date('2027-05-01T00:00:00Z'));
+  const input = termInput(account, [line('PURCHASE', '62')], 62, new Date('2023-05-01T00:00:00Z'));
   await recordTerm(h, input);
-  h.fakes.now = new Date('2027-06-02T00:00:00Z');
+  h.fakes.now = new Date('2023-06-02T00:00:00Z');
   await h.runJob(CLOSE_PERIODS_JOB);
-  const may = await allocation(account.id, '2027-05');
+  const may = await allocation(account.id, '2023-05');
   expect(may).toMatchObject({ state: 'CLOSED', recognizedExpense: '31.000000000', lines: [] });
 
   // $6.20 of tax, billed late, of which $3.10 belongs to May.
-  h.fakes.now = new Date('2027-06-15T00:00:00Z');
+  h.fakes.now = new Date('2023-06-15T00:00:00Z');
   const body = {
     kind: 'PROCUREMENT_TAX',
     amount: '6.2',
     currency: 'USD',
-    paidAt: '2027-06-14T00:00:00.000Z',
+    paidAt: '2023-06-14T00:00:00.000Z',
     accountId: account.id,
     termId: input.termId,
     recognition: 'STRAIGHT_LINE',
     idempotencyKey: id('tax'),
   };
   expect((await call(h, operator, 'POST', `${BASE}/expenses`, body)).status).toBe(201);
-  expect(await allocation(account.id, '2027-05')).toEqual(may);
+  expect(await allocation(account.id, '2023-05')).toEqual(may);
   // Until June is closed, the figures by date carry this much more than the stored months.
   const late = async () => {
     const check = supplyReconciliationSchema.parse(await read(h, '/economics/reconciliation'));
@@ -187,22 +187,22 @@ it('puts a cost that arrives after the close into the next open month', async ()
     return check.lateCosts?.filter((cost) => cost.accountId === account.id);
   };
   expect(await late()).toEqual([
-    { accountId: account.id, closedUntil: '2027-06-01T00:00:00.000Z', amount: '3.100000000' },
+    { accountId: account.id, closedUntil: '2023-06-01T00:00:00.000Z', amount: '3.100000000' },
   ]);
-  h.fakes.now = new Date('2027-07-05T00:00:00Z');
+  h.fakes.now = new Date('2023-07-05T00:00:00Z');
   await h.runJob(CLOSE_PERIODS_JOB);
-  expect(await allocation(account.id, '2027-06')).toMatchObject({
+  expect(await allocation(account.id, '2023-06')).toMatchObject({
     state: 'CLOSED',
     recognizedExpense: '36.100000000', // 30 days of $68.20 / 62, plus the $3.10 of May
   });
-  expect((await allocation(account.id, '2027-07')).recognizedExpense).toBe('1.100000000');
+  expect((await allocation(account.id, '2023-07')).recognizedExpense).toBe('1.100000000');
   expect(await late()).toEqual([]);
 });
 
 it('closes a month once when two workers do it at the same time', async () => {
-  h.fakes.now = new Date('2027-07-05T00:00:00Z');
+  h.fakes.now = new Date('2023-07-05T00:00:00Z');
   const account = addAccount(h);
-  const start = new Date('2027-06-01T00:00:00Z');
+  const start = new Date('2023-06-01T00:00:00Z');
   await recordTerm(h, termInput(account, [line('PURCHASE', '30')], 30, start));
   const service = h.app.get(AllocationsService);
   let results: Promise<boolean[]> | undefined;
@@ -217,9 +217,9 @@ it('closes a month once when two workers do it at the same time', async () => {
 });
 
 it('splits by planning value when the unit cannot be measured, and refuses a future month', async () => {
-  h.fakes.now = new Date('2027-07-05T00:00:00Z');
+  h.fakes.now = new Date('2023-07-05T00:00:00Z');
   const account = addAccount(h);
-  const input = termInput(account, [line('PURCHASE', '31')], 31, new Date('2027-07-01T00:00:00Z'));
+  const input = termInput(account, [line('PURCHASE', '31')], 31, new Date('2023-07-01T00:00:00Z'));
   await recordTerm(h, input);
   const [first, second] = [await pricedModel(h), await pricedModel(h)];
   const costs = { input: '1', cachedInput: '1', cacheWrite: '1', output: '1' };
@@ -245,7 +245,7 @@ it('splits by planning value when the unit cannot be measured, and refuses a fut
     const attempts = [fixed(account.id, { planningUnitCosts })];
     await serveOn(h, { ws, model, usdCents: 100, attempts });
   }
-  const july = await allocation(account.id, '2027-07');
+  const july = await allocation(account.id, '2023-07');
   // Four days recognized, one part to three.
   expect(july).toMatchObject({ unit: 'PLANNING_VALUE', recognizedExpense: '4.000000000' });
   expect(new Map(july.lines.map((l) => [l.modelId, l.allocatedCost]))).toEqual(
@@ -255,6 +255,6 @@ it('splits by planning value when the unit cannot be measured, and refuses a fut
     ]),
   );
   expect(july.unusedCapacityCost).toBe('0.000000000');
-  const future = `${BASE}/accounts/${account.id}/allocations?period=2027-08`;
+  const future = `${BASE}/accounts/${account.id}/allocations?period=2023-08`;
   expect((await call(h, operator, 'GET', future)).status).toBe(400);
 });

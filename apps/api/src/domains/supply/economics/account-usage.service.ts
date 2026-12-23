@@ -14,8 +14,8 @@ export interface UsageLine {
   /** Consumption of every attempt on the account, failed ones included. */
   quantities: BillableQuantities;
   /**
-   * Attempts that reached the supplier and left no usable usage figure here, those only the
-   * capacity engine knows included. In no quantity.
+   * Attempts whose usage nobody counted: no usable figure here, known to the capacity engine only,
+   * or held there at the most they may have used (of those, what was delivered is a quantity).
    */
   unknownUsage: number;
   estimatedUsage: number;
@@ -107,6 +107,12 @@ export class AccountUsageService {
     const only = accountIds
       ? Prisma.sql`AND a.supply_account_id = ANY(${[...accountIds]})`
       : Prisma.empty;
+    // The caller hung up, for example: billing has what was delivered, nobody knows the rest.
+    const upperBounds = Prisma.sql`(
+      SELECT COUNT(*) FROM supply_capacity_reservations r
+      JOIN supply_usage_events e ON e.reservation_id = r.id
+      WHERE r.request_id = u.request_id AND e.account_id = own.account_id AND e.upper_bound
+        AND ${COUNTED})`;
     const rows = await db.$queryRaw<Row[]>`
       WITH own AS (
         SELECT a.usage_record_id AS id, a.supply_account_id AS account_id,
@@ -127,7 +133,7 @@ export class AccountUsageService {
         GROUP BY 1, 2
       ),
       records AS (
-        SELECT own.*, u.model_id, u.workspace_id, u.funding::text AS funding, u.supplier_cost,
+        SELECT own.*, GREATEST(own.unknown_usage, ${upperBounds}) AS uncounted, u.model_id, u.workspace_id, u.funding::text AS funding, u.supplier_cost,
                u.charged, u.refunded, u.charged_paid, u.refunded_paid, u.charged_promo,
                COALESCE((SELECT SUM(a.supplier_cost) FROM usage_attempts a
                          WHERE a.usage_record_id = u.id), 0) AS known,
@@ -144,7 +150,7 @@ export class AccountUsageService {
         SUM(cache_write)::text AS "cacheWriteTokens", SUM(output)::text AS "outputTokens",
         SUM(images)::text AS images, SUM(requests)::text AS requests,
         SUM(audio_ms)::text AS "audioMs", SUM(video_ms)::text AS "videoMs",
-        SUM(unknown_usage)::int AS "unknownUsage", SUM(estimated_usage)::int AS "estimatedUsage",
+        SUM(uncounted)::int AS "unknownUsage", SUM(estimated_usage)::int AS "estimatedUsage",
         COALESCE(SUM(charged_paid - refunded_paid) FILTER (WHERE served), 0)::text AS revenue,
         COALESCE(SUM(charged_promo - (refunded - refunded_paid))
           FILTER (WHERE served AND funding = 'WALLET'), 0)::text AS promo,

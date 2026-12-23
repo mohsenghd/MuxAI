@@ -8,7 +8,6 @@ import {
   ROUTABLE_ACCOUNT_STATES,
   ROUTE_COST_PORT,
   SUPPLY_RELIABILITY_PORT,
-  type AgreementView,
   type Clock,
   type QuotaUnit,
   type RouteCost,
@@ -47,6 +46,7 @@ import {
   type Figures,
 } from './figures.ts';
 import { groupBy } from './group-by.ts';
+import { agreementProblem } from './in-service.ts';
 import { SupplyDirectoryLookup } from './supply-directory.ts';
 
 const DAY_MS = 86_400_000;
@@ -76,15 +76,6 @@ function unitsOf(lines: readonly UsageLine[], unit: QuotaUnit): bigint | null {
 
 const merge = (periods: readonly AccountPeriod[]): Figures =>
   periods.reduce<Figures>((sum, period) => addFigures(sum, period.figures), NO_FIGURES);
-
-function isAuthorized(agreement: AgreementView | null, now: Date): boolean {
-  return (
-    agreement?.status === 'APPROVED' &&
-    agreement.validFrom !== null &&
-    new Date(agreement.validFrom) <= now &&
-    (agreement.validTo === null || new Date(agreement.validTo) > now)
-  );
-}
 
 @Injectable()
 export class ProcurementPlanService {
@@ -187,7 +178,8 @@ export class ProcurementPlanService {
     const agreements = new Map(
       await Promise.all(
         [...new Set(members.map(({ account }) => account.agreementId))].map(
-          async (id) => [id, isAuthorized(await this.directory.agreement(id), now)] as const,
+          async (id) =>
+            [id, agreementProblem(await this.directory.agreement(id), now) === null] as const,
         ),
       ),
     );

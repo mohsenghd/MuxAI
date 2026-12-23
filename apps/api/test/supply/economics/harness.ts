@@ -115,6 +115,7 @@ export function addAccount(
     termEndsAt: null,
     poolIds: [],
     quotaGroupIds: [],
+    routingEnabled: true,
     archivedAt: null,
     ...over,
   };
@@ -131,7 +132,7 @@ export const line = (
   originalAmount,
   currency: 'USD',
   rateToUsd: null,
-  paidAt: '2026-01-01T00:00:00.000Z',
+  paidAt: '2020-01-01T00:00:00.000Z',
   recognition: 'STRAIGHT_LINE',
   idempotencyKey: id('key'),
   ...over,

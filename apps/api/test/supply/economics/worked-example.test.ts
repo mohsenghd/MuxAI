@@ -37,14 +37,14 @@ it('follows $120 of capacity through 30 days and three requests', async () => {
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
   try {
-    const at = (day: string) => (h.fakes.now = new Date(`2028-${day}Z`));
+    const at = (day: string) => (h.fakes.now = new Date(`2022-${day}Z`));
     const sql = async (title: keyof typeof TITLES) =>
       (await trace(db, account.id, h.fakes.now!))[TITLES[title]];
 
     // Bought on 1 June for 30 days: $100, tax $12.50, verification $7.50.
     at('06-01T00:00:00');
     const account = addAccount(h);
-    const paidAt = '2028-06-01T00:00:00.000Z';
+    const paidAt = '2022-06-01T00:00:00.000Z';
     const term = termInput(
       account,
       [
@@ -146,7 +146,7 @@ it('follows $120 of capacity through 30 days and three requests', async () => {
     expect(
       await read<SupplyPeriodAllocationDto>(
         h,
-        `/accounts/${account.id}/allocations?period=2028-06`,
+        `/accounts/${account.id}/allocations?period=2022-06`,
       ),
     ).toMatchObject({
       state: 'CLOSED',

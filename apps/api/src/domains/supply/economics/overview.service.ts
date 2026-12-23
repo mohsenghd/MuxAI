@@ -4,7 +4,6 @@ import {
   CLOCK,
   DEFAULT_EXPIRY_WARNING_DAYS,
   isCapacitySupplyType,
-  ROUTABLE_ACCOUNT_STATES,
   USAGE_CONFIDENCE,
   USAGE_SOURCES,
   type AvailabilityView,
@@ -27,6 +26,7 @@ import {
   toResult,
   type Figures,
 } from './figures.ts';
+import { notInServiceReasons } from './in-service.ts';
 import { SupplyDirectoryLookup } from './supply-directory.ts';
 
 const DAY_MS = 86_400_000;
@@ -64,11 +64,23 @@ export class SupplyOverviewService {
     const open = (await this.directory.accounts()).filter(
       (account) => account.archivedAt === null && isCapacitySupplyType(account.supplyType),
     );
-    const active = open.filter((account) => isActive(account, now));
-    const [views, periods] = await Promise.all([
+    const agreementIds = [...new Set(open.map((account) => account.agreementId))];
+    const [views, periods, agreements] = await Promise.all([
       this.capacity.availability(open.map((account) => account.id)),
       this.figures.between(from, to),
+      Promise.all(agreementIds.map((id) => this.directory.agreement(id))),
     ]);
+    const agreementOf = new Map(agreementIds.map((id, index) => [id, agreements[index] ?? null]));
+    const service = open.map((account) => ({
+      account,
+      reasons: notInServiceReasons(
+        account,
+        agreementOf.get(account.agreementId) ?? null,
+        views?.get(account.id),
+        now,
+      ),
+    }));
+    const active = service.flatMap(({ account, reasons }) => (reasons.length > 0 ? [] : [account]));
     const degraded = open.filter(
       ({ id, state }) => state === 'DEGRADED' || (views?.get(id)?.holds.length ?? 0) > 0,
     );
@@ -77,6 +89,13 @@ export class SupplyOverviewService {
       asOf: now.toISOString(),
       accounts: {
         active: active.length,
+        notInService: service
+          .filter(({ reasons }) => reasons.length > 0)
+          .map(({ account, reasons }) => ({
+            accountId: account.id,
+            accountName: account.displayName,
+            reasons,
+          })),
         expiring: active.filter(
           ({ state, termEndsAt }) =>
             state === 'EXPIRING' ||
@@ -152,12 +171,6 @@ export class SupplyOverviewService {
     });
   }
 }
-
-const isActive = ({ state, termStartsAt, termEndsAt }: SupplyAccountSummary, now: Date) =>
-  (ROUTABLE_ACCOUNT_STATES as readonly string[]).includes(state) &&
-  termEndsAt !== null &&
-  Date.parse(termEndsAt) > now.getTime() &&
-  (termStartsAt === null || Date.parse(termStartsAt) <= now.getTime());
 
 /** Every account under its tightest window; the window of a shared quota is counted once. */
 function byUnit(
