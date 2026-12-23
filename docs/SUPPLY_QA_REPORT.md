@@ -41,6 +41,18 @@ snapshot (`node .local/phase1-dump.mjs snapshot <db>`).
 |---|---|---|---|
 | S-G1 contracts and scaffold | 08:55–09:01Z (H0:20) | Passed | `.local/gates/s-g1/`: typecheck exit 0, lint exit 0, `prisma validate` valid with the four empty supply schema files, tests contracts 6, ui 13, billing 47, gateway 216, web 43, api 729 passed + 1 skipped, build ok. The API boots with `SupplyDomainModule` registered (every API test boots the Nest application). |
 
+### Verification log (ASTRA's own runs; fresh `muxai_test_astra` built with `--push`, prefix `astra:`)
+
+| Time (UTC) | What | Command | Result |
+|---|---|---|---|
+| 09:33 | NOVA Wave 1 (606d3ad) | `pnpm --filter @muxai/gateway test`; `vitest run test/supply/routing`, `test/gateway`, `test/limits` | 313; 42; 127; 22 passed. Code read: agreement gate, eligibility, execution, router and orchestrator diffs, supply-attempts |
+| 09:35 | LUNA Wave 1 (0fb2c9c) | `pnpm --filter @muxai/web test`, typecheck, eslint | 49 passed, clean. Browser only against LUNA's mock |
+| 09:50 | VEGA Wave 1 (ec151a7) | `vitest run test/supply/capacity` | 6 files, 126 passed (vectors C1–C10, Tests 4–7 automated). Code read: capacity-reservations.service.ts in full |
+| 09:52 | SOL Wave 2 (622ad75) | web test, eslint | 63 passed; typecheck failed only in LUNA's in-progress file |
+| 09:53 | Vertical slice, in process with every real module and the synthetic supplier over HTTP | `vitest run test/supply/routing/slice.test.ts test/scaffold.test.ts` | 7 passed |
+| 10:00–10:05 | TERRA Wave 2 (31757e4) | `pnpm --filter @muxai/billing test`; `vitest run test/supply/economics`; `vitest run test/billing` (fresh database each) | 78; 50; 229 passed (Phase 1 billing count unchanged). Code read: allocations.service.ts |
+| 10:06 | ORION Wave 2 inventory | `vitest run test/supply/inventory` | 9 files, 59 passed. An earlier run at 09:44 failed 10 of 54 while ORION and TERRA were mid-edit; not reproducible on the settled tree |
+
 ## 4. Acceptance tests 1–16
 
 Filled in as each test is run by ASTRA.
@@ -54,6 +66,7 @@ Filled in as each is run.
 
 | # | Found by | Defect | Fix | Verified |
 |---|---|---|---|---|
+| P2-2 | ATLAS (chaos a, b) | Phase 1 gap: a request whose API process is killed in flight stayed `PENDING` in `gateway_requests` forever, also after its customer hold was resolved. | NOVA: worker job `gateway.close-interrupted` closes such requests after 4 × the longest route timeout + 10 min as `FAILED/abandoned` (never dispatched) or `INTERRUPTED` with settlement `UNKNOWN` (dispatched); no usage invented, no money or capacity touched. | Pending ASTRA's run |
 | P2-1 | ATLAS (git archive copy), confirmed by ASTRA with `git check-ignore -v` | Phase 1 defect: `apps/api/src/common/storage/local-storage.ts` was never in git because the ignore rule `storage/` was not anchored; a fresh clone could not start the API. Phase 1's "start from nothing" check ran in the working tree and could not see it. | `.gitignore` anchored to `/storage/` and `/apps/api/storage/`; file tracked (64bd716). No other ignored source file under apps, packages, tests, infra, scripts. | Tracked file listed by `git ls-files`. A start from a `git archive` copy is added to final acceptance. |
 
 ## 7. Changes to existing tests
@@ -69,3 +82,11 @@ No Phase 1 test was deleted or weakened. Adaptations:
   covers `apps/api/src/domains/supply/economics` and `supply-economics.prisma`. Nothing removed.
 - `apps/api/test/billing/harness.ts` (TERRA): `startHarness` takes an optional extension (extra
   modules and fake ports); called without arguments it behaves as before.
+- `apps/api/test/supply/inventory/accounts.test.ts` (ORION, a Phase 2 test): the expiry case calls
+  `ExpiryService.run()` because `LifecycleService.expireDue` was replaced; assertions unchanged.
+- `apps/web/test/supply-analytics.test.tsx` (SOL, a Phase 2 test): the assertions on the
+  browser-side `perMillionTokens` helper went with the helper (the server now owns that figure);
+  a test that the server's figure is displayed replaces them.
+- `apps/api/test/supply/economics` (TERRA, Phase 2 tests): expected objects gained the Wave 2
+  fields; the append-only probe row uses amount 0 so the new `period_allocation` reconciliation
+  check is not handed an invented allocation.
