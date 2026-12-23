@@ -3,3 +3,409 @@
 // SubscriptionTerm, SubscriptionSeat). No relations to other domains or other supply schema files:
 // foreign IDs are plain columns. Additive only; constraints and triggers that Prisma cannot express
 // go in apps/api/src/domains/supply/sql/. Leave the schema valid after every edit.
+
+enum SupplierAgreementStatus {
+  DRAFT
+  PENDING_VERIFICATION
+  APPROVED
+  EXPIRED
+  SUSPENDED
+  TERMINATED
+
+  @@map("supplier_agreement_status")
+}
+
+enum SupplyCapacitySharing {
+  NONE
+  WITHIN_POOL
+  UNRESTRICTED
+
+  @@map("supply_capacity_sharing")
+}
+
+enum SupplyCustomerScope {
+  ANY
+  RESTRICTED
+
+  @@map("supply_customer_scope")
+}
+
+enum SupplyAccountState {
+  PENDING_SETUP
+  PENDING_VERIFICATION
+  READY
+  ACTIVE
+  LIMITED
+  QUOTA_EXHAUSTED
+  AWAITING_RESET
+  DEGRADED
+  MAINTENANCE
+  EXPIRING
+  EXPIRED
+  SUSPENDED
+  DISABLED
+  ARCHIVED
+
+  @@map("supply_account_state")
+}
+
+/// Programmatic credentials only. Never add a password, cookie or session kind.
+enum SupplyCredentialKind {
+  API_KEY
+  OAUTH_CLIENT
+  SERVICE_ACCOUNT
+  DOCUMENTED_TOKEN
+
+  @@map("supply_credential_kind")
+}
+
+enum SupplyPoolStatus {
+  ACTIVE
+  PAUSED
+  ARCHIVED
+
+  @@map("supply_pool_status")
+}
+
+enum SupplyBillingCycle {
+  MONTHLY
+  QUARTERLY
+  ANNUAL
+  /// Length in cycle_days.
+  CUSTOM
+
+  @@map("supply_billing_cycle")
+}
+
+model Supplier {
+  id                String   @id @default(cuid())
+  name              String   @unique
+  internalReference String?  @map("internal_reference")
+  website           String?
+  category          String?
+  integrationType   String?  @map("integration_type")
+  /// Descriptive; what an account may serve is set on the account.
+  supportedModels   String[] @default([]) @map("supported_models")
+  /// A reference to the contact in another system, not personal data.
+  contactReference  String?  @map("contact_reference")
+  /// ISO 4217.
+  billingCurrency   String   @map("billing_currency")
+  notes             String?
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  agreements  SupplierAgreement[]
+  plans       SupplyPlan[]
+  accounts    SupplyAccount[]
+  credentials SupplyCredential[]
+
+  @@index([createdAt, id])
+  @@map("suppliers")
+}
+
+/// Commercial authorization. A working connection is never an approval.
+model SupplierAgreement {
+  id                         String                  @id @default(cuid())
+  supplierId                 String                  @map("supplier_id")
+  name                       String
+  status                     SupplierAgreementStatus @default(DRAFT)
+  /// Incremented by every edit; an approval names the version the operator read.
+  version                    Int                     @default(1)
+  /// Inclusive start, exclusive end; no start never routes, no end is open-ended.
+  validFrom                  DateTime?               @map("valid_from") @db.Timestamptz(3)
+  validTo                    DateTime?               @map("valid_to") @db.Timestamptz(3)
+  apiDistributionAllowed     Boolean                 @default(false) @map("api_distribution_allowed")
+  studioUseAllowed           Boolean                 @default(false) @map("studio_use_allowed")
+  capacitySharing            SupplyCapacitySharing   @default(NONE) @map("capacity_sharing")
+  customerScope              SupplyCustomerScope     @default(RESTRICTED) @map("customer_scope")
+  permittedSegments          String[]                @default([]) @map("permitted_segments")
+  permittedWorkspaceIds      String[]                @default([]) @map("permitted_workspace_ids")
+  dataRequirements           String[]                @default([]) @map("data_requirements")
+  authorizedUseCases         String[]                @default([]) @map("authorized_use_cases")
+  /// RoutingStrategy values; empty = the agreement names none.
+  permittedRoutingStrategies String[]                @default([]) @map("permitted_routing_strategies")
+  geographicAvailability     String?                 @map("geographic_availability")
+  documentRef                String?                 @map("document_ref")
+  notes                      String?
+  /// The approval in force; null unless APPROVED.
+  currentApprovalId          String?                 @unique @map("current_approval_id")
+  createdAt                  DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                  DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  supplier        Supplier                    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  currentApproval SupplierAgreementApproval?  @relation("CurrentApproval", fields: [currentApprovalId], references: [id], onDelete: Restrict)
+  approvals       SupplierAgreementApproval[] @relation("AgreementApprovals")
+  accounts        SupplyAccount[]
+  quotaGroups     SupplyQuotaGroup[]
+
+  @@unique([id, supplierId])
+  @@index([supplierId])
+  @@index([createdAt, id])
+  @@map("supplier_agreements")
+}
+
+/// Append-only: who approved which terms, on what document.
+model SupplierAgreementApproval {
+  id               String   @id @default(cuid())
+  agreementId      String   @map("agreement_id")
+  agreementVersion Int      @map("agreement_version")
+  documentRef      String   @map("document_ref")
+  attestation      String
+  approvedByUserId String   @map("approved_by_user_id")
+  approvedByName   String   @map("approved_by_name")
+  approvedAt       DateTime @map("approved_at") @db.Timestamptz(3)
+  /// The scope and dates as approved.
+  terms            Json
+
+  agreement  SupplierAgreement  @relation("AgreementApprovals", fields: [agreementId], references: [id], onDelete: Restrict)
+  currentFor SupplierAgreement? @relation("CurrentApproval")
+
+  @@index([agreementId, approvedAt])
+  @@map("supplier_agreement_approvals")
+}
+
+model SupplyPlan {
+  id              String             @id @default(cuid())
+  supplierId      String             @map("supplier_id")
+  name            String
+  billingCycle    SupplyBillingCycle @map("billing_cycle")
+  cycleDays       Int?               @map("cycle_days")
+  /// In `currency`; null = not known.
+  listPrice       Decimal?           @map("list_price") @db.Decimal(30, 9)
+  /// ISO 4217.
+  currency        String
+  supportedModels String[]           @default([]) @map("supported_models")
+  modalities      String[]           @default([])
+  /// Suggested quota definitions for new accounts.
+  quotaTemplate   Json               @default("[]") @map("quota_template")
+  notes           String?
+  archivedAt      DateTime?          @map("archived_at") @db.Timestamptz(3)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  supplier Supplier        @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  accounts SupplyAccount[]
+
+  @@unique([supplierId, name])
+  @@unique([id, supplierId])
+  @@index([createdAt, id])
+  @@map("supply_plans")
+}
+
+/// One purchased subscription or capacity allocation. Never deleted, only archived.
+model SupplyAccount {
+  id                       String             @id @default(cuid())
+  displayName              String             @map("display_name")
+  supplierId               String             @map("supplier_id")
+  agreementId              String             @map("agreement_id")
+  planId                   String?            @map("plan_id")
+  /// GatewayProvider ID: the technical connection.
+  providerId               String             @map("provider_id")
+  /// One of CAPACITY_SUPPLY_TYPES.
+  supplyType               String             @map("supply_type")
+  /// Several accounts of one agreement may share a credential. The secret is never stored here.
+  credentialId             String?            @map("credential_id")
+  supplierAccountReference String?            @map("supplier_account_reference")
+  /// Masked before it is stored; the full address is not kept.
+  maskedEmail              String?            @map("masked_email")
+  state                    SupplyAccountState @default(PENDING_SETUP)
+  stateChangedAt           DateTime           @map("state_changed_at") @db.Timestamptz(3)
+  routingEnabled           Boolean            @default(false) @map("routing_enabled")
+  dedicatedWorkspaceId     String?            @map("dedicated_workspace_id")
+  quotaGroupId             String?            @map("quota_group_id")
+  maxConcurrency           Int?               @map("max_concurrency")
+  /// false = every model of the provider's routes.
+  modelsRestricted         Boolean            @default(false) @map("models_restricted")
+  supportedModelIds        String[]           @default([]) @map("supported_model_ids")
+  modalities               String[]           @default([])
+  /// The supplier's own setting as known to the operator. MuxAI never renews or buys by itself.
+  autoRenewal              Boolean            @default(false) @map("auto_renewal")
+  renewalDate              DateTime?          @map("renewal_date") @db.Date
+  activatedAt              DateTime?          @map("activated_at") @db.Timestamptz(3)
+  lastVerifiedAt           DateTime?          @map("last_verified_at") @db.Timestamptz(3)
+  lastVerificationOk       Boolean?           @map("last_verification_ok")
+  lastQuotaSyncAt          DateTime?          @map("last_quota_sync_at") @db.Timestamptz(3)
+  notes                    String?
+  archivedAt               DateTime?          @map("archived_at") @db.Timestamptz(3)
+  createdAt                DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  supplier    Supplier             @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  /// Composite keys: supplier, plan and quota group always belong to the account's agreement.
+  agreement   SupplierAgreement    @relation(fields: [agreementId, supplierId], references: [id, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  plan        SupplyPlan?          @relation(fields: [planId, supplierId], references: [id, supplierId], onDelete: Restrict, onUpdate: Restrict)
+  quotaGroup  SupplyQuotaGroup?    @relation(fields: [quotaGroupId, agreementId], references: [id, agreementId], onDelete: Restrict, onUpdate: Restrict)
+  credential  SupplyCredential?    @relation(fields: [credentialId], references: [id], onDelete: Restrict)
+  terms       SupplyTerm[]
+  memberships SupplyPoolMember[]
+  events      SupplyAccountEvent[]
+
+  @@index([supplierId])
+  @@index([agreementId])
+  @@index([providerId])
+  @@index([planId])
+  @@index([credentialId])
+  @@index([quotaGroupId])
+  @@index([dedicatedWorkspaceId])
+  @@index([state])
+  @@index([createdAt, id])
+  @@map("supply_accounts")
+}
+
+/// Immutable: one paid service period. Its expenses are rows of the economics area.
+model SupplyTerm {
+  id                   String   @id @default(cuid())
+  accountId            String   @map("account_id")
+  agreementId          String   @map("agreement_id")
+  /// 1 = purchase, then renewals.
+  sequence             Int
+  /// Inclusive start, exclusive end.
+  startsAt             DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt               DateTime @map("ends_at") @db.Timestamptz(3)
+  purchasedAt          DateTime @map("purchased_at") @db.Timestamptz(3)
+  /// ISO 4217, with USD per one unit of it at purchase (1 for USD).
+  currency             String
+  rateToUsd            Decimal  @map("rate_to_usd") @db.Decimal(30, 12)
+  /// Original amounts in `currency`.
+  price                Decimal  @db.Decimal(30, 9)
+  procurementTax       Decimal  @default(0) @map("procurement_tax") @db.Decimal(30, 9)
+  initialVerification  Decimal  @default(0) @map("initial_verification") @db.Decimal(30, 9)
+  repeatedVerification Decimal  @default(0) @map("repeated_verification") @db.Decimal(30, 9)
+  otherCosts           Decimal  @default(0) @map("other_costs") @db.Decimal(30, 9)
+  /// nUSD at creation, as computed by the economics area. Later corrections are expenses.
+  landedCost           BigInt   @map("landed_cost")
+  reference            String?
+  note                 String?
+  createdByUserId      String   @map("created_by_user_id")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  account SupplyAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@unique([accountId, sequence])
+  @@index([accountId, startsAt])
+  @@index([endsAt])
+  @@map("supply_terms")
+}
+
+/// Programmatic credential, AES-256-GCM, bound to `supply-credential:<id>`.
+model SupplyCredential {
+  id              String               @id
+  supplierId      String               @map("supplier_id")
+  agreementId     String               @map("agreement_id")
+  /// The connection it was entered for; it is never sent to another one.
+  providerId      String               @map("provider_id")
+  kind            SupplyCredentialKind
+  encryptedSecret Bytes                @map("encrypted_secret")
+  last4           String?
+  updatedByUserId String               @map("updated_by_user_id")
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  supplier Supplier        @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  accounts SupplyAccount[]
+
+  @@index([agreementId])
+  @@map("supply_credentials")
+}
+
+model SupplyPool {
+  id                     String           @id @default(cuid())
+  name                   String           @unique
+  description            String?
+  status                 SupplyPoolStatus @default(ACTIVE)
+  dedicatedWorkspaceId   String?          @map("dedicated_workspace_id")
+  /// A dedicated pool that other workspaces may overflow into.
+  sharedOverflowAllowed  Boolean          @default(false) @map("shared_overflow_allowed")
+  /// false = no explicit list: any workspace the agreements permit.
+  workspacesRestricted   Boolean          @default(false) @map("workspaces_restricted")
+  authorizedWorkspaceIds String[]         @default([]) @map("authorized_workspace_ids")
+  /// false = every model the accounts support.
+  modelsRestricted       Boolean          @default(false) @map("models_restricted")
+  modelIds               String[]         @default([]) @map("model_ids")
+  /// Empty = accounts of any supplier may join.
+  eligibleSupplierIds    String[]         @default([]) @map("eligible_supplier_ids")
+  /// Lower is preferred.
+  priority               Int              @default(100)
+  maxConcurrency         Int?             @map("max_concurrency")
+  allowDegraded          Boolean          @default(false) @map("allow_degraded")
+  createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  members SupplyPoolMember[]
+
+  @@index([createdAt, id])
+  @@map("supply_pools")
+}
+
+model SupplyPoolMember {
+  poolId    String   @map("pool_id")
+  accountId String   @map("account_id")
+  weight    Int      @default(1)
+  /// Lower is preferred.
+  priority  Int      @default(100)
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  pool    SupplyPool    @relation(fields: [poolId], references: [id], onDelete: Restrict)
+  account SupplyAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@id([poolId, accountId])
+  @@index([accountId])
+  @@map("supply_pool_members")
+}
+
+/// One shared contractual limit of one agreement. Groups may nest inside the same agreement.
+model SupplyQuotaGroup {
+  id             String   @id @default(cuid())
+  agreementId    String   @map("agreement_id")
+  parentGroupId  String?  @map("parent_group_id")
+  name           String
+  maxConcurrency Int?     @map("max_concurrency")
+  notes          String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  agreement SupplierAgreement  @relation(fields: [agreementId], references: [id], onDelete: Restrict)
+  parent    SupplyQuotaGroup?  @relation("QuotaGroupTree", fields: [parentGroupId, agreementId], references: [id, agreementId], onDelete: Restrict, onUpdate: Restrict)
+  children  SupplyQuotaGroup[] @relation("QuotaGroupTree")
+  accounts  SupplyAccount[]
+
+  @@unique([agreementId, name])
+  @@unique([id, agreementId])
+  @@index([parentGroupId])
+  @@map("supply_quota_groups")
+}
+
+/// Operator-managed supply facts about a customer workspace. No row = unclassified, SHARED_ONLY.
+model SupplyWorkspaceProfile {
+  workspaceId     String   @id @map("workspace_id")
+  segment         String?
+  dataTags        String[] @default([]) @map("data_tags")
+  /// One of DEDICATED_MODES.
+  dedicatedMode   String   @default("SHARED_ONLY") @map("dedicated_mode")
+  updatedByUserId String   @map("updated_by_user_id")
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("supply_workspace_profiles")
+}
+
+/// Append-only lifecycle history.
+model SupplyAccountEvent {
+  id          String              @id @default(cuid())
+  accountId   String              @map("account_id")
+  /// null = the account was created.
+  fromState   SupplyAccountState? @map("from_state")
+  toState     SupplyAccountState  @map("to_state")
+  causeKind   String              @map("cause_kind")
+  actorUserId String?             @map("actor_user_id")
+  reason      String
+  incidentId  String?             @map("incident_id")
+  metadata    Json                @default("{}")
+  occurredAt  DateTime            @map("occurred_at") @db.Timestamptz(3)
+
+  account SupplyAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([accountId, occurredAt, id])
+  @@map("supply_account_events")
+}

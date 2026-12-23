@@ -269,3 +269,15 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - No identity transaction relies on failing fast. `createOperator` now waits up to 15 s instead of 5 s for its table lock.
 - `test/identity/transaction-defaults.test.ts`: 2 tests. Not proven to be the cause of the demo seed's exit 1: that error was never captured.
 - `test/scaffold.test.ts test/identity test/isolation`: 25 files, 252 passed, 0 failed.
+
+## ORION report — Phase 2 Wave 1: supply inventory (items 1-6; migration not cut yet)
+
+- `supply-inventory.prisma`, `supply/sql/10-inventory.sql`, `supply/inventory/**`, `supply/jobs/inventory/expiry.job.ts`, the ORION section of `http/supply.ts` (routes, refusal and reason codes in its header).
+- Status machines are pure (`agreement-status.ts`, `account-lifecycle.ts`); `allowedActions` and the enforcement use the same functions. `lifecycle.service.ts` is the only writer of `supply_accounts.state`.
+- Suspending or terminating clears `current_approval_id`; `AgreementView` takes document, approver and time only from the approval in force. CHECK: APPROVED exactly while an approval exists. Approve names the `version` read.
+- Approvals, terms and account events are append-only by trigger; accounts and agreements cannot be deleted.
+- `transition()` with a caller's transaction publishes no event: the caller does so after its commit. ARCHIVED is refused through the port.
+- Never run `prisma format` in the shared tree: it formats every domain's file. It happened once; whitespace in billing and studio was put back, GatewayAttempt alignment stayed.
+- Provider IDs are not checked against the gateway's tables (no port exists).
+- `test/supply/inventory`: 5 files, 30 passed; `test/isolation test/scaffold.test.ts`: 7 files, 53 passed; on `muxai_test_orion` built with `--push`. `cut-migration.mjs phase2_supply --dry-run`: additive, applies.
+- Next: cut `phase2_supply` when ASTRA says the schemas are stable; then Wave 2 (CSV, bulk, renewals, Test 1).

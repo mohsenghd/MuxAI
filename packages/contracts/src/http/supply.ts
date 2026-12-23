@@ -61,9 +61,1184 @@ export const rowResultSchema = z.object({
 export type RowResult = z.infer<typeof rowResultSchema>;
 
 // ---------- ORION: inventory ----------
+//
+// Paths are relative to /api/admin/supply. Pages take ?cursor&limit. Request bodies are strict: an
+// unknown field is refused, never ignored. An update sends only what changes; `null` clears.
+//
+//   GET    suppliers?search=                 page of SupplierDto
+//   POST   suppliers                         createSupplierSchema -> SupplierDto
+//   GET    suppliers/:id                     -> SupplierDto
+//   PATCH  suppliers/:id                     updateSupplierSchema -> SupplierDto
+//   GET    agreements?supplierId&status&search   page of SupplierAgreementDto
+//   POST   agreements                        createAgreementSchema -> SupplierAgreementDto (DRAFT)
+//   GET    agreements/:id                    -> SupplierAgreementDto
+//   PATCH  agreements/:id                    updateAgreementSchema -> SupplierAgreementDto
+//          Only in DRAFT, PENDING_VERIFICATION and SUSPENDED. Every edit raises `version`.
+//   GET    agreements/:id/approvals          -> SupplierAgreementApprovalDto[] (newest first)
+//   POST   agreements/:id/submit             -> SupplierAgreementDto
+//   POST   agreements/:id/approve            approveAgreementSchema -> SupplierAgreementDto
+//   POST   agreements/:id/suspend            supplyReasonSchema -> SupplierAgreementDto
+//   POST   agreements/:id/terminate          supplyReasonSchema -> SupplierAgreementDto (final)
+//   GET    plans?supplierId&includeArchived  page of SupplyPlanDto
+//   POST   plans                             createSupplyPlanSchema -> SupplyPlanDto
+//   PATCH  plans/:id                         updateSupplyPlanSchema -> SupplyPlanDto
+//   GET    accounts                          supplyAccountQuerySchema; page of SupplyAccountDto
+//   POST   accounts                          createSupplyAccountSchema -> SupplyAccountDto
+//   GET    accounts/:id                      -> SupplyAccountDto
+//   PATCH  accounts/:id                      updateSupplyAccountSchema -> SupplyAccountDto
+//   POST   accounts/:id/routing              setAccountRoutingSchema -> SupplyAccountDto
+//   POST   accounts/:id/transition           transitionAccountSchema -> SupplyAccountDto
+//   POST   accounts/:id/verify               -> SupplyVerificationDto (connectivity only)
+//   POST   accounts/:id/refresh-quota        -> SupplyQuotaRefreshDto
+//   POST   accounts/:id/archive              supplyReasonSchema -> SupplyAccountDto (deletes nothing)
+//   GET    accounts/:id/events               page of SupplyAccountEventDto
+//   GET    accounts/:id/terms                -> SupplyTermDto[] (newest first)
+//   POST   accounts/:id/terms                createSupplyTermSchema -> SupplyTermDto (immutable)
+//   GET    accounts/:id/credential           -> SupplyCredentialDto | null
+//   PUT    accounts/:id/credential           setSupplyCredentialSchema -> SupplyCredentialDto
+//   POST   accounts/:id/credential/link      linkSupplyCredentialSchema -> SupplyCredentialDto
+//   DELETE accounts/:id/credential           -> SupplyAccountDto (also disables routing)
+//   GET    pools?status&search               page of SupplyPoolDto
+//   POST   pools                             createSupplyPoolSchema -> SupplyPoolDto
+//   GET    pools/:id                         -> SupplyPoolDto
+//   PATCH  pools/:id                         updateSupplyPoolSchema -> SupplyPoolDto
+//   GET    pools/:id/members                 -> SupplyPoolMemberDto[]
+//   PUT    pools/:id/members/:accountId      setPoolMemberSchema -> SupplyPoolMemberDto
+//   DELETE pools/:id/members/:accountId      -> { ok: true }
+//   GET    quota-groups?agreementId=         -> SupplyQuotaGroupDto[]
+//   POST   quota-groups                      createQuotaGroupSchema -> SupplyQuotaGroupDto
+//   PATCH  quota-groups/:id                  updateQuotaGroupSchema -> SupplyQuotaGroupDto
+//   GET    workspace-profiles                page of SupplyWorkspaceProfileDto (classified ones)
+//   GET    workspace-profiles/:workspaceId   -> SupplyWorkspaceProfileDto (defaults if unclassified)
+//   PUT    workspace-profiles/:workspaceId   setWorkspaceProfileSchema -> SupplyWorkspaceProfileDto
+//
+// Refusals: 409 SUPPLY_ACTION_REFUSED with details { action, reason: ReasonCode }; the same reason
+// codes as `disabledReason`:
+//   agreement  AGREEMENT_STATUS {status}, AGREEMENT_START_MISSING, AGREEMENT_PERIOD_ENDED
+//   account    ACCOUNT_ARCHIVED, CREDENTIAL_MISSING, NO_CURRENT_TERM, AGREEMENT_NOT_APPROVED {status},
+//              DEDICATED_WORKSPACE_REQUIRED, ALREADY_ENABLED, ALREADY_DISABLED,
+//              TRANSITION_NOT_ALLOWED {from,to}, OPERATOR_REVIEW_REQUIRED {from,to}
+// Other codes: 400 UNKNOWN_REFERENCE {field}, INVALID_PERIOD, CREDENTIAL_NOT_PROGRAMMATIC,
+//   QUOTA_GROUP_CYCLE; 409 NAME_TAKEN, AGREEMENT_CHANGED {version}, AGREEMENT_IN_USE, TERM_OVERLAP,
+//   CAPACITY_HELD {held}, CREDENTIAL_SHARED {accounts}, CREDENTIAL_NOT_SHAREABLE,
+//   CONNECTION_IN_USE, POOL_CLOSED, POOL_SUPPLIER, POOL_WORKSPACE; 503 supply_port_unavailable {port}
+import { CAPACITY_SHARING_MODES, CAPACITY_SUPPLY_TYPES } from '../supply.ts';
+import { AGREEMENT_STATUSES, DEDICATED_MODES, ROUTING_STRATEGIES } from '../supply.ts';
+import { SUPPLY_ACCOUNT_STATES, SUPPLY_CREDENTIAL_KINDS } from '../supply.ts';
+import { isoDateTime, pageQuerySchema } from './common.ts';
+import { moneyStringSchema } from '../money.ts';
+
+const supplyName = z.string().trim().min(1).max(120);
+const supplyText = (max: number) => z.string().trim().min(1).max(max).nullable().optional();
+const supplyId = z.string().min(1).max(64);
+const supplyList = (maxItem = 120) =>
+  z.array(z.string().trim().min(1).max(maxItem)).max(200).optional();
+const supplyLimit = z.number().int().min(1).max(100_000).nullable().optional();
+/** Any ISO 4217 code; no currency is special except that USD needs no rate. */
+export const supplyCurrencySchema = z.string().regex(/^[A-Z]{3}$/, 'must be an ISO 4217 code');
+/** Exact decimal amount in the original currency, never a JSON number. */
+export const supplyAmountSchema = z
+  .string()
+  .regex(/^\d{1,18}(\.\d{1,9})?$/, 'must be a decimal amount with at most 9 fraction digits');
+const supplyRateSchema = z
+  .string()
+  .regex(/^\d{1,12}(\.\d{1,12})?$/, 'must be a decimal rate with at most 12 fraction digits')
+  .refine((value) => /[1-9]/.test(value), 'must be greater than zero');
+
+export const supplyReasonSchema = z.strictObject({ reason: z.string().trim().min(3).max(500) });
+export type SupplyReason = z.infer<typeof supplyReasonSchema>;
+
+// Suppliers
+const supplierFields = {
+  internalReference: supplyText(120),
+  website: z
+    .url({ protocol: /^https?$/ })
+    .max(300)
+    .nullable()
+    .optional(),
+  category: supplyText(80),
+  integrationType: supplyText(80),
+  supportedModels: supplyList(),
+  contactReference: supplyText(200),
+  notes: supplyText(4000),
+};
+export const createSupplierSchema = z.strictObject({
+  name: supplyName,
+  billingCurrency: supplyCurrencySchema,
+  ...supplierFields,
+});
+export type CreateSupplier = z.infer<typeof createSupplierSchema>;
+export const updateSupplierSchema = createSupplierSchema.partial();
+export type UpdateSupplier = z.infer<typeof updateSupplierSchema>;
+export const supplierQuerySchema = pageQuerySchema.extend({
+  search: z.string().trim().min(1).max(120).optional(),
+});
+export type SupplierQuery = z.infer<typeof supplierQuerySchema>;
+export const supplierSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  internalReference: z.string().nullable(),
+  website: z.string().nullable(),
+  category: z.string().nullable(),
+  integrationType: z.string().nullable(),
+  supportedModels: z.array(z.string()),
+  contactReference: z.string().nullable(),
+  billingCurrency: z.string(),
+  notes: z.string().nullable(),
+  agreementCount: z.number().int(),
+  accountCount: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type SupplierDto = z.infer<typeof supplierSchema>;
+
+// Agreements
+const agreementFields = {
+  validFrom: isoDateTime.nullable().optional(),
+  validTo: isoDateTime.nullable().optional(),
+  apiDistributionAllowed: z.boolean().optional(),
+  studioUseAllowed: z.boolean().optional(),
+  capacitySharing: z.enum(CAPACITY_SHARING_MODES).optional(),
+  customerScope: z.enum(['ANY', 'RESTRICTED']).optional(),
+  permittedSegments: supplyList(60),
+  permittedWorkspaceIds: supplyList(64),
+  dataRequirements: supplyList(60),
+  authorizedUseCases: supplyList(200),
+  permittedRoutingStrategies: z.array(z.enum(ROUTING_STRATEGIES)).max(20).optional(),
+  geographicAvailability: supplyText(500),
+  documentRef: supplyText(300),
+  notes: supplyText(4000),
+};
+/** Defaults are the most restrictive: nothing allowed, no sharing, restricted customers. */
+export const createAgreementSchema = z.strictObject({
+  supplierId: supplyId,
+  name: supplyName,
+  ...agreementFields,
+});
+export type CreateAgreement = z.infer<typeof createAgreementSchema>;
+export const updateAgreementSchema = z.strictObject({
+  name: supplyName.optional(),
+  ...agreementFields,
+});
+export type UpdateAgreement = z.infer<typeof updateAgreementSchema>;
+export const approveAgreementSchema = z.strictObject({
+  /** The version the operator read; a later edit makes the approval fail. */
+  version: z.number().int().min(1),
+  documentRef: z.string().trim().min(3).max(300),
+  /** The operator's own statement of what was verified. */
+  attestation: z.string().trim().min(10).max(2000),
+});
+export type ApproveAgreement = z.infer<typeof approveAgreementSchema>;
+export const agreementQuerySchema = pageQuerySchema.extend({
+  supplierId: supplyId.optional(),
+  status: z.enum(AGREEMENT_STATUSES).optional(),
+  search: z.string().trim().min(1).max(120).optional(),
+});
+export type AgreementQuery = z.infer<typeof agreementQuerySchema>;
+export const agreementApprovalSchema = z.object({
+  id: z.string(),
+  agreementVersion: z.number().int(),
+  documentRef: z.string(),
+  attestation: z.string(),
+  approvedByUserId: z.string(),
+  approvedByName: z.string(),
+  approvedAt: z.string(),
+});
+export type SupplierAgreementApprovalDto = z.infer<typeof agreementApprovalSchema>;
+export const supplierAgreementSchema = z.object({
+  id: z.string(),
+  supplierId: z.string(),
+  supplierName: z.string(),
+  name: z.string(),
+  status: z.enum(AGREEMENT_STATUSES),
+  version: z.number().int(),
+  validFrom: z.string().nullable(),
+  validTo: z.string().nullable(),
+  apiDistributionAllowed: z.boolean(),
+  studioUseAllowed: z.boolean(),
+  capacitySharing: z.enum(CAPACITY_SHARING_MODES),
+  customerScope: z.enum(['ANY', 'RESTRICTED']),
+  permittedSegments: z.array(z.string()),
+  permittedWorkspaceIds: z.array(z.string()),
+  dataRequirements: z.array(z.string()),
+  authorizedUseCases: z.array(z.string()),
+  permittedRoutingStrategies: z.array(z.string()),
+  geographicAvailability: z.string().nullable(),
+  documentRef: z.string().nullable(),
+  notes: z.string().nullable(),
+  /** The approval in force; `null` unless APPROVED. */
+  approval: agreementApprovalSchema.nullable(),
+  accountCount: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  /** edit, submit, approve, suspend, terminate */
+  allowedActions: z.array(allowedActionSchema),
+});
+export type SupplierAgreementDto = z.infer<typeof supplierAgreementSchema>;
+
+// Plans
+export const SUPPLY_BILLING_CYCLES = ['MONTHLY', 'QUARTERLY', 'ANNUAL', 'CUSTOM'] as const;
+const planFields = {
+  /** Required for CUSTOM, refused otherwise. */
+  cycleDays: z.number().int().min(1).max(3660).nullable().optional(),
+  listPrice: supplyAmountSchema.nullable().optional(),
+  supportedModels: supplyList(),
+  modalities: supplyList(40),
+  notes: supplyText(4000),
+};
+export const createSupplyPlanSchema = z.strictObject({
+  supplierId: supplyId,
+  name: supplyName,
+  billingCycle: z.enum(SUPPLY_BILLING_CYCLES),
+  currency: supplyCurrencySchema,
+  ...planFields,
+});
+export type CreateSupplyPlan = z.infer<typeof createSupplyPlanSchema>;
+export const updateSupplyPlanSchema = createSupplyPlanSchema
+  .omit({ supplierId: true })
+  .partial()
+  .extend({ archived: z.boolean().optional() });
+export type UpdateSupplyPlan = z.infer<typeof updateSupplyPlanSchema>;
+const queryFlag = z
+  .enum(['true', 'false'])
+  .transform((value) => value === 'true')
+  .optional();
+export const supplyPlanQuerySchema = pageQuerySchema.extend({
+  supplierId: supplyId.optional(),
+  includeArchived: queryFlag,
+});
+export type SupplyPlanQuery = z.infer<typeof supplyPlanQuerySchema>;
+export const supplyPlanSchema = z.object({
+  id: z.string(),
+  supplierId: z.string(),
+  name: z.string(),
+  billingCycle: z.enum(SUPPLY_BILLING_CYCLES),
+  cycleDays: z.number().int().nullable(),
+  /** In `currency`, decimal string. */
+  listPrice: z.string().nullable(),
+  currency: z.string(),
+  supportedModels: z.array(z.string()),
+  modalities: z.array(z.string()),
+  notes: z.string().nullable(),
+  accountCount: z.number().int(),
+  archivedAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type SupplyPlanDto = z.infer<typeof supplyPlanSchema>;
+
+// Accounts
+const accountFields = {
+  planId: supplyId.nullable().optional(),
+  supplierAccountReference: supplyText(200),
+  /** Masked before it is stored; the full address is kept nowhere. */
+  accountEmail: z.email().max(254).nullable().optional(),
+  dedicatedWorkspaceId: supplyId.nullable().optional(),
+  quotaGroupId: supplyId.nullable().optional(),
+  maxConcurrency: supplyLimit,
+  /** `null` = every model of the provider's routes. */
+  supportedModelIds: z.array(supplyId).min(1).max(200).nullable().optional(),
+  modalities: supplyList(40),
+  /** The supplier-side setting as known to the operator. MuxAI never renews or buys. */
+  autoRenewal: z.boolean().optional(),
+  renewalDate: z.iso.date().nullable().optional(),
+  notes: supplyText(4000),
+};
+export const createSupplyAccountSchema = z.strictObject({
+  displayName: supplyName,
+  agreementId: supplyId,
+  /** An existing technical connection (`/api/admin/providers`). */
+  providerId: supplyId,
+  supplyType: z.enum(CAPACITY_SUPPLY_TYPES),
+  ...accountFields,
+});
+export type CreateSupplyAccount = z.infer<typeof createSupplyAccountSchema>;
+export const updateSupplyAccountSchema = z.strictObject({
+  displayName: supplyName.optional(),
+  /** Only before the account was verified, and it removes the stored credential. */
+  providerId: supplyId.optional(),
+  ...accountFields,
+});
+export type UpdateSupplyAccount = z.infer<typeof updateSupplyAccountSchema>;
+export const setAccountRoutingSchema = z.strictObject({ enabled: z.boolean() });
+export type SetAccountRouting = z.infer<typeof setAccountRoutingSchema>;
+export const transitionAccountSchema = z.strictObject({
+  to: z.enum(SUPPLY_ACCOUNT_STATES),
+  reason: z.string().trim().min(3).max(500),
+});
+export type TransitionAccount = z.infer<typeof transitionAccountSchema>;
+export const supplyAccountQuerySchema = pageQuerySchema.extend({
+  /** Display name, supplier account reference or ID. */
+  search: z.string().trim().min(1).max(120).optional(),
+  supplierId: supplyId.optional(),
+  agreementId: supplyId.optional(),
+  providerId: supplyId.optional(),
+  planId: supplyId.optional(),
+  poolId: supplyId.optional(),
+  quotaGroupId: supplyId.optional(),
+  dedicatedWorkspaceId: supplyId.optional(),
+  supplyType: z.enum(CAPACITY_SUPPLY_TYPES).optional(),
+  state: z.enum(SUPPLY_ACCOUNT_STATES).optional(),
+  routingEnabled: queryFlag,
+  /** The current term ends before this time. */
+  expiresBefore: isoDateTime.optional(),
+  /** Archived accounts are left out unless asked for (or `state=ARCHIVED`). */
+  includeArchived: queryFlag,
+  sort: z.enum(['newest', 'name']).default('newest'),
+});
+export type SupplyAccountQuery = z.infer<typeof supplyAccountQuerySchema>;
+export const supplyAccountSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  supplierId: z.string(),
+  supplierName: z.string(),
+  agreementId: z.string(),
+  agreementName: z.string(),
+  agreementStatus: z.enum(AGREEMENT_STATUSES),
+  planId: z.string().nullable(),
+  planName: z.string().nullable(),
+  providerId: z.string(),
+  supplyType: z.enum(CAPACITY_SUPPLY_TYPES),
+  /** A reference, never the secret. */
+  credentialId: z.string().nullable(),
+  supplierAccountReference: z.string().nullable(),
+  maskedEmail: z.string().nullable(),
+  state: z.enum(SUPPLY_ACCOUNT_STATES),
+  stateChangedAt: z.string(),
+  routingEnabled: z.boolean(),
+  dedicatedWorkspaceId: z.string().nullable(),
+  quotaGroupId: z.string().nullable(),
+  maxConcurrency: z.number().int().nullable(),
+  supportedModelIds: z.array(z.string()).nullable(),
+  modalities: z.array(z.string()),
+  autoRenewal: z.boolean(),
+  renewalDate: z.string().nullable(),
+  poolIds: z.array(z.string()),
+  /** `null` = no term covers this moment. */
+  currentTerm: z.object({ id: z.string(), startsAt: z.string(), endsAt: z.string() }).nullable(),
+  activatedAt: z.string().nullable(),
+  lastVerifiedAt: z.string().nullable(),
+  lastVerificationOk: z.boolean().nullable(),
+  lastQuotaSyncAt: z.string().nullable(),
+  notes: z.string().nullable(),
+  archivedAt: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  /** edit, set_credential, add_term, verify, refresh_quota, enable_routing, disable_routing,
+   *  archive, transition:<STATE> */
+  allowedActions: z.array(allowedActionSchema),
+});
+export type SupplyAccountDto = z.infer<typeof supplyAccountSchema>;
+export const supplyAccountEventSchema = z.object({
+  id: z.string(),
+  /** `null` = the account was created. */
+  fromState: z.enum(SUPPLY_ACCOUNT_STATES).nullable(),
+  toState: z.enum(SUPPLY_ACCOUNT_STATES),
+  causeKind: z.string(),
+  actorUserId: z.string().nullable(),
+  reason: z.string(),
+  incidentId: z.string().nullable(),
+  occurredAt: z.string(),
+});
+export type SupplyAccountEventDto = z.infer<typeof supplyAccountEventSchema>;
+export interface SupplyVerificationDto {
+  ok: boolean;
+  /** SupplyFailureClass when the check failed and the class is known. */
+  failureClass: string | null;
+  detail: string | null;
+  account: SupplyAccountDto;
+}
+export interface SupplyQuotaRefreshDto {
+  /** false = the supplier documents no quota report; `reason` says so. */
+  supported: boolean;
+  reason: string | null;
+  windows: number;
+  account: SupplyAccountDto;
+}
+
+// Terms. A correction is an expense or credit of the economics area, never an edit.
+export const createSupplyTermSchema = z
+  .strictObject({
+    /** Inclusive start, exclusive end. */
+    startsAt: isoDateTime,
+    endsAt: isoDateTime,
+    /** When it was paid; not in the future. */
+    purchasedAt: isoDateTime,
+    currency: supplyCurrencySchema,
+    /** USD per one unit of `currency` when paid. Required unless the currency is USD. */
+    rateToUsd: supplyRateSchema.optional(),
+    price: supplyAmountSchema,
+    procurementTax: supplyAmountSchema.default('0'),
+    initialVerification: supplyAmountSchema.default('0'),
+    repeatedVerification: supplyAmountSchema.default('0'),
+    otherCosts: supplyAmountSchema.default('0'),
+    reference: supplyText(200),
+    note: supplyText(1000),
+  })
+  .refine((term) => (term.currency === 'USD') === (term.rateToUsd === undefined), {
+    path: ['rateToUsd'],
+    message: 'required for a currency other than USD, and only then',
+  });
+export type CreateSupplyTerm = z.infer<typeof createSupplyTermSchema>;
+export const supplyTermSchema = z.object({
+  id: z.string(),
+  accountId: z.string(),
+  agreementId: z.string(),
+  /** 1 = purchase, higher = renewal. */
+  sequence: z.number().int(),
+  startsAt: z.string(),
+  endsAt: z.string(),
+  purchasedAt: z.string(),
+  currency: z.string(),
+  rateToUsd: z.string(),
+  price: z.string(),
+  procurementTax: z.string(),
+  initialVerification: z.string(),
+  repeatedVerification: z.string(),
+  otherCosts: z.string(),
+  /** USD when the term was recorded. Later corrections are in the economics section. */
+  landedCost: moneyStringSchema,
+  reference: z.string().nullable(),
+  note: z.string().nullable(),
+  createdByUserId: z.string(),
+  createdAt: z.string(),
+});
+export type SupplyTermDto = z.infer<typeof supplyTermSchema>;
+
+// Credentials: write-only
+const supplySecret = z.string().trim().min(8).max(20_000);
+export const supplyCredentialInputSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('API_KEY'), fields: z.strictObject({ apiKey: supplySecret }) }),
+  z.strictObject({
+    kind: z.literal('OAUTH_CLIENT'),
+    fields: z.strictObject({
+      clientId: z.string().trim().min(1).max(500),
+      clientSecret: supplySecret,
+    }),
+  }),
+  z.strictObject({
+    kind: z.literal('SERVICE_ACCOUNT'),
+    /** The key document the supplier issues for a service account, as text. */
+    fields: z.strictObject({ serviceAccountKey: supplySecret }),
+  }),
+  z.strictObject({
+    kind: z.literal('DOCUMENTED_TOKEN'),
+    fields: z.strictObject({ accessToken: supplySecret }),
+  }),
+]);
+export const setSupplyCredentialSchema = z.strictObject({
+  credential: supplyCredentialInputSchema,
+  /** Needed when other accounts use the same credential: it is replaced for all of them. */
+  replaceShared: z.boolean().optional(),
+});
+export type SetSupplyCredential = z.infer<typeof setSupplyCredentialSchema>;
+/** Uses the credential of another account of the same agreement and connection. */
+export const linkSupplyCredentialSchema = z.strictObject({ credentialId: supplyId });
+export type LinkSupplyCredential = z.infer<typeof linkSupplyCredentialSchema>;
+export const supplyCredentialSchema = z.object({
+  kind: z.enum(SUPPLY_CREDENTIAL_KINDS),
+  last4: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type SupplyCredentialDto = z.infer<typeof supplyCredentialSchema>;
+
+// Pools. Strategy, capacity reserve, minimum margin, cost and fallback rules are the routing policy.
+export const SUPPLY_POOL_STATUSES = ['ACTIVE', 'PAUSED', 'ARCHIVED'] as const;
+const poolFields = {
+  description: supplyText(1000),
+  dedicatedWorkspaceId: supplyId.nullable().optional(),
+  sharedOverflowAllowed: z.boolean().optional(),
+  /** `null` = no explicit list (any workspace the agreements permit). */
+  authorizedWorkspaceIds: z.array(supplyId).max(1000).nullable().optional(),
+  /** `null` = every model the accounts support. */
+  modelIds: z.array(supplyId).min(1).max(200).nullable().optional(),
+  /** Empty = any supplier. */
+  eligibleSupplierIds: z.array(supplyId).max(200).optional(),
+  priority: z.number().int().min(0).max(10_000).optional(),
+  maxConcurrency: supplyLimit,
+  allowDegraded: z.boolean().optional(),
+};
+export const createSupplyPoolSchema = z.strictObject({ name: supplyName, ...poolFields });
+export type CreateSupplyPool = z.infer<typeof createSupplyPoolSchema>;
+export const updateSupplyPoolSchema = z.strictObject({
+  name: supplyName.optional(),
+  status: z.enum(SUPPLY_POOL_STATUSES).optional(),
+  ...poolFields,
+});
+export type UpdateSupplyPool = z.infer<typeof updateSupplyPoolSchema>;
+export const supplyPoolQuerySchema = pageQuerySchema.extend({
+  status: z.enum(SUPPLY_POOL_STATUSES).optional(),
+  search: z.string().trim().min(1).max(120).optional(),
+});
+export type SupplyPoolQuery = z.infer<typeof supplyPoolQuerySchema>;
+export const supplyPoolSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  status: z.enum(SUPPLY_POOL_STATUSES),
+  dedicatedWorkspaceId: z.string().nullable(),
+  sharedOverflowAllowed: z.boolean(),
+  authorizedWorkspaceIds: z.array(z.string()).nullable(),
+  modelIds: z.array(z.string()).nullable(),
+  eligibleSupplierIds: z.array(z.string()),
+  priority: z.number().int(),
+  maxConcurrency: z.number().int().nullable(),
+  allowDegraded: z.boolean(),
+  memberCount: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  /** edit, add_member */
+  allowedActions: z.array(allowedActionSchema),
+});
+export type SupplyPoolDto = z.infer<typeof supplyPoolSchema>;
+/** Creates or replaces the membership. */
+export const setPoolMemberSchema = z.strictObject({
+  weight: z.number().int().min(1).max(10_000).default(1),
+  /** Lower is preferred. */
+  priority: z.number().int().min(0).max(10_000).default(100),
+  enabled: z.boolean().default(true),
+});
+export type SetPoolMember = z.infer<typeof setPoolMemberSchema>;
+export const supplyPoolMemberSchema = z.object({
+  poolId: z.string(),
+  accountId: z.string(),
+  accountName: z.string(),
+  accountState: z.enum(SUPPLY_ACCOUNT_STATES),
+  routingEnabled: z.boolean(),
+  weight: z.number().int(),
+  priority: z.number().int(),
+  enabled: z.boolean(),
+});
+export type SupplyPoolMemberDto = z.infer<typeof supplyPoolMemberSchema>;
+
+// Quota groups: one shared contractual limit; quotas themselves are the capacity section
+const quotaGroupFields = {
+  parentGroupId: supplyId.nullable().optional(),
+  maxConcurrency: supplyLimit,
+  notes: supplyText(2000),
+};
+export const createQuotaGroupSchema = z.strictObject({
+  agreementId: supplyId,
+  name: supplyName,
+  ...quotaGroupFields,
+});
+export type CreateQuotaGroup = z.infer<typeof createQuotaGroupSchema>;
+export const updateQuotaGroupSchema = z.strictObject({
+  name: supplyName.optional(),
+  ...quotaGroupFields,
+});
+export type UpdateQuotaGroup = z.infer<typeof updateQuotaGroupSchema>;
+export const quotaGroupQuerySchema = z.object({ agreementId: supplyId.optional() });
+export type QuotaGroupQuery = z.infer<typeof quotaGroupQuerySchema>;
+export const supplyQuotaGroupSchema = z.object({
+  id: z.string(),
+  agreementId: z.string(),
+  parentGroupId: z.string().nullable(),
+  name: z.string(),
+  maxConcurrency: z.number().int().nullable(),
+  notes: z.string().nullable(),
+  accountCount: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type SupplyQuotaGroupDto = z.infer<typeof supplyQuotaGroupSchema>;
+
+// Workspace profiles
+export const setWorkspaceProfileSchema = z.strictObject({
+  segment: z.string().trim().min(1).max(60).nullable(),
+  dataTags: z.array(z.string().trim().min(1).max(60)).max(50),
+  dedicatedMode: z.enum(DEDICATED_MODES),
+});
+export type SetWorkspaceProfile = z.infer<typeof setWorkspaceProfileSchema>;
+export const supplyWorkspaceProfileSchema = setWorkspaceProfileSchema.extend({
+  workspaceId: z.string(),
+  workspaceName: z.string().nullable(),
+  /** `null` = never classified. */
+  updatedAt: z.string().nullable(),
+});
+export type SupplyWorkspaceProfileDto = z.infer<typeof supplyWorkspaceProfileSchema>;
 
 // ---------- VEGA: capacity ----------
+//
+// Paths are relative to /api/admin/supply. Pages take ?cursor&limit. Bodies are strict.
+//
+//   GET    quota-definitions?scope&scopeId&includeArchived   page of QuotaDefinitionDto
+//   POST   quota-definitions                createQuotaDefinitionSchema -> QuotaDefinitionDto
+//   GET    quota-definitions/:id            -> QuotaDefinitionDto
+//   PATCH  quota-definitions/:id            updateQuotaDefinitionSchema -> QuotaDefinitionDto
+//          What decides how usage is counted cannot change: archive it and create another.
+//   POST   quota-definitions/:id/archive    -> QuotaDefinitionDto (deletes nothing)
+//   GET    accounts/:id/quota?modelId=      -> AccountQuotaDto
+//   GET    accounts/:id/snapshots           page of QuotaSnapshotDto (newest first)
+//   POST   accounts/:id/snapshots           confirmQuotaSchema -> { ok: true }
+//          A figure the operator read at the supplier. Older than the last report: kept as history.
+//   GET    reconciliations?accountId&definitionId   page of QuotaReconciliationDto (newest first)
+//   GET    holds?includeLifted              page of SupplyHoldDto (newest first)
+//   POST   holds                            createSupplyHoldSchema -> SupplyHoldDto
+//   POST   holds/:id/lift                   liftSupplyHoldSchema -> SupplyHoldDto
+//   GET    capacity/invariants              -> CapacityInvariantDto[] (empty = correct)
+//
+// Codes: 400 UNKNOWN_REFERENCE {field}, 409 QUOTA_ARCHIVED, HOLD_ALREADY_LIFTED.
+import { ENFORCEMENT_HOLD_CAUSES, QUOTA_SCOPES, QUOTA_UNITS as quotaUnits } from '../supply.ts';
+import { QUOTA_WINDOW_KINDS, STALE_POLICIES } from '../supply.ts';
+import { wholeAmountStringSchema as quotaFigureSchema } from '../money.ts';
+
+const quotaAmount = z.string().regex(/^\d{1,18}$/, 'must be a whole number');
+const quotaSeconds = z.number().int().min(1).max(366 * 86_400);
+/** In millionths. */
+const quotaRate = z.string().regex(/^\d{1,15}$/, 'must be a whole number of millionths');
+
+export const quotaWindowRuleSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('FIXED'),
+    seconds: quotaSeconds,
+    /** Any moment at which a window starts. Default: aligned to 1970-01-01T00:00Z. */
+    anchorAt: isoDateTime.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('ROLLING'),
+    seconds: quotaSeconds,
+    /** Usage is freed up to one bucket late, never early. Default: a sixtieth of the window. */
+    bucketSeconds: quotaSeconds.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('CALENDAR'),
+    unit: z.enum(['DAY', 'WEEK', 'MONTH']),
+    /** IANA name. */
+    timeZone: z.string().min(1).max(64),
+    /** WEEK: 1 (Monday) to 7. MONTH: 1 to 31, the last day in shorter months. Default 1. */
+    anchorDay: z.number().int().min(1).max(31).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('SUPPLIER_SCHEDULE'),
+    /** Unknown: the quota counts as stale until a report or an operator states it. */
+    nextResetAt: isoDateTime.nullable().default(null),
+  }),
+]);
+
+export const quotaCoefficientsSchema = z.partialRecord(
+  z.enum([
+    'requests',
+    'inputTokens',
+    'cachedInputTokens',
+    'cacheWriteTokens',
+    'outputTokens',
+    'images',
+    'audioMs',
+    'videoMs',
+  ]),
+  quotaRate,
+);
+
+const quotaSettings = {
+  label: z.string().trim().min(1).max(120).nullable(),
+  allowance: quotaAmount,
+  supplierKey: z.string().trim().min(1).max(120).nullable(),
+  /** Usage reports are expected; without a recent one the quota is stale. */
+  syncExpected: z.boolean(),
+  staleAfterSeconds: quotaSeconds.nullable(),
+  stalePolicy: z.enum(STALE_POLICIES),
+  /** Part of the allowance not used while the quota is stale. */
+  safetyMarginBps: z.number().int().min(0).max(10_000),
+};
+
+export const createQuotaDefinitionSchema = z
+  .strictObject({
+    scope: z.enum(QUOTA_SCOPES),
+    scopeId: z.string().min(1).max(64),
+    unit: z.enum(quotaUnits),
+    /** Empty = every model; a list = one quota shared by these models. */
+    modelIds: z.array(z.string().min(1).max(200)).max(200).default([]),
+    window: quotaWindowRuleSchema,
+    /** Only for INFERENCE_UNITS, CREDITS and CUSTOM: units per usage dimension, in millionths. */
+    coefficients: quotaCoefficientsSchema.default({}),
+    /** Model ID -> multiplier in millionths; missing = 1. */
+    modelMultipliers: z.record(z.string().min(1).max(200), quotaRate).default({}),
+    allowance: quotaSettings.allowance,
+    label: quotaSettings.label.default(null),
+    supplierKey: quotaSettings.supplierKey.default(null),
+    syncExpected: quotaSettings.syncExpected.default(false),
+    staleAfterSeconds: quotaSettings.staleAfterSeconds.default(null),
+    stalePolicy: quotaSettings.stalePolicy.default('REDUCE_WHEN_STALE'),
+    safetyMarginBps: quotaSettings.safetyMarginBps.default(2_000),
+  })
+  .superRefine((value, ctx) => {
+    const custom = ['INFERENCE_UNITS', 'CREDITS', 'CUSTOM'].includes(value.unit);
+    const counts = Object.values(value.coefficients).some((rate) => /[1-9]/.test(rate));
+    if (custom !== counts) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['coefficients'],
+        message: custom ? 'this unit needs coefficients' : 'this unit has no coefficients',
+      });
+    }
+    if (value.window.kind === 'ROLLING' && (value.window.bucketSeconds ?? 0) > value.window.seconds) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['window', 'bucketSeconds'],
+        message: 'must not be longer than the window',
+      });
+    }
+    if (value.window.kind === 'CALENDAR' && (value.window.anchorDay ?? 1) > ANCHOR_DAYS[value.window.unit]) {
+      ctx.addIssue({ code: 'custom', path: ['window', 'anchorDay'], message: 'is out of range' });
+    }
+  });
+const ANCHOR_DAYS = { DAY: 1, WEEK: 7, MONTH: 31 };
+export type CreateQuotaDefinition = z.output<typeof createQuotaDefinitionSchema>;
+
+export const updateQuotaDefinitionSchema = z
+  .strictObject({
+    ...quotaSettings,
+    /** SUPPLIER_SCHEDULE only. */
+    nextResetAt: isoDateTime,
+  })
+  .partial();
+export type UpdateQuotaDefinition = z.infer<typeof updateQuotaDefinitionSchema>;
+
+export const quotaDefinitionQuerySchema = pageQuerySchema.extend({
+  scope: z.enum(QUOTA_SCOPES).optional(),
+  scopeId: z.string().min(1).max(64).optional(),
+  includeArchived: z.stringbool().default(false),
+});
+export type QuotaDefinitionQuery = z.output<typeof quotaDefinitionQuerySchema>;
+
+export const quotaDefinitionSchema = z.object({
+  id: z.string(),
+  scope: z.enum(QUOTA_SCOPES),
+  scopeId: z.string(),
+  unit: z.enum(quotaUnits),
+  modelIds: z.array(z.string()),
+  window: quotaWindowRuleSchema,
+  coefficients: quotaCoefficientsSchema,
+  modelMultipliers: z.record(z.string(), quotaRate),
+  ...quotaSettings,
+  createdAt: isoDateTime,
+  updatedAt: isoDateTime,
+  archivedAt: isoDateTime.nullable(),
+  allowedActions: z.array(allowedActionSchema),
+});
+export type QuotaDefinitionDto = z.infer<typeof quotaDefinitionSchema>;
+
+/** One window as it is now. `consumed` is only as certain as `usageSource` and `confidence` say. */
+export const quotaWindowSchema = z.object({
+  definitionId: z.string(),
+  scope: z.enum(QUOTA_SCOPES),
+  scopeId: z.string(),
+  unit: z.enum(quotaUnits),
+  windowKind: z.enum(QUOTA_WINDOW_KINDS),
+  modelIds: z.array(z.string()).nullable(),
+  label: z.string().nullable(),
+  allowance: quotaFigureSchema,
+  usableAllowance: quotaFigureSchema,
+  consumed: quotaFigureSchema,
+  reserved: quotaFigureSchema,
+  available: quotaFigureSchema,
+  windowStart: isoDateTime,
+  windowEnd: isoDateTime.nullable(),
+  nextResetAt: isoDateTime.nullable(),
+  lastSyncAt: isoDateTime.nullable(),
+  usageSource: usageSourceSchema,
+  confidence: usageConfidenceSchema,
+  stale: z.boolean(),
+  exhaustedUntil: isoDateTime.nullable(),
+});
+export type QuotaWindowDto = z.infer<typeof quotaWindowSchema>;
+
+export const supplyHoldSchema = z.object({
+  id: z.string(),
+  scope: z.enum(QUOTA_SCOPES),
+  scopeId: z.string(),
+  cause: z.enum(ENFORCEMENT_HOLD_CAUSES),
+  originAccountId: z.string().nullable(),
+  incidentId: z.string().nullable(),
+  detail: z.string(),
+  placedAt: isoDateTime,
+  liftedAt: isoDateTime.nullable(),
+  liftedByUserId: z.string().nullable(),
+  liftReason: z.string().nullable(),
+  allowedActions: z.array(allowedActionSchema),
+});
+export type SupplyHoldDto = z.infer<typeof supplyHoldSchema>;
+
+export const accountQuotaSchema = z.object({
+  accountId: z.string(),
+  /** Whether the smallest request would be admitted now, on capacity grounds alone. */
+  admits: z.boolean(),
+  /** `code` is a capacity refusal reason; params: scope, scopeId, definitionId, limit, holdId. */
+  refusal: z.object({ reason: reasonCodeSchema, resetsAt: isoDateTime.nullable() }).nullable(),
+  inFlight: z.number().int().nonnegative(),
+  maxConcurrency: z.number().int().nullable(),
+  windows: z.array(quotaWindowSchema),
+  tightest: z
+    .object({
+      definitionId: z.string(),
+      remaining: quotaFigureSchema,
+      utilizationBps: z.number().int(),
+    })
+    .nullable(),
+  confidence: usageConfidenceSchema,
+  openHoldIds: z.array(z.string()),
+});
+export type AccountQuotaDto = z.infer<typeof accountQuotaSchema>;
+
+export const accountQuotaQuerySchema = z.object({ modelId: z.string().min(1).max(200).optional() });
+
+export const confirmQuotaSchema = z.strictObject({
+  definitionId: z.string().min(1).max(64),
+  consumed: quotaAmount,
+  /** When the figure was read at the supplier. Not in the future. */
+  asOf: isoDateTime,
+  reason: z.string().trim().min(1).max(500),
+});
+export type ConfirmQuota = z.infer<typeof confirmQuotaSchema>;
+
+export const quotaSnapshotSchema = z.object({
+  id: z.string(),
+  accountId: z.string(),
+  definitionId: z.string().nullable(),
+  supplierKey: z.string().nullable(),
+  unit: z.enum(quotaUnits).nullable(),
+  modelId: z.string().nullable(),
+  shared: z.boolean(),
+  usageSource: usageSourceSchema,
+  confidence: usageConfidenceSchema,
+  /** `null` = not stated. */
+  allowance: quotaFigureSchema.nullable(),
+  consumed: quotaFigureSchema.nullable(),
+  resetsAt: isoDateTime.nullable(),
+  reportedAt: isoDateTime,
+  receivedAt: isoDateTime,
+  outcome: z.enum(['ADOPTED', 'KEPT_HIGHER', 'OUTDATED', 'UNMATCHED', 'EXHAUSTED']),
+  operatorUserId: z.string().nullable(),
+  reason: z.string().nullable(),
+});
+export type QuotaSnapshotDto = z.infer<typeof quotaSnapshotSchema>;
+
+export const quotaReconciliationQuerySchema = pageQuerySchema.extend({
+  accountId: z.string().min(1).max(64).optional(),
+  definitionId: z.string().min(1).max(64).optional(),
+});
+export type QuotaReconciliationQuery = z.output<typeof quotaReconciliationQuerySchema>;
+
+export const quotaReconciliationSchema = z.object({
+  id: z.string(),
+  /** LATE_SETTLEMENT: the amounts of one reservation. Otherwise: of the whole window. */
+  kind: z.enum(['SUPPLIER_REPORT', 'MANUAL', 'LATE_SETTLEMENT']),
+  definitionId: z.string(),
+  accountId: z.string(),
+  reservationId: z.string().nullable(),
+  previousConsumed: quotaFigureSchema,
+  previousUsageSource: usageSourceSchema,
+  reportedConsumed: quotaFigureSchema,
+  /** reported - previous; signed. */
+  difference: z.string().regex(/^-?\d+$/),
+  resultingConsumed: quotaFigureSchema,
+  adopted: z.boolean(),
+  usageSource: usageSourceSchema,
+  confidence: usageConfidenceSchema,
+  asOf: isoDateTime,
+  operatorUserId: z.string().nullable(),
+  reason: z.string().nullable(),
+  createdAt: isoDateTime,
+});
+export type QuotaReconciliationDto = z.infer<typeof quotaReconciliationSchema>;
+
+export const supplyHoldQuerySchema = pageQuerySchema.extend({
+  includeLifted: z.stringbool().default(false),
+});
+export type SupplyHoldQuery = z.output<typeof supplyHoldQuerySchema>;
+
+/** An operator's own hold. While it is open no member of the scope serves requests. */
+export const createSupplyHoldSchema = z.strictObject({
+  scope: z.enum(QUOTA_SCOPES),
+  scopeId: z.string().min(1).max(64),
+  detail: z.string().trim().min(1).max(500),
+});
+export type CreateSupplyHold = z.infer<typeof createSupplyHoldSchema>;
+
+export const liftSupplyHoldSchema = z.strictObject({ reason: z.string().trim().min(1).max(500) });
+export type LiftSupplyHold = z.infer<typeof liftSupplyHoldSchema>;
+
+export const capacityInvariantSchema = z.object({
+  invariant: z.number().int(),
+  subject: z.string(),
+  expected: z.string(),
+  actual: z.string(),
+});
+export type CapacityInvariantDto = z.infer<typeof capacityInvariantSchema>;
 
 // ---------- NOVA: routing ----------
 
 // ---------- TERRA: economics ----------
+
+// Paths below /api/admin/supply:
+//   GET    expenses?accountId&termId&agreementId&kind&from&to&search   page of SupplyExpenseDto
+//          Newest recorded first; from (inclusive) and to (exclusive) filter by `paidAt`.
+//   POST   expenses                  recordSupplyExpenseSchema -> SupplyExpenseDto
+//          Repeating the same request with the same idempotencyKey returns the recorded entry.
+//   POST   expenses/:id/reverse      reverseSupplyExpenseSchema -> SupplyExpenseDto (the reversal)
+//   GET    cost-rates?accountId&modelId&current   page of SupplyCostRateDto, newest first
+//   POST   cost-rates                createSupplyCostRateSchema -> SupplyCostRateDto[] (one version)
+//   GET    accounts/:id/economics?termId&asOf   -> SupplyAccountEconomicsDto
+//   GET    economics/reconciliation  -> SupplyReconciliationDto (zero differences is the invariant)
+//
+// Nothing is ever edited: a wrong expense is reversed and recorded again; a cost rate is replaced
+// by a new version, and requests already served keep the version they were served with.
+// Codes: 404 NOT_FOUND; 400 VALIDATION_ERROR { field }, UNKNOWN_REFERENCE { field },
+//   ALLOWANCE_UNIT_NEEDS_RATES, TERM_HAS_NO_COST; 409 IDEMPOTENCY_KEY_REUSED, SUPPLY_ACTION_REFUSED
+//   { action, reason } with the reasons ALREADY_REVERSED and IS_REVERSAL.
+import { EXPENSE_RECOGNITION_METHODS, QUOTA_UNITS, SUPPLY_EXPENSE_KINDS } from '../supply.ts';
+import { priceListDtoSchema, priceListInputSchema } from './billing.ts';
+import { nonNegativeMoneyStringSchema, wholeAmountStringSchema } from '../money.ts';
+
+export const supplyExpenseKindSchema = z.enum(SUPPLY_EXPENSE_KINDS);
+export const expenseRecognitionSchema = z.enum(EXPENSE_RECOGNITION_METHODS);
+
+export const supplyExpenseQuerySchema = pageQuerySchema.extend({
+  accountId: supplyId.optional(),
+  termId: supplyId.optional(),
+  agreementId: supplyId.optional(),
+  kind: supplyExpenseKindSchema.optional(),
+  from: isoDateTime.optional(),
+  to: isoDateTime.optional(),
+  /** Part of the reference or the note. */
+  search: z.string().trim().min(1).max(200).optional(),
+});
+export type SupplyExpenseQuery = z.infer<typeof supplyExpenseQuerySchema>;
+
+/** An expense, refund or supplier credit after the purchase. The purchase comes with the term. */
+export const recordSupplyExpenseSchema = z
+  .strictObject({
+    kind: supplyExpenseKindSchema,
+    /** Without a sign: REFUND and SUPPLIER_CREDIT are recorded as negative by the server. */
+    amount: supplyAmountSchema.refine((value) => /[1-9]/.test(value), 'must be greater than zero'),
+    currency: supplyCurrencySchema,
+    /** USD per one unit of `currency` when paid. Required unless the currency is USD. */
+    rateToUsd: supplyRateSchema.optional(),
+    /** When cash moved; not in the future. */
+    paidAt: isoDateTime,
+    /** At least one of `accountId` and `agreementId`. An agreement expense is in no account's result. */
+    accountId: supplyId.optional(),
+    agreementId: supplyId.optional(),
+    /** A term of `accountId`. Its service period is the default for the two dates below. */
+    termId: supplyId.optional(),
+    servicePeriodStart: isoDateTime.optional(),
+    servicePeriodEnd: isoDateTime.optional(),
+    /** Straight-line needs a service period. */
+    recognition: expenseRecognitionSchema,
+    idempotencyKey: z.string().trim().min(8).max(200),
+    reference: supplyText(200),
+    note: supplyText(1000),
+  })
+  .refine((body) => (body.currency === 'USD') === (body.rateToUsd === undefined), {
+    path: ['rateToUsd'],
+    message: 'required for a currency other than USD, and only then',
+  })
+  .refine((body) => body.accountId !== undefined || body.agreementId !== undefined, {
+    path: ['accountId'],
+    message: 'an account or an agreement is required',
+  })
+  .refine((body) => body.termId === undefined || body.accountId !== undefined, {
+    path: ['accountId'],
+    message: 'required with a term',
+  })
+  .refine(
+    (body) => (body.servicePeriodStart === undefined) === (body.servicePeriodEnd === undefined),
+    {
+      path: ['servicePeriodEnd'],
+      message: 'start and end belong together',
+    },
+  );
+export type RecordSupplyExpense = z.infer<typeof recordSupplyExpenseSchema>;
+
+export const reverseSupplyExpenseSchema = supplyReasonSchema;
+export type ReverseSupplyExpense = z.infer<typeof reverseSupplyExpenseSchema>;
+
+export const supplyExpenseSchema = z.object({
+  id: z.string(),
+  kind: supplyExpenseKindSchema,
+  /** Signed decimal in `currency`, as paid. */
+  originalAmount: z.string(),
+  currency: z.string(),
+  /** `null` = the currency is USD. */
+  rateToUsd: z.string().nullable(),
+  /** USD at the rate of that time. Never recomputed. Negative for refunds, credits and reversals. */
+  amount: moneyStringSchema,
+  paidAt: z.string(),
+  accountId: z.string().nullable(),
+  /** `null` when there is no account or its name is not available. */
+  accountName: z.string().nullable(),
+  termId: z.string().nullable(),
+  agreementId: z.string().nullable(),
+  servicePeriodStart: z.string().nullable(),
+  servicePeriodEnd: z.string().nullable(),
+  recognition: expenseRecognitionSchema,
+  /** Part of `amount` recognized as an expense by now. */
+  recognizedToDate: moneyStringSchema,
+  reference: z.string().nullable(),
+  note: z.string().nullable(),
+  /** The entry this one cancels. */
+  reversalOfId: z.string().nullable(),
+  /** The entry that cancels this one. */
+  reversedById: z.string().nullable(),
+  recordedByUserId: z.string(),
+  recordedAt: z.string(),
+  /** Action: 'reverse'. */
+  allowedActions: z.array(allowedActionSchema),
+});
+export type SupplyExpenseDto = z.infer<typeof supplyExpenseSchema>;
+
+export const supplyCostRateQuerySchema = pageQuerySchema.extend({
+  accountId: supplyId.optional(),
+  /** Also returns the default rows (`modelId: null`), which apply to every model not listed. */
+  modelId: supplyId.optional(),
+  /** Only the versions in force now, one per account. */
+  current: z.literal('true').optional(),
+});
+export type SupplyCostRateQuery = z.infer<typeof supplyCostRateQuerySchema>;
+
+/**
+ * Publishes the complete rate card of an account: it replaces every earlier rate from `validFrom`
+ * on. The rate is computed from the recorded landed cost of the term, never typed, except where a
+ * model states its own.
+ */
+export const createSupplyCostRateSchema = z
+  .strictObject({
+    accountId: supplyId,
+    termId: supplyId,
+    /** Units the supplier allows over the whole term. */
+    allowance: wholeAmountStringSchema
+      .max(18)
+      .refine((value) => /[1-9]/.test(value), 'must be greater than zero'),
+    /** CREDITS, INFERENCE_UNITS and CUSTOM say nothing about usage: every model needs `unitCosts`. */
+    allowanceUnit: z.enum(QUOTA_UNITS),
+    targetUtilizationBps: z.number().int().min(1).max(10_000),
+    /** Fees per use on top of the fixed price. Omitted = none. */
+    incrementalUnitCosts: priceListInputSchema.optional(),
+    /** The computed rate applies to every model unless this is false; then only to those listed. */
+    allModels: z.boolean().default(true),
+    models: z
+      .array(
+        z.strictObject({
+          modelId: supplyId,
+          /** Omitted = the computed rate. */
+          unitCosts: priceListInputSchema.optional(),
+          /** Omitted = the fees above. */
+          incrementalUnitCosts: priceListInputSchema.optional(),
+        }),
+      )
+      .max(500)
+      .default([]),
+    /** Now by default; not in the past, so no served request changes its rate. */
+    validFrom: isoDateTime.optional(),
+    note: supplyText(1000),
+  })
+  .refine((body) => body.allModels || body.models.length > 0, {
+    path: ['models'],
+    message: 'at least one model is required',
+  })
+  .refine((body) => new Set(body.models.map((m) => m.modelId)).size === body.models.length, {
+    path: ['models'],
+    message: 'a model is listed twice',
+  });
+export type CreateSupplyCostRate = z.infer<typeof createSupplyCostRateSchema>;
+
+export const supplyCostRateSchema = z.object({
+  id: z.string(),
+  /** Rows with the same version were published together. */
+  versionId: z.string(),
+  accountId: z.string(),
+  /** `null` = every model without a row of its own in this version. */
+  modelId: z.string().nullable(),
+  /** Planning rate, USD per 1M tokens (or per image, second, request). Not an expense. */
+  unitCosts: priceListDtoSchema,
+  /** Fees the supplier charges per use. */
+  incrementalUnitCosts: priceListDtoSchema,
+  /** The planning rate was stated by an operator instead of computed. */
+  overridden: z.boolean(),
+  inputs: z.object({
+    termId: z.string(),
+    landedCost: nonNegativeMoneyStringSchema,
+    allowance: wholeAmountStringSchema,
+    allowanceUnit: z.enum(QUOTA_UNITS),
+    targetUtilizationBps: z.number().int(),
+  }),
+  validFrom: z.string(),
+  /** In force now. */
+  current: z.boolean(),
+  note: z.string().nullable(),
+  createdByUserId: z.string(),
+  createdAt: z.string(),
+});
+export type SupplyCostRateDto = z.infer<typeof supplyCostRateSchema>;
+
+export const supplyAccountEconomicsQuerySchema = z.object({
+  /** One term: its expenses, and the usage within its service period. Omitted = everything. */
+  termId: supplyId.optional(),
+  /** Now by default; not in the future, because a forecast is not a result. */
+  asOf: isoDateTime.optional(),
+});
+export type SupplyAccountEconomicsQuery = z.infer<typeof supplyAccountEconomicsQuerySchema>;
+
+export const supplyAccountEconomicsSchema = z.object({
+  accountId: z.string(),
+  accountName: z.string().nullable(),
+  termId: z.string().nullable(),
+  asOf: z.string(),
+  /** Recorded results up to `asOf`. Forecasts will be a separate `forecast` object (Wave 2). */
+  actual: z.object({
+    /** Purchases and renewals. */
+    purchaseCost: moneyStringSchema,
+    /** Purchases, taxes, verification and fees, less refunds and supplier credits. */
+    landedCost: moneyStringSchema,
+    /** Part of `landedCost` recognized as an expense by `asOf`. */
+    recognizedExpense: moneyStringSchema,
+    /** Per-use fees: invoiced ones and those metered on each request. */
+    incrementalExpense: moneyStringSchema,
+    /** Paid credit collected for requests this account served, net of refunds. */
+    attributedNetRevenue: moneyStringSchema,
+    /** Promotional credit used on it, net of refunds. Not revenue. */
+    promoUsage: moneyStringSchema,
+    /** Requests of customer subscriptions at customer prices. Information only, not revenue. */
+    subscriptionUsageValue: moneyStringSchema,
+    /** Revenue - recognized - incremental. An upper bound while `pendingCostRecords` is not 0. */
+    grossProfit: moneyStringSchema,
+    /** `null` without revenue, and while `pendingCostRecords` is not 0. Rounded half up. */
+    grossMarginBps: z.number().int().nullable(),
+    /** Gross profit / landed cost; `null` without a cost, and while a cost is pending. */
+    returnOnCostBps: z.number().int().nullable(),
+    /** Requests whose usage fee on this account is still unknown. */
+    pendingCostRecords: z.number().int(),
+  }),
+  /** Planning figures. Never part of an expense or of the profit above. */
+  planning: z.object({
+    /** Served usage at the planning rate. */
+    allocatedCost: nonNegativeMoneyStringSchema,
+    /** Attempts without such a figure: no planning rate, or unknown usage. */
+    unallocatedAttempts: z.number().int(),
+  }),
+});
+export type SupplyAccountEconomicsDto = z.infer<typeof supplyAccountEconomicsSchema>;
+
+export const SUPPLY_RECONCILIATION_CHECKS = [
+  'expense_amount',
+  'expense_reversal',
+  'idempotency_key',
+  'term_landed_cost',
+  'expense_request_reference',
+  'allocated_cost_as_expense',
+] as const;
+export const supplyReconciliationSchema = z.object({
+  ok: z.boolean(),
+  checkedAt: z.string(),
+  differences: z.array(
+    z.object({
+      check: z.enum(SUPPLY_RECONCILIATION_CHECKS),
+      /** Expense, idempotency key, term or usage record. */
+      subject: z.string(),
+      expected: z.string(),
+      actual: z.string(),
+    }),
+  ),
+});
+export type SupplyReconciliationDto = z.infer<typeof supplyReconciliationSchema>;
