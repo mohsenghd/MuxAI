@@ -49,7 +49,7 @@ Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; L
 | ORION (opus) | acafe2ea1f59e82f5 | Wave 2: invitations + dev mailbox, members, sessions/password, reseller + operator admin, audit, access requests, JobRegistry swap, Test B suite; cuts first migration on ASTRA's message | H0:45 | running (Wave 1 accepted H0:42) |
 | TERRA (opus) | a2f8fd7a51f0e5163 | Wave 2: subscriptions + EntitlementPort, budgets/caps, credit lots, reseller transfers, refunds/reversals, sweeper + reconciliation, operator pricing endpoints, Tests F G | H0:42 | running (Wave 1 accepted H0:41) |
 | NOVA (opus) | a110756eda10c8b1a | Wave 2: routing engine, circuit breaker, health job, rate limits (Lua), tools/structured output, /v1/embeddings, /v1/messages, provider admin API with encrypted credentials, Tests H I | H0:45 | running (Wave 1 accepted H0:44) |
-| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Wave 1 phase 1: JobRegistry pg-boss driver, worker entrypoint, start/stop/verify.ps1, ops health, e2e harness, CI, compose | H0:27 | running |
+| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Phase 2: idempotent demo seed through services (+ tests), then verify.ps1 checks, Test A spec, docs | H0:52 | running (phase 1 accepted H0:50, commit b46e65e) |
 | SOL (sonnet) | af0582638dc4316ae | studio.prisma, chat backend (SSE, temp chats, attachments), chat UI, playground | H0:46 | running |
 | LUNA (sonnet) | a7d13c003291184d0 | Wave 1: brand, tokens, components, fa/en shell, sign-in, Overview, API Access, Usage & Billing, Admin Payments | H0:24 | running |
 
@@ -78,6 +78,8 @@ Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; L
 
 ## Known issues
 
+- Leftover `.data/atlas space test/` (ATLAS clean-install copy; ignored by git). Not deleted: needs owner approval.
+- `apps/api` typecheck currently has in-progress errors from Wave 2 work (ORION `rotatedAt`, TERRA `valueUsd`); must be zero before G2.
 - BullMQ cannot be verified on this machine (no real Redis). Needs Docker Desktop or an owner-approved Redis for Windows.
 - compose.yaml cannot be verified on this machine (no Docker).
 - Low free RAM (~2.5–5 GB): watch memory with five engineers running.
@@ -94,7 +96,9 @@ Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; L
 
 ## Next executable actions
 
-1. If engineers are not running (session resumed): `pnpm services:start`, then re-brief ORION, TERRA, NOVA, LUNA from their logs in `docs/agent-logs/`.
-2. Review each Wave 1 report per 03-agent-plan §9; ORION cuts the first migration once billing.prisma and gateway.prisma land.
-3. When ATLAS phase 1 reports: swap the JOB_REGISTRY stub in common.module.ts for its provider. When ORION, TERRA and NOVA report: message ORION to cut the consolidated first migration (all schema files + every domains/*/sql/*.sql), then message ATLAS for phase 2 (seed through services, Test A). Launch SOL (chat) once /v1/chat/completions streams.
-4. Run the slice script by hand; Tests C, D, E, J; gate G2.
+1. If engineers are not running (session resumed): `pnpm services:start`, then re-brief each engineer from `docs/agent-logs/<NAME>.md` and the Active agents table above.
+2. `muxai_dev` has migration `20261223003106_init` applied (H0:50). A SECOND migration is required before G2: TERRA Wave 2 (budgets, plans, subscriptions, seats, allowance meters, new columns), SOL studio tables, NOVA `gateway/sql/02-administration.sql` are not in `init`. When TERRA, SOL and NOVA report their schemas settled, message ORION to cut it with `packages/database/scripts/cut-migration.mjs` (follow-up path unproven), then `pnpm db:migrate`.
+3. Review each incoming report per 03-agent-plan §9 (read critical code, re-run tests on a fresh `muxai_test_astra`, check ownership, commit only that engineer's paths): LUNA Wave 1, ORION Wave 2, TERRA Wave 2, NOVA Wave 2, SOL chat, ATLAS phase 2 seed.
+4. After ATLAS's seed report: run the seed on `muxai_dev`, start API :4000 and web :3000, run the slice script by hand; Tests C, D, E, J; gate G2. Tell ATLAS when TERRA Wave 2 is committed (seed step for plans/subscriptions/budgets).
+5. LUNA Wave 2 brief after Wave 1 review (People, Settings, Models, reseller area, admin Customers/Providers/Models & Pricing/System Health, landing, request access, mobile, a11y).
+6. OWNER DECISION PENDING: `.data/atlas space test/` (ATLAS's clean-install copy, ~0.5 GB+, git-ignored) — deletion by ATLAS was blocked by the permission system; ASTRA must not delete it without the owner's explicit approval.

@@ -108,3 +108,11 @@ Spikes:
 - `pnpm --filter @muxai/gateway test` → 6 files, 92 passed. `… vitest run test/gateway` → 2 files, 33 passed.
 - Read line by line: `domains/gateway/orchestrator.service.ts`, `packages/gateway/src/router.ts` (attempt loop, failover, abort, timeouts).
 - Findings: settle/release happens on every path including consumer abandonment (finally block); failover only before first content; usage/finish are emitted after settlement. Not yet run against the real billing and identity modules together — that is the G2 slice run.
+
+### ATLAS Wave 1 phase 1 review (H0:50)
+
+- Re-run by ASTRA on a fresh `muxai_test_astra --push`: `vitest run test/ops` → 2 files, 11 passed.
+- Read directly: `common/jobs/pg-boss.job-registry.ts` (queue policy, retry, schedule timer, error logging without payloads), `worker.ts` (graceful stop via stop file), `domains/ops/system-health.controller.ts` (operator-only, no env values), `scripts/lib/common.ps1` stop logic (recorded PID + start time only, never by name or port), compose port bindings (all 127.0.0.1).
+- NOT re-run by ASTRA: Playwright smoke (ATLAS claims 8 passed), start/verify/stop.ps1 cycle (ATLAS claims 9 pass / 0 fail / 2 skip on ports 4140/3120). They are re-run at G2 on 4000/3000.
+- Untestable here: Docker/compose, CI workflow, PowerShell 7, real Garnet download.
+- First migration `20261223003106_init` (ORION) applied to `muxai_dev` by ASTRA with `pnpm db:migrate` after dropping the only existing table `scaffold_probe`.
