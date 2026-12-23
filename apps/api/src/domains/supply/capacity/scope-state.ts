@@ -1,0 +1,66 @@
+// In-flight counters and exhaustion of accounts, quota groups and agreements as a whole.
+import type { QuotaScope } from '@muxai/contracts';
+import type { SupplyCapacityScopeState } from '@muxai/database';
+import type { Tx } from './database.ts';
+import type { AccountScopes } from './quota-state.ts';
+
+export interface ScopeKey {
+  scope: QuotaScope;
+  scopeId: string;
+}
+
+/** Account first, then the groups nearest first, then the agreement. */
+export function scopeKeys({ accountId, quotaGroupIds, agreementId }: AccountScopes): ScopeKey[] {
+  return [
+    { scope: 'ACCOUNT', scopeId: accountId },
+    ...quotaGroupIds.map((scopeId): ScopeKey => ({ scope: 'QUOTA_GROUP', scopeId })),
+    { scope: 'AGREEMENT', scopeId: agreementId },
+  ];
+}
+
+export const inScopes = (scopes: AccountScopes) => ({ OR: scopeKeys(scopes) });
+
+export function readScopeStates(tx: Tx, scopes: AccountScopes): Promise<SupplyCapacityScopeState[]> {
+  return tx.supplyCapacityScopeState.findMany({ where: inScopes(scopes) });
+}
+
+/**
+ * Locks the counters of the account and its groups, always in the same order, creating missing
+ * ones. The agreement has no concurrency limit, so its row is not locked by every request.
+ */
+export async function lockCounters(tx: Tx, scopes: AccountScopes): Promise<void> {
+  const { accountId, quotaGroupIds } = scopes;
+  await tx.$executeRaw`
+    INSERT INTO supply_capacity_scope_states (scope, scope_id)
+    SELECT 'ACCOUNT'::supply_quota_scope, ${accountId}
+    ON CONFLICT DO NOTHING`;
+  if (quotaGroupIds.length > 0) {
+    await tx.$executeRaw`
+      INSERT INTO supply_capacity_scope_states (scope, scope_id)
+      SELECT 'QUOTA_GROUP'::supply_quota_scope, id FROM unnest(${quotaGroupIds}::text[]) AS t(id) ORDER BY id
+      ON CONFLICT DO NOTHING`;
+  }
+  await tx.$queryRaw`
+    SELECT scope_id FROM supply_capacity_scope_states
+     WHERE (scope = 'ACCOUNT' AND scope_id = ${accountId})
+        OR (scope = 'QUOTA_GROUP' AND scope_id = ANY(${quotaGroupIds}))
+     ORDER BY scope, scope_id
+       FOR UPDATE`;
+}
+
+/** The counters must be locked. */
+export async function countInFlight(tx: Tx, scopes: AccountScopes, change: 1 | -1): Promise<void> {
+  await tx.supplyCapacityScopeState.updateMany({
+    where: { OR: scopeKeys(scopes).filter(({ scope }) => scope !== 'AGREEMENT') },
+    data: { inFlight: { increment: change } },
+  });
+}
+
+/** Remembers a supplier-reported exhaustion for which there is no quota definition to mark. */
+export async function exhaustScope(tx: Tx, { scope, scopeId }: ScopeKey, until: Date): Promise<void> {
+  await tx.$executeRaw`
+    INSERT INTO supply_capacity_scope_states (scope, scope_id, exhausted_until)
+    VALUES (${scope}::supply_quota_scope, ${scopeId}, ${until})
+    ON CONFLICT (scope, scope_id) DO UPDATE
+      SET exhausted_until = GREATEST(supply_capacity_scope_states.exhausted_until, EXCLUDED.exhausted_until)`;
+}

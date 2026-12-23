@@ -3,3 +3,373 @@
 // SubscriptionTerm, SubscriptionSeat). No relations to other domains or other supply schema files:
 // foreign IDs are plain columns. Additive only; constraints and triggers that Prisma cannot express
 // go in apps/api/src/domains/supply/sql/. Leave the schema valid after every edit.
+
+enum SupplyQuotaScope {
+  ACCOUNT
+  QUOTA_GROUP
+  AGREEMENT
+
+  @@map("supply_quota_scope")
+}
+
+enum SupplyQuotaUnit {
+  REQUESTS
+  TOKENS_TOTAL
+  TOKENS_INPUT
+  TOKENS_OUTPUT
+  INFERENCE_UNITS
+  IMAGES
+  AUDIO_MS
+  VIDEO_MS
+  CREDITS
+  CUSTOM
+
+  @@map("supply_quota_unit")
+}
+
+enum SupplyQuotaWindowKind {
+  FIXED
+  ROLLING
+  CALENDAR
+  SUPPLIER_SCHEDULE
+
+  @@map("supply_quota_window_kind")
+}
+
+enum SupplyQuotaCalendarUnit {
+  DAY
+  WEEK
+  MONTH
+
+  @@map("supply_quota_calendar_unit")
+}
+
+enum SupplyQuotaStalePolicy {
+  REDUCE_WHEN_STALE
+  BLOCK_WHEN_STALE
+
+  @@map("supply_quota_stale_policy")
+}
+
+/// Strongest first. A figure made of several parts carries the weakest of them.
+enum SupplyUsageSource {
+  SUPPLIER_REPORTED
+  MANUALLY_CONFIRMED
+  MEASURED
+  ESTIMATED
+
+  @@map("supply_usage_source")
+}
+
+enum SupplyCapacityState {
+  HELD
+  SETTLED
+  RELEASED
+  RECONCILE
+
+  @@map("supply_capacity_state")
+}
+
+/// USAGE: a settled attempt. RECOVERED: the sweeper's estimate for a hold nobody settled.
+/// REVERSAL: takes a RECOVERED estimate back when the real result arrives (negative quantities).
+enum SupplyUsageEventKind {
+  USAGE
+  RECOVERED
+  REVERSAL
+
+  @@map("supply_usage_event_kind")
+}
+
+enum SupplyQuotaSnapshotOutcome {
+  ADOPTED
+  /// The report is lower than usage counted since; the higher figure stands.
+  KEPT_HIGHER
+  /// Older than the last accepted report, or than the current window.
+  OUTDATED
+  /// No quota definition of the account has this supplier key and unit.
+  UNMATCHED
+  /// The supplier refused a request because the quota is used up; no figure was given.
+  EXHAUSTED
+
+  @@map("supply_quota_snapshot_outcome")
+}
+
+enum SupplyReconciliationKind {
+  SUPPLIER_REPORT
+  MANUAL
+  LATE_SETTLEMENT
+
+  @@map("supply_reconciliation_kind")
+}
+
+enum SupplyEnforcementHoldCause {
+  AUTHENTICATION
+  POLICY_RESTRICTION
+  OPERATOR
+
+  @@map("supply_enforcement_hold_cause")
+}
+
+/// One contractual limit. Limits are data: nothing here is specific to a supplier. What decides how
+/// usage is counted (scope, unit, models, window, coefficients) never changes; replace the
+/// definition instead.
+model SupplyQuotaDefinition {
+  id                String                   @id @default(cuid())
+  scope             SupplyQuotaScope
+  /// Account, quota group or agreement ID.
+  scopeId           String                   @map("scope_id")
+  label             String?
+  unit              SupplyQuotaUnit
+  /// Empty = every model; a list = one quota shared by those models.
+  modelIds          String[]                 @default([]) @map("model_ids")
+  windowKind        SupplyQuotaWindowKind    @map("window_kind")
+  /// FIXED and ROLLING.
+  windowSeconds     Int?                     @map("window_seconds")
+  /// ROLLING.
+  bucketSeconds     Int?                     @map("bucket_seconds")
+  /// FIXED: a moment at which a window starts.
+  anchorAt          DateTime?                @map("anchor_at") @db.Timestamptz(3)
+  calendarUnit      SupplyQuotaCalendarUnit? @map("calendar_unit")
+  /// CALENDAR: IANA name.
+  timeZone          String?                  @map("time_zone")
+  /// CALENDAR: ISO weekday 1-7, or day of month 1-31 (the last day of a shorter month).
+  anchorDay         Int?                     @map("anchor_day")
+  /// SUPPLIER_SCHEDULE: set by a report or by an operator.
+  nextResetAt       DateTime?                @map("next_reset_at") @db.Timestamptz(3)
+  allowance         BigInt
+  /// INFERENCE_UNITS, CREDITS, CUSTOM: usage dimension -> millionths of a unit, integer strings.
+  coefficients      Json                     @default("{}")
+  /// Model ID -> multiplier in millionths, integer strings. Missing = 1.
+  modelMultipliers  Json                     @default("{}") @map("model_multipliers")
+  /// The supplier's name of this window in its reports.
+  supplierKey       String?                  @map("supplier_key")
+  syncExpected      Boolean                  @default(false) @map("sync_expected")
+  staleAfterSeconds Int?                     @map("stale_after_seconds")
+  stalePolicy       SupplyQuotaStalePolicy   @default(REDUCE_WHEN_STALE) @map("stale_policy")
+  safetyMarginBps   Int                      @default(2000) @map("safety_margin_bps")
+  createdByUserId   String?                  @map("created_by_user_id")
+  createdAt         DateTime                 @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime                 @map("updated_at") @db.Timestamptz(3)
+  archivedAt        DateTime?                @map("archived_at") @db.Timestamptz(3)
+
+  windows SupplyQuotaWindow[]
+
+  @@index([scope, scopeId])
+  @@index([createdAt, id])
+  @@map("supply_quota_definitions")
+}
+
+/// Usage of one definition in one window. Finished windows stay as history.
+model SupplyQuotaWindow {
+  id                String            @id @default(cuid())
+  definitionId      String            @map("definition_id")
+  current           Boolean           @default(true)
+  startsAt          DateTime          @map("starts_at") @db.Timestamptz(3)
+  /// NULL: ROLLING, or a supplier schedule whose next reset is not known.
+  endsAt            DateTime?         @map("ends_at") @db.Timestamptz(3)
+  /// For ROLLING the buckets decide; this is not maintained.
+  consumed          BigInt            @default(0)
+  reserved          BigInt            @default(0)
+  usageSource       SupplyUsageSource @default(MEASURED) @map("usage_source")
+  lastSyncAt        DateTime?         @map("last_sync_at") @db.Timestamptz(3)
+  /// The supplier's own figure; only ever lowers the usable allowance.
+  reportedAllowance BigInt?           @map("reported_allowance")
+  exhaustedAt       DateTime?         @map("exhausted_at") @db.Timestamptz(3)
+  exhaustedUntil    DateTime?         @map("exhausted_until") @db.Timestamptz(3)
+  createdAt         DateTime          @map("created_at") @db.Timestamptz(3)
+
+  definition SupplyQuotaDefinition @relation(fields: [definitionId], references: [id], onDelete: Restrict)
+  buckets    SupplyQuotaBucket[]
+
+  @@unique([definitionId, startsAt])
+  @@map("supply_quota_windows")
+}
+
+model SupplyQuotaBucket {
+  windowId    String            @map("window_id")
+  startsAt    DateTime          @map("starts_at") @db.Timestamptz(3)
+  amount      BigInt
+  usageSource SupplyUsageSource @map("usage_source")
+
+  window SupplyQuotaWindow @relation(fields: [windowId], references: [id], onDelete: Restrict)
+
+  @@id([windowId, startsAt])
+  @@map("supply_quota_buckets")
+}
+
+/// What is known about an account, quota group or agreement as a whole.
+model SupplyCapacityScopeState {
+  scope          SupplyQuotaScope
+  scopeId        String           @map("scope_id")
+  /// Number of HELD reservations; kept for accounts and quota groups.
+  inFlight       Int              @default(0) @map("in_flight")
+  /// Supplier-reported exhaustion of a scope that has no quota definition to mark.
+  exhaustedUntil DateTime?        @map("exhausted_until") @db.Timestamptz(3)
+
+  @@id([scope, scopeId])
+  @@map("supply_capacity_scope_states")
+}
+
+/// Supplier capacity held for one gateway attempt. Never customer money.
+model SupplyCapacityReservation {
+  id            String              @id @default(cuid())
+  requestId     String              @map("request_id")
+  /// Sequence of the gateway attempt.
+  attempt       Int
+  accountId     String              @map("account_id")
+  agreementId   String              @map("agreement_id")
+  /// The quota group chain when the hold was taken.
+  quotaGroupIds String[]            @default([]) @map("quota_group_ids")
+  poolId        String?             @map("pool_id")
+  providerId    String              @map("provider_id")
+  routeId       String              @map("route_id")
+  modelId       String              @map("model_id")
+  workspaceId   String              @map("workspace_id")
+  /// CapacityEstimate.
+  estimate      Json
+  state         SupplyCapacityState @default(HELD)
+  stateReason   String?             @map("state_reason")
+  usageSource   SupplyUsageSource?  @map("usage_source")
+  createdAt     DateTime            @map("created_at") @db.Timestamptz(3)
+  /// Set immediately before the adapter call. NULL proves that nothing was sent.
+  dispatchedAt  DateTime?           @map("dispatched_at") @db.Timestamptz(3)
+  expiresAt     DateTime            @map("expires_at") @db.Timestamptz(3)
+  closedAt      DateTime?           @map("closed_at") @db.Timestamptz(3)
+
+  holds  SupplyCapacityReservationHold[]
+  events SupplyUsageEvent[]
+
+  @@unique([requestId, attempt])
+  @@index([state, expiresAt])
+  @@index([accountId, state])
+  @@map("supply_capacity_reservations")
+}
+
+/// The part of a reservation on one quota definition, and what was counted there in the end.
+model SupplyCapacityReservationHold {
+  reservationId   String             @map("reservation_id")
+  definitionId    String             @map("definition_id")
+  /// The window the amount was held on.
+  windowId        String             @map("window_id")
+  amount          BigInt
+  consumed        BigInt?
+  usageSource     SupplyUsageSource? @map("usage_source")
+  /// The window (and rolling bucket) current when the usage was counted.
+  countedWindowId String?            @map("counted_window_id")
+  countedBucketAt DateTime?          @map("counted_bucket_at") @db.Timestamptz(3)
+  countedAt       DateTime?          @map("counted_at") @db.Timestamptz(3)
+
+  reservation SupplyCapacityReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+
+  @@id([reservationId, definitionId])
+  @@index([windowId])
+  @@index([countedWindowId, countedAt])
+  @@map("supply_capacity_reservation_holds")
+}
+
+/// Append-only. The sum over a reservation is its usage; each row says where the figure is from.
+model SupplyUsageEvent {
+  id                String               @id @default(cuid())
+  reservationId     String               @map("reservation_id")
+  kind              SupplyUsageEventKind
+  requestId         String               @map("request_id")
+  attempt           Int
+  accountId         String               @map("account_id")
+  agreementId       String               @map("agreement_id")
+  poolId            String?              @map("pool_id")
+  providerId        String               @map("provider_id")
+  modelId           String               @map("model_id")
+  workspaceId       String               @map("workspace_id")
+  requests          BigInt
+  inputTokens       BigInt               @map("input_tokens")
+  cachedInputTokens BigInt               @map("cached_input_tokens")
+  cacheWriteTokens  BigInt               @map("cache_write_tokens")
+  outputTokens      BigInt               @map("output_tokens")
+  images            BigInt
+  audioMs           BigInt               @map("audio_ms")
+  videoMs           BigInt               @map("video_ms")
+  usageSource       SupplyUsageSource    @map("usage_source")
+  occurredAt        DateTime             @map("occurred_at") @db.Timestamptz(3)
+
+  reservation SupplyCapacityReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+
+  @@unique([reservationId, kind])
+  @@index([accountId, occurredAt])
+  @@index([occurredAt])
+  @@map("supply_usage_events")
+}
+
+/// Append-only: every figure received from a supplier or confirmed by an operator.
+model SupplyQuotaSnapshot {
+  id             String                     @id @default(cuid())
+  accountId      String                     @map("account_id")
+  definitionId   String?                    @map("definition_id")
+  windowId       String?                    @map("window_id")
+  supplierKey    String?                    @map("supplier_key")
+  unit           SupplyQuotaUnit?
+  modelId        String?                    @map("model_id")
+  shared         Boolean                    @default(false)
+  usageSource    SupplyUsageSource          @map("usage_source")
+  allowance      BigInt?
+  /// NULL = the supplier gave no figure.
+  consumed       BigInt?
+  resetsAt       DateTime?                  @map("resets_at") @db.Timestamptz(3)
+  reportedAt     DateTime                   @map("reported_at") @db.Timestamptz(3)
+  receivedAt     DateTime                   @map("received_at") @db.Timestamptz(3)
+  outcome        SupplyQuotaSnapshotOutcome
+  operatorUserId String?                    @map("operator_user_id")
+  reason         String?
+
+  @@index([accountId, receivedAt, id])
+  @@index([definitionId, receivedAt])
+  @@map("supply_quota_snapshots")
+}
+
+/// Append-only: every difference between what MuxAI had counted and a stronger figure. Reports are
+/// about the whole window; a LATE_SETTLEMENT is about the amounts of its one reservation.
+model SupplyReconciliation {
+  id                  String                   @id @default(cuid())
+  kind                SupplyReconciliationKind
+  definitionId        String                   @map("definition_id")
+  windowId            String                   @map("window_id")
+  accountId           String                   @map("account_id")
+  /// LATE_SETTLEMENT only.
+  reservationId       String?                  @map("reservation_id")
+  previousConsumed    BigInt                   @map("previous_consumed")
+  previousUsageSource SupplyUsageSource        @map("previous_usage_source")
+  reportedConsumed    BigInt                   @map("reported_consumed")
+  usageSource         SupplyUsageSource        @map("usage_source")
+  /// What the window counts afterwards.
+  resultingConsumed   BigInt                   @map("resulting_consumed")
+  adopted             Boolean
+  asOf                DateTime                 @map("as_of") @db.Timestamptz(3)
+  operatorUserId      String?                  @map("operator_user_id")
+  reason              String?
+  createdAt           DateTime                 @map("created_at") @db.Timestamptz(3)
+
+  @@index([definitionId, createdAt])
+  @@index([createdAt, id])
+  @@map("supply_reconciliations")
+}
+
+/// While a hold is open no member of its scope is eligible. Only an operator lifts it.
+model SupplyEnforcementHold {
+  id                  String                     @id @default(cuid())
+  scope               SupplyQuotaScope
+  scopeId             String                     @map("scope_id")
+  cause               SupplyEnforcementHoldCause
+  originAccountId     String?                    @map("origin_account_id")
+  /// Scopes of the origin account when the hold was placed, to find failures under one contract.
+  originAgreementId   String?                    @map("origin_agreement_id")
+  originQuotaGroupIds String[]                   @default([]) @map("origin_quota_group_ids")
+  incidentId          String?                    @map("incident_id")
+  detail              String
+  placedAt            DateTime                   @map("placed_at") @db.Timestamptz(3)
+  liftedAt            DateTime?                  @map("lifted_at") @db.Timestamptz(3)
+  liftedByUserId      String?                    @map("lifted_by_user_id")
+  liftReason          String?                    @map("lift_reason")
+
+  @@index([scope, scopeId])
+  @@index([placedAt, id])
+  @@map("supply_enforcement_holds")
+}

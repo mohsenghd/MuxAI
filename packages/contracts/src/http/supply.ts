@@ -324,6 +324,7 @@ export type SupplyPlanQuery = z.infer<typeof supplyPlanQuerySchema>;
 export const supplyPlanSchema = z.object({
   id: z.string(),
   supplierId: z.string(),
+  supplierName: z.string(),
   name: z.string(),
   billingCycle: z.enum(SUPPLY_BILLING_CYCLES),
   cycleDays: z.number().int().nullable(),
@@ -437,7 +438,15 @@ export const supplyAccountSchema = z.object({
   warningDays: z.array(z.number().int()).nullable(),
   poolIds: z.array(z.string()),
   /** `null` = no term covers this moment. */
-  currentTerm: z.object({ id: z.string(), startsAt: z.string(), endsAt: z.string() }).nullable(),
+  currentTerm: z
+    .object({
+      id: z.string(),
+      startsAt: z.string(),
+      endsAt: z.string(),
+      /** USD, with every correction so far; `null` = the economics area is not available. */
+      currentLandedCost: z.string().nullable(),
+    })
+    .nullable(),
   activatedAt: z.string().nullable(),
   lastVerifiedAt: z.string().nullable(),
   lastVerificationOk: z.boolean().nullable(),
@@ -1172,6 +1181,455 @@ export const capacityInvariantSchema = z.object({
 export type CapacityInvariantDto = z.infer<typeof capacityInvariantSchema>;
 
 // ---------- NOVA: routing ----------
+//
+// Paths are relative to /api/admin/supply. Everything here is read-only except where a verb says so.
+//
+//   GET    routing/policies?scope&scopeId&status   page of RoutingPolicyDto, newest first
+//   POST   routing/policies            createRoutingPolicySchema -> RoutingPolicyDto (DRAFT)
+//   GET    routing/policies/:id        -> RoutingPolicyDto
+//   PATCH  routing/policies/:id        updateRoutingPolicySchema -> RoutingPolicyDto (drafts only)
+//   POST   routing/policies/:id/preview    previewRoutingPolicySchema -> RoutingPreviewDto
+//   POST   routing/policies/:id/activate   -> RoutingPolicyDto (replaces the active version)
+//   POST   routing/policies/:id/discard    -> RoutingPolicyDto (drafts only)
+//          A policy belongs to a pool (scope POOL: strategy between its accounts) or to a model
+//          (scope MODEL: hybrid policy between supply types). To go back, create a draft with the
+//          older content. Without an active policy: ROUND_ROBIN and SUBSCRIPTION_PREFERRED.
+//   POST   routing/simulate            simulateRoutingSchema -> RoutingPlanDto. Reserves and sends
+//                                      nothing and stores nothing.
+//   GET    routing/decisions           routingDecisionQuerySchema; page of RoutingDecisionDto
+//   GET    routing/decisions/:requestId   -> RoutingDecisionDto
+//   GET    routing/distribution        routingDistributionQuerySchema -> RoutingDistributionDto
+//   GET    incidents                   supplyIncidentQuerySchema; page of SupplyIncidentDto
+//   GET    incidents/:id               -> SupplyIncidentDto
+//   POST   incidents/:id/acknowledge   -> SupplyIncidentDto
+//   POST   incidents/:id/resolve       resolveSupplyIncidentSchema -> SupplyIncidentDto. Never lifts
+//                                      a hold and never reactivates an account.
+//   GET    health?poolId&providerId    -> SupplySourceHealthDto[]
+//
+// Refusals: 409 SUPPLY_ACTION_REFUSED with details { action, reason: ReasonCode }:
+//   POLICY_STATUS {status}, STRATEGY_NOT_PERMITTED {strategy, agreements}, POOL_HAS_NO_ACCOUNTS,
+//   INCIDENT_STATUS {status}. 404 for an unknown model.
+
+import { AGREEMENT_CLAUSES, HYBRID_POLICIES, SUPPLY_FAILURE_CLASSES } from '../supply.ts';
+import { SUPPLY_REJECTION_REASONS, SUPPLY_SURFACES, SUPPLY_TYPES } from '../supply.ts';
+
+/** Why a source was not used. `SupplyRejectionReason` plus the reasons of every route. */
+export const ROUTE_REFUSAL_REASONS = [
+  ...SUPPLY_REJECTION_REASONS,
+  'disabled',
+  'unhealthy',
+  'no_adapter',
+  'capability',
+  'context_window',
+  'margin',
+  'cost_unknown',
+  'not_configured',
+  /** Usable, but the model's policy does not let this supply type stand in for the other. */
+  'policy_excluded',
+  // Found out while the request ran:
+  'paused',
+  'busy',
+  'scope_refused',
+  'reservation_expired',
+] as const;
+export type RouteRefusalReason = (typeof ROUTE_REFUSAL_REASONS)[number];
+/** The agreement clause behind the refusal; `routing_strategy`: the pool's strategy is not permitted. */
+export const ROUTE_REFUSAL_CLAUSES = [...AGREEMENT_CLAUSES, 'routing_strategy'] as const;
+
+export const compositeWeightsSchema = z
+  .strictObject({
+    capacity: z.number().int().min(0).max(100),
+    cost: z.number().int().min(0).max(100),
+    reliability: z.number().int().min(0).max(100),
+    latency: z.number().int().min(0).max(100),
+    expiry: z.number().int().min(0).max(100),
+  })
+  .refine((w) => w.capacity + w.cost + w.reliability + w.latency + w.expiry > 0, {
+    message: 'at least one weight must be above 0',
+    path: ['capacity'],
+  });
+
+/** Absent = not limited. */
+export const routingConstraintsSchema = z.strictObject({
+  /** Share of the customer's price that must remain, on top of the platform's margin guard. */
+  minMarginBps: z.number().int().min(1).max(9_999).optional(),
+  /** Of the recent attempts, once there are at least 10. */
+  maxErrorRatePct: z.number().int().min(1).max(100).optional(),
+  maxLatencyMs: z.number().int().min(1).max(600_000).optional(),
+  /** Pools only: share of every quota window that is left unused. */
+  capacityReserveBps: z.number().int().min(1).max(9_999).optional(),
+});
+
+export const routingPolicyConfigSchema = z.strictObject({
+  /** SMART_COMPOSITE and BALANCED only. */
+  weights: compositeWeightsSchema.optional(),
+  /** Points from 0 to 100 within which sources count as equal. SMART_COMPOSITE and BALANCED only. */
+  tolerance: z.number().int().min(0).max(100).optional(),
+  constraints: routingConstraintsSchema.optional(),
+  /** SUBSCRIPTION_PREFERRED and API_PREFERRED only: whether the other supply type may be used. */
+  allowFallback: z.boolean().optional(),
+});
+export type RoutingPolicyConfig = z.infer<typeof routingPolicyConfigSchema>;
+
+export const ROUTING_POLICY_SCOPES = ['POOL', 'MODEL'] as const;
+export type RoutingPolicyScope = (typeof ROUTING_POLICY_SCOPES)[number];
+export const ROUTING_POLICY_STATUSES = ['DRAFT', 'ACTIVE', 'RETIRED'] as const;
+
+const policyChoice = {
+  /** A RoutingStrategy for a pool, a HybridPolicy for a model. */
+  strategy: z.enum([...new Set([...ROUTING_STRATEGIES, ...HYBRID_POLICIES])]),
+  config: routingPolicyConfigSchema,
+};
+
+/** The first thing wrong with a policy, or `null`. Shared by the form and the server. */
+export function routingPolicyProblem(
+  scope: RoutingPolicyScope,
+  strategy: string,
+  config: RoutingPolicyConfig,
+): { path: string[]; message: string } | null {
+  const known: readonly string[] = scope === 'POOL' ? ROUTING_STRATEGIES : HYBRID_POLICIES;
+  if (!known.includes(strategy))
+    return { path: ['strategy'], message: `not a strategy of a ${scope.toLowerCase()} policy` };
+  const scored = strategy === (scope === 'POOL' ? 'SMART_COMPOSITE' : 'BALANCED');
+  for (const key of ['weights', 'tolerance'] as const) {
+    if (config[key] !== undefined && !scored)
+      return { path: ['config', key], message: 'has no effect with this strategy' };
+  }
+  if (
+    config.allowFallback !== undefined &&
+    strategy !== 'SUBSCRIPTION_PREFERRED' &&
+    strategy !== 'API_PREFERRED'
+  )
+    return { path: ['config', 'allowFallback'], message: 'has no effect with this strategy' };
+  if (scope === 'MODEL' && config.constraints?.capacityReserveBps !== undefined)
+    return { path: ['config', 'constraints', 'capacityReserveBps'], message: 'belongs to a pool' };
+  return null;
+}
+
+export const createRoutingPolicySchema = z
+  .strictObject({
+    scope: z.enum(ROUTING_POLICY_SCOPES),
+    scopeId: z.string().min(1).max(200),
+    strategy: policyChoice.strategy,
+    config: policyChoice.config.default({}),
+    note: z.string().trim().max(500).nullable().default(null),
+  })
+  .superRefine(({ scope, strategy, config }, ctx) => {
+    const problem = routingPolicyProblem(scope, strategy, config);
+    if (problem) ctx.addIssue({ code: 'custom', ...problem });
+  });
+export type CreateRoutingPolicy = z.output<typeof createRoutingPolicySchema>;
+export const updateRoutingPolicySchema = z.strictObject({
+  strategy: policyChoice.strategy.optional(),
+  config: policyChoice.config.optional(),
+  note: z.string().trim().max(500).nullable().optional(),
+});
+export type UpdateRoutingPolicy = z.infer<typeof updateRoutingPolicySchema>;
+export const routingPolicyQuerySchema = pageQuerySchema.extend({
+  scope: z.enum(ROUTING_POLICY_SCOPES).optional(),
+  scopeId: z.string().min(1).max(200).optional(),
+  status: z.enum(ROUTING_POLICY_STATUSES).optional(),
+});
+export type RoutingPolicyQuery = z.output<typeof routingPolicyQuerySchema>;
+
+const namedUserSchema = z.object({ userId: z.string(), name: z.string().nullable() });
+export const routingPolicySchema = z.object({
+  id: z.string(),
+  scope: z.enum(ROUTING_POLICY_SCOPES),
+  scopeId: z.string(),
+  version: z.number().int().positive(),
+  strategy: policyChoice.strategy,
+  config: routingPolicyConfigSchema,
+  note: z.string().nullable(),
+  status: z.enum(ROUTING_POLICY_STATUSES),
+  createdBy: namedUserSchema.nullable(),
+  createdAt: isoDateTime,
+  activatedBy: namedUserSchema.nullable(),
+  activatedAt: isoDateTime.nullable(),
+  retiredAt: isoDateTime.nullable(),
+  /** edit, preview, activate, discard */
+  allowedActions: z.array(allowedActionSchema),
+});
+export type RoutingPolicyDto = z.infer<typeof routingPolicySchema>;
+
+const wholeCount = z.number().int().nonnegative();
+
+/** The request to try out. Token counts, never a prompt. */
+export const simulateRoutingSchema = z.strictObject({
+  modelId: z.string().min(1).max(200),
+  workspaceId: z.string().min(1).max(200),
+  surface: z.enum(SUPPLY_SURFACES).default('api'),
+  inputTokens: z.number().int().min(0).max(10_000_000).default(1_000),
+  maxOutputTokens: z.number().int().min(0).max(1_000_000).default(500),
+});
+export type SimulateRouting = z.output<typeof simulateRoutingSchema>;
+
+export const routingCandidateSchema = z.object({
+  routeId: z.string(),
+  providerId: z.string(),
+  /** `null` = provider-level supply without accounts. */
+  accountId: z.string().nullable(),
+  poolId: z.string().nullable(),
+  supplyType: z.enum(SUPPLY_TYPES),
+  /** Whether it was usable when the order was made. */
+  eligible: z.boolean(),
+  reason: z.enum(ROUTE_REFUSAL_REASONS).nullable(),
+  clause: z.enum(ROUTE_REFUSAL_CLAUSES).nullable(),
+  /** Place in the order, 1 = first; `null` when not eligible. */
+  rank: z.number().int().positive().nullable(),
+  /** SMART_COMPOSITE and BALANCED: 0 (best) to 100 (worst). */
+  score: z.number().nullable(),
+  /** Why it was passed over while the request ran, after having been eligible. */
+  skipped: z.enum(ROUTE_REFUSAL_REASONS).nullable(),
+});
+export type RoutingCandidateDto = z.infer<typeof routingCandidateSchema>;
+
+export const appliedPolicySchema = z.object({
+  /** `null` = the default, because no policy is active. */
+  policyId: z.string().nullable(),
+  version: z.number().int().positive().nullable(),
+  strategy: z.string(),
+});
+export type AppliedPolicyDto = z.infer<typeof appliedPolicySchema>;
+export const appliedPoolPolicySchema = appliedPolicySchema.extend({ poolId: z.string() });
+export type AppliedPoolPolicyDto = z.infer<typeof appliedPoolPolicySchema>;
+
+/** What the measuring strategies saw. `null` = not known, or not read because nothing needs it. */
+export const simulatedCandidateSchema = routingCandidateSchema.extend({
+  providerName: z.string().nullable(),
+  accountName: z.string().nullable(),
+  utilizationBps: wholeCount.nullable(),
+  /** Requests of this size that still fit the tightest quota window. */
+  remainingRequests: wholeCount.nullable(),
+  inFlight: wholeCount,
+  latencyMs: wholeCount.nullable(),
+  recentAttempts: wholeCount,
+  recentFailures: wholeCount,
+  termEndsAt: isoDateTime.nullable(),
+  /** Supply that only exists for demonstration and tests. */
+  synthetic: z.boolean(),
+});
+export const predictedShareSchema = z.object({
+  poolId: z.string(),
+  accountId: z.string(),
+  requests: wholeCount,
+});
+export const routingPlanSchema = z.object({
+  modelPolicy: appliedPolicySchema,
+  poolPolicies: z.array(appliedPoolPolicySchema),
+  /** In the order they would be tried, the ineligible ones last. */
+  candidates: z.array(simulatedCandidateSchema),
+  /**
+   * How the next 100 such requests would spread over the accounts of each pool if every one of
+   * them went to that pool. A prediction from the current measurements, not a promise.
+   */
+  distribution: z.array(predictedShareSchema),
+  /** `unknown`: the model has no customer price for this workspace, so margins were not checked. */
+  marginGuard: z.enum(['applied', 'unknown']),
+  /** true when at least one source would take the request now. */
+  routable: z.boolean(),
+});
+export type RoutingPlanDto = z.infer<typeof routingPlanSchema>;
+
+/** For a pool policy the model is one the pool serves; for a model policy it is that model. */
+export const previewRoutingPolicySchema = simulateRoutingSchema.partial({ modelId: true });
+export type PreviewRoutingPolicy = z.output<typeof previewRoutingPolicySchema>;
+export const routingPreviewSchema = z.object({
+  current: routingPlanSchema,
+  proposed: routingPlanSchema,
+  /** Present when the draft cannot be activated as it is. */
+  blockedBy: reasonCodeSchema.nullable(),
+});
+export type RoutingPreviewDto = z.infer<typeof routingPreviewSchema>;
+
+export const ROUTING_OUTCOMES = ['SERVED', 'FAILED', 'NO_ROUTE'] as const;
+export const routingDecisionQuerySchema = pageQuerySchema.extend({
+  modelId: z.string().min(1).max(200).optional(),
+  workspaceId: z.string().min(1).max(200).optional(),
+  accountId: z.string().min(1).max(200).optional(),
+  outcome: z.enum(ROUTING_OUTCOMES).optional(),
+});
+export type RoutingDecisionQuery = z.output<typeof routingDecisionQuerySchema>;
+export const routingDecisionSchema = z.object({
+  id: z.string(),
+  requestId: z.string(),
+  workspaceId: z.string(),
+  modelId: z.string(),
+  surface: z.string(),
+  outcome: z.enum(ROUTING_OUTCOMES),
+  modelPolicy: appliedPolicySchema,
+  poolPolicies: z.array(appliedPoolPolicySchema),
+  candidates: z.array(routingCandidateSchema),
+  /** Further candidates that were not stored. */
+  omitted: wholeCount,
+  chosen: z
+    .object({
+      routeId: z.string(),
+      accountId: z.string().nullable(),
+      poolId: z.string().nullable(),
+    })
+    .nullable(),
+  attempts: wholeCount,
+  failovers: wholeCount,
+  createdAt: isoDateTime,
+});
+export type RoutingDecisionDto = z.infer<typeof routingDecisionSchema>;
+
+export const routingDistributionQuerySchema = z.object({
+  hours: z.coerce.number().int().min(1).max(720).default(24),
+  modelId: z.string().min(1).max(200).optional(),
+  poolId: z.string().min(1).max(200).optional(),
+});
+export type RoutingDistributionQuery = z.output<typeof routingDistributionQuerySchema>;
+export const routingDistributionSchema = z.object({
+  from: isoDateTime,
+  to: isoDateTime,
+  /** Requests by outcome. With `poolId`: those that ended in this pool. */
+  requests: z.object({
+    served: wholeCount,
+    failed: wholeCount,
+    noRoute: wholeCount,
+    withFailover: wholeCount,
+  }),
+  rows: z.array(
+    z.object({
+      routeId: z.string(),
+      providerId: z.string(),
+      accountId: z.string().nullable(),
+      poolId: z.string().nullable(),
+      attempts: wholeCount,
+      successes: wholeCount,
+      failures: wholeCount,
+      /** Share of all successful attempts in basis points; `null` without any. */
+      shareBps: wholeCount.nullable(),
+      averageLatencyMs: wholeCount.nullable(),
+      averageFirstContentMs: wholeCount.nullable(),
+    }),
+  ),
+  /** How often a source was refused or passed over, by reason. */
+  refusals: z.array(z.object({ reason: z.enum(ROUTE_REFUSAL_REASONS), count: wholeCount })),
+});
+export type RoutingDistributionDto = z.infer<typeof routingDistributionSchema>;
+
+export const SUPPLY_INCIDENT_STATUSES = ['OPEN', 'ACKNOWLEDGED', 'RESOLVED'] as const;
+/** Codes the platform opens incidents with; translated by the web app. */
+export const SUPPLY_INCIDENT_CODES = [
+  'authentication_failed',
+  'policy_restriction',
+  'subscription_expired',
+  'invalid_configuration',
+  'unsupported_model',
+  'credential_unreadable',
+  'health_check_failed',
+] as const;
+export const supplyIncidentQuerySchema = pageQuerySchema.extend({
+  /** `UNRESOLVED` = open or acknowledged. */
+  status: z.enum([...SUPPLY_INCIDENT_STATUSES, 'UNRESOLVED']).optional(),
+  accountId: z.string().min(1).max(200).optional(),
+  failureClass: z.enum(SUPPLY_FAILURE_CLASSES).optional(),
+});
+export type SupplyIncidentQuery = z.output<typeof supplyIncidentQuerySchema>;
+export const resolveSupplyIncidentSchema = z.strictObject({
+  resolution: z.string().trim().min(3).max(500),
+});
+export type ResolveSupplyIncident = z.infer<typeof resolveSupplyIncidentSchema>;
+export const supplyIncidentSchema = z.object({
+  id: z.string(),
+  accountId: z.string().nullable(),
+  accountName: z.string().nullable(),
+  agreementId: z.string().nullable(),
+  providerId: z.string().nullable(),
+  /** Set: the account is not used for this model until the incident is resolved. */
+  modelId: z.string().nullable(),
+  failureClass: z.enum(SUPPLY_FAILURE_CLASSES),
+  /** One of SUPPLY_INCIDENT_CODES, or a code of another area. */
+  code: z.string(),
+  detail: z.string(),
+  requestId: z.string().nullable(),
+  status: z.enum(SUPPLY_INCIDENT_STATUSES),
+  occurrences: z.number().int().positive(),
+  openedAt: isoDateTime,
+  lastSeenAt: isoDateTime,
+  acknowledgedAt: isoDateTime.nullable(),
+  acknowledgedBy: namedUserSchema.nullable(),
+  resolvedAt: isoDateTime.nullable(),
+  resolvedBy: namedUserSchema.nullable(),
+  resolution: z.string().nullable(),
+  /**
+   * Holds still in force that this account's failures caused; lifted in the capacity section.
+   * `null` = the capacity engine could not be asked.
+   */
+  openHoldIds: z.array(z.string()).nullable(),
+  /** acknowledge, resolve */
+  allowedActions: z.array(allowedActionSchema),
+});
+export type SupplyIncidentDto = z.infer<typeof supplyIncidentSchema>;
+
+export const supplySourceHealthQuerySchema = z.object({
+  poolId: z.string().min(1).max(200).optional(),
+  providerId: z.string().min(1).max(200).optional(),
+});
+export type SupplySourceHealthQuery = z.infer<typeof supplySourceHealthQuerySchema>;
+export const supplySourceHealthSchema = z.object({
+  accountId: z.string(),
+  accountName: z.string(),
+  providerId: z.string(),
+  state: z.enum(SUPPLY_ACCOUNT_STATES),
+  /** Supply that only exists for demonstration and tests. */
+  synthetic: z.boolean(),
+  /** open = no request is sent; the worst of the account's routes. */
+  breaker: z.enum(['closed', 'open', 'half_open']),
+  pausedUntil: isoDateTime.nullable(),
+  /** Free connection check; `null` = never made, or the supplier has none. */
+  check: z
+    .object({
+      ok: z.boolean(),
+      checkedAt: isoDateTime,
+      latencyMs: wholeCount,
+      failureClass: z.enum(SUPPLY_FAILURE_CLASSES).nullable(),
+      lastSuccessAt: isoDateTime.nullable(),
+    })
+    .nullable(),
+  /** From an accepted check or answer after the last refused key; `unknown` without either. */
+  authentication: z.enum(['valid', 'failed', 'unknown']),
+  /** Attempts of the last hour, without those the customer aborted. */
+  attempts: wholeCount,
+  failures: wholeCount,
+  /** `null` without attempts. */
+  errorRateBps: wholeCount.nullable(),
+  averageLatencyMs: wholeCount.nullable(),
+  averageFirstContentMs: wholeCount.nullable(),
+  /** Within the last 24 hours. */
+  lastSuccessAt: isoDateTime.nullable(),
+  lastFailureAt: isoDateTime.nullable(),
+  lastFailureClass: z.enum(SUPPLY_FAILURE_CLASSES).nullable(),
+  /** From the capacity engine; `null` = it could not be asked. */
+  capacity: z
+    .object({
+      admits: z.boolean(),
+      reason: z.enum(SUPPLY_REJECTION_REASONS).nullable(),
+      inFlight: wholeCount,
+      maxConcurrency: wholeCount.nullable(),
+      utilizationBps: wholeCount.nullable(),
+      /** Latest synchronization with the supplier among its quota windows. */
+      lastSyncAt: isoDateTime.nullable(),
+      confidence: usageConfidenceSchema,
+      holds: wholeCount,
+    })
+    .nullable(),
+  agreement: z
+    .object({
+      id: z.string(),
+      status: z.enum(AGREEMENT_STATUSES),
+      validTo: isoDateTime.nullable(),
+      /** Approved and within its dates now. */
+      valid: z.boolean(),
+    })
+    .nullable(),
+  termEndsAt: isoDateTime.nullable(),
+  openIncidents: wholeCount,
+});
+export type SupplySourceHealthDto = z.infer<typeof supplySourceHealthSchema>;
 
 // ---------- TERRA: economics ----------
 

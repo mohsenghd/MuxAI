@@ -1,0 +1,80 @@
+// The one decision whether capacity admits a request. Reserving, the dry run of the simulator and
+// the availability view all use it.
+import type { CapacityRefusalReason, CapacityScopes, QuotaRef } from '@muxai/contracts';
+import type { SupplyCapacityScopeState, SupplyEnforcementHold } from '@muxai/database';
+import { longest, refusalOf, type QuotaState } from './quota-state.ts';
+
+export interface Refusal {
+  reason: CapacityRefusalReason;
+  limitedBy: QuotaRef;
+  resetsAt: Date | null;
+}
+
+export interface AdmissionFacts {
+  scopes: CapacityScopes;
+  /** Capacity supply types: a paid term and at least one limit are mandatory. */
+  contractual: boolean;
+  holds: SupplyEnforcementHold[];
+  scopeStates: SupplyCapacityScopeState[];
+  demands: { state: QuotaState; amount: bigint }[];
+  now: Date;
+}
+
+const NONE: QuotaRef = { kind: 'none' };
+
+export function refusal(facts: AdmissionFacts): Refusal | null {
+  const { scopes, holds, scopeStates, demands, now } = facts;
+  const [held] = holds;
+  if (held) {
+    const { id, scope, scopeId } = held;
+    return {
+      reason: 'enforcement_hold',
+      limitedBy: { kind: 'hold', holdId: id, scope, scopeId },
+      resetsAt: null,
+    };
+  }
+  if (facts.contractual) {
+    if (scopes.termEndsAt === null || new Date(scopes.termEndsAt) <= now) {
+      return { reason: 'expired', limitedBy: NONE, resetsAt: null };
+    }
+    // Limits that measure nothing of this request say nothing about what is allowed.
+    if (demands.every(({ amount }) => amount === 0n)) {
+      return { reason: 'no_quota_defined', limitedBy: NONE, resetsAt: null };
+    }
+  }
+  const refused: Refusal[] = [
+    ...scopeStates.flatMap(({ exhaustedUntil }) =>
+      exhaustedUntil && exhaustedUntil > now
+        ? [{ reason: 'capacity' as const, limitedBy: NONE, resetsAt: exhaustedUntil }]
+        : [],
+    ),
+    ...demands.flatMap(({ state, amount }) => refusalOf(state, amount) ?? []),
+  ];
+  return longest(refused) ?? concurrencyRefusal(scopes, scopeStates);
+}
+
+function concurrencyRefusal(
+  scopes: CapacityScopes,
+  states: SupplyCapacityScopeState[],
+): Refusal | null {
+  const limits = [
+    { scope: 'ACCOUNT' as const, scopeId: scopes.accountId, limit: scopes.accountMaxConcurrency },
+    ...scopes.quotaGroupIds.map((scopeId) => ({
+      scope: 'QUOTA_GROUP' as const,
+      scopeId,
+      limit: scopes.groupMaxConcurrency[scopeId] ?? null,
+    })),
+  ];
+  for (const { scope, scopeId, limit } of limits) {
+    if (limit === null) continue;
+    const inFlight = states.find((s) => s.scope === scope && s.scopeId === scopeId)?.inFlight ?? 0;
+    if (inFlight >= limit) {
+      return {
+        reason: 'concurrency',
+        limitedBy: { kind: 'concurrency', scope, scopeId, limit },
+        resetsAt: null,
+      };
+    }
+  }
+  return null;
+}
