@@ -162,8 +162,16 @@ export type DomainEvent =
   | { type: 'workspace.suspended'; workspaceId: string }
   | { type: 'workspace.deleted'; workspaceId: string }
   | { type: 'user.deleted'; userId: string }
-  | { type: 'provider.health_changed'; providerId: string; healthy: boolean }
-  | { type: 'provider.low_balance'; providerId: string };
+  // providerName and occurredAt (ISO; the start of the episode or the time of the check) let a
+  // subscriber name the provider and build a stable idempotency key without reading gateway tables.
+  | {
+      type: 'provider.health_changed';
+      providerId: string;
+      providerName: string;
+      healthy: boolean;
+      occurredAt: string;
+    }
+  | { type: 'provider.low_balance'; providerId: string; providerName: string; occurredAt: string };
 
 export type DomainEventType = DomainEvent['type'];
 

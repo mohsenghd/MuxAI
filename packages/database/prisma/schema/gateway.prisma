@@ -95,7 +95,7 @@ model GatewayProvider {
   renewalDate          DateTime?           @map("renewal_date") @db.Date
   /// nUSD. Warn when the estimated balance falls below it.
   lowBalanceThreshold  BigInt?             @map("low_balance_threshold")
-  /// Set while the balance is low, so that each episode is announced once.
+  /// Start of the current low-balance episode; null while the balance is sufficient.
   lowBalanceSince      DateTime?           @map("low_balance_since") @db.Timestamptz(3)
   createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)

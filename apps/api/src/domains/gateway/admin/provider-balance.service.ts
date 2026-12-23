@@ -81,7 +81,10 @@ export class ProviderBalanceService {
     };
   }
 
-  /** Announces each low-balance episode once, across processes. */
+  /**
+   * Announces a low balance on every run while it lasts, always with the start of the episode. The
+   * repeats make up for a crash or a failed subscriber; subscribers recognise them by `occurredAt`.
+   */
   async watch(provider: GatewayProvider): Promise<void> {
     const { low } = await this.of(provider);
     const { gatewayProvider } = this.prisma.client;
@@ -94,10 +97,18 @@ export class ProviderBalanceService {
       }
       return;
     }
-    const { count } = await gatewayProvider.updateMany({
+    await gatewayProvider.updateMany({
       where: { id: provider.id, lowBalanceSince: null },
       data: { lowBalanceSince: this.clock.now() },
     });
-    if (count > 0) this.events.publish({ type: 'provider.low_balance', providerId: provider.id });
+    // Read back: another process may have started the episode, or ended it meanwhile.
+    const current = await gatewayProvider.findUnique({ where: { id: provider.id } });
+    if (!current?.lowBalanceSince) return;
+    this.events.publish({
+      type: 'provider.low_balance',
+      providerId: current.id,
+      providerName: current.name,
+      occurredAt: current.lowBalanceSince.toISOString(),
+    });
   }
 }

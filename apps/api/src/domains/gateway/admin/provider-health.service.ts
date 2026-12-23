@@ -150,6 +150,8 @@ export class ProviderHealthService {
       this.events.publish({
         type: 'provider.health_changed',
         providerId: provider.id,
+        providerName: provider.name,
+        occurredAt: checkedAt.toISOString(),
         healthy: status === 'HEALTHY',
       });
     }
