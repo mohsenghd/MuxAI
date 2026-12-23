@@ -7,7 +7,7 @@ Concise and current. Update after every integration milestone and before context
 - Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
 - Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
 - Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
-- Elapsed at last update: ≈H2:25 (02:10Z). Wave 3 and its follow-ups accepted for ORION, TERRA, NOVA, SOL, LUNA (first round); migration wave4 applied; G4 run in progress.
+- Elapsed at last update: ≈H2:35 (02:20Z). Gate G4 PASSED. ORION create-operator committed (714d6a7). LUNA second round and ATLAS docs update running.
 
 ## Runtime verification
 
@@ -29,7 +29,7 @@ Concise and current. Update after every integration milestone and before context
 
 ## Current phase
 
-Wave 3 complete for the API domains; LUNA and ATLAS on their follow-up rounds. Four migrations (init, wave2, wave3, wave4) are applied to `muxai_dev`; the schema is frozen (no change without ASTRA). Contracts at 0.1.9. The integrated stack is STOPPED (data services up). Next: gate G4 (typecheck, lint, all tests, build on a fresh migrations database; browser pass by ASTRA in fa and en against the real API), then Wave 4 integration and G5.
+Gate G4 passed at ≈H2:30. `muxai_dev` was reset by ASTRA at ≈02:06Z and rebuilt by `scripts/start.ps1 -SkipInstall` (four migrations + demo seed); it now also holds the data of one full Playwright run and ASTRA's browser pass. The integrated stack is RUNNING (API :4000, worker, web :3000; started by ASTRA with start.ps1, stop with `scripts/stop.ps1`). Contracts at 0.1.9, schema frozen. Next: review LUNA's second round and ATLAS's docs update, Wave 4 triage, then final acceptance on a freshly reset database including a restart of the data services.
 
 ## Gates
 
@@ -38,7 +38,7 @@ Wave 3 complete for the API domains; LUNA and ATLAS on their follow-up rounds. F
 | G1 scaffold green | H1 | PASSED at H0:20 | typecheck 8/8 packages, lint clean, tests 9/9 (contracts 5, api 4 incl. real PostgreSQL + Redis), build api (SWC) + web (next build); API booted on :4000 and served /api/meta and /health/ready; worker entrypoint booted |
 | G2 vertical slice + tests C D E J | H5 | PASSED at ≈H1:15 | Slice run by ASTRA over real HTTP on :4000/:3000 after scripts/start.ps1: top-up 3,000,000 TOMAN → 10.000000000 USD credited once (also under 8 parallel approvals), API key, streaming /v1/chat/completions, charged 0.000029400 = wallet decrease, reserved 0, reconciliation 0 differences; C, D, E (50×8 parallel), J checked by hand; Overview/Billing/API Access/People/Studio opened in a browser against the real API. Details in QA_REPORT.md |
 | G3 P0 complete + tests A B F G H I | H11 | PASSED at ≈H1:45 | verify.ps1 11/0/0; Playwright startup 6 passed; F, G, H (core), I by hand over real HTTP with reconciliation 0 differences; Studio chat in the browser on the seat allowance; stop/start snapshot of all 56 tables identical; identity+isolation+billing 309 passed / 1 failed (route net on 18 unreviewed Studio routes still being built); lint clean. Open at the gate: one typecheck error in a NOVA test in progress; data services were not restarted. Details in QA_REPORT.md |
-| G4 P1 features | H17 | pending | |
+| G4 P1 features | H17 | PASSED at ≈H2:30 | typecheck 9/9 packages, lint clean, `pnpm test`: contracts 6, ui 9, billing 47, gateway 211, web 22, api 619 passed + 1 skipped (fresh four-migration database); `pnpm build` ok; on a reset and reseeded `muxai_dev`: verify.ps1 11/0/0, full Playwright suite 54 passed (fa/en, desktop/mobile); browser pass by ASTRA in fa and en as operator, workspace admin, member (mobile width) and reseller against the real API. Details in QA_REPORT.md |
 | G5 integrated, feature freeze | H20 | pending | |
 | G6 final acceptance | H24 | pending | |
 
@@ -46,12 +46,12 @@ Wave 3 complete for the API domains; LUNA and ATLAS on their follow-up rounds. F
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
-| ORION (opus) | acafe2ea1f59e82f5 | none | — | idle; all work committed (b66ce5f) |
+| ORION (opus) | acafe2ea1f59e82f5 | none | — | idle; create-operator committed (714d6a7) |
 | TERRA (opus) | a2f8fd7a51f0e5163 | none | — | idle; all work committed (profit by route commit) |
 | NOVA (opus) | a110756eda10c8b1a | none | — | idle; follow-up committed (9740389) |
 | SOL (sonnet) | af0582638dc4316ae | none | — | idle; follow-up committed (a38cb90) |
 | LUNA (sonnet) | a7d13c003291184d0 | Copy defects (percent digits, per-million wording, sidebar height, dates), activity figures, expectedCredit, provider kind labels and dynamic credential fields, pending-cost rows, member/admin usage reports, media model form, localisation completeness test, unexercised states | ≈H2:10 | running (first round committed, b217192) |
-| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Phase 3 items 5-7: Test L perf harness, README (en) and Persian quick start, API examples (uses the openai SDK as a devDependency of tests/examples), provider matrix, compose secrets, verify.ps1 database, full Playwright rerun | H1:43 | running (items 1-4 committed, 96b5f92) |
+| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Document `pnpm operator:create` in README.md and docs/operations.md, remove the two stale "no command" lines, add a live-mode first-start sequence | ≈H2:32 | running (items 5-7 committed, 145ec72) |
 
 ## Architecture decisions (deviations from docs/planning only)
 
@@ -81,7 +81,9 @@ Wave 3 complete for the API domains; LUNA and ATLAS on their follow-up rounds. F
 - EXPOSURE INCIDENT (≈H1:20, reported by SOL): SOL's `next dev` on port 3110 listened on all interfaces for a few minutes because the command in CLAUDE.md (written by ASTRA) had no `--hostname`. Stopped by SOL; CLAUDE.md command fixed to `--hostname 127.0.0.1`; no listener on 0.0.0.0 for project ports at H1:22 (netstat). Unknown whether anything connected. Owner informed. Must appear in the final report.
 - No mail channel: invitation and reset links are returned to the inviter/operator (dev mailbox in demo mode); e-mail addresses are unverified. Accepted MVP limitation; must appear in the final report.
 - Leftover `.data/atlas space test/` (ATLAS clean-install copy, ≈1.8 GB, ignored by git). ATLAS's deletion was blocked by the permission system; ASTRA did not delete it on ATLAS's behalf and asked the owner once (no answer). Do not delete, do not ask again unless the owner raises it.
-- `muxai_dev` contains disabled leftovers of ASTRA's manual failover check (model `astra-failover-*`, two `ASTRA mock` providers and their routes, one extra disabled provider) and G2/G3 test data: reset and reseed it before final acceptance.
+- `muxai_dev` was reset and reseeded at ≈02:06Z; since then it holds one Playwright run (e2e invitees, keys, top-ups, reseller transfers): reset and reseed once more before final acceptance. The `pgboss` schema was not dropped by the reset, so System health shows one failed `identity.purge` job from 00:59Z (table missing before migration wave3 was applied) — a stale record, not a current defect.
+- PORT SLIP (ATLAS, ≈H2:00, self-reported): one `start.ps1` run without port arguments briefly ran ATLAS's stack on 3000/4000; stopped at once by ATLAS. No other stack was running there.
+- Member overview: "Your requests, 30 days" and "Your spend" count wallet-funded requests only (10) while the same member also made 7 allowance-funded Studio requests; the two meters are each correct (budget 9,958,000 = wallet usage, allowance 14,732,000 = subscription usage) but the request count should say what it covers. Open with TERRA/LUNA.
 - Every vendor integration added in Wave 3 (Anthropic, Gemini, OpenAI images/transcription, presets, Azure OpenAI, Bedrock, Vertex, Gemini speech) is implemented but unverified: local mock only. Live video has no provider (demo only).
 - Web copy defects open with LUNA: percent digits in fa, 'per million tokens' wording, sidebar height on long pages, date inputs in fa.
 - Shared tree: a full test run while an engineer is mid-edit gives false failures (seen twice); gate runs are done while the API engineers are idle.
@@ -110,15 +112,14 @@ Wave 3 complete for the API domains; LUNA and ATLAS on their follow-up rounds. F
 
 ## Test results (latest run only; history lives in QA_REPORT.md)
 
-- ≈02:05Z by ASTRA on a fresh `muxai_test_astra` built from the four migrations (prefix `astra:`): complete API suite 58 files passed, 1 skipped; 619 tests passed, 1 skipped (manual demo server), 0 failed.
-- packages/gateway 168 passed at NOVA Wave 3 (211 claimed after the follow-up; ASTRA's rerun is part of the G4 run), packages/billing 47, packages/contracts 6, web 20, ui 9.
-- G4 run (typecheck + lint + `pnpm test`) started ≈02:10Z, output in `.local/g4-run.txt`.
+- G4 run ≈02:10Z by ASTRA (`.local/g4-run.txt`): `pnpm typecheck` 9/9 packages; `pnpm lint` clean; `pnpm test`: contracts 6, ui 9, billing 47, gateway 211, web 22, api 619 passed + 1 skipped (manual demo server), 0 failed; `pnpm build` ok (API 198 files, web 57 static pages).
+- ≈02:10Z on the reset `muxai_dev`: `scripts/verify.ps1` 11 passed, 0 failed, 0 skipped; Playwright full suite 54 passed in 1.6 min.
+- ≈02:17Z after ORION's create-operator: scaffold + identity + isolation 21 files, 213 passed, 0 failed (fresh `muxai_test_astra`); api and contracts typecheck clean; eslint on the touched paths clean; the command run by hand (created → exit 0, duplicate e-mail → 1, short password → 1, password as argument → 1).
 
 ## Next executable actions
 
-1. If engineers are not running (session resumed): `pnpm services:start`, then re-brief LUNA and ATLAS from `docs/agent-logs/<NAME>.md` and the Active agents table above.
-2. Read `.local/g4-run.txt`; if green, run `pnpm build`, then start the stack (`scripts/start.ps1 -SkipInstall`), `scripts/verify.ps1`, and do the browser pass (fa and en; operator, admin, member, reseller) against the real API. Record G4 in QA_REPORT.md and here.
-3. Review ATLAS items 5-7 (run the perf harness and the API examples yourself on a private stack; read README and compose) and LUNA's second round (typecheck, lint, tests, build, screenshots); commit only their paths.
-4. Before final acceptance: reset `muxai_dev` (ASTRA only) and reseed, since it holds G2/G3 and failover-check leftovers; restart including the data services for Test A.
-5. Wave 4: every primary workflow in the browser, clean-configuration startup on Windows, triage defects to owners (ORION, TERRA, NOVA, SOL are idle and can be resumed with SendMessage by agent ID).
-6. G5 at H20 (19:46Z) feature freeze; then final acceptance A–L, complete QA_REPORT.md (feature matrix, provider verification, performance, screenshots, deployment checklist) and the final Persian report per SPEC §25.
+1. If engineers are not running (session resumed): `pnpm services:status` (start if needed); the stack on 3000/4000 may be up — `scripts/stop.ps1` stops it. Re-brief LUNA and ATLAS from `docs/agent-logs/<NAME>.md` and the Active agents table.
+2. Review LUNA's second round (typecheck, lint, web and ui tests, production build, screenshots; never commit `apps/web/next-env.d.ts`) and ATLAS's docs update; commit only their paths with explicit `git add <paths>` (never `commit -a`).
+3. Wave 4 triage: member overview request count (TERRA/LUNA), anything LUNA leaves open. ORION, TERRA, NOVA, SOL are idle and resumable by agent ID.
+4. Final acceptance A–L by ASTRA: stop the stack, reset `muxai_dev` (also drop schema `pgboss`), `scripts/start.ps1`, verify.ps1, full Playwright, API examples in `tests/examples`, perf harness `tests/perf/run.mjs` (only against `muxai_test_*`, stack with `MUXAI_AGENT=perf` while the main stack is stopped), restart including the data services with a table snapshot before and after (Test A), Test K screenshots in both languages and at mobile width.
+5. Complete QA_REPORT.md (quality gates per module, critical code paths, defect log, feature status matrix, provider verification, performance, screenshots, deployment checklist) and give the final Persian report per SPEC §25.

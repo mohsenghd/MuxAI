@@ -245,3 +245,35 @@ routes on a local mock upstream (127.0.0.1:4090; route a cheaper and failing, ro
   (they remain in `muxai_dev` as disabled rows until the database is reset before final acceptance).
 - Observation sent to TERRA: `POST /api/admin/pricing` accepts money only with exactly nine fraction digits,
   while the gateway admin endpoints accept one to nine.
+
+### G4 — P1 features (2026-12-23 02:00–02:20Z, ≈H2:15–H2:35) — PASSED
+
+Run by ASTRA while no API engineer was editing.
+
+| Check | Command | Result |
+|---|---|---|
+| Typecheck | `pnpm typecheck` | 9/9 packages clean |
+| Lint | `pnpm lint` | clean (one transient error from a LUNA file mid-edit; clean on immediate rerun) |
+| Unit and integration tests | `pnpm test` (API on a fresh database built from the four migrations) | contracts 6, ui 9, billing 47, gateway 211, web 22, api 619 passed + 1 skipped (manual demo server); 0 failed |
+| Build | `pnpm build` | API: 198 files compiled by SWC; web: `next build` ok, 57 static pages |
+| Clean dataset | `muxai_dev` schema `public` dropped and recreated by ASTRA, then `scripts/start.ps1 -SkipInstall` | four migrations applied, demo seed created (55 demo requests), API :4000, worker and web :3000 ready |
+| Stack verification | `scripts/verify.ps1` | 11 passed, 0 failed, 0 skipped; ledger reconciliation 0 differences |
+| End to end | `pnpm --filter @muxai/e2e exec playwright test` | 54 passed in 1.6 min (desktop-fa, desktop-en, mobile-fa, mobile-en: sign-in per role, operator screens, API key create/revoke, invitation through the demo mailbox, reseller transfer, Studio chat on the seat allowance, top-up request → approval → credit) |
+
+Browser pass by ASTRA (built-in browser, real API on :4000, seeded accounts):
+
+- Operator, fa and en, 1440 wide: admin overview, payments (pending top-up with TOMAN amount, tax, rate), financial reports, providers (every vendor kind labelled "implemented, unverified"; only the local demo provider is active), models and prices with landed cost per route, customers, system health, platform settings (seller and bank details marked as demo). Numbers in fa use Persian digits.
+- Workspace admin (ws_demo_funded), fa, 1440 wide: overview with daily cost chart, billing (wallet 18.96 USD = seed 14.97 + four e2e top-ups of 1 USD − usage), people and invitations, API keys (prefix only, revoked keys marked).
+- Member (ws_demo_funded), en and fa, 375 wide: overview shows own spend, own budget and own allowance, no workspace wallet; People shows "Only a workspace admin manages people"; `/admin` shows "This screen is for platform operators only"; Studio opens with the allowance line.
+- Reseller admin, fa and en, 1440 wide: reseller overview, credit allocation, transactions (seed transfer 5.00 + four e2e transfers of 0.25), customer usage empty state. Reseller 23.99 and customer 6.00 agree with those transfers.
+- Console: only 401 responses from the signed-out session probe on sign-in pages.
+
+Findings:
+
+- Cross-check of the member's meters against `usage_records`: 10 wallet-funded requests = 9,958,000 nano = MEMBER budget consumed; 7 subscription-funded Studio requests = 14,732,000 nano = allowance meter consumed. Both meters exact. The overview tiles "Your spend" and "Your requests" cover wallet-funded requests only and do not say so (defect, minor, open).
+- System health lists one failed `identity.purge` job: created 00:59Z, before migration wave3 existed in `muxai_dev`; the `pgboss` schema survived the reset. Stale record; the reset before final acceptance also drops `pgboss`.
+- Date inputs render as `mm/dd/yyyy` in fa (known, open with LUNA).
+
+### ORION create-operator review (≈H2:32)
+
+Read: `apps/api/src/create-operator.ts`, `domains/identity/provisioning/create-operator-cli.ts`, the `createOperator` method (table lock, duplicate e-mail and second-operator refusals, audit entry in the same transaction). Run by ASTRA on a fresh `muxai_test_astra`: scaffold + identity + isolation 213 passed, 0 failed (13 new); api and contracts typecheck and eslint clean. By hand with a separately compiled copy: created (exit 0), same e-mail again (exit 1, "it was not changed"), 5-character password (exit 1), `--password` argument (exit 1, value not repeated). Not exercised: the hidden prompt in a real Windows console (simulated terminal only). Root script `pnpm operator:create` added by ASTRA. Commit 714d6a7.
