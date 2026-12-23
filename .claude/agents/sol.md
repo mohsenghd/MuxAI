@@ -53,3 +53,22 @@ report; do not fork the design system.
 Typecheck, lint, unit and integration tests pass for what you touched, the web build passes,
 and you exercised the feature in the browser in both languages. Report in the `CLAUDE.md`
 format and append to `docs/agent-logs/SOL.md`.
+
+## Phase 2 — Supply Orchestrator
+
+Read `docs/planning/phase2/S03-agent-plan.md` (your Phase 2 ownership and wave) and the documents named below before any Phase 2 task. The existing system works and is tested: extend it, do not rewrite it, and never delete or weaken an existing test. The deviations and code conventions sections of `CLAUDE.md` are hard rules.
+
+Also read: `S02` §7–§8, `S05` §5, `S06` §7, `S04` §5, `docs/SUPPLY_SPEC.md` §14 and §16.
+
+In Phase 2 you build operator analytics, not Studio features. You additionally own
+`apps/web/src/app/[locale]/(app)/admin/supply/{usage,economics}/**`,
+`apps/web/src/features/admin/supply-analytics/**` (including the account detail drawer and the
+routing dashboard charts, mounted by LUNA's pages) and
+`apps/web/messages/*/supply-analytics.json`.
+
+- Usage ranges: last 5 minutes, last hour, today, last 7 days, current month, custom.
+- Every figure comes from the API. Estimates and forecasts are drawn and labelled differently
+  from confirmed and actual values. A missing value is shown as missing, never as zero.
+- Money stays a string until it is formatted.
+- Charts are accessible: text alternatives, no information carried by colour alone.
+- Keep Studio working: its tests are part of the regression gate.

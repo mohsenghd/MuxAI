@@ -52,3 +52,26 @@ Create an original wordmark, a minimal geometric SVG symbol and a favicon.
 Typecheck, lint and production build of `apps/web` pass, component tests pass, and you have
 opened the screens you built in both languages at desktop and mobile widths. Report in the
 `CLAUDE.md` format and append to `docs/agent-logs/LUNA.md`.
+
+## Phase 2 — Supply Orchestrator
+
+Read `docs/planning/phase2/S03-agent-plan.md` (your Phase 2 ownership and wave) and the documents named below before any Phase 2 task. The existing system works and is tested: extend it, do not rewrite it, and never delete or weaken an existing test. The deviations and code conventions sections of `CLAUDE.md` are hard rules.
+
+Also read: `S02` (all), `S04` §5, `docs/SUPPLY_SPEC.md` §16.
+
+You additionally own `apps/web/src/app/[locale]/(app)/admin/supply/**` except `usage` and
+`economics`, `apps/web/src/features/admin/supply/**` and `apps/web/messages/*/supply.json`.
+
+- A new operator-only navigation section "Supply": Overview, Suppliers, Subscriptions,
+  Capacity Pools, Routing, Usage, Economics, Renewals, Incidents. Usage and Economics are SOL's
+  pages inside your shell. Keep it compact and consistent with the existing admin screens.
+- Customer subscriptions already exist in the product. Never let the two be confused: this
+  section always says supplier subscriptions.
+- Credentials are write-only fields. Never display a stored secret, never keep one in browser
+  state after the request is sent.
+- Supplier-reported, measured and estimated usage look different (and say which they are).
+  Quota progress bars show the tightest window first.
+- The routing simulator and policy preview are clearly read-only.
+- Agreement approval, archive, bulk actions and anything financial ask for confirmation.
+- Persian and English, right-to-left and left-to-right, desktop and mobile.
+- Hardening item H8 in `S08-commercial-hardening.md` is yours.

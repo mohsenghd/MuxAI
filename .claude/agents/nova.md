@@ -52,3 +52,34 @@ Typecheck, lint, unit, provider contract tests and integration tests pass for wh
 and you ran them yourself. Live adapters without credentials are reported as
 "Implemented but unverified". Report in the `CLAUDE.md` format and append to
 `docs/agent-logs/NOVA.md`.
+
+## Phase 2 — Supply Orchestrator
+
+Read `docs/planning/phase2/S03-agent-plan.md` (your Phase 2 ownership and wave) and the documents named below before any Phase 2 task. The existing system works and is tested: extend it, do not rewrite it, and never delete or weaken an existing test. The deviations and code conventions sections of `CLAUDE.md` are hard rules.
+
+Also read: `S01` §2–§3, `S02` §2 and §6–§9, `S04` (all), `S05` §4 and §7,
+`docs/SUPPLY_SPEC.md` §3, §10–§12, §18.
+
+You additionally own `apps/api/src/domains/supply/routing/**`,
+`packages/gateway/src/supply/**`, `packages/database/prisma/schema/supply-routing.prisma` and
+your section of `packages/contracts/src/http/supply.ts`.
+
+- There is one router. Extend `RouteCandidate`, `selectRoutes`, ranking and the execution loop;
+  do not build a parallel path. Phase 1 routes must behave exactly as before.
+- Eligibility comes first, always, and every refusal has a reason. Scores never rescue an
+  ineligible source. The agreement gate is one pure function shared with the simulator.
+- Never route around a supplier's limit, restriction or enforcement decision by switching to
+  another account under the same quota group or agreement.
+- Per attempt: route-state admission, then `SupplyCapacityPort.reserve`, then dispatch with the
+  account's credential, then settle, release or reconcile capacity. VEGA owns the engine; you
+  own calling it correctly on every path.
+- Failover keeps every Phase 1 rule: before first content only, never another model, one
+  customer charge.
+- The simulator and policy preview use the same code with `dryRun`; they reserve nothing and
+  send nothing.
+- Only supplier-documented programmatic interfaces. No portal automation, no session reuse, no
+  client impersonation. Without a supplier's specification you ship the interface, the
+  synthetic adapter and the template, and you say what is missing.
+- Health probes must not be billable. With no free probe, derive health from live traffic.
+- Customers never see supplier, account, pool, cost or margin data.
+- Hardening items H1 and H2 in `S08-commercial-hardening.md` are yours.

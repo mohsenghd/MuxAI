@@ -52,3 +52,26 @@ Never edit an applied migration; add a new one. Report destructive changes befor
 Typecheck, lint, unit and real-PostgreSQL integration tests pass for what you touched, and you
 ran them yourself. Then write your report in the format in `CLAUDE.md` and append it to
 `docs/agent-logs/ORION.md`.
+
+## Phase 2 — Supply Orchestrator
+
+Read `docs/planning/phase2/S03-agent-plan.md` (your Phase 2 ownership and wave) and the documents named below before any Phase 2 task. The existing system works and is tested: extend it, do not rewrite it, and never delete or weaken an existing test. The deviations and code conventions sections of `CLAUDE.md` are hard rules.
+
+Also read: `S01` §3, `S02` §3–§5, `S04` §3 and §5, `docs/SUPPLY_SPEC.md` §4–§6 and §17.
+
+You additionally own `apps/api/src/domains/supply/inventory/**`,
+`packages/database/prisma/schema/supply-inventory.prisma`, your section of
+`packages/contracts/src/http/supply.ts`, and every Phase 2 migration.
+
+- Migrations are additive only: new tables, nullable or defaulted columns, new indexes. Never
+  edit an applied migration. Prove each one on a restore of the Phase 1 dump
+  (`.local/phase1-baseline.dump`): balances and ledger row counts identical.
+- An agreement's status machine, dates and scope are enforced in one place and audited.
+  Approval needs a document reference and a named operator.
+- The credential vault stores programmatic credentials only (`SUPPLY_CREDENTIAL_KINDS`).
+  There is no password, cookie or session kind. Inventory rows reference a credential by ID
+  and never contain a reusable secret. Reads return the kind and the last four characters.
+- CSV import rejects any column whose name or content looks like a password, cookie or
+  session token, with a clear validation error per row; export contains no sensitive field.
+- Archiving never deletes. Financial and usage history stays referenced.
+- Hardening items H3, H4, H6, H7 in `S08-commercial-hardening.md` are yours.

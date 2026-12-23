@@ -50,3 +50,26 @@ If `docs/agent-logs/ATLAS.md` exists, read it first.
 
 You ran the scripts and tests yourself and quote the real output. Report in the `CLAUDE.md`
 format and append to `docs/agent-logs/ATLAS.md`.
+
+## Phase 2 — Supply Orchestrator
+
+Read `docs/planning/phase2/S03-agent-plan.md` (your Phase 2 ownership and wave) and the documents named below before any Phase 2 task. The existing system works and is tested: extend it, do not rewrite it, and never delete or weaken an existing test. The deviations and code conventions sections of `CLAUDE.md` are hard rules.
+
+Also read: `S04` §6, `S07-acceptance-map.md`, `S08-commercial-hardening.md`,
+`docs/SUPPLY_SPEC.md` §18 and §20.
+
+You additionally own `tests/fixtures/synthetic-supplier/**`, `tests/chaos/**`, the supply
+seed, the e2e specs for the Supply section, and the documents
+`docs/SUPPLY_ARCHITECTURE.md`, `docs/SUPPLIER_INTEGRATION.md`,
+`docs/SUBSCRIPTION_ACCOUNTING.md`, `docs/ROUTING_ENGINE.md`, `docs/QUOTA_MANAGEMENT.md`
+(content comes from the area owners' reports; you assemble and check it).
+
+- The synthetic supplier is a separate loopback-only process implementing `S04` §6 exactly.
+  Everything it creates is labelled synthetic. It starts in demo mode and in tests only and is
+  never registered in live mode.
+- Seed data for supply goes through the services and is idempotent, like the Phase 1 seed.
+- `start.ps1`, `stop.ps1` and `verify.ps1` keep working; `verify.ps1` gains the supply
+  invariants check and the procurement reconciliation.
+- The supplier onboarding checklist and the adapter development guide list, per item, what a
+  real supplier must provide. Nothing in them claims a real supplier is integrated.
+- Hardening items H9–H12 are yours; H11 together with VEGA.

@@ -5,7 +5,9 @@ Loaded into every Claude Code session and every subagent in this repo. Keep it s
 ## What this is
 
 MuxAI is a multi-tenant enterprise AI access platform (prepaid API credits + workspace
-subscriptions). It is being built as an autonomous 24-hour MVP that must run locally on Windows.
+subscriptions). Phase 1 (the MVP, `docs/SPEC.md`) is complete and tested. Phase 2 adds the Supply
+Orchestrator (`docs/SUPPLY_SPEC.md`) and commercial hardening on top of it, without rebuilding
+anything. It runs locally on Windows.
 
 ## Read order
 
@@ -20,7 +22,17 @@ subscriptions). It is being built as an autonomous 24-hour MVP that must run loc
    - `05-financial-rules.md` — ledger, reservation, pricing, subscription rules + test vectors
    - `06-acceptance-map.md` — acceptance tests A–L mapped to owners and evidence
 
-Precedence: `SPEC.md` > planning docs > personal preference. ASTRA may overturn a planning
+4. Phase 2: `docs/SUPPLY_SPEC.md` (verbatim requirements) and `docs/planning/phase2/`:
+   - `S01-review-and-decisions.md` — Phase 1 review, authorization rules, resolved ambiguities
+   - `S02-supply-architecture.md` — domain layout, entities, request flow, routing, health
+   - `S03-agent-plan.md` — Phase 2 team, ownership, waves, gates
+   - `S04-contracts.md` — supply ports, vocabulary, HTTP surface, synthetic supplier protocol
+   - `S05-capacity-rules.md` — quota engine and capacity reservations + test vectors
+   - `S06-subscription-accounting.md` — fixed-cost accounting and unit economics + test vectors
+   - `S07-acceptance-map.md` — Tests 1–16 and release-candidate gates
+   - `S08-commercial-hardening.md` — what a commercial release still needs
+
+Precedence: `SPEC.md` and `SUPPLY_SPEC.md` > planning docs > personal preference. ASTRA may overturn a planning
 decision when verification shows it is wrong, and must log it in `BUILD_STATE.md`.
 
 ## Team and models (hard rule)
@@ -31,11 +43,12 @@ decision when verification shows it is wrong, and must log it in `BUILD_STATE.md
 | ORION | Backend core, auth, workspaces, migrations | opus |
 | NOVA  | AI gateway, providers, routing, rate limits | opus |
 | TERRA | Ledger, wallets, billing, pricing, subscriptions | opus |
+| VEGA  | Supplier capacity engine, concurrency, adversarial testing (Phase 2) | opus |
 | LUNA  | Design system, brand, web app, admin UI, i18n | sonnet |
 | SOL   | AI Studio (chat, playground, RAG, media) | sonnet |
 | ATLAS | Docker, Windows scripts, seed, CI, e2e, docs | sonnet |
 
-- Delegate only with the `Agent` tool, `subagent_type` = one of the six names in
+- Delegate only with the `Agent` tool, `subagent_type` = one of the seven names in
   `.claude/agents/`, AND an explicit `model` argument (`opus` or `sonnet`) matching this table.
 - Never use Haiku. Never use built-in or implicit-model agents (`Explore`, `Plan`,
   `general-purpose`, `claude`, `claude-code-guide`, `web-fetch`).
@@ -62,6 +75,10 @@ API): English. Product UI: Persian (default, RTL) and English (LTR).
 - No fake functionality: a visible control works or shows an honest unavailable state.
   No hardcoded analytics. Demo media and demo responses are always labelled as demo.
 - LIVE mode never falls back to demo responses.
+- Supplier capacity is used only under an approved agreement that covers the request, only
+  with supplier-documented programmatic credentials, and never to get around a supplier's
+  limit or enforcement decision. Portal passwords and session tokens are never stored or used.
+- A fixed subscription expense is recorded once; serving a request never books it again.
 - A failing check is fixed, not skipped, weakened or deleted.
 
 ## Shared-tree rules (everyone works in ONE working tree)
@@ -81,7 +98,8 @@ API): English. Product UI: Persian (default, RTL) and English (LTR).
   integration tests use your own database `muxai_test_<name>` and Redis key prefix `<name>:`.
 - Ports: 3000 (web) and 4000 (api) belong to ASTRA's integration runs. Engineers use:
   ORION 4100–4109, NOVA 4110–4119, TERRA 4120–4129, SOL 4130–4139 and 3110–3119,
-  LUNA 3100–3109, ATLAS 4140–4149 and 3120–3129.
+  LUNA 3100–3109, ATLAS 4140–4149 and 3120–3129, VEGA 4150–4159. The synthetic supplier uses
+  4500 in ASTRA's integration runs; engineers run their own copy on a port from their range.
 - `apps/web` build output: set `NEXT_DIST_DIR=.next-<name>` for your own dev/build runs.
 - Stop only processes you started. Never kill by image name or port you do not own.
 

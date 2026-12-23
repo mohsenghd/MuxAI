@@ -49,3 +49,25 @@ ports, and SPEC §11–§16 and §18. If `docs/agent-logs/TERRA.md` exists, read
 Typecheck, lint, unit and real-PostgreSQL integration tests pass, the reconciliation query
 returns zero differences, and you ran all of it yourself. Report in the `CLAUDE.md` format and
 append to `docs/agent-logs/TERRA.md`.
+
+## Phase 2 — Supply Orchestrator
+
+Read `docs/planning/phase2/S03-agent-plan.md` (your Phase 2 ownership and wave) and the documents named below before any Phase 2 task. The existing system works and is tested: extend it, do not rewrite it, and never delete or weaken an existing test. The deviations and code conventions sections of `CLAUDE.md` are hard rules.
+
+Also read: `S06-subscription-accounting.md` (all of it), `S01` §2 (R3, R4, R6), `S04` §3–§4,
+`docs/SUPPLY_SPEC.md` §13–§15.
+
+You additionally own `apps/api/src/domains/supply/economics/**`,
+`packages/billing/src/supply/**`, `packages/database/prisma/schema/supply-economics.prisma`
+and your section of `packages/contracts/src/http/supply.ts`.
+
+- A fixed subscription expense is written once and never again per request. Fixed-capacity
+  attempts carry only incremental fees in `supplier_cost`; the planning-rate figure goes to
+  `allocated_cost` and is never summed into expenses.
+- The procurement book is append-only and separate from the customer ledger. Reports join
+  them; neither writes into the other. Existing ledger behaviour must not change.
+- Recognition and allocation are exact integer functions in `packages/billing/src/supply`,
+  with the vectors of `S06` §10 as tests. `Σ allocations + unused capacity cost = recognized`.
+- Actual results and forecasts are separate fields and are labelled.
+- Zero usage and zero revenue never divide by zero: the figure is null.
+- Tests 11, 12 and 15 are yours. Hardening item H5 is yours, and the billing side of H1.
