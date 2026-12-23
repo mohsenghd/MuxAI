@@ -39,6 +39,9 @@
 // 0.2.6  SupplyCostPort.effectiveUnitCostsOf: batched cost-rate read, not cacheable by callers.
 // 0.2.7  CapacitySettleInput: broken-off streams. Supplier ended it after content = counted
 //        estimate; customer left or gateway timeout = usage null = whole hold (upper bound).
+// 0.2.8  Inside a transaction only its handle may query (pool starvation): `transaction` option
+//        on SupplyDirectoryPort.providerUsage and SupplyCapacityPort.heldCount; new
+//        SupplyCapacityPort.limitsInForce(scopes, { transaction }) / ScopeLimitsInForce.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

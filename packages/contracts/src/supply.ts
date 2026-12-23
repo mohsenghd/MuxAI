@@ -506,7 +506,14 @@ export interface SupplyDirectoryPort {
    * gateway refuses to move a provider to another origin while credentials > 0: a supplier key
    * must never be sent to a host it was not entered for.
    */
-  providerUsage(providerId: string): Promise<{ accounts: number; credentials: number }>;
+  /**
+   * `transaction`: the caller's open transaction handle. A caller that holds one MUST pass it:
+   * a second pool connection taken inside a transaction can starve the pool (0.2.8).
+   */
+  providerUsage(
+    providerId: string,
+    options?: { transaction?: unknown },
+  ): Promise<{ accounts: number; credentials: number }>;
   /**
    * Validates the lifecycle transition, writes the account event and the audit entry. Returns
    * `changed: false` when `expectedFrom` did not match or the account is already in `to`.
@@ -681,6 +688,17 @@ export interface CapacityInvariantDifference {
   actual: string;
 }
 
+export interface ScopeLimitsInForce {
+  scope: QuotaScope;
+  scopeId: string;
+  holds: EnforcementHoldView[];
+  exhaustedUntil: string | null;
+  /** Windows with consumed or reserved above zero. */
+  usedWindows: QuotaWindowView[];
+  /** null for the agreement, which has no counter. */
+  inFlight: number | null;
+}
+
 export interface SupplyCapacityPort {
   reserve(input: CapacityReserveInput): Promise<CapacityReserveResult>;
   /**
@@ -714,8 +732,21 @@ export interface SupplyCapacityPort {
   }): Promise<string>;
   /** Operator review only. Audited. */
   liftHold(holdId: string, review: { operatorUserId: string; reason: string }): Promise<void>;
-  /** Number of HELD reservations on the account (archiving is refused while above zero). */
-  heldCount(accountId: string): Promise<number>;
+  /**
+   * Number of HELD reservations on the account (archiving is refused while above zero).
+   * Inside a transaction pass its handle as `transaction` (0.2.8).
+   */
+  heldCount(accountId: string, options?: { transaction?: unknown }): Promise<number>;
+  /**
+   * What stands against moving an account out of these scopes: open holds, a supplier's
+   * "used up", windows with consumption or reservations, requests in flight. Reads only through
+   * the caller's transaction and locks the counters of the account and its groups until that
+   * transaction ends, so no reservation can slip in between the check and the edit (0.2.8).
+   */
+  limitsInForce(
+    scopes: Pick<CapacityScopes, 'accountId' | 'agreementId' | 'quotaGroupIds'>,
+    options: { transaction: unknown },
+  ): Promise<ScopeLimitsInForce[]>;
   /** S05 §8. Zero rows is the invariant. */
   invariants(): Promise<CapacityInvariantDifference[]>;
 }
