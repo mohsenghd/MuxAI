@@ -31,7 +31,7 @@ import {
   type Principal,
   type ToggleRequest,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import { asSession, CurrentPrincipal, RequireOperator, RequireSecondFactor } from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { AccountService } from '../account/account.service.ts';
 import { ActivityService } from '../activity/activity.service.ts';
@@ -135,6 +135,8 @@ export class AdminIdentityController {
     return this.admin.listUsers(query);
   }
 
+  /** Operator rights would let somebody else do what the factor protects; taking them away is free. */
+  @RequireSecondFactor((body) => (body as { enabled?: unknown } | undefined)?.enabled !== false)
   @Post('users/:id/operator')
   @HttpCode(200)
   async setOperator(
@@ -145,6 +147,17 @@ export class AdminIdentityController {
     return { data: await this.admin.setOperator(asSession(principal), id, body.enabled) };
   }
 
+  @RequireSecondFactor()
+  @Post('users/:id/second-factor/reset')
+  @HttpCode(200)
+  async resetSecondFactor(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+  ): Promise<ApiData<AdminUserDto>> {
+    return { data: await this.admin.resetSecondFactor(asSession(principal), id) };
+  }
+
+  @RequireSecondFactor()
   @Post('users/:id/password-reset')
   async issueReset(
     @CurrentPrincipal() principal: Principal,

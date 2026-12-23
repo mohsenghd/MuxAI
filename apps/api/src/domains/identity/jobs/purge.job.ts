@@ -4,6 +4,7 @@ import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { CLOCK, JOB_REGISTRY, type Clock, type JobRegistry } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../common/tokens.ts';
+import { LEGACY_CSRF } from '../auth/session.service.ts';
 import { DeletionService } from '../deletion/deletion.service.ts';
 
 export const PURGE_JOB = 'identity.purge';
@@ -63,6 +64,10 @@ export class IdentityPurgeJob implements OnModuleInit {
     const resetTokens = await db.passwordResetToken.deleteMany({
       where: { OR: [{ usedAt: reset }, { expiresAt: reset }] },
     });
+    // CSRF tokens of sessions from before they were derived: a hash is enough to check them.
+    await db.$executeRaw`
+      UPDATE sessions SET csrf_secret = ${LEGACY_CSRF} || encode(sha256(convert_to(csrf_secret, 'UTF8')), 'hex')
+      WHERE csrf_secret <> '' AND NOT starts_with(csrf_secret, ${LEGACY_CSRF})`;
     // The hash is replaced, not nulled: the column is unique and required. A resend still works.
     const invitationTokens = await db.$executeRaw`
       UPDATE invitations SET token_hash = 'purged:' || id

@@ -4,7 +4,7 @@
 // one object and one user; redeeming it needs that user's live session, in the same workspace (or
 // still being an operator). A copied link is therefore useless to anybody else, and suspension,
 // removal and sign-out end access before the link expires.
-import { createHmac, hkdfSync } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { Env } from '@muxai/config';
 import {
@@ -17,6 +17,7 @@ import {
   type StoredObjectRef,
 } from '@muxai/contracts';
 import { constantTimeEqual } from '../security/crypto.ts';
+import { purposeKeys } from '../security/key-ring.ts';
 import { ENV } from '../tokens.ts';
 import type { Disposition, FileResponse } from './send-file.ts';
 
@@ -55,7 +56,7 @@ interface Claims {
 
 @Injectable()
 export class DownloadLinks {
-  private readonly key: Buffer;
+  private readonly keys: readonly [Buffer, ...Buffer[]];
 
   constructor(
     @Inject(ENV) private readonly env: Env,
@@ -63,7 +64,7 @@ export class DownloadLinks {
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
   ) {
     // A separate key per purpose; the pepper itself signs nothing here.
-    this.key = Buffer.from(hkdfSync('sha256', env.API_KEY_PEPPER, '', 'muxai:download-link:v1', 32));
+    this.keys = purposeKeys(env, 'muxai:download-link:v1');
   }
 
   create(principal: SessionPrincipal, input: DownloadLinkInput): DownloadLink {
@@ -84,13 +85,13 @@ export class DownloadLinks {
     const payload = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
     const url = new URL('/api/downloads', this.env.API_PUBLIC_URL);
     // The parameter name `token` is redacted in logs.
-    url.searchParams.set('token', `${payload}.${this.sign(payload)}`);
+    url.searchParams.set('token', `${payload}.${sign(this.keys[0], payload)}`);
     return { url: url.toString(), expiresAt: new Date(expires).toISOString() };
   }
 
   async open(principal: SessionPrincipal, token: string): Promise<FileResponse> {
     const [payload = '', signature = '', ...rest] = token.split('.');
-    if (rest.length > 0 || !constantTimeEqual(signature, this.sign(payload))) throw AppError.notFound('File not found');
+    if (rest.length > 0 || !this.keys.some((key) => constantTimeEqual(signature, sign(key, payload)))) throw AppError.notFound('File not found');
     const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Claims;
     if (claims.userId !== principal.userId || !mayRead(principal, claims.scope, claims.ref)) {
       throw AppError.notFound('File not found');
@@ -101,10 +102,10 @@ export class DownloadLinks {
     const body = await this.storage.getForWorkspace(claims.ref, claims.ref.workspaceId);
     return { body, fileName: claims.fileName, contentType: claims.contentType, disposition: claims.disposition };
   }
+}
 
-  private sign(payload: string): string {
-    return createHmac('sha256', this.key).update(payload, 'utf8').digest('base64url');
-  }
+function sign(key: Buffer, payload: string): string {
+  return createHmac('sha256', key).update(payload, 'utf8').digest('base64url');
 }
 
 function mayRead(principal: SessionPrincipal, scope: Claims['scope'], ref: StoredObjectRef): boolean {

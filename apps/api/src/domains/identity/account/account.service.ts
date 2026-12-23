@@ -49,13 +49,25 @@ export class AccountService implements OnModuleDestroy {
   ) {}
 
   async updateProfile(principal: SessionPrincipal, input: UpdateProfileRequest): Promise<MeResponse> {
-    // The status predicate keeps a late update from restoring the name of a deleted account.
-    await this.prisma.client.user.updateMany({
-      where: { id: principal.userId, status: 'ACTIVE' },
-      data: {
-        ...(input.name === undefined ? {} : { name: input.name }),
-        ...(input.locale === undefined ? {} : { locale: input.locale }),
-      },
+    await this.prisma.client.$transaction(async (tx) => {
+      // The status predicate keeps a late update from restoring the name of a deleted account.
+      const user = await tx.user.findFirst({ where: { id: principal.userId, status: 'ACTIVE' } });
+      const changed = (['name', 'locale'] as const).filter((f) => input[f] !== undefined && input[f] !== user?.[f]);
+      if (!user || changed.length === 0) return;
+      const { count } = await tx.user.updateMany({
+        where: { id: principal.userId, status: 'ACTIVE' },
+        data: Object.fromEntries(changed.map((field) => [field, input[field]])),
+      });
+      if (count === 0) return;
+      // Field names only: audit entries outlive an account, its name must not.
+      await this.audit.recordIn(tx, {
+        principal,
+        workspaceId: null,
+        action: 'user.profile_updated',
+        targetType: 'user',
+        targetId: principal.userId,
+        metadata: { fields: changed },
+      });
     });
     return this.auth.me(principal);
   }

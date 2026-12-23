@@ -26,6 +26,7 @@ import { AuditService } from '../audit/audit.service.ts';
 import { lockWorkspace } from '../database.ts';
 import { assertNotDeleted } from '../deletion/deletion.service.ts';
 import { InvitationService } from '../invitations/invitation.service.ts';
+import { SecondFactorService } from '../auth/second-factor.service.ts';
 import { MailQueue } from '../mail/mail-queue.ts';
 import { MemberService } from '../workspaces/member.service.ts';
 import { ResellerLinks } from '../workspaces/reseller-links.ts';
@@ -39,6 +40,7 @@ type WorkspaceRow = Prisma.WorkspaceGetPayload<{ include: typeof WORKSPACE_INCLU
 
 const USER_INCLUDE = {
   memberships: { include: { workspace: { select: { name: true } } }, orderBy: { createdAt: 'asc' } },
+  secondFactor: { select: { confirmedAt: true } },
 } satisfies Prisma.UserInclude;
 type UserRow = Prisma.UserGetPayload<{ include: typeof USER_INCLUDE }>;
 
@@ -65,6 +67,7 @@ function toUserDto(row: UserRow, resetMail: MailDelivery | null = null): AdminUs
     name: row.name,
     status: row.status,
     isPlatformOperator: row.isPlatformOperator,
+    secondFactorEnabled: Boolean(row.secondFactor?.confirmedAt),
     createdAt: row.createdAt.toISOString(),
     memberships: row.memberships.map((m) => ({
       workspaceId: m.workspaceId,
@@ -80,6 +83,7 @@ function toUserDto(row: UserRow, resetMail: MailDelivery | null = null): AdminUs
 export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly secondFactor: SecondFactorService,
     private readonly audit: AuditService,
     private readonly invitations: InvitationService,
     private readonly members: MemberService,
@@ -239,6 +243,12 @@ export class AdminService {
         targetId: userId,
       });
     });
+    const row = await this.prisma.client.user.findUniqueOrThrow({ where: { id: userId }, include: USER_INCLUDE });
+    return toUserDto(row, (await this.resetMailsOf([row])).get(userId));
+  }
+
+  async resetSecondFactor(principal: SessionPrincipal, userId: string): Promise<AdminUserDto> {
+    await this.secondFactor.resetByOperator(principal, userId);
     const row = await this.prisma.client.user.findUniqueOrThrow({ where: { id: userId }, include: USER_INCLUDE });
     return toUserDto(row, (await this.resetMailsOf([row])).get(userId));
   }

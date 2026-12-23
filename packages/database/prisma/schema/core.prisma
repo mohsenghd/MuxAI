@@ -70,6 +70,8 @@ model User {
   invitationsSent     Invitation[]         @relation("InvitationInviter")
   apiKeysCreated      ApiKey[]             @relation("ApiKeyCreator")
   apiKeysOwned        ApiKey[]             @relation("ApiKeyOwner")
+  secondFactor        SecondFactor?
+  recoveryCodes       RecoveryCode[]
 
   @@map("users")
 }
@@ -80,6 +82,8 @@ model Session {
   tokenHash         String    @unique @map("token_hash")
   userId            String    @map("user_id")
   activeWorkspaceId String?   @map("active_workspace_id")
+  /// Empty: the CSRF token is derived from the session ID under API_KEY_PEPPER. Sessions from before
+  /// that hold `sha256:<hex>` of their old token until they end (written by the purge job).
   csrfSecret        String    @map("csrf_secret")
   createdAt         DateTime  @map("created_at") @db.Timestamptz(3)
   lastSeenAt        DateTime  @map("last_seen_at") @db.Timestamptz(3)
@@ -89,6 +93,8 @@ model Session {
   revokedReason     String?   @map("revoked_reason")
   userAgent         String?   @map("user_agent")
   ip                String?
+  /// Last proof of the second factor in this session; sensitive operator actions need a recent one.
+  secondFactorAt    DateTime? @map("second_factor_at") @db.Timestamptz(3)
 
   user            User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   activeWorkspace Workspace? @relation(fields: [activeWorkspaceId], references: [id], onDelete: SetNull)
@@ -182,6 +188,36 @@ model PasswordResetToken {
   @@map("password_reset_tokens")
 }
 
+/// TOTP (RFC 6238). At most one per user; it counts only once confirmed_at is set.
+model SecondFactor {
+  userId          String    @id @map("user_id")
+  /// AES-256-GCM blob of the credential vault, bound to `second-factor:<userId>`.
+  encryptedSecret Bytes     @map("encrypted_secret")
+  /// Time step of the last accepted code: a code works once.
+  lastStep        Int       @default(0) @map("last_step")
+  createdAt       DateTime  @map("created_at") @db.Timestamptz(3)
+  confirmedAt     DateTime? @map("confirmed_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("second_factors")
+}
+
+/// Single use: used_at closes it.
+model RecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  /// SHA-256 (hex) of the user ID and the code. The code itself is shown once and never stored.
+  codeHash  String    @unique @map("code_hash")
+  createdAt DateTime  @map("created_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("recovery_codes")
+}
+
 model ApiKey {
   id                String       @id @default(cuid())
   workspaceId       String       @map("workspace_id")
@@ -189,6 +225,9 @@ model ApiKey {
   keyId             String       @unique @map("key_id")
   /// HMAC-SHA-256 (hex) of the secret under API_KEY_PEPPER. The secret is never stored.
   verifier          String
+  /// Which pepper made the verifier (a derived ID, not the pepper); null = from before versioning.
+  /// Moves to the current pepper when the key is next used.
+  pepperId          String?      @map("pepper_id")
   name              String
   displayPrefix     String       @map("display_prefix")
   /// EXPIRED is derived from expires_at when reading.

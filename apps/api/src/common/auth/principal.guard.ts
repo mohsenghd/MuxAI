@@ -4,7 +4,14 @@ import { Injectable, type CanActivate, type ExecutionContext } from '@nestjs/com
 import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
 import { AppError, GatewayError } from '@muxai/contracts';
-import { ACCESS_KEY, NO_WORKSPACE_ID, type AccessRule, type RequestWithPrincipal } from './decorators.ts';
+import {
+  ACCESS_KEY,
+  NO_WORKSPACE_ID,
+  SECOND_FACTOR_KEY,
+  type AccessRule,
+  type RequestWithPrincipal,
+  type SecondFactorRule,
+} from './decorators.ts';
 import { PrincipalResolver } from './principal-resolver.ts';
 
 @Injectable()
@@ -39,6 +46,13 @@ export class PrincipalGuard implements CanActivate {
     }
     if (rule.role === 'ADMIN' && principal.role !== 'ADMIN') throw AppError.forbidden();
     if (rule.reseller && !principal.workspaceIsReseller) throw AppError.forbidden();
+    const needsFactor = this.reflector.getAllAndOverride<SecondFactorRule | undefined>(SECOND_FACTOR_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (needsFactor?.(request.body) && !(await this.resolver.hasProvenSecondFactor(principal))) {
+      throw new AppError(403, 'SECOND_FACTOR_STEP_UP', 'Confirm the second factor for this action');
+    }
     request.principal = principal;
     return true;
   }

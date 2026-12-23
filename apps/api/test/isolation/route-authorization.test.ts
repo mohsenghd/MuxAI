@@ -31,6 +31,7 @@ const ACCOUNT = [
   'GET /api/dev/mailbox', // decides by role itself; 404 in live mode
   'GET /api/downloads', // the signed link names the user
   'GET /api/me',
+  'GET /api/me/second-factor',
   'GET /api/me/sessions',
   'GET /api/notifications', // without a workspace: operators only, decided by the handler
   'GET /api/notifications/unread-count',
@@ -40,6 +41,11 @@ const ACCOUNT = [
   'POST /api/me/delete',
   'POST /api/me/invitations/accept',
   'POST /api/me/password',
+  'POST /api/me/second-factor/confirm',
+  'POST /api/me/second-factor/disable',
+  'POST /api/me/second-factor/enrolment',
+  'POST /api/me/second-factor/recovery-codes',
+  'POST /api/me/second-factor/verify',
   'POST /api/me/sessions/:id/revoke',
   'POST /api/me/sessions/revoke-others',
   'POST /api/notifications/:id/read',

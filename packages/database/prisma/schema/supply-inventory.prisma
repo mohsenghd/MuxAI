@@ -225,6 +225,9 @@ model SupplyAccount {
   lastVerifiedAt           DateTime?          @map("last_verified_at") @db.Timestamptz(3)
   lastVerificationOk       Boolean?           @map("last_verification_ok")
   lastQuotaSyncAt          DateTime?          @map("last_quota_sync_at") @db.Timestamptz(3)
+  /// false = the general expiry warning days; true = warning_days, which may be empty.
+  ownWarningDays           Boolean            @default(false) @map("own_warning_days")
+  warningDays              Int[]              @default([]) @map("warning_days")
   notes                    String?
   archivedAt               DateTime?          @map("archived_at") @db.Timestamptz(3)
   createdAt                DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -240,6 +243,8 @@ model SupplyAccount {
   memberships SupplyPoolMember[]
   events      SupplyAccountEvent[]
 
+  /// Makes an import repeatable.
+  @@unique([agreementId, supplierAccountReference])
   @@index([supplierId])
   @@index([agreementId])
   @@index([providerId])
@@ -280,6 +285,7 @@ model SupplyTerm {
   createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   account SupplyAccount @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  expiryNotices SupplyExpiryNotice[]
 
   @@unique([accountId, sequence])
   @@index([accountId, startsAt])
@@ -408,4 +414,32 @@ model SupplyAccountEvent {
 
   @@index([accountId, occurredAt, id])
   @@map("supply_account_events")
+}
+
+/// One warning per term and threshold, so none is announced twice. threshold_days 0 = the expiry.
+model SupplyExpiryNotice {
+  termId        String    @map("term_id")
+  thresholdDays Int       @map("threshold_days")
+  /// false = passed without a message of its own, because a nearer threshold was announced.
+  announced     Boolean
+  /// Whole days left when it was reached; part of the message, so a repeat is identical.
+  daysLeft      Int       @map("days_left")
+  createdAt     DateTime  @map("created_at") @db.Timestamptz(3)
+  /// Set once every subscriber has handled the message; until then the job delivers it again.
+  deliveredAt   DateTime? @map("delivered_at") @db.Timestamptz(3)
+
+  term SupplyTerm @relation(fields: [termId], references: [id], onDelete: Restrict)
+
+  @@id([termId, thresholdDays])
+  @@map("supply_expiry_notices")
+}
+
+/// One row, id "default". No row = the defaults in code.
+model SupplyInventorySettings {
+  id              String   @id @default("default")
+  warningDays     Int[]    @map("warning_days")
+  updatedByUserId String   @map("updated_by_user_id")
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("supply_inventory_settings")
 }

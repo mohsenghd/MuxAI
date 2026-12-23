@@ -9,6 +9,7 @@ import type {
   ApproveAgreement,
   CreateAgreement,
   Principal,
+  RoutingStrategy,
   SupplierAgreementApprovalDto,
   SupplierAgreementDto,
   UpdateAgreement,
@@ -337,6 +338,10 @@ export function agreementView(
     permittedSegments: row.permittedSegments,
     permittedWorkspaceIds: row.permittedWorkspaceIds,
     dataRequirements: row.dataRequirements,
+    permittedRoutingStrategies:
+      row.permittedRoutingStrategies.length > 0
+        ? (row.permittedRoutingStrategies as RoutingStrategy[])
+        : null,
     documentRef: row.currentApproval?.documentRef ?? null,
     approvedBy: row.currentApproval?.approvedByUserId ?? null,
     approvedAt: iso(row.currentApproval?.approvedAt ?? null),

@@ -6,12 +6,13 @@
 //
 // There is no delivery column. The audit entry of the action that issued a link carries a random
 // `mailId`; the worker writes the outcome as another audit entry with the same `mailId`.
-import { createHmac, hkdfSync } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { Env } from '@muxai/config';
 import { CLOCK, JOB_REGISTRY, type Clock, type JobRegistry, type Locale, type MailDelivery } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { randomToken, sha256Hex } from '../../../common/security/crypto.ts';
+import { purposeKeys } from '../../../common/security/key-ring.ts';
 import { ENV } from '../../../common/tokens.ts';
 import { AttemptLimiter } from '../auth/attempt-limiter.ts';
 import { MAIL_PORT, type MailPort } from './mail.port.ts';
@@ -48,7 +49,7 @@ export const UNPROCESSED_AFTER_MS = 3_600_000;
 
 @Injectable()
 export class MailQueue {
-  private readonly key: Buffer;
+  private readonly keys: readonly [Buffer, ...Buffer[]];
 
   constructor(
     private readonly prisma: PrismaService,
@@ -58,7 +59,7 @@ export class MailQueue {
     @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
     @Inject(MAIL_PORT) private readonly mail: MailPort,
   ) {
-    this.key = Buffer.from(hkdfSync('sha256', env.API_KEY_PEPPER, '', 'muxai:mail-link:v1', 32));
+    this.keys = purposeKeys(env, 'muxai:mail-link:v1');
   }
 
   get enabled(): boolean {
@@ -67,12 +68,13 @@ export class MailQueue {
 
   newToken(): { token: string; tokenHash: string; nonce: string } {
     const nonce = randomToken();
-    const token = this.tokenOf(nonce);
+    const token = tokenOf(this.keys[0], nonce);
     return { token, tokenHash: sha256Hex(token), nonce };
   }
 
-  tokenOf(nonce: string): string {
-    return createHmac('sha256', this.key).update(nonce, 'utf8').digest('base64url');
+  /** One per pepper: a message queued before a rotation belongs to a link of the old one. */
+  tokensOf(nonce: string): string[] {
+    return this.keys.map((key) => tokenOf(key, nonce));
   }
 
   /** Keeps a workspace from being used to flood an address, or many addresses. */
@@ -129,4 +131,8 @@ export class MailQueue {
       ? { status: 'FAILED', reason: 'NOT_PROCESSED', at }
       : { status: 'QUEUED', reason: null, at };
   }
+}
+
+function tokenOf(key: Buffer, nonce: string): string {
+  return createHmac('sha256', key).update(nonce, 'utf8').digest('base64url');
 }

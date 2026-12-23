@@ -20,8 +20,11 @@ import { AuthService } from './auth/auth.service.ts';
 import { IdentityPrincipalResolver } from './auth/identity-principal-resolver.ts';
 import { OneTimeLinks } from './auth/one-time-links.ts';
 import { PasswordService } from './auth/password.service.ts';
+import { SecondFactorController } from './auth/second-factor.controller.ts';
+import { SecondFactorService } from './auth/second-factor.service.ts';
 import { SessionCookies } from './auth/session-cookies.ts';
 import { SessionService } from './auth/session.service.ts';
+import { SignInLimiter } from './auth/sign-in-limiter.ts';
 import { AccessService } from './directory/access.service.ts';
 import { DirectoryService } from './directory/directory.service.ts';
 import {
@@ -34,6 +37,7 @@ import { InvitationService } from './invitations/invitation.service.ts';
 import { IdentityPurgeJob } from './jobs/purge.job.ts';
 import { SendMailJob } from './jobs/send-mail.job.ts';
 import { mailPortProvider } from './mail/mail-drivers.ts';
+import { KeyRotationService } from './keys/key-rotation.service.ts';
 import { MailQueue } from './mail/mail-queue.ts';
 import { NotificationController } from './notifications/notification.controller.ts';
 import { NotificationService } from './notifications/notification.service.ts';
@@ -53,6 +57,7 @@ import { WorkspaceService } from './workspaces/workspace.service.ts';
 @Module({
   controllers: [
     AuthController,
+    SecondFactorController,
     AccountController,
     PublicIdentityController,
     WorkspaceController,
@@ -69,6 +74,9 @@ import { WorkspaceService } from './workspaces/workspace.service.ts';
   providers: [
     PasswordService,
     AttemptLimiter,
+    SignInLimiter,
+    SecondFactorService,
+    KeyRotationService,
     ActivityService,
     SessionCookies,
     OneTimeLinks,

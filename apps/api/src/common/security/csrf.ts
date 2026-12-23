@@ -2,7 +2,6 @@
 // per-session token in a custom header.
 import type { FastifyRequest } from 'fastify';
 import { AppError, CSRF_HEADER } from '@muxai/contracts';
-import { constantTimeEqual } from './crypto.ts';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -21,9 +20,9 @@ export function assertTrustedOrigin(request: FastifyRequest, webOrigin: string):
   }
 }
 
-export function assertCsrfToken(request: FastifyRequest, expected: string): void {
+export function assertCsrfToken(request: FastifyRequest, accepts: (token: string) => boolean): void {
   const header = request.headers[CSRF_HEADER];
-  if (typeof header !== 'string' || !constantTimeEqual(header, expected)) {
+  if (typeof header !== 'string' || !accepts(header)) {
     throw new AppError(403, 'CSRF_INVALID', 'Missing or invalid CSRF token');
   }
 }

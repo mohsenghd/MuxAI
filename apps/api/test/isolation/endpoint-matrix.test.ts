@@ -68,6 +68,7 @@ const OPERATOR_ROUTES: [Method, string, object?][] = [
   ['GET', '/api/admin/users'],
   ['POST', '/api/admin/users/x/operator', { enabled: true }],
   ['POST', '/api/admin/users/x/password-reset'],
+  ['POST', '/api/admin/users/x/second-factor/reset'],
   ['POST', '/api/admin/users/x/delete', { confirmEmail: 'x@example.test' }],
   ['GET', '/api/admin/deletion-requests'],
   ['POST', '/api/admin/workspaces/x/delete', { confirmName: 'x' }],

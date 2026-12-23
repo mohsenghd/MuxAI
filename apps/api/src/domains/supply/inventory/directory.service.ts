@@ -9,6 +9,7 @@ import {
   type SupplyAccountState,
   type SupplyAccountSummary,
   type SupplyDirectoryPort,
+  type SupplyPoolSummary,
   type SupplySourcesResult,
   type SupplyType,
   type SupplyWorkspaceProfile,
@@ -33,7 +34,7 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
     private readonly agreements: AgreementsService,
     private readonly credentials: CredentialsService,
     private readonly lifecycle: LifecycleService,
-    private readonly pools: PoolsService,
+    private readonly poolsService: PoolsService,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
   ) {}
 
@@ -42,10 +43,11 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
     modelId: string;
     workspaceId: string;
     at: Date;
+    accountIds?: readonly string[];
   }): Promise<SupplySourcesResult> {
-    const { modelId } = input;
+    const { modelId, accountIds } = input;
     const [workspace, members] = await Promise.all([
-      this.pools.profile(input.workspaceId),
+      this.poolsService.profile(input.workspaceId),
       input.providerIds.length === 0
         ? []
         : this.work.db.supplyPoolMember.findMany({
@@ -57,6 +59,7 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
                 OR: [{ modelsRestricted: false }, { modelIds: { has: modelId } }],
               },
               account: {
+                ...(accountIds ? { id: { in: [...accountIds] } } : {}),
                 providerId: { in: [...input.providerIds] },
                 archivedAt: null,
                 OR: [{ modelsRestricted: false }, { supportedModelIds: { has: modelId } }],
@@ -125,13 +128,16 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
   }
 
   workspaceProfile(workspaceId: string): Promise<SupplyWorkspaceProfile> {
-    return this.pools.profile(workspaceId);
+    return this.poolsService.profile(workspaceId);
   }
 
   async capacityScopes(accountId: string): Promise<CapacityScopes | null> {
     const account = await this.work.db.supplyAccount.findUnique({
       where: { id: accountId },
-      include: { terms: termAt(this.work.now()) },
+      include: {
+        terms: termAt(this.work.now()),
+        memberships: { select: { pool: { select: { id: true, maxConcurrency: true } } } },
+      },
     });
     if (!account) return null;
     const groups = (await this.groupChains([account.agreementId]))(account.quotaGroupId);
@@ -141,8 +147,30 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
       quotaGroupIds: groups.map((group) => group.id),
       accountMaxConcurrency: account.maxConcurrency,
       groupMaxConcurrency: Object.fromEntries(groups.map((g) => [g.id, g.maxConcurrency])),
+      poolMaxConcurrency: Object.fromEntries(
+        account.memberships.map(({ pool }) => [pool.id, pool.maxConcurrency]),
+      ),
       termEndsAt: iso(account.terms[0]?.endsAt ?? null),
     };
+  }
+
+  async pools(poolIds?: readonly string[]): Promise<SupplyPoolSummary[]> {
+    const rows = await this.work.db.supplyPool.findMany({
+      where: poolIds ? { id: { in: [...poolIds] } } : { status: { not: 'ARCHIVED' } },
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        dedicatedWorkspaceId: true,
+        _count: { select: { members: true } },
+      },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map(({ _count, ...pool }) => ({ ...pool, memberCount: _count.members }));
+  }
+
+  async quotaGroupExists(quotaGroupId: string): Promise<boolean> {
+    return (await this.work.db.supplyQuotaGroup.count({ where: { id: quotaGroupId } })) > 0;
   }
 
   async accountSummaries(accountIds?: readonly string[]): Promise<SupplyAccountSummary[]> {
@@ -179,6 +207,15 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
         archivedAt: iso(row.archivedAt),
       };
     });
+  }
+
+  /** Archived accounts no longer count, but a credential that is still stored always does. */
+  async providerUsage(providerId: string): Promise<{ accounts: number; credentials: number }> {
+    const [accounts, credentials] = await Promise.all([
+      this.work.db.supplyAccount.count({ where: { providerId, archivedAt: null } }),
+      this.work.db.supplyCredential.count({ where: { providerId } }),
+    ]);
+    return { accounts, credentials };
   }
 
   /**

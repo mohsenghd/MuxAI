@@ -17,7 +17,10 @@ interface Policy {
 
 const MINUTE = 60_000;
 export const ATTEMPT_POLICIES = {
+  /** Applied by SignInLimiter; its "perSubject" counts networks, not attempts. */
   login: { windowMs: 15 * MINUTE, perIp: 50, perSubject: 10 },
+  /** Codes, after a correct password or in a session: only the owner or a password thief gets here. */
+  second_factor: { windowMs: 15 * MINUTE, perIp: 50, perSubject: 10 },
   password_change: { windowMs: 15 * MINUTE, perIp: 50, perSubject: 10 },
   password_reset_request: { windowMs: 60 * MINUTE, perIp: 20, perSubject: 5 },
   password_reset_confirm: { windowMs: 15 * MINUTE, perIp: 20, perSubject: 10 },
@@ -58,6 +61,17 @@ if count > 0 then redis.call('DECR', KEYS[1]) end
 return 1
 `;
 
+export function tooManyAttempts(waitMs: number): AppError {
+  return new AppError(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts', {
+    retryAfterSeconds: Math.ceil(waitMs / 1000),
+  });
+}
+
+export function unavailable(logger: Logger, error: unknown): AppError {
+  logger.error(`attempt limiter unavailable: ${error instanceof Error ? error.message : 'unknown error'}`);
+  return new AppError(503, 'SERVICE_UNAVAILABLE', 'Temporarily unavailable, try again later');
+}
+
 /**
  * The unit the per-IP limits count: an IPv4 address, or the /64 of an IPv6 address. One IPv6
  * customer owns at least a /64 and could otherwise use a new address for every attempt.
@@ -90,14 +104,9 @@ export class AttemptLimiter {
     try {
       waitMs = Number(await this.redis.eval(CONSUME, 2, ...this.keys(kind, ip, subject), perIp, perSubject, windowMs));
     } catch (error) {
-      this.logger.error(`attempt limiter unavailable: ${error instanceof Error ? error.message : 'unknown error'}`);
-      throw new AppError(503, 'SERVICE_UNAVAILABLE', 'Temporarily unavailable, try again later');
+      throw unavailable(this.logger, error);
     }
-    if (waitMs > 0) {
-      throw new AppError(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts', {
-        retryAfterSeconds: Math.ceil(waitMs / 1000),
-      });
-    }
+    if (waitMs > 0) throw tooManyAttempts(waitMs);
   }
 
   async succeed(kind: AttemptKind, ip: string, subject: string): Promise<void> {

@@ -55,6 +55,14 @@ ALTER TABLE supply_workspace_profiles DROP CONSTRAINT IF EXISTS supply_workspace
 ALTER TABLE supply_workspace_profiles ADD CONSTRAINT supply_workspace_profiles_mode
   CHECK (dedicated_mode IN ('DEDICATED_ONLY', 'DEDICATED_WITH_SHARED_FALLBACK', 'SHARED_ONLY'));
 
+-- Whole days before the end of a term; zero is the expiry itself.
+ALTER TABLE supply_inventory_settings DROP CONSTRAINT IF EXISTS supply_inventory_settings_valid;
+ALTER TABLE supply_inventory_settings ADD CONSTRAINT supply_inventory_settings_valid
+  CHECK (id = 'default' AND 0 < ALL (warning_days));
+ALTER TABLE supply_accounts DROP CONSTRAINT IF EXISTS supply_accounts_warning_days;
+ALTER TABLE supply_accounts ADD CONSTRAINT supply_accounts_warning_days
+  CHECK (0 < ALL (warning_days) AND (own_warning_days OR cardinality(warning_days) = 0));
+
 -- History: approvals, terms and lifecycle events are never changed or removed; an account and an
 -- agreement are archived or terminated, never deleted.
 CREATE OR REPLACE FUNCTION supply_inventory_reject_mutation() RETURNS trigger

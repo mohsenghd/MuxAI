@@ -11,6 +11,7 @@ import { assertCsrfToken, assertTrustedOrigin, isStateChanging } from '../../../
 import { ENV } from '../../../common/tokens.ts';
 import { ActivityService } from '../activity/activity.service.ts';
 import { ApiKeyVerifier } from '../api-keys/api-key-verifier.ts';
+import { SecondFactorService } from './second-factor.service.ts';
 import { SessionService } from './session.service.ts';
 
 @Injectable()
@@ -20,6 +21,7 @@ export class IdentityPrincipalResolver extends PrincipalResolver {
     private readonly apiKeys: ApiKeyVerifier,
     private readonly activity: ActivityService,
     private readonly prisma: PrismaService,
+    private readonly secondFactor: SecondFactorService,
     @Inject(ENV) private readonly env: Env,
   ) {
     super();
@@ -32,7 +34,7 @@ export class IdentityPrincipalResolver extends PrincipalResolver {
     if (!session) return null;
     if (isStateChanging(request)) {
       assertTrustedOrigin(request, this.env.WEB_ORIGIN);
-      assertCsrfToken(request, session.csrfSecret);
+      assertCsrfToken(request, (sent) => this.sessions.acceptsCsrf(session, sent));
     }
 
     const membership = session.activeWorkspaceId
@@ -53,6 +55,10 @@ export class IdentityPrincipalResolver extends PrincipalResolver {
     };
     this.activity.record(principal);
     return principal;
+  }
+
+  override hasProvenSecondFactor(principal: SessionPrincipal): Promise<boolean> {
+    return this.secondFactor.isProven(principal);
   }
 
   async resolveApiKey(request: FastifyRequest): Promise<ApiKeyPrincipal | null> {

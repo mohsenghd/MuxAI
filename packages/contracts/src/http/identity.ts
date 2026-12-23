@@ -14,6 +14,17 @@
 //   GET    /api/me/sessions                            -> SessionDto[] (live sessions only)
 //   POST   /api/me/sessions/:id/revoke                 -> {ok}
 //   POST   /api/me/sessions/revoke-others              -> { revoked: number }
+//   GET    /api/me/second-factor                       -> SecondFactorDto
+//   POST   /api/me/second-factor/enrolment             beginSecondFactorSchema -> SecondFactorEnrolmentDto
+//          Shows the secret once (QR code of `otpauthUrl` plus the text). Nothing changes until it is
+//          confirmed; starting again replaces it. 409 SECOND_FACTOR_ENABLED
+//   POST   /api/me/second-factor/confirm               secondFactorCodeRequestSchema -> RecoveryCodesDto
+//          Turns it on, ends the other sessions. 409 SECOND_FACTOR_NOT_STARTED (none, or over 30 min old)
+//   POST   /api/me/second-factor/verify                secondFactorCodeRequestSchema -> SecondFactorDto
+//          Proves the factor again for this session, see SECOND FACTOR below.
+//   POST   /api/me/second-factor/recovery-codes        secondFactorCodeRequestSchema -> RecoveryCodesDto
+//          Replaces all recovery codes.
+//   POST   /api/me/second-factor/disable               disableSecondFactorSchema -> SecondFactorDto
 //   POST   /api/me/delete                              deleteAccountRequestSchema -> {ok} (clears cookie)
 //          Irreversible. 409 LAST_ADMIN (details.workspaces: names) or LAST_OPERATOR.
 //   POST   /api/me/invitations/accept                  invitationTokenSchema -> MeResponse (workspace activated)
@@ -49,7 +60,9 @@
 //   GET    /api/workspaces/current/audit               auditQuerySchema, page of AuditEntryDto
 //
 // Notifications of the signed-in user in the active workspace. An operator also gets their platform
-// notifications (provider.low_balance, provider.unhealthy, provider.recovered; params: providerName),
+// notifications (billing.exchange_rate_expiring, billing.exchange_rate_expired; params: expiresAt,
+// absent when the rate was never dated; provider.low_balance, provider.unhealthy, provider.recovered; params: providerName;
+// supply.expiring: accountName, daysLeft, expiresAt; supply.expired: accountName, expiredAt),
 // with or without an active workspace. Everybody else without one: 403 NO_ACTIVE_WORKSPACE.
 //   GET    /api/notifications?unread=true              page of NotificationDto
 //   GET    /api/notifications/unread-count             -> { count: number }
@@ -79,6 +92,8 @@
 //   POST   /api/admin/users/:id/operator               toggleRequestSchema -> AdminUserDto
 //   POST   /api/admin/users/:id/delete                 confirmUserDeletionSchema -> {ok} (irreversible)
 //   POST   /api/admin/users/:id/password-reset         -> CreatedPasswordReset
+//   POST   /api/admin/users/:id/second-factor/reset    -> AdminUserDto. Removes another user's factor and
+//          ends their sessions. 409 SECOND_FACTOR_OWN (use disable), SECOND_FACTOR_NOT_ENABLED
 //   GET    /api/admin/activity                         activityQuerySchema -> PlatformActivityDto
 //   GET    /api/admin/audit                            adminAuditQuerySchema, page of AuditEntryDto
 //   GET    /api/admin/access-requests                  accessRequestsQuerySchema, page of AccessRequestDto
@@ -96,19 +111,32 @@
 // the person who gets it passes it on; the UI must not say "email sent". With MAIL_DRIVER=smtp both
 // are null, the link goes to the recipient only, and `mail` tells how the delivery went.
 //
+// SECOND FACTOR (TOTP, off by default, per user). When it is on:
+//   - Login without `code` and with the right password answers 401 SECOND_FACTOR_REQUIRED: ask for the
+//     code and send email, password and code again. A wrong or already used code: 401
+//     SECOND_FACTOR_INVALID. `code` is six digits from the app or a recovery code.
+//   - Sensitive operator actions (approve a supply agreement, store or link a supply credential, enable
+//     routing also in bulk, approve a payment, grant operator rights, issue a password reset, reset a
+//     second factor) need a proof not older than 15 minutes in this session; signing in counts. Without
+//     it: 403 SECOND_FACTOR_STEP_UP. Ask for a code, POST /api/me/second-factor/verify, repeat the action.
+//   - A code works once. Right after signing in, the user has to wait for the next one (up to 30 s).
+//   - Signed in, a wrong code is 403 SECOND_FACTOR_INVALID (not 401: the session is fine).
+//
 // Error codes
 //   400 VALIDATION_ERROR, EXPIRY_IN_PAST, OWNER_NOT_A_MEMBER,
 //       INVALID_INVITATION, INVALID_RESET_TOKEN (both: unknown, expired, used or revoked),
 //       CONFIRMATION_MISMATCH, JSON_TOO_DEEP
-//   401 UNAUTHENTICATED, INVALID_CREDENTIALS
+//   401 UNAUTHENTICATED, INVALID_CREDENTIALS, SECOND_FACTOR_REQUIRED, SECOND_FACTOR_INVALID (login)
 //   403 FORBIDDEN, ACCOUNT_SUSPENDED, CSRF_INVALID, ORIGIN_NOT_ALLOWED, NO_ACTIVE_WORKSPACE,
-//       WRONG_PASSWORD (current password), INVITATION_EMAIL_MISMATCH
+//       WRONG_PASSWORD (current password), INVITATION_EMAIL_MISMATCH, SECOND_FACTOR_INVALID,
+//       SECOND_FACTOR_STEP_UP
 //   404 NOT_FOUND
 //   409 ALREADY_MEMBER, INVITATION_OPEN, INVITATION_CLOSED, ACCOUNT_EXISTS, LAST_ADMIN,
 //       LAST_OPERATOR, API_KEY_NOT_ACTIVE, CUSTOMER_ALREADY_ONBOARDED, NOT_A_RESELLER,
 //       RESELLER_NESTING, RESELLER_HAS_CUSTOMERS, ALREADY_LINKED, USER_NOT_ACTIVE,
 //       DELETION_NOT_REQUESTED, CREDIT_REMAINING, CREDIT_CHANGED,
-//       WORKSPACE_DELETED, CONCURRENT_CHANGE (try again)
+//       WORKSPACE_DELETED, CONCURRENT_CHANGE (try again), SECOND_FACTOR_ENABLED,
+//       SECOND_FACTOR_NOT_ENABLED, SECOND_FACTOR_NOT_STARTED, SECOND_FACTOR_OWN
 //   410 LINK_EXPIRED (download link)
 //   429 TOO_MANY_ATTEMPTS (details.retryAfterSeconds)
 //   503 SERVICE_UNAVAILABLE
@@ -119,9 +147,14 @@ import { isoDateTime, localeSchema, modeSchema, pageQuerySchema } from './common
 import { workspaceRoleSchema } from '../principal.ts';
 import { nonNegativeMoneyStringSchema, usdAmountInputSchema } from '../money.ts';
 
+/** Six digits from the authenticator app, or a recovery code. */
+export const secondFactorCodeSchema = z.string().trim().min(6).max(40);
+
 export const loginRequestSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(1).max(256),
+  /** Only after 401 SECOND_FACTOR_REQUIRED. */
+  code: secondFactorCodeSchema.optional(),
 });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 
@@ -251,6 +284,36 @@ export const sessionDtoSchema = z.object({
   ip: z.string().nullable(),
 });
 export type SessionDto = z.infer<typeof sessionDtoSchema>;
+
+export const secondFactorDtoSchema = z.object({
+  enabled: z.boolean(),
+  enabledAt: isoDateTime.nullable(),
+  recoveryCodesLeft: z.number().int(),
+  /** Sensitive actions work until then without another code; null = a code is needed first. */
+  provenUntil: isoDateTime.nullable(),
+});
+export type SecondFactorDto = z.infer<typeof secondFactorDtoSchema>;
+/** The password: a stolen session must not be able to lock its owner out. */
+export const beginSecondFactorSchema = z.object({ password: z.string().min(1).max(256) });
+export type BeginSecondFactor = z.infer<typeof beginSecondFactorSchema>;
+export const secondFactorEnrolmentDtoSchema = z.object({
+  /** Base32, for typing it in. Returned once; never store or log it. */
+  secret: z.string(),
+  /** Content of the QR code. Draw it in the browser; never send it to a service. */
+  otpauthUrl: z.string(),
+  expiresAt: isoDateTime,
+});
+export type SecondFactorEnrolmentDto = z.infer<typeof secondFactorEnrolmentDtoSchema>;
+export const secondFactorCodeRequestSchema = z.object({ code: secondFactorCodeSchema });
+export type SecondFactorCodeRequest = z.infer<typeof secondFactorCodeRequestSchema>;
+export const disableSecondFactorSchema = z.object({
+  password: z.string().min(1).max(256),
+  code: secondFactorCodeSchema,
+});
+export type DisableSecondFactor = z.infer<typeof disableSecondFactorSchema>;
+/** Returned exactly once: the user has to save them. Each works once. */
+export const recoveryCodesDtoSchema = z.object({ recoveryCodes: z.array(z.string()) });
+export type RecoveryCodesDto = z.infer<typeof recoveryCodesDtoSchema>;
 
 // ---------- Workspace and members ----------
 export const workspaceDtoSchema = z.object({
@@ -492,6 +555,7 @@ export const adminUserDtoSchema = z.object({
   name: z.string(),
   status: memberStatusSchema,
   isPlatformOperator: z.boolean(),
+  secondFactorEnabled: z.boolean().default(false),
   createdAt: isoDateTime,
   memberships: z.array(
     z.object({

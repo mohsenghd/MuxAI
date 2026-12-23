@@ -210,6 +210,8 @@ export class DeletionService {
       });
       await tx.session.deleteMany({ where: { userId } });
       await tx.passwordResetToken.deleteMany({ where: { userId } });
+      await tx.secondFactor.deleteMany({ where: { userId } });
+      await tx.recoveryCode.deleteMany({ where: { userId } });
       await tx.notification.deleteMany({ where: { userId } });
       await tx.invitation.deleteMany({ where: { OR: [{ email: user.email }, { acceptedByUserId: userId }] } });
       await tx.devMail.deleteMany({ where: { OR: [{ recipient: user.email }, { triggeredByUserId: userId }] } });

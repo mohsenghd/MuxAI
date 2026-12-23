@@ -5,8 +5,11 @@ import { SUPPLY_DIRECTORY_PORT } from '@muxai/contracts';
 import { SupplyExpiryJob } from '../jobs/inventory/expiry.job.ts';
 import { AccountsService } from './accounts.service.ts';
 import { AgreementsService } from './agreements.service.ts';
+import { BulkService } from './bulk.service.ts';
 import { CredentialsService } from './credentials.service.ts';
 import { SupplyDirectoryService } from './directory.service.ts';
+import { ExpiryService } from './expiry.service.ts';
+import { ImportService } from './import.service.ts';
 import {
   SuppliersController,
   SupplyAccountsController,
@@ -14,10 +17,12 @@ import {
   SupplyPlansController,
   SupplyPoolsController,
   SupplyQuotaGroupsController,
+  SupplyRenewalsController,
   SupplyWorkspaceProfilesController,
 } from './inventory.controller.ts';
 import { LifecycleService } from './lifecycle.service.ts';
 import { PoolsService } from './pools.service.ts';
+import { RenewalsService } from './renewals.service.ts';
 import { SuppliersService } from './suppliers.service.ts';
 import { InventoryWork } from './support.ts';
 import { TermsService } from './terms.service.ts';
@@ -31,6 +36,7 @@ import { TermsService } from './terms.service.ts';
     SupplyAccountsController,
     SupplyPoolsController,
     SupplyQuotaGroupsController,
+    SupplyRenewalsController,
     SupplyWorkspaceProfilesController,
   ],
   providers: [
@@ -42,6 +48,10 @@ import { TermsService } from './terms.service.ts';
     AccountsService,
     TermsService,
     PoolsService,
+    ExpiryService,
+    RenewalsService,
+    BulkService,
+    ImportService,
     SupplyExpiryJob,
     SupplyDirectoryService,
     { provide: SUPPLY_DIRECTORY_PORT, useExisting: SupplyDirectoryService },

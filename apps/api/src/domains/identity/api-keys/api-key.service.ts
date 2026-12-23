@@ -72,6 +72,7 @@ export class ApiKeyService {
           workspaceId,
           keyId: generated.keyId,
           verifier: generated.verifier,
+          pepperId: generated.pepperId,
           displayPrefix: generated.displayPrefix,
           name: input.name,
           expiresAt,
@@ -153,6 +154,7 @@ export class ApiKeyService {
         data: {
           keyId: generated.keyId,
           verifier: generated.verifier,
+          pepperId: generated.pepperId,
           displayPrefix: generated.displayPrefix,
           rotatedAt: now,
         },

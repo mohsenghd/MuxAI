@@ -10,6 +10,7 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
 import {
   agreementQuerySchema,
@@ -40,8 +41,26 @@ import {
   updateSupplyAccountSchema,
   updateSupplyPlanSchema,
   updateSupplyPoolSchema,
+  createSupplyRenewalSchema,
+  setInventorySettingsSchema,
+  supplyBulkSchema,
+  supplyImportSchema,
+  supplyRenewalHistoryQuerySchema,
+  supplyRenewalQuerySchema,
 } from '@muxai/contracts';
+import type { FastifyReply } from 'fastify';
 import type {
+  CreateSupplyRenewal,
+  SetInventorySettings,
+  SupplyBulk,
+  SupplyBulkResultDto,
+  SupplyImport,
+  SupplyImportResultDto,
+  SupplyInventorySettingsDto,
+  SupplyRenewalDto,
+  SupplyRenewalHistoryQuery,
+  SupplyRenewalQuery,
+  SupplyRenewalSummaryDto,
   AgreementQuery,
   ApiData,
   ApiPage,
@@ -88,12 +107,21 @@ import type {
   UpdateSupplyPlan,
   UpdateSupplyPool,
 } from '@muxai/contracts';
-import { CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import {
+  CurrentPrincipal,
+  RequireOperator,
+  RequireSecondFactor,
+} from '../../../common/auth/decorators.ts';
+import { sendFile } from '../../../common/downloads/send-file.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { AccountsService } from './accounts.service.ts';
 import { AgreementsService } from './agreements.service.ts';
+import { BulkService } from './bulk.service.ts';
 import { CredentialsService } from './credentials.service.ts';
+import { ExpiryService } from './expiry.service.ts';
+import { ImportService } from './import.service.ts';
 import { PoolsService } from './pools.service.ts';
+import { RenewalsService } from './renewals.service.ts';
 import { SuppliersService } from './suppliers.service.ts';
 import { TermsService } from './terms.service.ts';
 
@@ -213,6 +241,7 @@ export class SupplyAgreementsController {
     return { data: await this.agreements.submit(principal, id) };
   }
 
+  @RequireSecondFactor()
   @Post(':id/approve')
   @HttpCode(200)
   async approve(
@@ -252,6 +281,8 @@ export class SupplyAccountsController {
     private readonly accounts: AccountsService,
     private readonly terms: TermsService,
     private readonly credentials: CredentialsService,
+    private readonly bulk: BulkService,
+    private readonly files: ImportService,
   ) {}
 
   @Get()
@@ -269,6 +300,40 @@ export class SupplyAccountsController {
     return { data: await this.accounts.create(principal, input) };
   }
 
+  @RequireSecondFactor(
+    (body) => (body as { action?: unknown } | undefined)?.action === 'enable_routing',
+  )
+  @Post('bulk')
+  @HttpCode(200)
+  async runBulk(
+    @CurrentPrincipal() principal: Principal,
+    @Body(new ZodPipe(supplyBulkSchema)) input: SupplyBulk,
+  ): Promise<ApiData<SupplyBulkResultDto>> {
+    return { data: await this.bulk.run(principal, input) };
+  }
+
+  @Post('import')
+  @HttpCode(200)
+  async import(
+    @CurrentPrincipal() principal: Principal,
+    @Body(new ZodPipe(supplyImportSchema)) input: SupplyImport,
+  ): Promise<ApiData<SupplyImportResultDto>> {
+    return { data: await this.files.run(principal, input) };
+  }
+
+  @Get('export')
+  async export(
+    @CurrentPrincipal() principal: Principal,
+    @Query(new ZodPipe(supplyAccountQuerySchema)) query: SupplyAccountQuery,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    void sendFile(reply, {
+      body: await this.files.export(principal, query),
+      fileName: 'supply-accounts.csv',
+      contentType: 'text/csv; charset=utf-8',
+    });
+  }
+
   @Get(':id')
   async get(@Param('id') id: string): Promise<ApiData<SupplyAccountDto>> {
     return { data: await this.accounts.get(id) };
@@ -283,6 +348,8 @@ export class SupplyAccountsController {
     return { data: await this.accounts.update(principal, id, input) };
   }
 
+  // Switching off has to work at once.
+  @RequireSecondFactor((body) => (body as { enabled?: unknown } | undefined)?.enabled !== false)
   @Post(':id/routing')
   @HttpCode(200)
   async setRouting(
@@ -353,11 +420,21 @@ export class SupplyAccountsController {
     return { data: await this.terms.create(principal, id, input) };
   }
 
+  @Post(':id/renewals')
+  async renew(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Body(new ZodPipe(createSupplyRenewalSchema)) input: CreateSupplyRenewal,
+  ): Promise<ApiData<SupplyTermDto>> {
+    return { data: await this.terms.renew(principal, id, input) };
+  }
+
   @Get(':id/credential')
   async credential(@Param('id') id: string): Promise<ApiData<SupplyCredentialDto | null>> {
     return { data: await this.credentials.read(id) };
   }
 
+  @RequireSecondFactor()
   @Put(':id/credential')
   async setCredential(
     @CurrentPrincipal() principal: Principal,
@@ -367,6 +444,7 @@ export class SupplyAccountsController {
     return { data: await this.credentials.set(principal, id, input) };
   }
 
+  @RequireSecondFactor()
   @Post(':id/credential/link')
   @HttpCode(200)
   async linkCredential(
@@ -374,7 +452,7 @@ export class SupplyAccountsController {
     @Param('id') id: string,
     @Body(new ZodPipe(linkSupplyCredentialSchema)) input: LinkSupplyCredential,
   ): Promise<ApiData<SupplyCredentialDto>> {
-    return { data: await this.credentials.link(principal, id, input.credentialId) };
+    return { data: await this.credentials.link(principal, id, input) };
   }
 
   @Delete(':id/credential')
@@ -506,5 +584,49 @@ export class SupplyWorkspaceProfilesController {
     @Body(new ZodPipe(setWorkspaceProfileSchema)) input: SetWorkspaceProfile,
   ): Promise<ApiData<SupplyWorkspaceProfileDto>> {
     return { data: await this.pools.setProfile(principal, workspaceId, input) };
+  }
+}
+
+/** Upcoming and recorded renewals. Nothing here buys or renews at a supplier. */
+@RequireOperator()
+@Controller('api/admin/supply/renewals')
+export class SupplyRenewalsController {
+  constructor(
+    private readonly renewals: RenewalsService,
+    private readonly expiry: ExpiryService,
+  ) {}
+
+  @Get('upcoming')
+  upcoming(
+    @Query(new ZodPipe(supplyRenewalQuerySchema)) query: SupplyRenewalQuery,
+  ): Promise<ApiPage<SupplyRenewalDto>> {
+    return this.renewals.upcoming(query);
+  }
+
+  @Get('summary')
+  async summary(
+    @Query(new ZodPipe(supplyRenewalQuerySchema)) query: SupplyRenewalQuery,
+  ): Promise<ApiData<SupplyRenewalSummaryDto>> {
+    return { data: await this.renewals.summary(query) };
+  }
+
+  @Get('history')
+  history(
+    @Query(new ZodPipe(supplyRenewalHistoryQuerySchema)) query: SupplyRenewalHistoryQuery,
+  ): Promise<ApiPage<SupplyTermDto>> {
+    return this.renewals.history(query);
+  }
+
+  @Get('settings')
+  async settings(): Promise<ApiData<SupplyInventorySettingsDto>> {
+    return { data: await this.expiry.settings() };
+  }
+
+  @Put('settings')
+  async setSettings(
+    @CurrentPrincipal() principal: Principal,
+    @Body(new ZodPipe(setInventorySettingsSchema)) input: SetInventorySettings,
+  ): Promise<ApiData<SupplyInventorySettingsDto>> {
+    return { data: await this.expiry.setSettings(principal, input) };
   }
 }

@@ -1,10 +1,10 @@
-// Moves agreements and accounts whose period has ended to EXPIRED. Routing does not wait for it:
+// Expiry warnings, and agreements and accounts whose period has ended. Routing does not wait for it:
 // the agreement gate and the current term are checked on every attempt.
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { JOB_REGISTRY, type JobRegistry } from '@muxai/contracts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../../common/tokens.ts';
 import { AgreementsService } from '../../inventory/agreements.service.ts';
-import { LifecycleService } from '../../inventory/lifecycle.service.ts';
+import { ExpiryService } from '../../inventory/expiry.service.ts';
 
 export const SUPPLY_EXPIRY_JOB = 'supply.inventory.expiry';
 
@@ -14,7 +14,7 @@ export class SupplyExpiryJob implements OnModuleInit {
 
   constructor(
     private readonly agreements: AgreementsService,
-    private readonly lifecycle: LifecycleService,
+    private readonly expiry: ExpiryService,
     @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
     @Inject(PROCESS_ROLE) private readonly role: ProcessRole,
   ) {}
@@ -28,10 +28,10 @@ export class SupplyExpiryJob implements OnModuleInit {
   async run(): Promise<{ agreements: number; accounts: number }> {
     const result = {
       agreements: await this.agreements.expireDue(),
-      accounts: await this.lifecycle.expireDue(),
+      accounts: await this.expiry.run(),
     };
     if (result.agreements + result.accounts > 0)
-      this.logger.log(JSON.stringify({ msg: 'supply expired', ...result }));
+      this.logger.log(JSON.stringify({ msg: 'supply expiry', ...result }));
     return result;
   }
 }

@@ -6,12 +6,15 @@ import {
   AppError,
   CREDENTIAL_VAULT_PORT,
   type CredentialVaultPort,
+  type LinkSupplyCredential,
   type Principal,
   type SetSupplyCredential,
   type SupplyCredentialDto,
 } from '@muxai/contracts';
 import type { SupplyAccount, SupplyCredential } from '@muxai/database';
+import { looksLikeBrowserSession } from './secrets.ts';
 import { LifecycleService, lockAccount } from './lifecycle.service.ts';
+import { assertOrigin, lockProviders } from './provider-origin.ts';
 import {
   InventoryWork,
   operatorId,
@@ -55,7 +58,7 @@ export class CredentialsService {
   async set(
     principal: Principal,
     accountId: string,
-    { credential, replaceShared }: SetSupplyCredential,
+    { credential, replaceShared, expectedOrigin }: SetSupplyCredential,
   ): Promise<SupplyCredentialDto> {
     const { kind } = credential;
     const fields: Record<string, string> = { ...credential.fields };
@@ -72,6 +75,8 @@ export class CredentialsService {
         throw AppError.conflict('CREDENTIAL_SHARED', 'Other accounts use this credential too.', {
           accounts: others,
         });
+      const origins = await lockProviders(work.tx, [account.providerId]);
+      assertOrigin(expectedOrigin, origins.get(account.providerId) ?? null);
       const id = account.credentialId ?? randomUUID();
       const data = {
         kind,
@@ -105,7 +110,7 @@ export class CredentialsService {
   async link(
     principal: Principal,
     accountId: string,
-    credentialId: string,
+    { credentialId, expectedOrigin }: LinkSupplyCredential,
   ): Promise<SupplyCredentialDto> {
     const userId = operatorId(principal);
     return this.work.run(principal, async (work) => {
@@ -117,6 +122,8 @@ export class CredentialsService {
           'CREDENTIAL_NOT_SHAREABLE',
           'A credential is shared only within one agreement and one connection.',
         );
+      const origins = await lockProviders(work.tx, [account.providerId]);
+      assertOrigin(expectedOrigin, origins.get(account.providerId) ?? null);
       if (account.credentialId !== credentialId) await this.detach(work.tx, account);
       await work.note('supply.credential.linked', 'supply_account', accountId, {
         reference: credentialId,
@@ -200,16 +207,10 @@ function lastFour(fields: Record<string, string>): string | null {
   return value !== undefined && value.length >= 12 ? value.slice(-4) : null;
 }
 
-const BROWSER_SESSION = [
-  /(^|\s)(set-)?cookie\s*:/i,
-  /(^|[;\s])[\w.-]*(session|sess|sid|csrf|xsrf)[\w.-]*=[^\s=]/i,
-  /^[\w.-]+=[^;]+;\s*[\w.-]+=/,
-];
-
 /** The kinds already exclude it; this catches a browser session pasted into a key field. */
 function assertProgrammatic(fields: Record<string, string>): void {
   for (const [field, value] of Object.entries(fields))
-    if (BROWSER_SESSION.some((pattern) => pattern.test(value)))
+    if (looksLikeBrowserSession(value))
       throw AppError.badRequest(
         'CREDENTIAL_NOT_PROGRAMMATIC',
         'This looks like a browser session. Only credentials the supplier documents for programs are stored.',

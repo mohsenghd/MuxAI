@@ -13,6 +13,7 @@ import {
   SUPPLY_DIRECTORY_PORT,
 } from '@muxai/contracts';
 import { AccountsService } from '../../../src/domains/supply/inventory/accounts.service.ts';
+import { RenewalsService } from '../../../src/domains/supply/inventory/renewals.service.ts';
 import { TermsService } from '../../../src/domains/supply/inventory/terms.service.ts';
 import {
   createUser,
@@ -35,7 +36,9 @@ export interface Refusal {
 
 export interface Inventory {
   t: TestApp;
-  operator: SessionClient;
+  readonly operator: SessionClient;
+  /** Moves the clock and signs in again: sessions end with time, too. */
+  advance: (ms: number) => Promise<void>;
   actor: Actor;
   directory: SupplyDirectoryPort;
   /** What the other areas answer; tests change it. */
@@ -51,10 +54,11 @@ export interface Inventory {
   fails: (status: number, method: Method, path: string, body?: object) => Promise<Refusal>;
 }
 
-export async function startInventory(): Promise<Inventory> {
+/** `realCosts`: the economics area records the expenses instead of the fake. */
+export async function startInventory({ realCosts = false } = {}): Promise<Inventory> {
   const t = await startTestApp();
   const actor = await createUser(t, { isPlatformOperator: true });
-  const operator = await login(t, actor);
+  let operator = await login(t, actor);
   const others: Inventory['others'] = {
     held: 0,
     validation: { ok: true },
@@ -75,15 +79,20 @@ export async function startInventory(): Promise<Inventory> {
       fetchQuota: () => Promise.resolve({ supported: false, reason: 'no report' }),
     },
   });
-  Object.assign(t.app.get(TermsService), {
+  const fakeCosts = {
     costs: {
+      termLandedCosts: (ids: string[]) =>
+        Promise.resolve(new Map(ids.map((id) => [id, usdDecimalToNano('30')]))),
       recordTermExpenses: (input: RecordTermExpensesInput) => {
         if (others.failExpenses) return Promise.reject(new Error('expenses unavailable'));
         others.expenses.push(input);
         return Promise.resolve({ expenseIds: [], landedCost: usdDecimalToNano('30') });
       },
     },
-  });
+  };
+  if (!realCosts)
+    for (const service of [AccountsService, TermsService, RenewalsService])
+      Object.assign(t.app.get<object>(service), fakeCosts);
   const call = async (status: number[], method: Method, path: string, body?: object) => {
     const res = await operator.request(method, `${BASE}${path}`, body);
     expect(status, `${method} ${path}: ${res.body}`).toContain(res.statusCode);
@@ -91,7 +100,13 @@ export async function startInventory(): Promise<Inventory> {
   };
   return {
     t,
-    operator,
+    get operator() {
+      return operator;
+    },
+    advance: async (ms) => {
+      t.clock.advance(ms);
+      operator = await login(t, actor);
+    },
     actor,
     directory: t.app.get<SupplyDirectoryPort>(SUPPLY_DIRECTORY_PORT),
     others,

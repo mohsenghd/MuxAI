@@ -43,6 +43,16 @@ export const RequireReseller = () =>
 export const WorkspaceOptional = () =>
   SetMetadata(ACCESS_KEY, { kind: 'session', workspaceOptional: true } satisfies AccessRule);
 
+export const SECOND_FACTOR_KEY = 'muxai:second-factor';
+/** Decides from the raw request body, before validation; when in doubt it returns true. */
+export type SecondFactorRule = (body: unknown) => boolean;
+/**
+ * For a user with a second factor the route needs a recent proof of it in this session
+ * (403 SECOND_FACTOR_STEP_UP). Users without one are not affected. `when` limits it to some bodies.
+ */
+export const RequireSecondFactor = (when: SecondFactorRule = () => true) =>
+  SetMetadata(SECOND_FACTOR_KEY, when);
+
 export interface RequestWithPrincipal {
   principal?: Principal;
 }

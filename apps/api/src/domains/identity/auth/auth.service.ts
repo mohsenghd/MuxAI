@@ -4,10 +4,11 @@ import { AppError, type LoginRequest, type MembershipDto, type MeResponse, type 
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { ENV } from '../../../common/tokens.ts';
 import { AuditService } from '../audit/audit.service.ts';
-import { AttemptLimiter } from './attempt-limiter.ts';
 import type { ClientInfo } from './client-info.ts';
 import { PasswordService } from './password.service.ts';
+import { SecondFactorService } from './second-factor.service.ts';
 import { SessionService } from './session.service.ts';
+import { SignInLimiter } from './sign-in-limiter.ts';
 
 @Injectable()
 export class AuthService {
@@ -15,7 +16,8 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
     private readonly sessions: SessionService,
-    private readonly limiter: AttemptLimiter,
+    private readonly limiter: SignInLimiter,
+    private readonly secondFactor: SecondFactorService,
     private readonly audit: AuditService,
     @Inject(ENV) private readonly env: Env,
   ) {}
@@ -25,7 +27,7 @@ export class AuthService {
     client: ClientInfo,
     previousToken: string | undefined,
   ): Promise<{ token: string; me: MeResponse }> {
-    await this.limiter.consume('login', client.ip, input.email);
+    await this.limiter.attempt(client.ip, input.email);
 
     const user = await this.prisma.client.user.findUnique({ where: { email: input.email } });
     const valid = await this.passwords.verify(user?.passwordHash ?? null, input.password);
@@ -38,10 +40,11 @@ export class AuthService {
       await this.recordFailure(user.id, 'account_suspended');
       throw new AppError(403, 'ACCOUNT_SUSPENDED', 'This account is suspended');
     }
-    await this.limiter.succeed('login', client.ip, input.email);
+    await this.limiter.succeed(client.ip, input.email);
+    const secondFactor = await this.secondFactor.checkSignIn(user.id, input.code, client);
 
     if (previousToken) await this.sessions.revokeByToken(previousToken, 'replaced');
-    return this.openSession(user.id, client);
+    return this.openSession(user.id, client, undefined, secondFactor);
   }
 
   /** Create a session for a user whose identity was just proven (password or invitation token). */
@@ -49,6 +52,7 @@ export class AuthService {
     userId: string,
     client: ClientInfo,
     preferredWorkspaceId?: string,
+    secondFactor = false,
   ): Promise<{ token: string; me: MeResponse }> {
     const user = await this.prisma.client.user.findUniqueOrThrow({ where: { id: userId } });
     const memberships = await this.listMemberships(userId);
@@ -57,7 +61,7 @@ export class AuthService {
     const activeWorkspaceId = preferred?.workspaceId ?? null;
 
     const { token, session } = await this.prisma.client.$transaction(async (tx) => {
-      const created = await this.sessions.create(tx, { userId, activeWorkspaceId, ...client });
+      const created = await this.sessions.create(tx, { userId, activeWorkspaceId, secondFactor, ...client });
       await this.audit.recordIn(
         tx,
         {
@@ -73,7 +77,7 @@ export class AuthService {
     });
     return {
       token,
-      me: this.toMe(user, memberships, session.activeWorkspaceId, session.csrfSecret),
+      me: this.toMe(user, memberships, session.activeWorkspaceId, session.id),
     };
   }
 
@@ -97,7 +101,7 @@ export class AuthService {
     });
     if (!session) throw AppError.unauthenticated();
     const memberships = await this.listMemberships(principal.userId);
-    return this.toMe(session.user, memberships, session.activeWorkspaceId, session.csrfSecret);
+    return this.toMe(session.user, memberships, session.activeWorkspaceId, session.id);
   }
 
   /** 404 for unknown, foreign and suspended workspaces alike. */
@@ -106,9 +110,25 @@ export class AuthService {
     if (!memberships.some((m) => m.workspaceId === workspaceId && m.status === 'ACTIVE')) {
       throw AppError.notFound('Workspace not found');
     }
-    await this.prisma.client.session.updateMany({
-      where: { id: principal.sessionId, revokedAt: null },
-      data: { activeWorkspaceId: workspaceId },
+    await this.prisma.client.$transaction(async (tx) => {
+      const { count } = await tx.session.updateMany({
+        where: {
+          id: principal.sessionId,
+          revokedAt: null,
+          OR: [{ activeWorkspaceId: null }, { activeWorkspaceId: { not: workspaceId } }],
+        },
+        data: { activeWorkspaceId: workspaceId },
+      });
+      if (count === 0) return;
+      // Without a workspace, because the entry names two: neither admin learns about the other one.
+      await this.audit.recordIn(tx, {
+        principal,
+        workspaceId: null,
+        action: 'auth.workspace_switched',
+        targetType: 'workspace',
+        targetId: workspaceId,
+        metadata: { from: principal.workspaceId || null },
+      });
     });
     return this.me(principal);
   }
@@ -143,7 +163,7 @@ export class AuthService {
     user: { id: string; email: string; name: string; locale: 'fa' | 'en'; isPlatformOperator: boolean },
     memberships: MembershipDto[],
     activeWorkspaceId: string | null,
-    csrfToken: string,
+    sessionId: string,
   ): MeResponse {
     const usable = memberships.some((m) => m.workspaceId === activeWorkspaceId && m.status === 'ACTIVE');
     return {
@@ -156,7 +176,7 @@ export class AuthService {
       },
       memberships,
       activeWorkspaceId: usable ? activeWorkspaceId : null,
-      csrfToken,
+      csrfToken: this.sessions.csrfToken(sessionId),
       mode: this.env.MUXAI_MODE,
     };
   }

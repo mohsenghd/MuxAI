@@ -75,54 +75,10 @@ export class LifecycleService {
     });
     return { changed: true, from };
   }
-
-  /** Job: every account whose paid terms have all ended. */
-  async expireDue(): Promise<number> {
-    const now = this.work.now();
-    const due = await this.work.db.supplyAccount.findMany({
-      where: {
-        state: { in: [...EXPIRABLE] },
-        terms: { some: {}, every: { endsAt: { lte: now } } },
-      },
-      select: { id: true },
-    });
-    let expired = 0;
-    for (const { id } of due) {
-      await this.work.run(null, async (work) => {
-        await lockAccount(work.tx, id);
-        // A renewal may have been recorded since the query.
-        const last = await work.tx.supplyTerm.findFirst({
-          where: { accountId: id },
-          orderBy: { endsAt: 'desc' },
-        });
-        if (!last || last.endsAt > now) return;
-        const { changed } = await this.apply(
-          work,
-          id,
-          'EXPIRED',
-          {
-            kind: 'expiry',
-            actorUserId: null,
-            reason: 'term_ended',
-            metadata: { termId: last.id },
-          },
-          EXPIRABLE,
-        );
-        if (!changed) return;
-        expired += 1;
-        work.publish({
-          type: 'supply.expired',
-          accountId: id,
-          termId: last.id,
-          expiredAt: last.endsAt.toISOString(),
-        });
-      });
-    }
-    return expired;
-  }
 }
 
-const EXPIRABLE = [
+/** States a term's end turns into EXPIRED; the others need a person. */
+export const EXPIRABLE = [
   'PENDING_VERIFICATION',
   'READY',
   'ACTIVE',

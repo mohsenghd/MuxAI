@@ -1,4 +1,4 @@
-import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import type { Env } from '@muxai/config';
 import { createPrismaClient, type PrismaClient } from '@muxai/database';
 import { ENV } from './tokens.ts';
@@ -8,14 +8,18 @@ import { ENV } from './tokens.ts';
  * `prisma.client.$transaction(...)` / `$queryRaw` for row locks and balance updates.
  */
 @Injectable()
-export class PrismaService implements OnModuleDestroy {
+export class PrismaService implements OnApplicationShutdown {
   readonly client: PrismaClient;
 
   constructor(@Inject(ENV) env: Env) {
     this.client = createPrismaClient({ connectionString: env.DATABASE_URL });
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /**
+   * The last phase of a shutdown. While jobs, event handlers and requests still finish they need the
+   * database, and a query that waits for a pool being closed never settles.
+   */
+  async onApplicationShutdown(): Promise<void> {
     await this.client.$disconnect();
   }
 }

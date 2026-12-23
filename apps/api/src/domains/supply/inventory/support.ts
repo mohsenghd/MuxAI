@@ -1,5 +1,5 @@
 // Shared helpers of the supply inventory.
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   AppError,
   AUDIT_PORT,
@@ -16,6 +16,7 @@ import {
   type ReasonCode,
 } from '@muxai/contracts';
 import { Prisma } from '@muxai/database';
+import { describeError } from '../../../common/logging/redact.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 
 export type Tx = Prisma.TransactionClient;
@@ -74,7 +75,7 @@ export class InventoryWork {
         }),
       );
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+      if (isUniqueViolation(error))
         throw AppError.conflict('NAME_TAKEN', 'This name is already in use.');
       throw error;
     }
@@ -134,6 +135,25 @@ export function requirePort<T>(port: T | undefined, name: string): T {
       },
     );
   return port;
+}
+
+export function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
+const logger = new Logger('SupplyInventory');
+
+/** One row of a bulk operation or import: a refusal is reported by its reason. */
+export function rowFailure(error: unknown): { code: string; field?: string } {
+  if (!(error instanceof AppError)) {
+    logger.error(`row failed: ${describeError(error)}`);
+    return { code: 'INTERNAL_ERROR' };
+  }
+  const { reason, field } = (error.details ?? {}) as { reason?: ReasonCode; field?: unknown };
+  return {
+    code: error.code === 'SUPPLY_ACTION_REFUSED' && reason ? reason.code : error.code,
+    ...(typeof field === 'string' ? { field } : {}),
+  };
 }
 
 export const iso = (value: Date | null): string | null => value?.toISOString() ?? null;

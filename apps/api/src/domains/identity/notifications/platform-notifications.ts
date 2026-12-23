@@ -1,5 +1,12 @@
-import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
-import { CLOCK, EVENT_BUS, type Clock, type EventBus } from '@muxai/contracts';
+import { Inject, Injectable, Optional, type OnModuleInit } from '@nestjs/common';
+import {
+  CLOCK,
+  EVENT_BUS,
+  SUPPLY_DIRECTORY_PORT,
+  type Clock,
+  type EventBus,
+  type SupplyDirectoryPort,
+} from '@muxai/contracts';
 import type { Prisma } from '@muxai/database';
 import { toSafeJson } from '../../../common/logging/redact.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
@@ -11,8 +18,8 @@ interface ProviderEvent {
 }
 
 /**
- * Tells every active operator about a provider that ran low, failed or recovered. The rows have no
- * workspace; NotificationController shows them only while the user is an operator.
+ * Tells every active operator about a provider that ran low, failed or recovered, about supplier
+ * subscriptions that end soon or have ended, and about an exchange rate that expires. The rows have no workspace; NotificationController shows them only while the user is an operator.
  */
 @Injectable()
 export class PlatformNotifications implements OnModuleInit {
@@ -20,20 +27,58 @@ export class PlatformNotifications implements OnModuleInit {
     private readonly prisma: PrismaService,
     @Inject(EVENT_BUS) private readonly events: EventBus,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Optional() @Inject(SUPPLY_DIRECTORY_PORT) private readonly supply?: SupplyDirectoryPort,
   ) {}
 
   onModuleInit(): void {
-    this.events.subscribe('provider.low_balance', (e) => this.notifyOperators('provider.low_balance', e));
+    this.events.subscribe('provider.low_balance', (e) => this.notifyProvider('provider.low_balance', e));
     this.events.subscribe('provider.health_changed', (e) =>
-      this.notifyOperators(e.healthy ? 'provider.recovered' : 'provider.unhealthy', e),
+      this.notifyProvider(e.healthy ? 'provider.recovered' : 'provider.unhealthy', e),
     );
+    // Announced once per term and threshold by the supply inventory.
+    this.events.subscribe('supply.expiring', async ({ accountId, termId, daysLeft, expiresAt }) =>
+      this.notifyOperators('supply.expiring', `${termId}:${daysLeft}`, {
+        accountName: await this.accountName(accountId),
+        daysLeft,
+        expiresAt,
+      }),
+    );
+    this.events.subscribe('supply.expired', async ({ accountId, termId, expiredAt }) =>
+      this.notifyOperators('supply.expired', termId, {
+        accountName: await this.accountName(accountId),
+        expiredAt,
+      }),
+    );
+    // Repeated by the billing job until the operator confirms or changes the rate.
+    this.events.subscribe('billing.exchange_rate_expiring', ({ expiresAt, expired }) =>
+      this.notifyOperators(
+        expired ? 'billing.exchange_rate_expired' : 'billing.exchange_rate_expiring',
+        expiresAt ?? 'undated',
+        expiresAt === null ? {} : { expiresAt },
+      ),
+    );
+  }
+
+  private notifyProvider(kind: string, event: ProviderEvent): Promise<void> {
+    return this.notifyOperators(kind, `${event.providerId}:${event.occurredAt}`, {
+      providerName: event.providerName,
+    });
+  }
+
+  private async accountName(accountId: string): Promise<string> {
+    const [account] = (await this.supply?.accountSummaries([accountId])) ?? [];
+    return account?.displayName ?? accountId;
   }
 
   /**
    * One row per operator and episode. A low balance is announced again about every minute while it
    * lasts; the partial unique (user, dedupeKey) index drops the repeats, whichever process sends them.
    */
-  private async notifyOperators(kind: string, event: ProviderEvent): Promise<void> {
+  private async notifyOperators(
+    kind: string,
+    episode: string,
+    params: Record<string, string | number>,
+  ): Promise<void> {
     const operators = await this.prisma.client.user.findMany({
       where: { isPlatformOperator: true, status: 'ACTIVE' },
       select: { id: true },
@@ -44,8 +89,8 @@ export class PlatformNotifications implements OnModuleInit {
         workspaceId: null,
         userId: id,
         kind,
-        params: toSafeJson({ providerName: event.providerName }) as Prisma.InputJsonObject,
-        dedupeKey: `${kind}:${event.providerId}:${event.occurredAt}`,
+        params: toSafeJson(params) as Prisma.InputJsonObject,
+        dedupeKey: `${kind}:${episode}`,
         createdAt,
       })),
       skipDuplicates: true,

@@ -178,6 +178,47 @@ describe('platform notifications', () => {
     expect(await rows()).toEqual([2, 2]);
   });
 
+  it('announces an exchange rate once per expiry, before and after it', async () => {
+    const start = Date.now() + Math.floor(Math.random() * 1e12);
+    const [day, next] = [start, start + 86_400_000].map((ms) => new Date(ms).toISOString()) as [string, string];
+    const send = async (expiresAt: string | null, expired: boolean) => {
+      for (const t of [api, watcher])
+        bus(t).publish({
+          type: 'billing.exchange_rate_expiring',
+          expiresAt,
+          expired,
+          occurredAt: new Date().toISOString(),
+        });
+      await Promise.all([bus(api).drain(), bus(watcher).drain()]);
+    };
+    const customer = await createUser(api);
+    // A worker of another test may have announced the real rate to the shared operator.
+    const { userId: fresh } = await createUser(api, { isPlatformOperator: true });
+    const seen = async (userId = fresh) =>
+      (
+        await api.db.notification.findMany({
+          where: { userId, kind: { startsWith: 'billing.exchange_rate_' } },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        })
+      ).map((row) => [row.kind.slice('billing.exchange_rate_'.length), row.params]);
+    for (let i = 0; i < 3; i += 1) await send(day, false);
+    expect(await seen()).toEqual([['expiring', { expiresAt: day }]]);
+    for (let i = 0; i < 3; i += 1) await send(day, true);
+    await send(next, false);
+    await send(null, true);
+    await send(null, true);
+    const all = await seen();
+    expect(all).toHaveLength(4);
+    expect(all).toEqual(
+      expect.arrayContaining([
+        ['expired', { expiresAt: day }],
+        ['expiring', { expiresAt: next }],
+        ['expired', {}],
+      ]),
+    );
+    expect(await seen(customer.userId)).toEqual([]);
+  });
+
   it('serves every notification route to an operator without an active workspace', async () => {
     const alone = await createUser(api, { isPlatformOperator: true });
     const s = await login(api, alone);

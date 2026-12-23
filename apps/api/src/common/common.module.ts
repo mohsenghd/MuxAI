@@ -1,6 +1,6 @@
 // Shared infrastructure available to every domain module. Owner: ORION (scaffolded by ASTRA).
 // Add global guards, filters, pipes, storage, event bus and port implementations here.
-import { Global, Logger, Module, type OnModuleDestroy, Inject } from '@nestjs/common';
+import { Global, Logger, Module, type OnApplicationShutdown, Inject } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { loadEnv, type Env } from '@muxai/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
@@ -69,10 +69,11 @@ function createRedis(env: Env): Redis {
   ],
   exports: [ENV, PROCESS_ROLE, REDIS, CLOCK, PrismaService, STORAGE_PORT, DownloadLinks, EVENT_BUS, JOB_REGISTRY],
 })
-export class CommonModule implements OnModuleDestroy {
+export class CommonModule implements OnApplicationShutdown {
   constructor(@Inject(REDIS) private readonly redis: Redis) {}
 
-  onModuleDestroy(): void {
+  /** After everything that may still count or rate-limit something, like the database. */
+  onApplicationShutdown(): void {
     this.redis.disconnect();
   }
 }

@@ -71,8 +71,10 @@ export class SendMailJob implements OnModuleInit {
 
   /** The message for a link that still works, or null. */
   private async prepare({ kind, nonce, locale }: SendMailPayload): Promise<Prepared | null> {
-    const token = this.queue.tokenOf(nonce);
-    const tokenHash = sha256Hex(token);
+    const tokens = new Map(this.queue.tokensOf(nonce).map((token) => [sha256Hex(token), token]));
+    const tokenHash = { in: [...tokens.keys()] };
+    const link = (page: 'invite' | 'reset-password', hash: string) =>
+      this.links.url(page, locale, tokens.get(hash) ?? '');
     const expiresAt = { gt: this.clock.now() };
     if (kind === 'INVITATION') {
       const row = await this.prisma.client.invitation.findFirst({
@@ -85,7 +87,7 @@ export class SendMailJob implements OnModuleInit {
           content: invitationMail(locale, {
             workspaceName: row.workspace.name,
             inviterName: row.invitedBy?.name ?? null,
-            link: this.links.url('invite', locale, token),
+            link: link('invite', row.tokenHash),
             expiresAt: row.expiresAt,
           }),
           workspaceId: row.workspaceId,
@@ -101,7 +103,7 @@ export class SendMailJob implements OnModuleInit {
     return (
       row && {
         to: row.user.email,
-        content: passwordResetMail(locale, { link: this.links.url('reset-password', locale, token), expiresAt: row.expiresAt }),
+        content: passwordResetMail(locale, { link: link('reset-password', row.tokenHash), expiresAt: row.expiresAt }),
         workspaceId: null,
         targetType: 'user',
         targetId: row.userId,

@@ -17,7 +17,10 @@ import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import { defined, InventoryWork, iso, unknownReference } from './support.ts';
 
 const SUPPLIER = { _count: { select: { agreements: true, accounts: true } } } as const;
-const PLAN = { _count: { select: { accounts: true } } } as const;
+const PLAN = {
+  supplier: { select: { name: true } },
+  _count: { select: { accounts: true } },
+} as const;
 const NEWEST = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
 
 @Injectable()
@@ -145,6 +148,7 @@ function planDto(row: Prisma.SupplyPlanGetPayload<{ include: typeof PLAN }>): Su
   return {
     id: row.id,
     supplierId: row.supplierId,
+    supplierName: row.supplier.name,
     name: row.name,
     billingCycle: row.billingCycle,
     cycleDays: row.cycleDays,

@@ -4,6 +4,8 @@ import {
   AppError,
   SUPPLY_CAPACITY_PORT,
   SUPPLY_CONNECTION_PORT,
+  SUPPLY_COST_PORT,
+  formatNanoUsd,
   type ApiPage,
   type CreateSupplyAccount,
   type PageQuery,
@@ -14,6 +16,7 @@ import {
   type SupplyAccountQuery,
   type SupplyCapacityPort,
   type SupplyConnectionPort,
+  type SupplyCostPort,
   type SupplyQuotaRefreshDto,
   type SupplyVerificationDto,
   type TransitionAccount,
@@ -31,10 +34,14 @@ import {
 } from './account-lifecycle.ts';
 import { CredentialsService } from './credentials.service.ts';
 import { byOperator, LifecycleService, lockAccount } from './lifecycle.service.ts';
+import { lockProviders, originsOf } from './provider-origin.ts';
+import { looksLikeSecret } from './secrets.ts';
 import {
   defined,
   InventoryWork,
+  isUniqueViolation,
   iso,
+  operatorId,
   refused,
   requirePort,
   unknownReference,
@@ -63,6 +70,7 @@ export class AccountsService {
     private readonly credentials: CredentialsService,
     @Optional() @Inject(SUPPLY_CAPACITY_PORT) private readonly capacity?: SupplyCapacityPort,
     @Optional() @Inject(SUPPLY_CONNECTION_PORT) private readonly connection?: SupplyConnectionPort,
+    @Optional() @Inject(SUPPLY_COST_PORT) private readonly costs?: SupplyCostPort,
   ) {}
 
   async list(query: SupplyAccountQuery): Promise<ApiPage<SupplyAccountDto>> {
@@ -113,10 +121,12 @@ export class AccountsService {
         : [{ createdAt: 'desc' }, { id: 'desc' }],
       take: query.limit + 1,
     });
-    if (!byName) return toPage(rows, query.limit, (row) => row.createdAt, toDto);
+    const extras = await this.extras(rows.slice(0, query.limit));
+    const dto = (row: Row) => toDto(row, extras);
+    if (!byName) return toPage(rows, query.limit, (row) => row.createdAt, dto);
     const last = rows.length > query.limit ? rows[query.limit - 1] : undefined;
     return {
-      data: rows.slice(0, query.limit).map(toDto),
+      data: rows.slice(0, query.limit).map(dto),
       nextCursor: last
         ? Buffer.from(JSON.stringify([last.displayName, last.id])).toString('base64url')
         : null,
@@ -124,21 +134,51 @@ export class AccountsService {
   }
 
   async get(id: string): Promise<SupplyAccountDto> {
-    return toDto(await this.find(this.work.db, id));
+    const row = await this.find(this.work.db, id);
+    return toDto(row, await this.extras([row]));
+  }
+
+  /** What other areas know about these accounts: one question each for the whole page. */
+  private async extras(rows: Row[]): Promise<Extras> {
+    const [costs, origins] = await Promise.all([
+      this.termCosts(rows),
+      originsOf(
+        this.work.db,
+        rows.map((row) => row.providerId),
+      ),
+    ]);
+    return { costs, origins };
+  }
+
+  /** `null` while the economics area is not there. */
+  private async termCosts(rows: Row[]): Promise<Map<string, bigint> | null> {
+    if (!this.costs) return null;
+    const ids = rows.flatMap((row) => row.terms.map((term) => term.id));
+    return ids.length === 0 ? new Map() : this.costs.termLandedCosts(ids);
   }
 
   async create(principal: Principal, input: CreateSupplyAccount): Promise<SupplyAccountDto> {
-    const agreement = await this.work.db.supplierAgreement.findUnique({
-      where: { id: input.agreementId },
-    });
+    return this.get(
+      await this.work.run(principal, (work) => this.createIn(work, principal, input)),
+    );
+  }
+
+  /** Inside the caller's transaction (import: account and term together). Returns the ID. */
+  async createIn(
+    { tx, note }: Work,
+    principal: Principal,
+    input: CreateSupplyAccount,
+  ): Promise<string> {
+    const { displayName, agreementId, providerId, supplyType, ...fields } = input;
+    assertNoSecret(input);
+    const agreement = await tx.supplierAgreement.findUnique({ where: { id: agreementId } });
     if (!agreement) throw unknownReference('agreementId');
     if (agreement.status === 'TERMINATED' || agreement.status === 'EXPIRED')
       throw refused('create', { code: 'AGREEMENT_STATUS', params: { status: agreement.status } });
-    const { displayName, agreementId, providerId, supplyType, ...fields } = input;
     await this.assertReferences(agreement.supplierId, agreementId, fields);
-    const id = await this.work.run(principal, async ({ tx, note }) => {
-      const now = this.work.now();
-      const row = await tx.supplyAccount.create({
+    const now = this.work.now();
+    const row = await uniqueReference(
+      tx.supplyAccount.create({
         data: {
           displayName,
           agreementId,
@@ -148,27 +188,26 @@ export class AccountsService {
           stateChangedAt: now,
           ...columns(fields),
         },
-      });
-      await tx.supplyAccountEvent.create({
-        data: {
-          accountId: row.id,
-          toState: 'PENDING_SETUP',
-          causeKind: 'operator',
-          actorUserId: principal.kind === 'session' ? principal.userId : null,
-          reason: 'account_created',
-          occurredAt: now,
-        },
-      });
-      await note('supply.account.created', 'supply_account', row.id, {
-        displayName,
-        agreementId,
-        providerId,
-        supplyType,
-        changes: withoutEmail(fields),
-      });
-      return row.id;
+      }),
+    );
+    await tx.supplyAccountEvent.create({
+      data: {
+        accountId: row.id,
+        toState: 'PENDING_SETUP',
+        causeKind: 'operator',
+        actorUserId: operatorId(principal),
+        reason: 'account_created',
+        occurredAt: now,
+      },
     });
-    return this.get(id);
+    await note('supply.account.created', 'supply_account', row.id, {
+      displayName,
+      agreementId,
+      providerId,
+      supplyType,
+      changes: withoutEmail(fields),
+    });
+    return row.id;
   }
 
   async update(
@@ -176,6 +215,7 @@ export class AccountsService {
     id: string,
     input: UpdateSupplyAccount,
   ): Promise<SupplyAccountDto> {
+    assertNoSecret(input);
     const before = await this.find(this.work.db, id);
     await this.assertReferences(before.supplierId, before.agreementId, input);
     return this.change(principal, id, 'edit', async (work, row) => {
@@ -187,11 +227,17 @@ export class AccountsService {
           'CONNECTION_IN_USE',
           'The connection can change only before the account is verified.',
         );
-      if (moved) await this.credentials.detach(work.tx, row);
-      await work.tx.supplyAccount.update({
-        where: { id },
-        data: { ...defined({ displayName, providerId }), ...columns(fields) },
-      });
+      if (moved) {
+        // Serialized with a change of either address, like storing a credential.
+        await lockProviders(work.tx, [row.providerId, providerId]);
+        await this.credentials.detach(work.tx, row);
+      }
+      await uniqueReference(
+        work.tx.supplyAccount.update({
+          where: { id },
+          data: { ...defined({ displayName, providerId }), ...columns(fields) },
+        }),
+      );
       const after = await this.find(work.tx, id);
       if (after.routingEnabled) {
         const refusal = routingRefusal(factsOf(after));
@@ -397,14 +443,37 @@ function factsOf(row: Row): AccountFacts {
 }
 
 function columns(input: UpdateSupplyAccount) {
-  const { accountEmail, supportedModelIds, renewalDate, ...rest } = input;
+  const { accountEmail, supportedModelIds, renewalDate, warningDays, ...rest } = input;
   return defined({
     ...rest,
     maskedEmail: accountEmail ? maskEmail(accountEmail) : accountEmail,
     modelsRestricted: supportedModelIds === undefined ? undefined : supportedModelIds !== null,
     supportedModelIds: supportedModelIds === null ? [] : supportedModelIds,
     renewalDate: renewalDate ? new Date(renewalDate) : renewalDate,
+    ownWarningDays: warningDays === undefined ? undefined : warningDays !== null,
+    warningDays: warningDays === null ? [] : warningDays,
   });
+}
+
+/** Free text is no place for a key or a login. */
+function assertNoSecret(input: UpdateSupplyAccount): void {
+  for (const field of ['displayName', 'supplierAccountReference', 'notes'] as const)
+    if (input[field] && looksLikeSecret(input[field]))
+      throw AppError.badRequest('SECRET_NOT_ALLOWED', 'This text looks like a secret.', { field });
+}
+
+async function uniqueReference<T>(write: Promise<T>): Promise<T> {
+  try {
+    return await write;
+  } catch (error) {
+    if (isUniqueViolation(error))
+      throw AppError.conflict(
+        'REFERENCE_TAKEN',
+        'The agreement already has an account with this reference.',
+        { field: 'supplierAccountReference' },
+      );
+    throw error;
+  }
 }
 
 export function maskEmail(email: string): string {
@@ -431,7 +500,12 @@ function afterName(cursor: string | undefined): Prisma.SupplyAccountWhereInput {
   return { OR: [{ displayName: { gt: name } }, { displayName: name, id: { gt: id } }] };
 }
 
-function toDto(row: Row): SupplyAccountDto {
+interface Extras {
+  costs: Map<string, bigint> | null;
+  origins: Map<string, string>;
+}
+
+function toDto(row: Row, { costs, origins }: Extras): SupplyAccountDto {
   const [term] = row.terms;
   return {
     id: row.id,
@@ -444,6 +518,7 @@ function toDto(row: Row): SupplyAccountDto {
     planId: row.planId,
     planName: row.plan?.name ?? null,
     providerId: row.providerId,
+    providerOrigin: origins.get(row.providerId) ?? null,
     supplyType: row.supplyType as SupplyAccountDto['supplyType'],
     credentialId: row.credentialId,
     supplierAccountReference: row.supplierAccountReference,
@@ -458,9 +533,15 @@ function toDto(row: Row): SupplyAccountDto {
     modalities: row.modalities,
     autoRenewal: row.autoRenewal,
     renewalDate: row.renewalDate?.toISOString().slice(0, 10) ?? null,
+    warningDays: row.ownWarningDays ? row.warningDays : null,
     poolIds: row.memberships.map((member) => member.poolId),
     currentTerm: term
-      ? { id: term.id, startsAt: term.startsAt.toISOString(), endsAt: term.endsAt.toISOString() }
+      ? {
+          id: term.id,
+          startsAt: term.startsAt.toISOString(),
+          endsAt: term.endsAt.toISOString(),
+          currentLandedCost: costs && formatNanoUsd(costs.get(term.id) ?? 0n),
+        }
       : null,
     activatedAt: iso(row.activatedAt),
     lastVerifiedAt: iso(row.lastVerifiedAt),

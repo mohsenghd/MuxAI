@@ -9,7 +9,7 @@ import {
   type SupplyVerificationDto,
 } from '@muxai/contracts';
 import { transitionRefusal } from '../../../src/domains/supply/inventory/account-lifecycle.ts';
-import { LifecycleService } from '../../../src/domains/supply/inventory/lifecycle.service.ts';
+import { ExpiryService } from '../../../src/domains/supply/inventory/expiry.service.ts';
 import { createUser, createWorkspaceWith } from '../../identity/helpers.ts';
 import {
   activeAccount,
@@ -178,6 +178,16 @@ describe('supply accounts', () => {
   it('refuses unknown fields and references from another agreement or supplier', async () => {
     const { id } = await newAccount(i, agreementId);
     await i.fails(400, 'PATCH', `/accounts/${id}`, { password: 'hunter2-hunter2' });
+    for (const supplyType of ['DIRECT_METERED', 'WHOLESALE_METERED', 'SELF_HOSTED', 'OTHER'])
+      await i.fails(400, 'POST', '/accounts', {
+        displayName: 'metered',
+        agreementId,
+        providerId: 'p',
+        supplyType,
+      });
+    await i.fails(400, 'PATCH', `/accounts/${id}`, { supplyType: 'DIRECT_METERED' });
+    const pasted = await i.fails(400, 'PATCH', `/accounts/${id}`, { notes: 'password: hunter2' });
+    expect(pasted).toMatchObject({ code: 'SECRET_NOT_ALLOWED', details: { field: 'notes' } });
     const foreign = await i.ok<{ id: string }>('POST', '/quota-groups', {
       agreementId: (await newAgreement(i)).id,
       name: 'foreign',
@@ -218,14 +228,14 @@ describe('supply accounts', () => {
 
   it('expires when the last term has ended, not in between', async () => {
     const { id } = await activeAccount(i, agreementId);
-    const lifecycle = i.t.app.get(LifecycleService);
+    const expiry = i.t.app.get(ExpiryService);
     const state = async () =>
       (await i.t.db.supplyAccount.findUniqueOrThrow({ where: { id } })).state;
     try {
-      await lifecycle.expireDue();
+      await expiry.run();
       expect(await state()).toBe('ACTIVE');
       i.t.clock.advance(29 * DAY + 1000);
-      await lifecycle.expireDue();
+      await expiry.run();
       expect(await state()).toBe('EXPIRED');
       expect(await i.directory.capacityScopes(id)).toMatchObject({ termEndsAt: null });
     } finally {

@@ -281,3 +281,38 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - Provider IDs are not checked against the gateway's tables (no port exists).
 - `test/supply/inventory`: 5 files, 30 passed; `test/isolation test/scaffold.test.ts`: 7 files, 53 passed; on `muxai_test_orion` built with `--push`. `cut-migration.mjs phase2_supply --dry-run`: additive, applies.
 - Next: cut `phase2_supply` when ASTRA says the schemas are stable; then Wave 2 (CSV, bulk, renewals, Test 1).
+
+## ORION report — Phase 2 Wave 1 step A and Wave 2 inventory (migration still not cut)
+
+- Step A: `providerUsage` (accounts not archived; credentials including those of archived accounts), `permittedRoutingStrategies`, metered supply types refused at create and edit.
+- New in `supply/inventory/`: `expiry.service.ts` (pure `planExpiry` + job), `renewals.service.ts`, `import.service.ts`, `csv.ts`, `secrets.ts`, `bulk.service.ts`. Tables `supply_expiry_notices`, `supply_inventory_settings`. Unique (agreement, supplier account reference).
+- Expiry looks at the end of uninterrupted cover. Only the nearest threshold reached is announced; larger ones are stored as passed. EXPIRING only from ACTIVE/LIMITED. One failing account is logged and does not stop the run. Events go out after commit: a crash in between loses that one event.
+- Dry run = the real import path rolled back. A short bare password in a free-text cell cannot be recognised.
+- Additional expenses and purchase corrections use TERRA's `POST /expenses` and `/expenses/:id/reverse`; no second route. A correction is two calls, not atomic.
+- Never run `prettier --write` on the shared `contracts/src/http/supply.ts`: it re-wrapped lines in VEGA's section (formatting only).
+- `test/supply/inventory` 8 files, 54 passed; `test/isolation test/scaffold.test.ts test/identity` 25 files, 252 passed. Workspace typecheck fails only in TERRA's uncommitted billing/economics files.
+- Next: cut `phase2_supply` on ASTRA's signal.
+
+## ORION report — Wave 2 follow-ups, contract 0.2.1, hardening H3/H4/H6/H7 (migration still not cut)
+
+- Follow-ups: `currentTerm.currentLandedCost` on account rows (null when economics is unavailable), `supplierName` on plans, provider row `FOR UPDATE` in credential store/link, expiry notices claimed and delivered from the recorded row (`deliveredAt`; the job only), ARCHIVED pairs in `test1-inventory`, `poolMaxConcurrency` and `quotaGroupExists`.
+- H6 `auth/sign-in-limiter.ts`: waits per network and per network+account. Remaining cross-network block: over 10 networks in 15 min makes networks the user has not used for 30 days wait. Two Phase 1 assertions require it.
+- H7: CSRF token derived from the session ID; legacy values accepted and hashed by the purge job. Audits `user.profile_updated`, `auth.workspace_switched`.
+- H4: `node dist/rotate-keys.js credentials [--check] | api-keys` (exit 0 previous key not needed, 1 still needed, 2 could not run). New encrypted columns go into `ENCRYPTED_COLUMNS`. Needs `API_KEY_PEPPER_PREVIOUS` in the env schema (ASTRA).
+- H3: `second-factor.service.ts`, `@RequireSecondFactor()`; proof valid 15 min. Payment approval is NOT guarded until TERRA adds the decorator.
+- Schema (additive): `SecondFactor`, `RecoveryCode`, `Session.secondFactorAt`, `ApiKey.pepperId`, `SupplyExpiryNotice.daysLeft/deliveredAt`.
+- On `muxai_test_orion` (`--push`): `test/supply/inventory` 59 passed; `test/isolation test/scaffold.test.ts` 53; `test/identity` 228; 0 failed. api and web typecheck and eslint on my paths clean.
+- `cut-migration.mjs phase2_supply --dry-run` exits 2: it refuses NOVA's `ALTER TYPE gateway_settlement_state ADD VALUE`. Settle this before cutting.
+
+## ORION report — contract 0.2.3/0.2.4, shutdown order, migration prepared (NOT cut)
+
+- Directory: `pools(poolIds?)`, `sourcesFor({ accountIds })`. Accounts carry `providerOrigin`; credential set/link take `expectedOrigin` and answer 409 `PROVIDER_ORIGIN_CHANGED`. The field is optional until every caller sends it. Changing `providerId` locks both provider rows (`provider-origin.ts`).
+- `billing.exchange_rate_expiring` event -> kinds `billing.exchange_rate_expiring` / `billing.exchange_rate_expired`, param `expiresAt` (absent when undated), one row per operator, kind and expiry.
+- `purge-job.test.ts` failed because `app.close()` hung: Prisma disconnected while event handlers still waited for a connection. The deletions left by `deletion.test.ts` (repeated for 7 days) made many such handlers; not the CSRF hashing. Now jobs stop first, then the bus drains, then Prisma and Redis close. `test/identity/shutdown.test.ts`.
+- `cut-migration.mjs`: `--enum-values`, `--constraints`, `--sql-out`. It compares constraints, indexes and triggers of the existing schema before and after, and always applies the SQL to a scratch database before writing.
+- Cut, on ASTRA's signal only:
+  `node packages/database/scripts/cut-migration.mjs phase2_supply --enum-values=gateway_settlement_state.UNKNOWN,gateway_request_status.INTERRUPTED --constraints=billing_alerts.billing_alerts_values_check`
+  then `node .local/p2-upgrade.mjs 1`, the column-wise comparison `.local/orion/rehearse.mjs`, the drift check and `reconcile.js` on the clone.
+- Rehearsed on a clone of the Phase 1 baseline: 55 tables, 833 rows identical on their Phase 1 columns; 162 legs, sum 55226631240; 5 wallets; reconciliation 0; no drift. The baseline has no `billing_alerts` rows; six inserted ones (70/90/100) pass the new CHECK.
+- `muxai_test_orion` (`--push`): inventory 63, isolation + scaffold 53, identity 231 passed, 0 failed.
+- Two runs of `test/identity` cannot overlap: they use fixed ports 4100-4105.
