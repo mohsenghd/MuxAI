@@ -192,3 +192,7 @@ Known limitations: no reasoning capability in the model record; the usage list d
   repeated on every run (once a minute) while the balance is low, with the unchanged start time of the episode, so a
   lost one is made up for; subscribers must be idempotent on `(providerId, occurredAt)`.
 - `provider.health_changed` is still published once, after the status is stored: a crash in between loses it.
+
+## NOVA report — Persian demo image line
+
+- Type and size are worded in Persian with the Latin type and the number in directional isolates; checked by eye in an RTL page. Gateway tests: 216 passed.

@@ -142,7 +142,12 @@ describe('demo provider', () => {
     expect(two.text).not.toContain('secret');
     expect(none.text).not.toContain('Images');
     expect(two.usage!.inputTokens - none.usage!.inputTokens).toBe(2 * IMAGE_TOKENS_APPROXIMATE);
-    expect((await ask('ببین', [png])).text).toContain('به محتوای تصویرها نگاه نمی‌کند');
+    const persian = await ask('ببین', [png, { type: 'image', url: 'https://e.test/a.png' }]);
+    expect(persian.text).toContain('پاسخ نمایشی');
+    // The Latin type and the number are isolated, so they keep their place in right-to-left text.
+    expect(persian.text).toContain(
+      'تعداد تصویرهای این درخواست: 2 (نوع \u2066image/png\u2069، حجم \u20665\u2069 بایت؛ با نشانی، دریافت نشد). ارائه‌دهندهٔ نمایشی به محتوای تصویرها نگاه نمی‌کند.',
+    );
   });
 
   it('respects the output limit and stop sequences', async () => {

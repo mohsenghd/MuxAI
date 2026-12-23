@@ -397,10 +397,15 @@ function describeImages(req: CanonicalChatRequest, persian: boolean): string | n
     if (image.base64 === undefined)
       return persian ? 'با نشانی، دریافت نشد' : 'by URL, not downloaded';
     const bytes = Buffer.byteLength(image.base64, 'base64');
-    return `${image.mediaType ?? 'image'}, ${bytes} ${persian ? 'بایت' : 'bytes'}`;
+    const type = image.mediaType ?? 'image';
+    // Isolated, or the Latin type and the number swap places inside the right-to-left sentence.
+    return persian
+      ? `نوع \u2066${type}\u2069، حجم \u2066${bytes}\u2069 بایت`
+      : `${type}, ${bytes} bytes`;
   });
-  const more = images.length > listed.length ? '; ...' : '';
-  const list = listed.join('; ') + more;
+  const separator = persian ? '؛ ' : '; ';
+  if (images.length > listed.length) listed.push('...');
+  const list = listed.join(separator);
   return persian
     ? `تعداد تصویرهای این درخواست: ${images.length} (${list}). ارائه‌دهندهٔ نمایشی به محتوای تصویرها نگاه نمی‌کند.`
     : `Images in this request: ${images.length} (${list}). The demo provider does not look at them.`;
