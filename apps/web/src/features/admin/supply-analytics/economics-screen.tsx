@@ -1,0 +1,280 @@
+'use client';
+
+import { supplyMarginBreachesSchema, supplyOverviewSchema, type SupplyEconomicsRowDto, type SupplyMarginBreachDto } from '@muxai/contracts';
+import { Card, CardBody, CardHeader, formatDateTime, formatInteger, Ltr, Select } from '@muxai/ui';
+import { useQuery } from '@tanstack/react-query';
+import { useTranslations } from 'next-intl';
+import { useState } from 'react';
+import { DataTable } from '@/components/data-table';
+import { PageHeader, QueryState } from '@/components/page';
+import { RequireOperator } from '@/components/require';
+import { apiData } from '@/lib/api/client';
+import { useUiLocale } from '@/lib/locale';
+import { BASE, useAdminModels, useValueLabel } from '../supply/shared.tsx';
+import { AccountEconomics } from './account-economics.tsx';
+import { KEY, SUMMARY_GROUPS, useAccounts, useSummary, useSyntheticAccounts, type SummaryGroup } from './data.ts';
+import { perMillionTokens } from './figures.ts';
+import { Amount, EstimateBox, Percent, ProfitBasis, RangePicker, SourceMark, Stat, Stats, SyntheticBadge, SyntheticNotice, Unknown, useRange } from './marks.tsx';
+
+function Totals() {
+  const t = useTranslations('supply-analytics.economics');
+  const tl = useTranslations('supply-analytics.lines');
+  const locale = useUiLocale();
+  const range = useRange('month');
+  const [groupBy, setGroupBy] = useState<SummaryGroup>('supplier');
+  const synthetic = useSyntheticAccounts();
+  const query = useSummary(groupBy, range.interval);
+  return (
+    <Card>
+      <CardHeader title={t('overall')} description={t('overallHint')} />
+      <CardBody className="grid gap-4">
+        <RangePicker state={range} />
+        <label className="grid max-w-sm gap-1 text-sm">
+          {t('groupBy')}
+          <Select value={groupBy} onChange={(e) => setGroupBy(e.target.value as SummaryGroup)}>
+            {SUMMARY_GROUPS.map((g) => (
+              <option key={g} value={g}>
+                {t(`groups.${g}`)}
+              </option>
+            ))}
+          </Select>
+        </label>
+        {range.interval && (
+          <QueryState query={query}>
+            {({ totals, rows }) => {
+              const margin = <Percent bps={totals.grossMarginBps} reason={totals.pendingCostRecords > 0 ? t('whyPending') : t('whyNoRevenue')} />;
+              return (
+                <div className="grid gap-4">
+                  <Stats>
+                    <Stat label={t('procurementPaid')}><Amount value={totals.procurementPaid} /></Stat>
+                    <Stat label={t('recognized')}><Amount value={totals.recognizedExpense} /></Stat>
+                    <Stat label={t('incremental')}><Amount value={totals.incrementalExpense} /></Stat>
+                    <Stat label={t('revenue')}><Amount value={totals.attributedNetRevenue} /></Stat>
+                    <Stat label={t('grossProfit')}>
+                      <Amount value={totals.grossProfit} />
+                      <ProfitBasis pending={totals.pendingCostRecords} />
+                    </Stat>
+                    <Stat label={t('grossMargin')}>{margin}</Stat>
+                    <Stat label={t('costPerMillion')}>
+                      <Amount value={perMillionTokens(totals.recognizedExpense, totals.consumedTokens)} reason={t('whyNoTokens')} />
+                      <span className="block text-xs font-normal text-fg-muted">{t('derived')}</span>
+                    </Stat>
+                    <Stat label={t('revenuePerMillion')}>
+                      <Amount value={perMillionTokens(totals.attributedNetRevenue, totals.consumedTokens)} reason={t('whyNoTokens')} />
+                      <span className="block text-xs font-normal text-fg-muted">{t('derived')}</span>
+                    </Stat>
+                    <Stat label={t('tokens')}>{formatInteger(totals.consumedTokens, locale)}</Stat>
+                    <Stat label={t('pending')}>{formatInteger(totals.pendingCostRecords, locale)}</Stat>
+                    <Stat label={t('promo')}><Amount value={totals.promoUsage} /></Stat>
+                    <Stat label={t('subscriptionValue')}><Amount value={totals.subscriptionUsageValue} /></Stat>
+                  </Stats>
+                  <DataTable<SupplyEconomicsRowDto>
+                    label={t('breakdown')}
+                    rows={rows}
+                    rowKey={(r) => `${r.line}:${r.key}`}
+                    empty={t('noRows')}
+                    columns={[
+                      {
+                        header: t(`groups.${groupBy}`),
+                        cell: (r) => (
+                          <span>
+                            <bdi>{r.line === 'GROUP' ? (r.label ?? r.key) : tl(r.line)}</bdi>{' '}
+                            {groupBy === 'account' && r.key && synthetic.has(r.key) && <SyntheticBadge />}
+                          </span>
+                        ),
+                      },
+                      { header: t('procurementPaid'), cell: (r) => <Amount value={r.procurementPaid} /> },
+                      { header: t('recognized'), cell: (r) => <Amount value={r.recognizedExpense} /> },
+                      { header: t('incremental'), cell: (r) => <Amount value={r.incrementalExpense} /> },
+                      { header: t('revenue'), cell: (r) => <Amount value={r.attributedNetRevenue} /> },
+                      {
+                        header: t('grossProfit'),
+                        cell: (r) => (
+                          <span>
+                            <Amount value={r.grossProfit} />
+                            <ProfitBasis pending={r.pendingCostRecords} />
+                          </span>
+                        ),
+                      },
+                      {
+                        header: t('grossMargin'),
+                        cell: (r) => <Percent bps={r.grossMarginBps} reason={r.pendingCostRecords > 0 ? t('whyPending') : t('whyNoRevenue')} />,
+                      },
+                      { header: t('tokens'), cell: (r) => <Ltr>{formatInteger(r.consumedTokens, locale)}</Ltr> },
+                      { header: t('pending'), cell: (r) => formatInteger(r.pendingCostRecords, locale) },
+                    ]}
+                  />
+                </div>
+              );
+            }}
+          </QueryState>
+        )}
+      </CardBody>
+    </Card>
+  );
+}
+
+function Capacity() {
+  const t = useTranslations('supply-analytics.economics');
+  const label = useValueLabel();
+  const locale = useUiLocale();
+  const query = useQuery({ queryKey: [...KEY, 'overview'], queryFn: () => apiData(`${BASE}/overview`, supplyOverviewSchema), retry: false });
+  return (
+    <Card>
+      <CardHeader title={t('capacityTitle')} description={t('capacityHint')} />
+      <CardBody>
+        <QueryState query={query}>
+          {({ capacity, forecast }) => (
+            <div className="grid gap-4">
+              {capacity === null ? (
+                <Unknown reason={t('noCapacityAnswer')} />
+              ) : (
+                <>
+                  {capacity.byUnit.length === 0 && <p className="text-fg-muted">{t('noCapacity')}</p>}
+                  {capacity.byUnit.map((u) => (
+                    <div key={u.unit} className="grid justify-items-start gap-2">
+                      <h3 className="font-medium">{`${label(u.unit)} · ${t('accountsCount', { count: formatInteger(u.accounts, locale) })}`}</h3>
+                      <SourceMark source={u.usageSource} confidence={u.confidence} />
+                      <Stats>
+                        <Stat label={t('allowance')}>{formatInteger(u.allowance, locale)}</Stat>
+                        <Stat label={t('consumed')}>{formatInteger(u.consumed, locale)}</Stat>
+                        <Stat label={t('reserved')}>{formatInteger(u.reserved, locale)}</Stat>
+                        <Stat label={t('remaining')}>{formatInteger(u.available, locale)}</Stat>
+                        <Stat label={t('utilized')}><Percent bps={u.utilizationBps} /></Stat>
+                      </Stats>
+                    </div>
+                  ))}
+                  {capacity.accountsWithoutQuota > 0 && <p className="text-sm">{t('withoutQuota', { count: formatInteger(capacity.accountsWithoutQuota, locale) })}</p>}
+                </>
+              )}
+              {forecast.capacityReserve.length > 0 && (
+                <EstimateBox title={t('coverTitle')} badge={t('forecastBadge')}>
+                  <ul className="grid gap-1 text-sm">
+                    {forecast.capacityReserve.map((r) => (
+                      <li key={r.unit}>
+                        {`${label(r.unit)}: `}
+                        {r.daysOfCover === null ? <Unknown /> : t('days', { count: formatInteger(r.daysOfCover, locale) })}
+                      </li>
+                    ))}
+                  </ul>
+                </EstimateBox>
+              )}
+            </div>
+          )}
+        </QueryState>
+      </CardBody>
+    </Card>
+  );
+}
+
+function PerAccount() {
+  const t = useTranslations('supply-analytics.economics');
+  const tc = useTranslations('supply-analytics.common');
+  const accounts = useAccounts();
+  const synthetic = useSyntheticAccounts();
+  const [picked, setPicked] = useState('');
+  return (
+    <Card>
+      <CardHeader title={t('perAccount')} description={t('perAccountHint')} />
+      <CardBody className="grid gap-4">
+        <QueryState query={accounts}>
+          {({ rows, more }) => {
+            const id = picked || rows[0]?.id;
+            if (!id) return <p className="text-fg-muted">{t('noAccounts')}</p>;
+            return (
+              <div className="grid gap-4">
+                <label className="grid max-w-sm gap-1 text-sm">
+                  {t('account')}
+                  <Select value={id} onChange={(e) => setPicked(e.target.value)}>
+                    {rows.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {synthetic.has(a.id) ? `${a.displayName} (${tc('synthetic')})` : a.displayName}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                {more && <p className="text-sm">{t('truncated')}</p>}
+                <AccountEconomics key={id} accountId={id} />
+              </div>
+            );
+          }}
+        </QueryState>
+      </CardBody>
+    </Card>
+  );
+}
+
+function Breaches() {
+  const t = useTranslations('supply-analytics.breaches');
+  const locale = useUiLocale();
+  const models = useAdminModels();
+  const query = useQuery({ queryKey: [...KEY, 'breaches'], queryFn: () => apiData(`${BASE}/margin/breaches`, supplyMarginBreachesSchema), retry: false });
+  return (
+    <Card>
+      <CardHeader title={t('title')} description={t('hint')} />
+      <CardBody>
+        <QueryState query={query}>
+          {({ checkedAt, breaches }) => (
+            <div className="grid gap-2">
+              <p className="text-xs text-fg-muted">{t('checkedAt', { time: formatDateTime(checkedAt, locale) })}</p>
+              <DataTable<SupplyMarginBreachDto>
+                label={t('title')}
+                rows={breaches}
+                rowKey={(b) => `${b.accountId}:${b.modelId}:${b.costRateId}`}
+                empty={t('empty')}
+                columns={[
+                  { header: t('account'), cell: (b) => <bdi>{b.accountName ?? b.accountId}</bdi> },
+                  { header: t('model'), cell: (b) => <bdi>{models.data?.find((m) => m.id === b.modelId)?.displayName ?? b.modelId}</bdi> },
+                  {
+                    header: t('detail'),
+                    cell: (b) => (
+                      <ul className="grid gap-1 text-xs">
+                        {b.prices.flatMap((p) =>
+                          p.dimensions.map((d) => (
+                            <li key={`${p.scope}:${p.workspaceId}:${d.dimension}`}>
+                              {`${t(`scopes.${p.scope}`)} · `}
+                              <Ltr>{d.dimension}</Ltr>
+                              {` · ${t('cost')} `}
+                              <Amount value={d.unitCost} />
+                              {` · ${t('limit')} `}
+                              <Amount value={d.maximumUnitCost} />
+                              {` · ${t('target')} `}
+                              <Percent bps={p.targetMarginBps} />
+                            </li>
+                          )),
+                        )}
+                      </ul>
+                    ),
+                  },
+                ]}
+              />
+            </div>
+          )}
+        </QueryState>
+      </CardBody>
+    </Card>
+  );
+}
+
+function Economics() {
+  const t = useTranslations('supply-analytics.economics');
+  const synthetic = useSyntheticAccounts();
+  return (
+    <div className="grid gap-4">
+      <PageHeader title={t('title')} description={t('subtitle')} />
+      <SyntheticNotice show={synthetic.size > 0} />
+      <Totals />
+      <Breaches />
+      <Capacity />
+      <PerAccount />
+    </div>
+  );
+}
+
+export function EconomicsScreen() {
+  return (
+    <RequireOperator>
+      <Economics />
+    </RequireOperator>
+  );
+}

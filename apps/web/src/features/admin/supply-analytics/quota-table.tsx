@@ -1,0 +1,71 @@
+'use client';
+
+import type { QuotaWindowDto } from '@muxai/contracts';
+import { Badge, formatDateTime, formatInteger } from '@muxai/ui';
+import { useTranslations } from 'next-intl';
+import type { ReactNode } from 'react';
+import { DataTable } from '@/components/data-table';
+import { useUiLocale } from '@/lib/locale';
+import { useValueLabel } from '../supply/shared.tsx';
+import { isEstimated, SourceMark, Unknown } from './marks.tsx';
+
+/** One row per quota window: what is used, held and left, and how sure the figure is. */
+export function QuotaTable({ windows, owner }: { windows: QuotaWindowDto[]; owner: (window: QuotaWindowDto) => ReactNode }) {
+  const t = useTranslations('supply-analytics.quota');
+  const label = useValueLabel();
+  const locale = useUiLocale();
+  const amount = (w: QuotaWindowDto, value: string) => (
+    <bdi className="tabular-nums">
+      {isEstimated(w.usageSource, w.confidence) && '≈ '}
+      {formatInteger(value, locale)}
+    </bdi>
+  );
+  return (
+    <DataTable<QuotaWindowDto>
+      label={t('title')}
+      testId="quota-table"
+      rows={windows}
+      rowKey={(w) => w.definitionId}
+      empty={t('empty')}
+      emptyBody={t('emptyBody')}
+      columns={[
+        { header: t('owner'), cell: owner },
+        {
+          header: t('window'),
+          cell: (w) => (
+            <span>
+              {`${label(w.unit)} · ${t(`kinds.${w.windowKind}`)}`}
+              {w.label && <bdi className="block text-xs text-fg-muted">{w.label}</bdi>}
+            </span>
+          ),
+        },
+        { header: t('consumed'), cell: (w) => amount(w, w.consumed) },
+        { header: t('reserved'), cell: (w) => amount(w, w.reserved) },
+        { header: t('remaining'), cell: (w) => amount(w, w.available) },
+        {
+          header: t('allowance'),
+          cell: (w) => (
+            <span>
+              <bdi className="tabular-nums">{formatInteger(w.allowance, locale)}</bdi>
+              {w.usableAllowance !== w.allowance && (
+                <span className="block text-xs text-fg-muted">{t('usable', { amount: formatInteger(w.usableAllowance, locale) })}</span>
+              )}
+            </span>
+          ),
+        },
+        {
+          header: t('source'),
+          cell: (w) => (
+            <span className="grid justify-items-start gap-1">
+              <SourceMark source={w.usageSource} confidence={w.confidence} />
+              <span className="text-xs text-fg-muted">{w.lastSyncAt ? t('synced', { time: formatDateTime(w.lastSyncAt, locale) }) : t('neverSynced')}</span>
+              {w.stale && <Badge tone="warning">{t('stale')}</Badge>}
+              {w.exhaustedUntil && <Badge tone="danger">{t('exhausted', { time: formatDateTime(w.exhaustedUntil, locale) })}</Badge>}
+            </span>
+          ),
+        },
+        { header: t('reset'), cell: (w) => (w.nextResetAt ? formatDateTime(w.nextResetAt, locale) : <Unknown />) },
+      ]}
+    />
+  );
+}

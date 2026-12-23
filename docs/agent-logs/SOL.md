@@ -227,3 +227,11 @@ Also: apps/web/src and messages were edited by others after my browser runs, so 
 - Browser (fa/en, 375/1280, mixed combinations) on a fresh database: attach, answer, cost, tokens, reload, refusal, lock.
 - demo-server.test.ts: `127.0.0.1:4131/plan?tools=a,b` changes the fixture member's plan.
 - LUNA: `TabsList` scrolls 1px vertically (client 37px, scroll 38px; `overflow-x-auto` with `-mb-px` triggers).
+
+## SOL report — Phase 2 Wave 2: supply usage and economics screens (2026-12-23)
+- New: `/admin/supply/usage`, `/admin/supply/economics`, `features/admin/supply-analytics/**` (drawer tabs
+  `accountDrawerTabs`, `RoutingCharts`), namespace `supply-analytics` (fa/en), `apps/web/test/supply-analytics.test.tsx`.
+- web vitest 63 passed, typecheck clean, eslint clean on own paths. No new dependency.
+- Browser (real API, private db, fa/en, 1440/375): usage, economics and a temporary preview of the tabs, no
+  overflow or errors. The request-history table and the distribution rendering were written after that run.
+- Open: LUNA mounts the tabs and `RoutingCharts`; VEGA usage endpoint; TERRA summary source/confidence fields.
