@@ -70,12 +70,43 @@ other items. After the backup one more API request was made, then the copy was r
 - A session opened before the backup still worked.
 - `verify.ps1`: 11 passed, 0 failed; ledger reconciliation found 0 differences.
 
+### Second rehearsal, with the supply data
+
+`node tests/chaos/h10-rehearsal.mjs`, on 2026-12-23, on a private PostgreSQL, Garnet and storage folder
+with the demo and synthetic supply data (91 tables, one stored document). It does the file operations
+of the steps above itself; it does not run `stop.ps1` or `start.ps1`.
+
+| Step | Time |
+|---|---|
+| Cold copy of the database folder and storage | 0.4 s |
+| Restore of both | 0.5 s |
+| Data services up after the restore | 0.6 s |
+| API and worker ready after the restore | 4.6 s |
+
+Every table and stored file matched the backup point, the later request was gone, a request was served
+through a synthetic supplier account and the document was listed. With a wrong
+`CREDENTIALS_ENCRYPTION_KEY` the `inventory` reconciliation ended with exit code 2. All reconciliations
+were 0 afterwards. The data is tiny, so the times say nothing about a large database.
+
 **Not tested:**
 
 - restoring on a different machine or to a different path;
 - logical backups (`pg_dump` style);
 - point-in-time recovery;
 - restoring only one workspace.
+
+## Upgrade from Phase 1
+
+The two Phase 2 migrations only add tables and columns. Back up first (above), then run `start.ps1`: it
+applies pending migrations before it starts the services. Old API keys, sessions and credentials keep
+working with the same `.env`.
+
+Rehearsed on 2026-12-23 on a copy of a Phase 1 database (828 rows in 54 tables, 5 wallets, 162 ledger
+legs): `prisma migrate deploy` of both migrations took 3.8 s including making the copy; every Phase 1
+table was identical on its Phase 1 columns and no column changed type; all four reconciliations were 0;
+the API was ready 2.6 s after start on the upgraded database. The rehearsal ran the migration step
+directly, not through `start.ps1`, and covered the database only, not `storage\`. There is no down
+migration: to go back, restore the backup.
 
 ## Logs
 
@@ -87,9 +118,11 @@ read after a later one succeeds. A second instance (`MUXAI_AGENT`) uses `.data\l
 
 `.env` holds two server keys. Rotation is gradual for both. Back up `.env` first. The command is
 `node apps/api/dist/rotate-keys.js` (after `pnpm build`, from the repository root). Exit code 0: the
-previous key is no longer needed; 1: something still needs it; 2: could not run. Both forms were run
-on this machine against an empty private database, where there was nothing to rotate; a rotation with
-stored data is covered by automated tests only.
+previous key is no longer needed; 1: something still needs it; 2: could not run. Both rotations below
+were rehearsed with stored data on 2026-12-23 (`tests/chaos/h10-rehearsal.mjs`, private data services):
+the encryption key with `--check` giving 1 before and 0 after, 2.1 s for the rotation, about 5 s for a
+restart of API and worker, and supplier requests served after the old key was removed; the pepper with
+used API keys moving over and an unused one answering 401 once the old pepper was removed.
 
 ### Credential encryption key
 
@@ -266,7 +299,7 @@ they apply to the synthetic one only (see [SUPPLIER_INTEGRATION.md](SUPPLIER_INT
 | Configure capacity pools | **Capacity Pools**: add a pool, add accounts with weight and priority; optionally list the workspaces it serves or dedicate it to one. Shared limits: quota groups |
 | Set limits | on the account, group or agreement (quota definitions). An account without one never routes |
 | Configure routing | **Routing**: new draft for a pool (strategy) or model (hybrid policy), preview, activate. Try the simulator. To undo, activate a draft with the older content |
-| Monitor usage | **Usage**, the account's quota tab, **Incidents**, System Health. Estimates are marked as such |
+| Monitor usage | **Usage**, the account's quota tab, **Incidents**, System Health. Estimates are marked as such. The overview lists accounts not in service with their reasons |
 | Review profitability | **Economics**: per account and summary, with unused capacity shown apart; margin breaches and the procurement plan (advice only, nothing is bought) |
 | After a supplier refusal | **Incidents**: read it, settle the matter with the supplier, then lift the hold with a reason. Resolving the incident alone lifts nothing |
 
@@ -281,12 +314,15 @@ database that it drops and recreates, starts its own processes and stops only th
 node tests/chaos/kill-api-midstream.mjs            # API killed during a streamed answer
 node tests/chaos/kill-api-midstream.mjs --supply   # the same through supply routing
 node tests/chaos/kill-api-idempotency.mjs          # the same, then the Idempotency-Key is repeated
-node tests/chaos/kill-worker.mjs                   # worker killed with work due
+node tests/chaos/kill-api-before-dispatch.mjs      # killed between capacity reservation and dispatch
+node tests/chaos/kill-worker.mjs                   # worker killed with work due (also --supply)
+node tests/chaos/restart-data.mjs                  # PostgreSQL and Garnet restarted under load
+node tests/chaos/h10-rehearsal.mjs                 # backup, restore and both key rotations
 node tests/chaos/soak.mjs --minutes 30             # soak
 ```
 
-`restart-data.mjs` restarts PostgreSQL and the Redis-compatible server and must run in an isolated
-copy of the project only. It and the 30-minute soak have not been run yet.
+`restart-data.mjs` restarts PostgreSQL and the Redis-compatible server: it starts its own two on ports
+4143 and 4144 and never touches the shared ones. The 30-minute soak has not been run yet.
 
 ## Held requests
 

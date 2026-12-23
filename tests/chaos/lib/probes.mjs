@@ -54,6 +54,38 @@ export const PROBES = [
     },
   },
   {
+    id: 'capacity reservations open',
+    async run(h) {
+      const [table] = await h.query(`SELECT to_regclass('supply_capacity_reservations') AS t`);
+      if (!table.t) return skip('no supply capacity tables in this database');
+      const [row] = await h.query(
+        `SELECT count(*) FILTER (WHERE state = 'HELD')::int AS held,
+                count(*) FILTER (WHERE state = 'RECONCILE')::int AS reconcile
+           FROM supply_capacity_reservations`,
+      );
+      const detail = `${row.held} HELD, ${row.reconcile} RECONCILE`;
+      return row.held + row.reconcile === 0 ? pass(detail) : fail(detail);
+    },
+  },
+  {
+    // The same command verify.ps1 runs: every check must report no difference.
+    id: 'reconcile ledger procurement capacity inventory',
+    async run(h) {
+      const names = ['ledger', 'procurement', 'capacity', 'inventory'];
+      const result = h.run(
+        'reconcile-all',
+        [path.join(h.dist, 'reconcile.js'), ...names],
+        h.apiDir,
+      );
+      const lines = result.output
+        .split(/\r?\n/)
+        .filter((line) => /^reconcile: \w+: (\d+ difference|could not run)/.test(line));
+      const clean = names.every((n) => lines.includes(`reconcile: ${n}: 0 difference(s)`));
+      const detail = lines.map((line) => line.replace('reconcile: ', '')).join('; ');
+      return result.status === 0 && clean ? pass(detail) : fail(detail || 'no summary lines');
+    },
+  },
+  {
     // VEGA: SupplyCapacityPort.invariants() through the operator API.
     id: 'capacity invariants',
     async run(h) {

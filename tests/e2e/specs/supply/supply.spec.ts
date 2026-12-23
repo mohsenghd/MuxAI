@@ -622,15 +622,32 @@ test('a pool draft can be previewed with the model choice the dialog starts with
   });
   expect(draft.status, draft.text).toBeLessThan(300);
 
-  await operator.open('/admin/supply/routing');
-  await page.getByLabel(t('supply.policies.pool'), { exact: true }).selectOption(made.data.id);
-  await operator.entry('E2E default').getByTestId('policy-preview').click();
   const dialog = dialogOf(page);
-  await dialog
-    .getByLabel(t('supply.simulator.workspace'), { exact: true })
-    .selectOption('ws_demo_funded');
-  await page.getByTestId('policy-preview-submit').click();
-  await expect(dialog.getByTestId('routing-plan').first()).toBeVisible();
+  const preview = async () => {
+    await operator.open('/admin/supply/routing');
+    await page.getByLabel(t('supply.policies.pool'), { exact: true }).selectOption(made.data.id);
+    await operator.entry('E2E default').getByTestId('policy-preview').click();
+    await dialog
+      .getByLabel(t('supply.simulator.workspace'), { exact: true })
+      .selectOption('ws_demo_funded');
+    await page.getByTestId('policy-preview-submit').click();
+  };
+  // A pool without members serves no model: the server refuses and the dialog says why.
+  operator.provoked.push(/409/);
+  await preview();
+  await expect(dialog.getByText(t('supply.reasons.POOL_SERVES_NO_MODEL'))).toBeVisible();
+  await expect(dialog.getByTestId('routing-plan')).toHaveCount(0);
+
+  const accountId = await findId(page, 'accounts', NAMES.account, 'displayName');
+  const member = `${SUPPLY}/pools/${made.data.id}/members/${accountId}`;
+  const added = await call(page, 'PUT', member, {});
+  expect(added.status, added.text).toBeLessThan(300);
+  try {
+    await preview();
+    await expect(dialog.getByTestId('routing-plan').first()).toBeVisible();
+  } finally {
+    await call(page, 'DELETE', member);
+  }
 });
 
 test('a second factor is asked for again before an agreement is approved', async ({

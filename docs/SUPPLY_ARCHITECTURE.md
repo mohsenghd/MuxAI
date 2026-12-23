@@ -59,6 +59,11 @@ The simulator and a policy preview use the same planner in dry mode: nothing is 
   rows are reused only while one query per request shows that no row changed (no age limit). Routing
   policies, routing weights and rate-limit rules are kept for at most 5 seconds and dropped earlier when
   changed through the application.
+- **Inside a database transaction only its handle queries.** A call into another service or port from
+  inside a transaction passes the handle or moves before or after it; a second pool connection taken inside
+  a transaction can starve the pool. The `single-connection.test.ts` suites (billing and economics,
+  gateway, identity, capacity, inventory) run on a pool of one connection, where such a query fails every
+  time.
 - **One supplier-side account is one MuxAI account.** A supplier key or reference never belongs to two
   subscriptions; keys are remembered as keyed fingerprints
   ([operations.md](operations.md#supplier-accounts-and-their-keys)).

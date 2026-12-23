@@ -1,6 +1,8 @@
 // Scenario (b): kill the worker, make work fall due while it is down (a document to ingest, an
 // expired customer hold), restart it and check that the jobs catch up.
-//   node tests/chaos/kill-worker.mjs [--name chaos] [--api-port 4148] [--push]
+//   node tests/chaos/kill-worker.mjs [--supply] [--name chaos] [--api-port 4148] [--push]
+// With --supply the expired request goes to the SYNTHETIC supplier (a local fixture), and its
+// capacity reservation falls due while the worker is down, too.
 import { HOLD_TTL_SECONDS, scenario, sleep } from './lib/harness.mjs';
 import { checkInvariants, noteUnfinishedRequests } from './lib/probes.mjs';
 
@@ -11,11 +13,19 @@ const EVERY_MINUTE = [
   'gateway.confirm-settlements',
 ];
 
-await scenario('kill-worker', {}, async (h) => {
-  await h.prepare();
+const SUPPLY_MODEL = 'synthetic-chat-small';
+const ROUTE_TIMEOUT_MS = 30_000;
+
+await scenario('kill-worker', { supply: { type: 'boolean', default: false } }, async (h) => {
+  const { supply } = h.options;
+  await h.prepare({ supply });
   await h.startApi();
   await h.startWorker();
   await h.setHoldTtl();
+  if (supply) {
+    await h.setSyntheticRouteTimeout(ROUTE_TIMEOUT_MS);
+    await h.supplier.faults({ chunkDelayMs: 300 });
+  }
   const completed = (since) =>
     h
       .query(
@@ -39,9 +49,16 @@ await scenario('kill-worker', {}, async (h) => {
     const list = await member('GET', '/api/studio/documents');
     return list.body.data.find((d) => d.id === upload.body.data.id)?.status;
   };
-  const hold = await h.killApiMidStream();
+  const hold = await h.killApiMidStream({ model: supply ? SUPPLY_MODEL : undefined });
+  if (supply) await h.supplier.faults({});
   await h.startApi();
-  await sleep((HOLD_TTL_SECONDS + 15) * 1000);
+  // With supply: past the capacity reservation's expiry (route timeout plus a minute) as well.
+  await sleep((supply ? ROUTE_TIMEOUT_MS / 1000 + 75 : HOLD_TTL_SECONDS + 15) * 1000);
+  if (supply) {
+    const [capacity] = await h.capacityOf(hold.requestId);
+    h.note(`worker down: capacity reservation ${capacity.state} (expired)`);
+    if (capacity.state !== 'HELD') throw new Error('capacity was swept although no worker runs');
+  }
   const [waiting] = await h.holds(`id = '${hold.id}'`);
   const before = await documentStatus();
   h.note(`worker down, work due: hold ${waiting.status} (expired), document ${before}`);
@@ -57,6 +74,12 @@ await scenario('kill-worker', {}, async (h) => {
     return (await h.holds(`id = '${hold.id}' AND status = 'RECONCILE'`)).length === 1;
   });
   h.note('expired hold parked (RECONCILE) after the restart');
+  if (supply) {
+    await h.waitFor('the capacity hold is swept', 90, async () => {
+      return (await h.capacityOf(hold.requestId))[0].state === 'RECONCILE';
+    });
+    h.note('expired capacity reservation in RECONCILE after the restart');
+  }
   await h.waitFor('every one-minute job has run again', 150, async () => {
     return (await completed(restarted)).length === EVERY_MINUTE.length;
   });

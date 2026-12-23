@@ -265,3 +265,18 @@ Model: Sonnet 5.6 (`claude-sonnet-5-6`). Docs only; no tests, no servers.
   ACTIVE transition; unreadable credentials now reported by the `inventory` check.
 - QUOTA_MANAGEMENT.md, SUPPLY_ARCHITECTURE.md, api-reference.md: broken-off streams (0.2.7), limit edit rules.
 - SUBSCRIPTION_ACCOUNTING.md: refused attempts, `capacityComparison`.
+
+## ATLAS report — Phase 2 verification, Phase A (2026-12-23, HEAD 8fcbe43)
+
+Model: Sonnet 5.6 (`claude-sonnet-5-6`).
+
+- Supply e2e: first run 46 passed, 6 failed (4 pool preview: the spec previewed an empty pool, which the server
+  now refuses by design; 2 `ERR_NETWORK_CHANGED`). Spec changed to assert the refusal, then preview with a
+  member; second run 52 passed.
+- Phase 1 browser suite on a fresh database: 59 passed, 3 skipped, 0 failed; `verify.ps1` 16/0/0.
+- Chaos: midstream, midstream `--supply`, before-dispatch (new), kill-worker, kill-worker `--supply`,
+  restart-data (now with its own PostgreSQL and Garnet): all PASS, 8 probes each, four reconciliations 0.
+- H10: `tests/chaos/h10-rehearsal.mjs` PASS (backup/restore, wrong key, both key rotations); Phase 1 upgrade
+  rehearsed on `muxai_test_upgrade_atlas`, 54 tables identical on Phase 1 columns, reconciliations 0.
+- `supply-stack.mjs` now applies migrations instead of `db push`.
+- Not run: the Idempotency-Key scenario (harness changed since its last run), soak, performance (Phase B).

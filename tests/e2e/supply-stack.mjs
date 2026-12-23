@@ -33,7 +33,7 @@ const webPort = h.options['web-port'];
 const webUrl = `http://localhost:${webPort}`;
 const apiUrl = `http://localhost:${h.port}`;
 const dist = `.next-${h.options.name}_e2e`;
-h.options.push = true;
+// Migrations, not `db push`: the triggers and checks of the raw SQL are part of what is tested.
 h.origin = webUrl;
 Object.assign(h.env, {
   WEB_ORIGIN: webUrl,

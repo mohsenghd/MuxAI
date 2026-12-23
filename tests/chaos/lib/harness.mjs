@@ -18,6 +18,20 @@ const { Client } = createRequire(path.join(root, 'package.json'))('pg');
 export const HOLD_TTL_SECONDS = 30;
 const CSRF_HEADER = 'x-muxai-csrf';
 
+function pgBin(name) {
+  const require = createRequire(path.join(root, 'package.json'));
+  const wrapper = createRequire(require.resolve('embedded-postgres'));
+  const platform = process.platform === 'win32' ? 'windows' : process.platform;
+  let dir = path.dirname(wrapper.resolve(`@embedded-postgres/${platform}-${process.arch}`));
+  for (let i = 0; i < 5; i += 1) {
+    const exe = process.platform === 'win32' ? `${name}.exe` : name;
+    const candidate = path.join(dir, 'native', 'bin', exe);
+    if (fs.existsSync(candidate)) return candidate;
+    dir = path.dirname(dir);
+  }
+  throw new CannotRun(`PostgreSQL binary ${name} not found`);
+}
+
 export class CannotRun extends Error {}
 export class Failed extends Error {}
 
@@ -110,6 +124,109 @@ export class Harness {
 
   // ---------- Setup ----------
 
+  /**
+   * PostgreSQL and Garnet of this run alone, on their own ports and data directory, so that a
+   * scenario may stop them. Call before `prepare`. The shared data services are never touched.
+   */
+  async startPrivateData({ pgPort, redisPort }) {
+    for (const port of [pgPort, redisPort]) {
+      if (!(await portFree(port))) throw new CannotRun(`port ${port} is in use`);
+    }
+    const password = path.join(root, '.data', 'postgres.password');
+    if (!fs.existsSync(password)) throw new CannotRun('.data/postgres.password is missing');
+    const dir = path.join(this.logDir, 'data');
+    this.privateData = { pgPort, redisPort, dir, pg: path.join(dir, 'postgres') };
+    this.env.MUXAI_PG_PORT = String(pgPort);
+    this.databaseUrl = this.databaseUrl.replace(/:\d+\//, `:${pgPort}/`);
+    this.env.DATABASE_URL = this.databaseUrl;
+    this.env.REDIS_URL = `redis://127.0.0.1:${redisPort}`;
+    fs.mkdirSync(dir, { recursive: true });
+    const init = spawnSync(
+      pgBin('initdb'),
+      [
+        '-D',
+        this.privateData.pg,
+        '-U',
+        'muxai',
+        '-A',
+        'scram-sha-256',
+        `--pwfile=${password}`,
+        '-E',
+        'UTF8',
+        '--locale=C',
+      ],
+      { stdio: 'ignore' },
+    );
+    if (init.status !== 0) throw new CannotRun('initdb of the private database server failed');
+    await this.startData();
+  }
+
+  async startData() {
+    const { pgPort, redisPort, pg, dir } = this.privateData;
+    const options = `-p ${pgPort} -c listen_addresses=127.0.0.1 -c max_connections=200`;
+    spawn(
+      pgBin('pg_ctl'),
+      ['start', '-D', pg, '-l', path.join(dir, 'postgres.log'), '-o', options],
+      {
+        stdio: 'ignore',
+        detached: true,
+        windowsHide: true,
+      },
+    ).unref();
+    const garnet = path.join(
+      root,
+      '.tools/garnet/pkg/tools/net10.0/any/GarnetServer.dll'.replaceAll('/', path.sep),
+    );
+    const args = [garnet, '--port', String(redisPort), '--bind', '127.0.0.1', '--lua'];
+    this.spawnProcess('garnet', [...args, '--memory', '256m', '--index', '16m'], dir, 'dotnet');
+    this.privateData.up = true;
+    await this.waitFor('private PostgreSQL and Garnet', 40, async () => {
+      return !(await portFree(pgPort)) && !(await portFree(redisPort));
+    });
+    // The port opens before PostgreSQL accepts queries.
+    await this.waitFor('private PostgreSQL accepts queries', 40, async () => {
+      const client = new Client({
+        connectionString: this.databaseUrl.replace(/\/[^/?]+(\?.*)?$/, '/postgres$1'),
+      });
+      try {
+        await client.connect();
+        return true;
+      } finally {
+        await client.end().catch(() => undefined);
+      }
+    });
+    this.note(`private PostgreSQL on ${pgPort} and Garnet on ${redisPort} started`);
+  }
+
+  /** By default as in a crash: PostgreSQL stops without a checkpoint. Garnet is killed. */
+  async stopData(mode = 'immediate') {
+    if (!this.privateData?.up) return;
+    const stopped = spawnSync(
+      pgBin('pg_ctl'),
+      ['stop', '-D', this.privateData.pg, '-m', mode, '-w'],
+      { stdio: 'ignore' },
+    );
+    if (stopped.status !== 0) throw new Failed('the private PostgreSQL did not stop');
+    await this.kill('garnet');
+    this.privateData.up = false;
+    this.note(`private PostgreSQL stopped (${mode}), Garnet killed`);
+  }
+
+  createDatabase() {
+    if (!this.privateData) {
+      const testDb = path.join(root, 'packages', 'database', 'scripts', 'test-db.mjs');
+      const push = this.options.push ? ['--push'] : [];
+      this.required('database', [testDb, this.options.name, ...push]);
+      return;
+    }
+    // test-db.mjs takes the URL from .env, which names the shared server.
+    const services = path.join(root, 'infra', 'local', 'services.mjs');
+    this.required('database', [services, 'createdb', this.database]);
+    const dir = path.join(root, 'packages', 'database');
+    const prisma = path.join(dir, 'node_modules', 'prisma', 'build', 'index.js');
+    this.required('migrate', [prisma, 'migrate', 'deploy'], dir);
+  }
+
   run(label, args, cwd = root) {
     const result = spawnSync(process.execPath, args, {
       cwd,
@@ -135,12 +252,7 @@ export class Harness {
       throw new CannotRun(`port ${this.port} is in use; choose another with --api-port`);
     }
     this.note(`scenario ${this.scenario}: database ${this.database}, API port ${this.port}`);
-    const testDb = path.join(root, 'packages', 'database', 'scripts', 'test-db.mjs');
-    this.required('database', [
-      testDb,
-      this.options.name,
-      ...(this.options.push ? ['--push'] : []),
-    ]);
+    this.createDatabase();
     if (!this.options['skip-build']) {
       const swc = path.join(this.apiDir, 'node_modules', '@swc', 'cli', 'bin', 'swc.js');
       const out = path.basename(this.dist);
@@ -188,9 +300,9 @@ export class Harness {
     return this.spawnProcess(name, args, this.apiDir);
   }
 
-  spawnProcess(name, args, cwd) {
+  spawnProcess(name, args, cwd, command = process.execPath) {
     const log = fs.openSync(path.join(this.logDir, `${name}.log`), 'a');
-    const child = spawn(process.execPath, args, {
+    const child = spawn(command, args, {
       cwd,
       env: this.env,
       stdio: ['ignore', log, log],
@@ -398,10 +510,53 @@ export class Harness {
   }
 
   /**
+   * The supplier's side of the same: a capacity reservation in RECONCILE waits for an operator.
+   * Nothing better is known after a crash, so the estimate is kept.
+   */
+  async resolveCapacity() {
+    const [table] = await this.query(`SELECT to_regclass('supply_capacity_reservations') AS t`);
+    if (!table.t) return 0;
+    const rows = await this.query(
+      `SELECT id FROM supply_capacity_reservations WHERE state = 'RECONCILE'`,
+    );
+    if (rows.length === 0) return 0;
+    const call = await this.operator();
+    for (const { id } of rows) {
+      const res = await call('POST', `/api/admin/supply/capacity/reservations/${id}/resolve`, {
+        outcome: 'KEEP_ESTIMATE',
+        reason: `chaos ${this.scenario}: stranded by a killed process`,
+      });
+      if (res.status >= 300) throw new Failed(`resolving capacity ${id}: HTTP ${res.status}`);
+    }
+    this.note(
+      `operator kept the estimate of ${rows.length} capacity reservation(s) through the API`,
+    );
+    return rows.length;
+  }
+
+  capacityOf(requestId) {
+    return this.query(
+      `SELECT state::text AS state, dispatched_at AS "dispatchedAt", state_reason AS reason
+         FROM supply_capacity_reservations WHERE request_id = $1`,
+      [requestId],
+    );
+  }
+
+  /** A route may take that long, and a capacity reservation lives a minute longer. */
+  async setSyntheticRouteTimeout(ms) {
+    const call = await this.operator();
+    const res = await call('PATCH', '/api/admin/routes/route_synthetic_chat_small', {
+      totalTimeoutMs: ms,
+    });
+    if (res.status !== 200) throw new CannotRun(`route timeout: HTTP ${res.status}`);
+  }
+
+  /**
    * A hold of a dispatched request is parked (RECONCILE) by the sweeper and stays held until an
    * operator decides. This is that decision, through the operator API.
    */
   async resolveParkedHolds() {
+    await this.resolveCapacity();
     const parked = await this.holds(`status = 'RECONCILE'`);
     if (parked.length === 0) return 0;
     const call = await this.operator();
@@ -432,8 +587,12 @@ export async function scenario(name, extraOptions, body) {
   }
   const line = `${verdict}: ${name}: ${detail}`;
   if (harness) {
-    harness.killAll();
     await harness.db?.end().catch(() => undefined);
+    await harness.stopData().catch((error) => console.error(error.message));
+    harness.killAll();
+    if (harness.privateData && !harness.privateData.up) {
+      fs.rmSync(harness.privateData.dir, { recursive: true, force: true, maxRetries: 5 });
+    }
     fs.appendFileSync(harness.evidenceFile, `\n${line}\n`);
     console.log(`evidence: ${harness.evidenceFile} (logs beside it)`);
   }

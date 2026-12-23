@@ -66,6 +66,10 @@ rate it is null. It is an estimate, not an expense.
 
 - A period is a UTC month, closed one hour after it ends by `supply.close-periods`, and never
   reopened. A cost recorded later for a closed month goes into the next open one.
+- Each account-month is closed in a transaction of its own and committed. After downtime the job closes
+  every open month, and an interrupted run goes on where it stopped; two workers are safe. An almost empty
+  account-month took about 6 ms here (2,380 in 13.3 s); months with much usage were not measured. The job's
+  pg-boss lease is 15 minutes, and what happens when a run outlasts it has not been tested.
 - The recognized fixed cost of the month is split over models and customers in proportion to the
   units they consumed; the integer remainder goes to the largest share; each share is capped at its
   planning value. What no usage carries is **unused capacity cost**, shown as its own line and never
@@ -77,6 +81,15 @@ rate it is null. It is an estimate, not an expense.
   (`SEVERAL_POOLS`).
 - Attributed revenue is paid credit net of refunds. Promotional and subscription usage are shown
   apart. Results and forecasts are separate fields and are never added.
+
+## Capacity in service on the overview
+
+`active`, the capacity totals, the forecast and the pace of consumption on the overview count only
+accounts the router can use now: routable state, a paid term running, routing on, an approved agreement
+inside its validity range and no open enforcement hold. Every other account that is not archived is listed
+in `accounts.notInService` with all its reasons: `AGREEMENT_NOT_APPROVED`, `AGREEMENT_SUSPENDED`,
+`AGREEMENT_NOT_VALID_NOW`, `ACCOUNT_STATE`, `NO_CURRENT_TERM`, `ROUTING_OFF`, `ENFORCEMENT_HOLD`. Its
+quota is in none of the totals. Recorded cost is unaffected: a bought term costs the same when unused.
 
 ## Why economics and the capacity engine can differ
 
