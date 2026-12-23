@@ -130,3 +130,10 @@ Spikes:
 - Read directly: `seed.ts` (demo mode only, prints no secrets), `domains/ops/seed/run-seed.ts`, `credentials.ts` (random passwords, git-ignored `.local/demo-credentials.txt`), `gateway.adapter.ts` (real GATEWAY_CLIENT calls). No raw SQL or direct Prisma writes in the seed.
 - NOT verified by ASTRA: `start.ps1` end to end after the seed step moved (ATLAS did not re-run it either; asked to). Seed not yet run on `muxai_dev`.
 - Gaps: no plans/subscriptions/budgets, reseller customer has zero balance, no backdated usage, no embedding requests; gateway adapter matches an error by message text.
+
+### ORION Wave 2 review (H1:10)
+
+- Re-run by ASTRA on a fresh `muxai_test_astra --push`: `vitest run test/scaffold.test.ts test/identity test/isolation` → 10 files, 101 passed. `@muxai/api` typecheck clean.
+- Read directly: `invitations/invitation.service.ts` (hashed single-use tokens, one winner under workspace lock, e-mail match for existing accounts), `auth/one-time-links.ts` and `public/dev-mailbox.controller.ts` (mailbox demo-only, 404 in live), `workspaces/member.service.ts` (last-admin rule under row lock, key revocation on removal), password reset in `account/account.service.ts` (no account enumeration, sessions revoked on change), header of `test/isolation/endpoint-matrix.test.ts` (Test B matrix).
+- Accepted limitations: no mail channel (links returned to inviter/operator), unverified e-mail addresses, live-mode self-service reset delivers nothing, API keys get 401 (not 404) on session-only routes.
+- NOT verified by ASTRA: real browser flows, limiters with Redis down, upgrade path of the second migration.

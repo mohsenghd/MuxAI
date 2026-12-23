@@ -46,7 +46,7 @@ Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; L
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
-| ORION (opus) | acafe2ea1f59e82f5 | Wave 2: invitations + dev mailbox, members, sessions/password, reseller + operator admin, audit, access requests, JobRegistry swap, Test B suite; cuts first migration on ASTRA's message | H0:45 | running (Wave 1 accepted H0:42) |
+| ORION (opus) | acafe2ea1f59e82f5 | Wave 3: purge job, data deletion controls, download authorization helper, hardening pass; cuts migration 2 on ASTRA's message | H1:12 | running (Wave 2 accepted H1:10, commit fc4cbe9) |
 | TERRA (opus) | a2f8fd7a51f0e5163 | Wave 2: subscriptions + EntitlementPort, budgets/caps, credit lots, reseller transfers, refunds/reversals, sweeper + reconciliation, operator pricing endpoints, Tests F G | H0:42 | running (Wave 1 accepted H0:41) |
 | NOVA (opus) | a110756eda10c8b1a | Wave 2: routing engine, circuit breaker, health job, rate limits (Lua), tools/structured output, /v1/embeddings, /v1/messages, provider admin API with encrypted credentials, Tests H I | H0:45 | running (Wave 1 accepted H0:44) |
 | ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Phase 2 items 3–5: verify.ps1 real checks, Test A Playwright API spec, end-to-end start/verify/stop re-run, docs; seed backlog (plans, reseller transfer, payee details) waits for TERRA Wave 2 | H1:05 | running (seed accepted H1:04, commit e3eca53) |
@@ -78,6 +78,9 @@ Wave 1 → 2 overlap. All six engineers running: ORION, TERRA, NOVA on Wave 2; L
 
 ## Known issues
 
+- No mail channel: invitation and reset links are returned to the inviter/operator (dev mailbox in demo mode); e-mail addresses are unverified. Accepted MVP limitation; must appear in the final report.
+- AuditPort records outside the caller's transaction: domains record audit entries after commit (rule sent to TERRA, NOVA).
+- Migration 2 status (H1:12): TERRA schema settled; waiting for NOVA and SOL to confirm, then ORION cuts.
 - Leftover `.data/atlas space test/` (ATLAS clean-install copy; ignored by git). Not deleted: needs owner approval.
 - `apps/api` typecheck currently has in-progress errors from Wave 2 work (ORION `rotatedAt`, TERRA `valueUsd`); must be zero before G2.
 - BullMQ cannot be verified on this machine (no real Redis). Needs Docker Desktop or an owner-approved Redis for Windows.
