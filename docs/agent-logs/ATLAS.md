@@ -153,3 +153,11 @@ Found: `.gitignore` `storage/` kept `apps/api/src/common/storage/local-storage.t
 Open: supply seed (Part B item 6) waits for the inventory services, quota definitions and term
 expenses. `tests/fixtures/*` is not in `pnpm-workspace.yaml`. The supplier's accounts and
 counters are in memory, so the seed must register accounts on every demo start.
+
+## Phase 2 — H12 dependency audit, licence inventory, SBOM
+
+`docs/security/{dependency-audit.md,licences.md,sbom.cdx.json}`, `scripts/supply-chain.mjs`.
+Audit: 0 critical, 2 high (`effect`, `mysql2` under the Prisma CLI, not reachable), 2 moderate
+(`minimatch` under `@swc/cli`); `--prod` clean; overrides proposed, not applied. 407 production
+packages, 4 flagged; PostgreSQL package ships LGPL-type libraries and no licence texts. SBOM:
+CycloneDX 1.7, 811 components. No dependency added.
