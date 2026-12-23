@@ -1082,7 +1082,7 @@ export const financialSummaryDtoSchema = z.object({
 });
 export type FinancialSummaryDto = z.infer<typeof financialSummaryDtoSchema>;
 
-export const reportGroupSchema = z.enum(['day', 'model', 'provider', 'workspace']);
+export const reportGroupSchema = z.enum(['day', 'model', 'provider', 'route', 'workspace']);
 export type ReportGroup = z.infer<typeof reportGroupSchema>;
 export const financialReportQuerySchema = z
   .object({
@@ -1099,7 +1099,10 @@ export const financialReportQuerySchema = z
   });
 export type FinancialReportQuery = z.infer<typeof financialReportQuerySchema>;
 export const financialReportRowSchema = z.object({
-  /** UTC date, model ID, provider ID or workspace ID. Provider '' = no supplier was reached. */
+  /**
+   * UTC date, model ID, provider ID, route ID or workspace ID. Provider or route '' = none was tried.
+   * Revenue belongs to the one that served the request, cost to each one that caused it.
+   */
   key: z.string(),
   /** Workspace name; otherwise the key. */
   label: z.string(),
@@ -1107,13 +1110,20 @@ export const financialReportRowSchema = z.object({
   ...usageTokens,
   /** Paid usage minus refunds of it. */
   usageRevenue: moneyStringSchema,
-  /** Recognized straight-line. Always zero when grouped by model or provider. */
+  /** Recognized straight-line. Always zero when grouped by model, provider or route. */
   subscriptionRevenue: moneyStringSchema,
   promoUsage: nonNegativeMoneyStringSchema,
   writtenOff: nonNegativeMoneyStringSchema,
+  /** Known cost, including subscription usage. A lower bound while `pendingCostRecords` is not 0. */
   supplierCost: nonNegativeMoneyStringSchema,
+  /**
+   * Usage records whose supplier cost is unknown; show it next to the profit. By provider or route,
+   * a record counts on each one with an attempt of unknown cost, so rows may exceed the total.
+   */
   pendingCostRecords: z.number().int(),
+  /** An upper bound while `pendingCostRecords` is not 0. */
   grossProfit: moneyStringSchema,
+  /** null without revenue, and while `pendingCostRecords` is not 0. */
   grossMarginBps: z.number().int().nullable(),
   /** Credit owed at `to`. Only when grouped by workspace, otherwise null. */
   walletLiability: nonNegativeMoneyStringSchema.nullable(),
@@ -1134,7 +1144,7 @@ export const financialReportDtoSchema = z.object({
     activeWorkspaces: z.number().int(),
   }),
   rows: z.array(financialReportRowSchema),
-  /** Subscription revenue that belongs to no single model or provider. Zero by day and workspace. */
+  /** Subscription revenue that belongs to no single model, provider or route. Zero by day and workspace. */
   unallocatedSubscriptionRevenue: moneyStringSchema,
 });
 export type FinancialReportDto = z.infer<typeof financialReportDtoSchema>;

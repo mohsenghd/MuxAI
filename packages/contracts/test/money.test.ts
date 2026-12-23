@@ -30,3 +30,19 @@ describe('money wire format', () => {
     expect(new GatewayError('limit_exceeded', 'x').httpStatus).toBe(429);
   });
 });
+
+describe('usdAmountInputSchema', () => {
+  it('reads typed amounts as the same integer and answers in the wire form', async () => {
+    const { usdAmountInputSchema, positiveUsdAmountInputSchema, parseNanoUsd } = await import('../src/index.ts');
+    expect(usdAmountInputSchema.parse('2')).toBe('2.000000000');
+    expect(usdAmountInputSchema.parse(' 2.5 ')).toBe('2.500000000');
+    expect(parseNanoUsd(usdAmountInputSchema.parse('2.500000000'))).toBe(2_500_000_000n);
+    expect(usdAmountInputSchema.parse('0.000000001')).toBe('0.000000001');
+    expect(usdAmountInputSchema.parse('10000000')).toBe('10000000.000000000');
+    for (const bad of ['2.0000000001', '1e3', '-2', '+2', '.5', '2.', '2,5', '', '10000000.000000001', 2, 2.5, null]) {
+      expect(usdAmountInputSchema.safeParse(bad).success).toBe(false);
+    }
+    expect(positiveUsdAmountInputSchema.safeParse('0').success).toBe(false);
+    expect(positiveUsdAmountInputSchema.parse('0.000000001')).toBe('0.000000001');
+  });
+});

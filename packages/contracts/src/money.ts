@@ -50,6 +50,28 @@ export const nonNegativeMoneyStringSchema = z
   .regex(/^\d+\.\d{9}$/, 'money must be a non-negative USD string with 9 fraction digits');
 export type MoneyString = z.infer<typeof moneyStringSchema>;
 
+/** Upper bound of one amount typed by a person: $10,000,000. */
+export const MAX_INPUT_AMOUNT_NANO = 10_000_000_000_000_000n;
+/**
+ * Request schema for money typed by a person: "2", "2.5" and "2.500000000" are the same amount.
+ * At most nine fraction digits (never rounded), no sign, no exponent, never a JSON number. The
+ * parsed value is the wire form with nine digits. Zero is allowed; see the positive variant.
+ */
+export const usdAmountInputSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,12}(\.\d{1,9})?$/, {
+    error: 'must be a USD amount with at most 9 fraction digits',
+    // Checks on the surrounding object must not see an amount that is not one.
+    abort: true,
+  })
+  .transform((value) => formatNanoUsd(usdDecimalToNano(value)))
+  .refine((value) => parseNanoUsd(value) <= MAX_INPUT_AMOUNT_NANO, 'amount is out of range');
+export const positiveUsdAmountInputSchema = usdAmountInputSchema.refine(
+  (value) => parseNanoUsd(value) > 0n,
+  'amount must be positive',
+);
+
 export const currencySchema = z.enum(['USD', 'TOMAN', 'IRR']);
 export type Currency = z.infer<typeof currencySchema>;
 

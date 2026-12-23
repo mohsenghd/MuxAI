@@ -93,6 +93,8 @@ export interface CanonicalEmbeddingRequest {
 export interface CanonicalEmbeddingResult {
   embeddings: number[][];
   usage: NormalizedUsage;
+  /** Collected from the customer. Set by GatewayClient.embed once settlement is confirmed; adapters leave it out. */
+  charged?: NanoUsd;
 }
 
 /** Everything an adapter needs to reach one upstream. Built by the router; never from customer input. */

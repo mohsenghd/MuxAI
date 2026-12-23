@@ -31,6 +31,7 @@
 //   GET    /api/studio/media/jobs?operation=                -> { data: MediaJobDto[] }
 //   POST   /api/studio/media/jobs                           MediaRequestInput -> { data: MediaJobDto }
 //   POST   /api/studio/media/transcriptions?model&language  multipart "file" (WAV) -> { data: MediaJobDto }
+//   POST   /api/studio/media/image-edits                    multipart ImageEdit fields, then "file" -> MediaJobDto
 //   POST   /api/studio/media/jobs/:id/cancel                -> { data: MediaJobDto }
 //   DELETE /api/studio/media/jobs/:id                       -> { data: { id } }  (files too)
 //   GET    /api/studio/media/jobs/:id/files/:index?inline   -> { data: DownloadLinkDto }
@@ -45,6 +46,7 @@
 //   `details.billingCode`, `details.resetAt`, `details.retryAfterSeconds` where they apply).
 //   Stop: the client aborts the request; the server keeps what was generated as PARTIAL.
 import { z } from 'zod';
+import { nonNegativeMoneyStringSchema } from '../money.ts';
 import type { ModelDto } from './gateway.ts';
 import type { MuxaiMode } from './common.ts';
 
@@ -85,6 +87,11 @@ export const assistantInputSchema = z.object({
   documentIds: z.array(z.string().min(1).max(64)).max(MAX_ASSISTANT_DOCUMENTS).default([]),
   /** Model calls one answer may take. */
   maxSteps: z.number().int().min(1).max(MAX_ASSISTANT_STEPS).default(4),
+  /** Most one answer may cost in model calls (USD string); null = no limit beyond the allowance. */
+  maxCostPerRun: nonNegativeMoneyStringSchema
+    .refine((v) => /[1-9]/.test(v), 'must be above zero')
+    .nullable()
+    .default(null),
   visibility: visibilitySchema.default('PRIVATE'),
 });
 export type AssistantInput = z.infer<typeof assistantInputSchema>;
@@ -110,6 +117,16 @@ export const mediaRequestSchema = z.discriminatedUnion('type', [
 ]);
 export type MediaRequestInput = z.infer<typeof mediaRequestSchema>;
 
+export const MAX_EDIT_IMAGE_BYTES = 5 * 1024 * 1024;
+/** Text fields of the image edit upload; they precede the file in the multipart body. */
+export const imageEditSchema = z.object({
+  model: modelId,
+  prompt: mediaPrompt,
+  count: z.coerce.number().int().min(1).max(10).default(1),
+  size: size.optional(),
+});
+export type ImageEdit = z.infer<typeof imageEditSchema>;
+
 /** Query of the transcription upload. */
 export const transcriptionQuerySchema = z.object({
   model: modelId,
@@ -127,6 +144,8 @@ export interface MediaModelDto {
   voices: string[];
   maxCount: number;
   maxDurationSeconds: number | null;
+  /** An image model that can change an uploaded picture. */
+  imageEdit: boolean;
   demo: boolean;
 }
 
@@ -288,6 +307,7 @@ export interface AssistantDto {
   maxOutputTokens: number | null;
   tools: AssistantTool[];
   maxSteps: number;
+  maxCostPerRun: string | null;
   visibility: Visibility;
   /** Attached documents the reader may see. */
   documents: { id: string; name: string }[];

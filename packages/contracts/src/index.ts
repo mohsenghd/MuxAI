@@ -17,6 +17,8 @@
 // 0.1.6  RouteCostPort / RouteCost (token ROUTE_COST_PORT): billing's minimum-price check at publication.
 // 0.1.7  BillingPort.closeWallet (workspace deletion closes the wallet in its own transaction).
 // 0.1.8  DirectoryPort.isApiKeyActive (batch items re-check their key before they start).
+// 0.1.9  CanonicalEmbeddingResult.charged; usdAmountInputSchema / positiveUsdAmountInputSchema (one
+//        request schema for typed money: 1 to 9 fraction digits, normalised to the wire form).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
