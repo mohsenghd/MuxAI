@@ -363,7 +363,7 @@ four endpoints and no compatibility gaps (NOVA is writing `docs/api-reference.md
   server, STARTTLS upgrade or `smtps://` connection has been exercised. With `smtp` there is deliberately no
   hand-over fallback for a reset link. Web states for delivery (LUNA) and documentation (ATLAS) are open.
 
-### NOVA follow-up, ATLAS mail docs, TERRA held-credit reviews (2026-12-23 02:52–03:15Z, ≈H3:06–H3:30)
+### NOVA follow-up, ATLAS mail docs, TERRA held-credit reviews (2026-12-23 02:52–03:08Z, ≈H3:06–H3:22)
 
 - NOVA follow-up (e718b91): never-fitting token requests answer 429 with `x-should-retry: false` and no
   `retry-after`; batch items that can never fit fail at once; `/v1/models` carries a `muxai` object
@@ -383,7 +383,7 @@ four endpoints and no compatibility gaps (NOVA is writing `docs/api-reference.md
   `packages/billing` 47 passed; `pnpm typecheck` clean; eslint clean.
 - Not yet shown in the UI: hold badge, reviewed badge, held-credit panel (queued for LUNA).
 
-### Official SDKs against the local gateway, LUNA second round (2026-12-23 03:10–03:35Z, ≈H3:25–H3:50)
+### Official SDKs against the local gateway, LUNA second round (2026-12-23 03:10–03:18Z, ≈H3:24–H3:32)
 
 All calls by ASTRA against the integration stack on 127.0.0.1:4000 with the demo provider and the demo
 key of `ws_demo_funded`. Scripts: `.local/sdk-compat/run.mjs`, `run.py` (git-ignored scratch; SDKs

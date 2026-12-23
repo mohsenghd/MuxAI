@@ -7,7 +7,7 @@ Concise and current. Update after every integration milestone and before context
 - Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
 - Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
 - Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
-- Elapsed at last update: ≈H3:30 (03:15Z). G4 passed; mail channel, API reference, NOVA follow-up, TERRA held-credit view committed (HEAD 2b635be); LUNA second round and ATLAS docs touch-up running; final acceptance not started.
+- Elapsed at last update: ≈H3:22 (03:08Z). G4 passed; mail channel, API reference, NOVA follow-up, TERRA held-credit view committed (HEAD 2b635be); LUNA second round and ATLAS docs touch-up running; final acceptance not started.
 
 ## Runtime verification
 
@@ -122,7 +122,7 @@ Gate G4 passed at ≈H2:30. `muxai_dev` was reset by ASTRA at ≈02:06Z and rebu
 
 ## Next executable actions
 
-State at 03:15Z (≈H3:30). HEAD 2b635be. Integration stack RUNNING (API :4000, worker, web :3000) from a
+State at 03:08Z (≈H3:22). HEAD 2b635be. Integration stack RUNNING (API :4000, worker, web :3000) from a
 build made at ≈02:07Z — it predates create-operator, mail, NOVA follow-up and TERRA holds: REBUILD before
 final acceptance.
 
