@@ -308,3 +308,18 @@ Known limitations: no reasoning capability in the model record; the usage list d
   in `slice.test.ts` two crowds of 30, an edit during activation, and the supply path on one connection.
   With the old services the activation and the move fail, everything else passes: these were the only two.
 - API `test/gateway` 169, `test/supply/routing` 143, `test/limits` 22 passed.
+
+## NOVA report — D36: starting something again asks for the second factor
+
+- `admin.controller.ts`: PATCH models and routes ask when `enabled` is present and not exactly `false`; PATCH providers also when
+  `baseUrl`, `supplyType` or `supplyAgreementId` is present. `routing.controller.ts`: activating a policy always asks; drafts,
+  preview and discard do not. Switching off alone never asks.
+- New test file `test/gateway/restart-second-factor.test.ts` (2 tests). NOT RUN by NOVA (ASTRA's instruction: typecheck and
+  eslint only); both are clean. No existing test needed a change.
+- Reported, not changed: resolving an incident with a model puts the account back into use for that model; provider and route
+  `options.project` (Vertex) decides which Google Cloud project is billed; loosening a rate limit; model limits and
+  `maxConcurrency` reach the size of a hold and the load on a supplier.
+- Added by ASTRA's decision: `options` on PATCH providers and routes (any value) and `incidents/:id/resolve` (always) ask too;
+  acknowledging stays open. Left open: model limits, `maxConcurrency`, `supplierId`, rate-limit rules. Providers, models and
+  routes are always created switched off.
+- `createRoute` and `createModel` set `enabled: false` last, so no field of the body can win.

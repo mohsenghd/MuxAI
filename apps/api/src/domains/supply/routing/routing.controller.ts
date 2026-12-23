@@ -34,7 +34,12 @@ import type {
   SupplySourceHealthQuery,
   UpdateRoutingPolicy,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import {
+  asSession,
+  CurrentPrincipal,
+  RequireOperator,
+  RequireSecondFactor,
+} from '../../../common/auth/decorators.ts';
 import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { DecisionsService } from './decisions.service.ts';
@@ -92,7 +97,9 @@ export class SupplyRoutingController {
     return { data: await this.simulator.preview(id, input) };
   }
 
+  /** Replaces the live policy with its margin floor and its capacity reserve. */
   @Post('routing/policies/:id/activate')
+  @RequireSecondFactor()
   @HttpCode(200)
   async activate(
     @CurrentPrincipal() principal: Principal,
@@ -158,7 +165,9 @@ export class SupplyRoutingController {
     return { data: await this.incidents.acknowledge(asSession(principal), id) };
   }
 
+  /** Can put an account back into use for a model that its supplier refused. */
   @Post('incidents/:id/resolve')
+  @RequireSecondFactor()
   @HttpCode(200)
   async resolve(
     @CurrentPrincipal() principal: Principal,

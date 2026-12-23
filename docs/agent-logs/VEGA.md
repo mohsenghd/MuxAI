@@ -297,3 +297,35 @@
 - Run: `crash` 40 of 40 and `waiting-holds` 7 of 7 (21:45 to 21:48Z), typecheck, ESLint, Prettier clean.
 - Trap: a clock moved forward and then "the current window" is another window from some hour of the day on.
 - `in-service`: the supplier window of "catches up with a quota that came back" is anchored a minute before the case; assertions unchanged. NOT RUN by me.
+
+## VEGA report — read-only review of every route that is not guarded (Opus 5.6, claude-opus-5-6), 2026-12-23
+
+- Read against ASTRA's rule for guarded and open routes. Nothing was run and no other file was edited; every finding is from the code.
+- To move, each only for the fields that give something: `PATCH workspaces/current/api-keys/:id` (anything but `name`), `PATCH admin/providers/:id`,
+  `admin/routes/:id` and `admin/models/:id` (`enabled: true`; for the provider also its supply type and agreement), pool update, pool member and
+  bulk `add_to_pool`, activation of a routing policy; as LOW the workspace supply profile.
+- No bypass found: an uncosted route is never served (every customer authorization carries a cost cap), provider options cannot redirect a stored
+  key (strict schema, no path option), an approved agreement cannot be edited, there is no e-mail change route.
+- Left open after the hardest look: workspace deletion, loosening rate limits and budgets, provider/route/agreement drafts, password change.
+- After ASTRA's decision: `route-classes.ts` gets the moved routes with the bodies that trigger the guard and one that does not.
+
+## VEGA report — D36, tests for the eight routes that start something again (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- `route-classes.ts`: the eight are sensitive now, with the bodies that must ask (odd values too). New `AT_ONCE`: bodies a guarded route must
+  take without a proof. Both sweeps (`second-factor`, `operator-enrolment`) run both lists.
+- New `restart.test.ts`, four cases that look at served requests and not only at refusals: provider, route and model; pool; bulk against
+  single; expired and capped key.
+- Missing in my review: `sharedOverflowAllowed: true` on a pool (ORION guards it, in the sweep now) and `dedicatedWorkspaceId` in
+  `PATCH accounts/:id`, which is still open and not in the sweep.
+- NOT RUN: typecheck, ESLint and Prettier only.
+
+## VEGA report — D36, the four additions and the writers of `provider_routes` (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- Sweep: `options` of providers and routes, `dedicatedWorkspaceId` of accounts, `incidents/:id/resolve`; beside them what stays open by
+  decision (account limits, route priority and concurrency, acknowledge).
+- `restart.test.ts`: three more cases, seven in all: reserved capacity (by pool and by account), a model the supplier refused, nothing is
+  created switched on.
+- My review was wrong about resolving an incident: it does bring an account back for the model it was refused for. NOVA found it.
+- Writers of `provider_routes` in the product: the create call and the guarded update, the demo and the synthetic catalog (DEMO mode only,
+  conflicts skipped, so a stopped fixture stays off). No import, take-over or restructuring writes it, and no raw SQL.
+- NOT RUN: typecheck, ESLint and Prettier only.

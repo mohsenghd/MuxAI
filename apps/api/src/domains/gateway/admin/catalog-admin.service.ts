@@ -60,7 +60,7 @@ export class CatalogAdminService {
   async createModel(principal: Principal, input: CreateModel): Promise<AdminModelDto> {
     await uniqueOr('MODEL_EXISTS', 'A model with this ID exists.', () =>
       this.changes.run(principal, async (tx, note) => {
-        await tx.aiModel.create({ data: modelData(input) });
+        await tx.aiModel.create({ data: { ...modelData(input), enabled: false } });
         await note({
           action: 'model.created',
           targetType: 'model',
@@ -109,10 +109,11 @@ export class CatalogAdminService {
               modelId,
               providerId,
               upstreamModel,
-              enabled: false,
               capabilityOverrides: toOverrides(disabledCapabilities ?? []),
               options: defined(options ?? {}),
               ...defined(fields),
+              // Last: switching on is a guarded step of its own.
+              enabled: false,
             },
           });
           await note({

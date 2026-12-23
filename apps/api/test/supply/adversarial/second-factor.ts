@@ -116,6 +116,30 @@ export async function unguarded(
   return open;
 }
 
+/**
+ * What has to work at once and asks this session for a second factor instead; `tried` counts what
+ * was sent. An answer about the made-up target or the rest of the body is fine.
+ */
+export async function hindered(
+  t: TestApp,
+  session: SessionClient,
+  surfaces: string[],
+): Promise<{ tried: number; asked: string[] }> {
+  const asked: string[] = [];
+  let tried = 0;
+  for (const route of privilegedRoutes(t)) {
+    if (!surfaces.includes(route.access)) continue;
+    for (const body of route.atOnce) {
+      const url = route.path.replaceAll(/:\w+/g, 'nothing');
+      const res = await session.request(route.method as 'POST', url, body);
+      tried += 1;
+      if (res.statusCode === 401 || res.body.includes('SECOND_FACTOR'))
+        asked.push(`${route.name} ${JSON.stringify(body)}: ${res.statusCode}`);
+    }
+  }
+  return { tried, asked };
+}
+
 /** Content of every table but the session itself and the record of who was active when. */
 export async function fingerprint({ db }: TestApp): Promise<Record<string, string>> {
   const tables = await db.$queryRaw<{ name: string }[]>`

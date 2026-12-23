@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PROOF_TTL_MS } from '../../../src/domains/identity/auth/second-factor.service.ts';
 import { createUser, type TestApp } from '../../identity/helpers.ts';
 import { classifiedNames, privilegedRoutes } from './route-classes.ts';
-import { FactoredOperator, fingerprint } from './second-factor.ts';
+import { FactoredOperator, fingerprint, hindered } from './second-factor.ts';
 import { World } from './world.ts';
 
 let w: World;
@@ -46,29 +46,14 @@ it.each(['operator', 'admin', 'reseller'])(
   },
 );
 
-it('what stops something works at once, without a proof', async () => {
+it.each([
+  ['operator', 35],
+  ['admin', 6],
+])('what stops something on an %s route works at once, without a proof', async (surface, least) => {
   operator.outlive();
-  const stops: [method: string, path: string, body: object][] = [
-    ...privilegedRoutes(t)
-      .filter((route) => route.class === 'protective' && route.access === 'operator')
-      .map((route): [string, string, object] => [route.method, route.path, {}]),
-    ['POST', '/api/admin/plans/:id/status', { active: false }],
-    ['PATCH', '/api/admin/billing/settings', { alerts: {} }],
-    ...['READY', 'PENDING_VERIFICATION', 'MAINTENANCE', 'SUSPENDED', 'DISABLED'].flatMap(
-      (to): [string, string, object][] => [
-        ['POST', '/api/admin/supply/accounts/:id/transition', { to }],
-        ['POST', '/api/admin/supply/accounts/bulk', { action: 'transition', to }],
-      ],
-    ),
-    ['POST', '/api/admin/supply/accounts/:id/routing', { enabled: false }],
-    ['POST', '/api/admin/supply/accounts/bulk', { action: 'disable_routing' }],
-  ];
-  expect(stops.length).toBeGreaterThan(10);
-  for (const [method, path, body] of stops) {
-    const url = path.replaceAll(/:\w+/g, 'nothing');
-    const res = await operator.session.request(method as 'POST', url, body);
-    expect(res.body, path).not.toContain(REFUSED);
-  }
+  const { tried, asked } = await hindered(t, operator.session, [surface]);
+  expect(asked).toEqual([]);
+  expect(tried).toBeGreaterThanOrEqual(least);
 });
 
 it('a refusal for want of a proof writes nothing at all', async () => {
@@ -92,8 +77,14 @@ it('a bulk action or an import is as sensitive as what it does, however it is sp
   for (const dryRun of [undefined, null, false, 0, 1, 'true', 'false', [true], { value: true }])
     expect(await post('import', { csv: 'x', dryRun }), String(dryRun)).toBe(REFUSED);
   expect(await post('bulk', { action: 'enable_routing', accountIds })).toBe(REFUSED);
+  expect(await post('bulk', { action: 'add_to_pool', poolId: 'nothing', accountIds })).toBe(
+    REFUSED,
+  );
   // Nothing but the exact word is the action, and only the exact word is accepted.
-  for (const action of ['ENABLE_ROUTING', ' enable_routing', ['enable_routing']])
+  for (const action of [
+    ...['ENABLE_ROUTING', ' enable_routing', ['enable_routing']],
+    ...['ADD_TO_POOL', 'add_to_pool ', ['add_to_pool']],
+  ])
     expect(await post('bulk', { action, accountIds }), String(action)).toBe(PASSED);
   expect(await fingerprint(t)).toEqual(before);
 });

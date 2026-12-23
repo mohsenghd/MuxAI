@@ -126,11 +126,26 @@ import { RenewalsService } from './renewals.service.ts';
 import { SuppliersService } from './suppliers.service.ts';
 import { TermsService } from './terms.service.ts';
 
-/** Suppliers. Operator only, like every controller in this file. */
 /** A transition to ACTIVE, of one account or as a bulk action. */
 const activates = (body: unknown): boolean =>
   (body as { to?: unknown } | undefined)?.to === 'ACTIVE';
+/** Bulk actions that put capacity into service; the others stop something or only warn. */
+const startsInBulk = (body: unknown): boolean => {
+  const { action } = (body ?? {}) as { action?: unknown };
+  return action === 'enable_routing' || action === 'add_to_pool' || activates(body);
+};
+/** Puts a pool back into service or opens it to other workspaces. */
+const opensPool = (body: unknown): boolean => {
+  const { status, sharedOverflowAllowed, ...rest } = (body ?? {}) as Record<string, unknown>;
+  return (
+    ![undefined, 'PAUSED', 'ARCHIVED'].includes(status as string | undefined) ||
+    ![undefined, false].includes(sharedOverflowAllowed as boolean | undefined) ||
+    'authorizedWorkspaceIds' in rest ||
+    'dedicatedWorkspaceId' in rest
+  );
+};
 
+/** Suppliers. Operator only, like every controller in this file. */
 @RequireOperator()
 @Controller('api/admin/supply/suppliers')
 export class SuppliersController {
@@ -305,10 +320,7 @@ export class SupplyAccountsController {
     return { data: await this.accounts.create(principal, input) };
   }
 
-  @RequireSecondFactor(
-    (body) =>
-      (body as { action?: unknown } | undefined)?.action === 'enable_routing' || activates(body),
-  )
+  @RequireSecondFactor(startsInBulk)
   @Post('bulk')
   @HttpCode(200)
   async runBulk(
@@ -347,6 +359,8 @@ export class SupplyAccountsController {
     return { data: await this.accounts.get(id) };
   }
 
+  // Hands the account to one workspace, or opens it to the others.
+  @RequireSecondFactor((body) => 'dedicatedWorkspaceId' in Object(body))
   @Patch(':id')
   async update(
     @CurrentPrincipal() principal: Principal,
@@ -504,6 +518,8 @@ export class SupplyPoolsController {
     return { data: await this.pools.get(id) };
   }
 
+  // Pausing has to work at once.
+  @RequireSecondFactor(opensPool)
   @Patch(':id')
   async update(
     @CurrentPrincipal() principal: Principal,
@@ -518,6 +534,8 @@ export class SupplyPoolsController {
     return { data: await this.pools.members(id) };
   }
 
+  // Without `enabled` the member is enabled. Taking it out of use has to work at once.
+  @RequireSecondFactor((body) => (body as { enabled?: unknown } | undefined)?.enabled !== false)
   @Put(':id/members/:accountId')
   async setMember(
     @CurrentPrincipal() principal: Principal,
@@ -590,6 +608,8 @@ export class SupplyWorkspaceProfilesController {
     return { data: await this.pools.getProfile(workspaceId) };
   }
 
+  // The profile decides which agreements cover the workspace.
+  @RequireSecondFactor()
   @Put(':workspaceId')
   async set(
     @CurrentPrincipal() principal: Principal,

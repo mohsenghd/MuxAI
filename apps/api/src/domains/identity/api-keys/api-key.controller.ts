@@ -32,6 +32,11 @@ export class ApiKeyController {
     return { data: await this.apiKeys.create(principal.workspaceId, asSession(principal), body) };
   }
 
+  /**
+   * An expiry, a cap, the models or the owner can be widened as well as narrowed, and only the
+   * stored key tells which. Whoever has to stop a key at once revokes it.
+   */
+  @RequireSecondFactor((body) => Object.keys(body ?? {}).some((field) => field !== 'name'))
   @Patch(':id')
   async update(
     @CurrentPrincipal() principal: Principal,

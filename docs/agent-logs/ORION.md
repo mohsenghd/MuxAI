@@ -421,3 +421,8 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 - `link-reseller`: the reseller can invite the first admin while the customer has no member, also when it already has credit, and its price list applies to the customer from then on.
 - D34: `isProven` is false without a factor when the factor is mandatory for this user, so a reset between the two questions of the guard ends in `SECOND_FACTOR_STEP_UP`.
 - A new route that gives admin rights or hands over a workspace needs the decorator. Tests: `test/identity/admin-rights-second-factor.test.ts`. Not run when handed back.
+
+## ORION report — D36: edits that widen access need the second factor
+
+- Guarded: `PATCH api-keys/:id` with any field but `name`; `PATCH pools/:id` with a status other than PAUSED or ARCHIVED, with `authorizedWorkspaceIds` or `dedicatedWorkspaceId`, or with `sharedOverflowAllowed` other than false; `PUT pools/:id/members/:accountId` unless `enabled` is exactly false; bulk `add_to_pool`; `PATCH accounts/:id` with `dedicatedWorkspaceId`, whatever its value; `PUT workspace-profiles/:workspaceId`. Open by ASTRA's decision, as limits: `quotaGroupId` and `maxConcurrency` of an account, `PATCH quota-groups/:id`.
+- Tests: `test/supply/inventory/pool-second-factor.test.ts`, `test/identity/api-key-second-factor.test.ts`. Not run when handed back.

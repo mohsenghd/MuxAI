@@ -92,9 +92,32 @@ class ProviderPipe<T> extends OperatorTextPipe<T> {
   }
 }
 
-/** Another origin drops the stored key and decides where the next one is sent. */
-const movesProvider = (body: unknown): boolean =>
-  (body as { baseUrl?: unknown } | undefined)?.baseUrl !== undefined;
+const fieldOf = (body: unknown, name: keyof UpdateProvider): unknown =>
+  (body as Partial<Record<string, unknown>> | null | undefined)?.[name];
+
+/**
+ * Switching off has to work at once; whatever is not exactly that starts something again that an
+ * operator stopped.
+ */
+const switchesOn = (body: unknown): boolean =>
+  ![undefined, false].includes(fieldOf(body, 'enabled') as boolean | undefined);
+
+/**
+ * Options decide under which project or region the stored key is used, and whether a provider
+ * counts as configured without one.
+ */
+const changesRoute = (body: unknown): boolean =>
+  switchesOn(body) || fieldOf(body, 'options') !== undefined;
+
+/**
+ * Another origin drops the stored key and decides where the next one is sent; the supply type and
+ * the agreement decide under which terms its capacity is used.
+ */
+const changesProvider = (body: unknown): boolean =>
+  changesRoute(body) ||
+  (['baseUrl', 'supplyType', 'supplyAgreementId'] as const).some(
+    (name) => fieldOf(body, name) !== undefined,
+  );
 
 /** Suppliers. No response carries a credential. */
 @RequireOperator()
@@ -129,7 +152,7 @@ export class ProvidersController {
   }
 
   @Patch('providers/:id')
-  @RequireSecondFactor(movesProvider)
+  @RequireSecondFactor(changesProvider)
   async update(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
@@ -223,6 +246,7 @@ export class CatalogAdminController {
   }
 
   @Patch('models/:id')
+  @RequireSecondFactor(switchesOn)
   async updateModel(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
@@ -240,6 +264,7 @@ export class CatalogAdminController {
   }
 
   @Patch('routes/:id')
+  @RequireSecondFactor(changesRoute)
   async updateRoute(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,

@@ -119,11 +119,13 @@
 //     code and send email, password and code again. A wrong or already used code: 401
 //     SECOND_FACTOR_INVALID. `code` is six digits from the app or a recovery code.
 //   - Sensitive operator actions (approve a supply agreement, store or link a supply credential, enable
-//     routing also in bulk, record a term or a renewal, import
+//     routing also in bulk, put a pool back into service or open it to workspaces, add an account to a
+//     pool also in bulk, dedicate an account to a workspace or end that, classify a workspace for supply, record a term or a renewal, import
 //     accounts except as a dry run, approve a payment, grant operator rights, issue a password reset, reset a
 //     second factor, link a workspace to a reseller, reactivate a workspace) and everything that gives somebody admin rights over
 //     a workspace (operator and reseller: every admin-invitation; workspace admin: an invitation or a
-//     role change to ADMIN, resending any invitation, reactivating any member) need a proof not older than 15 minutes in this session; signing in counts. Without
+//     role change to ADMIN, resending any invitation, reactivating any member), and
+//     for a workspace admin creating or rotating an API key or changing anything but its name, need a proof not older than 15 minutes in this session; signing in counts. Without
 //     it: 403 SECOND_FACTOR_STEP_UP. Ask for a code, POST /api/me/second-factor/verify, repeat the action.
 //   - OPERATOR_SECOND_FACTOR=required (the default in live mode; optional in demo mode): a platform
 //     operator without a second factor gets 403 SECOND_FACTOR_ENROLMENT_REQUIRED on every action that

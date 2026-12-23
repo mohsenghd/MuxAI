@@ -22,8 +22,7 @@ import {
   type TestApp,
 } from '../../identity/helpers.ts';
 import { Gate } from './overlap.ts';
-import { privilegedRoutes } from './route-classes.ts';
-import { FactoredOperator, fingerprint, unguarded } from './second-factor.ts';
+import { FactoredOperator, fingerprint, hindered, unguarded } from './second-factor.ts';
 import { World, type Customer } from './world.ts';
 
 const ENROL = 'SECOND_FACTOR_ENROLMENT_REQUIRED';
@@ -116,15 +115,9 @@ describe('without a factor', () => {
   });
 
   it('what stops something works at once', async () => {
-    const routes = privilegedRoutes(t).filter(
-      (route) => route.class === 'protective' && route.access === 'operator',
-    );
-    expect(routes.length).toBeGreaterThan(5);
-    for (const { method, path } of routes) {
-      const url = path.replaceAll(/:\w+/g, 'nothing');
-      const res = await bare.session.request(method as 'POST', url, {});
-      expect(res.body, path).not.toContain('SECOND_FACTOR');
-    }
+    const { tried, asked } = await hindered(t, bare.session, ['operator', 'admin']);
+    expect(asked).toEqual([]);
+    expect(tried).toBeGreaterThan(40);
   });
 
   it('the refusal is the same whether the target exists, and says nothing about it', async () => {

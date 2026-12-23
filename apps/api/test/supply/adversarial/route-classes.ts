@@ -32,7 +32,21 @@ const ADMIN = '/api/admin';
 const SUPPLY = '/api/admin/supply';
 const WORKSPACE = '/api/workspaces/current';
 
+/** Nothing but the exact word stops something; whatever else is sent there has to ask. */
+const NOT_FALSE = [true, 'true', 'false', 0, 1, null, [false], { value: false }];
+const enabledUnlessFalse = NOT_FALSE.map((enabled) => ({ enabled }));
+
+/** Project, region and whether a key is needed at all; replacing them with nothing counts too. */
+const ANY_OPTIONS = [{ requiresApiKey: false }, { project: 'another' }, {}, null, [], 'x'];
+const changedOptions = [
+  ...ANY_OPTIONS.map((options) => ({ options })),
+  { enabled: false, options: {} },
+  { enabled: false, options: null },
+];
+
 const ADMIN_ROLES = [{ role: 'ADMIN' }, { role: 'admin' }, { role: ['MEMBER'] }, { role: null }];
+
+const OUT_OF_SERVICE = ['READY', 'PENDING_VERIFICATION', 'MAINTENANCE', 'SUSPENDED', 'DISABLED'];
 
 const CLASSES: Record<string, Entry> = {
   // ---------- Operator: people and workspaces ----------
@@ -84,7 +98,20 @@ const CLASSES: Record<string, Entry> = {
   // ---------- Operator: providers and catalog ----------
   // Creating stores no key, and a new address drops the stored one.
   [`POST ${ADMIN}/providers`]: 'other',
-  [`PATCH ${ADMIN}/providers/:id`]: ['credential', { baseUrl: 'https://example.invalid/v1' }],
+  // A stopped provider keeps its key: turning it on again is all it takes to serve.
+  [`PATCH ${ADMIN}/providers/:id`]: [
+    'credential',
+    { baseUrl: 'https://example.invalid/v1' },
+    ...enabledUnlessFalse,
+    ...changedOptions,
+    { supplyType: 'SUBSCRIPTION_CAPACITY' },
+    { supplyAgreementId: 'nothing' },
+    // Without an agreement no agreement refuses anything.
+    { supplyAgreementId: null },
+    { name: 'New name', enabled: true },
+    { enabled: false, supplyAgreementId: null },
+    { enabled: false, baseUrl: 'https://example.invalid/v1' },
+  ],
   [`POST ${ADMIN}/providers/:id/check`]: 'other',
   [`PUT ${ADMIN}/providers/:id/credentials`]: 'credential',
   [`DELETE ${ADMIN}/providers/:id/credentials`]: 'credential',
@@ -92,9 +119,18 @@ const CLASSES: Record<string, Entry> = {
   // Books the difference to the recorded balance as a correction of what was bought.
   [`POST ${ADMIN}/providers/:id/confirmed-balances`]: 'purchase',
   [`POST ${ADMIN}/models`]: 'other',
-  [`PATCH ${ADMIN}/models/:id`]: 'other',
+  [`PATCH ${ADMIN}/models/:id`]: [
+    'capacity',
+    ...enabledUnlessFalse,
+    { displayName: 'New name', enabled: true },
+  ],
   [`POST ${ADMIN}/routes`]: 'limits',
-  [`PATCH ${ADMIN}/routes/:id`]: 'limits',
+  [`PATCH ${ADMIN}/routes/:id`]: [
+    'capacity',
+    ...enabledUnlessFalse,
+    ...changedOptions,
+    { priority: 0, enabled: true },
+  ],
   [`POST ${ADMIN}/routes/:id/costs`]: 'price',
   [`PUT ${ADMIN}/routing`]: 'limits',
   [`POST ${ADMIN}/rate-limits`]: 'limits',
@@ -113,7 +149,15 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${SUPPLY}/agreements/:id/suspend`]: 'protective',
   [`POST ${SUPPLY}/agreements/:id/terminate`]: 'protective',
   [`POST ${SUPPLY}/accounts`]: 'other',
-  [`PATCH ${SUPPLY}/accounts/:id`]: 'limits',
+  // Whom the account is reserved for; every other field stays a limit.
+  [`PATCH ${SUPPLY}/accounts/:id`]: [
+    'capacity',
+    { dedicatedWorkspaceId: null },
+    { dedicatedWorkspaceId: 'nothing' },
+    { dedicatedWorkspaceId: false },
+    { dedicatedWorkspaceId: [] },
+    { displayName: 'New name', dedicatedWorkspaceId: null },
+  ],
   [`POST ${SUPPLY}/accounts/:id/archive`]: 'protective',
   // Only what brings an account into service; taking it out works at once.
   [`POST ${SUPPLY}/accounts/:id/transition`]: ['capacity', { to: 'ACTIVE' }],
@@ -130,11 +174,37 @@ const CLASSES: Record<string, Entry> = {
     'capacity',
     { action: 'enable_routing' },
     { action: 'transition', to: 'ACTIVE' },
+    // The same as putting each of them in on its own.
+    { action: 'add_to_pool' },
+    { action: 'add_to_pool', poolId: 'nothing', accountIds: ['nothing'] },
+    { action: 'add_to_pool', enabled: false },
+    { action: 'transition', to: 'ACTIVE', enabled: false },
   ],
   [`POST ${SUPPLY}/accounts/import`]: 'purchase',
   [`POST ${SUPPLY}/pools`]: 'limits',
-  [`PATCH ${SUPPLY}/pools/:id`]: 'limits',
-  [`PUT ${SUPPLY}/pools/:id/members/:accountId`]: 'limits',
+  // Starting it again, and who may use what is in it.
+  [`PATCH ${SUPPLY}/pools/:id`]: [
+    'capacity',
+    ...['ACTIVE', 'active', 'paused', ' PAUSED', null, 1, true, ['PAUSED'], {}].map((status) => ({
+      status,
+    })),
+    { authorizedWorkspaceIds: ['nothing'] },
+    { authorizedWorkspaceIds: null },
+    { dedicatedWorkspaceId: 'nothing' },
+    { dedicatedWorkspaceId: null },
+    // Lets others use what is reserved for one workspace.
+    ...NOT_FALSE.map((sharedOverflowAllowed) => ({ sharedOverflowAllowed })),
+    { name: 'New name', status: 'ACTIVE' },
+    { status: 'PAUSED', authorizedWorkspaceIds: null },
+    { status: 'ARCHIVED', dedicatedWorkspaceId: null },
+  ],
+  // Whoever says nothing about `enabled` puts the account into service.
+  [`PUT ${SUPPLY}/pools/:id/members/:accountId`]: [
+    'capacity',
+    {},
+    { weight: 1, priority: 0 },
+    ...enabledUnlessFalse,
+  ],
   [`DELETE ${SUPPLY}/pools/:id/members/:accountId`]: 'protective',
   [`POST ${SUPPLY}/quota-groups`]: 'limits',
   [`PATCH ${SUPPLY}/quota-groups/:id`]: 'limits',
@@ -145,15 +215,26 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${SUPPLY}/holds`]: 'protective',
   [`POST ${SUPPLY}/holds/:id/lift`]: 'capacity',
   [`POST ${SUPPLY}/incidents/:id/acknowledge`]: 'other',
-  [`POST ${SUPPLY}/incidents/:id/resolve`]: 'other',
+  // The account is used again for the model its supplier had refused.
+  [`POST ${SUPPLY}/incidents/:id/resolve`]: [
+    'capacity',
+    {},
+    { resolution: 'The supplier offers the model again.' },
+  ],
+  // A draft decides nothing; the live policy carries the minimum margin of the pool.
   [`POST ${SUPPLY}/routing/policies`]: 'limits',
   [`PATCH ${SUPPLY}/routing/policies/:id`]: 'limits',
-  [`POST ${SUPPLY}/routing/policies/:id/activate`]: 'limits',
+  [`POST ${SUPPLY}/routing/policies/:id/activate`]: 'price',
   [`POST ${SUPPLY}/routing/policies/:id/discard`]: 'limits',
   [`POST ${SUPPLY}/routing/policies/:id/preview`]: 'other',
   [`POST ${SUPPLY}/routing/simulate`]: 'other',
   [`PUT ${SUPPLY}/renewals/settings`]: 'other',
-  [`PUT ${SUPPLY}/workspace-profiles/:workspaceId`]: 'other',
+  // Segment and tags decide which agreements cover the workspace.
+  [`PUT ${SUPPLY}/workspace-profiles/:workspaceId`]: [
+    'agreement',
+    {},
+    { segment: null, dataTags: [], dedicatedMode: 'SHARED_ONLY' },
+  ],
   [`POST ${SUPPLY}/expenses`]: 'purchase',
   [`POST ${SUPPLY}/expenses/:id/reverse`]: 'purchase',
   [`POST ${SUPPLY}/cost-rates`]: 'price',
@@ -179,7 +260,18 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${WORKSPACE}/api-keys`]: 'credential',
   [`POST ${WORKSPACE}/api-keys/:id/rotate`]: 'credential',
   [`POST ${WORKSPACE}/api-keys/:id/revoke`]: 'protective',
-  [`PATCH ${WORKSPACE}/api-keys/:id`]: 'limits',
+  // An expired key comes back to life and a capped one spends without a cap.
+  [`PATCH ${WORKSPACE}/api-keys/:id`]: [
+    'credential',
+    { expiresAt: null },
+    { expiresAt: '2099-01-01T00:00:00.000Z' },
+    { spendingLimit: null },
+    { spendingLimit: '1000' },
+    { allowedModels: null },
+    { ownerUserId: null },
+    { name: 'New name', spendingLimit: null },
+    { somethingNew: 1 },
+  ],
   [`POST ${WORKSPACE}/rate-limits`]: 'limits',
   [`PATCH ${WORKSPACE}/rate-limits/:id`]: 'limits',
   [`DELETE ${WORKSPACE}/rate-limits/:id`]: 'limits',
@@ -196,10 +288,65 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${WORKSPACE}/members/:userId/reactivate`]: 'credential',
 };
 
+/**
+ * What has to work at once, without a proof, on a guarded route or right beside one: stop
+ * something, or change what gives nobody anything. `protective` routes are not listed, they never ask.
+ */
+const AT_ONCE: Record<string, object[]> = {
+  [`PATCH ${ADMIN}/billing/settings`]: [{ alerts: {} }],
+  [`POST ${ADMIN}/plans/:id/status`]: [{ active: false }],
+  [`PATCH ${ADMIN}/providers/:id`]: [
+    { enabled: false },
+    { name: 'New name' },
+    { name: 'New name', enabled: false },
+    { lowBalanceThreshold: null },
+  ],
+  [`PATCH ${ADMIN}/models/:id`]: [{ enabled: false }, { displayName: 'New name' }],
+  [`PATCH ${ADMIN}/routes/:id`]: [
+    { enabled: false },
+    { priority: 5 },
+    { priority: 5, enabled: false },
+    { maxConcurrency: 5 },
+  ],
+  // Limits, open by decision.
+  [`PATCH ${SUPPLY}/accounts/:id`]: [
+    { displayName: 'New name' },
+    { maxConcurrency: 1 },
+    { quotaGroupId: null },
+  ],
+  [`POST ${SUPPLY}/accounts/:id/transition`]: OUT_OF_SERVICE.map((to) => ({ to })),
+  [`POST ${SUPPLY}/accounts/:id/routing`]: [{ enabled: false }],
+  [`POST ${SUPPLY}/accounts/bulk`]: [
+    ...OUT_OF_SERVICE.map((to) => ({ action: 'transition', to })),
+    { action: 'disable_routing' },
+    { action: 'remove_from_pool' },
+    { action: 'archive' },
+    { action: 'set_warning_days' },
+  ],
+  [`PATCH ${SUPPLY}/pools/:id`]: [
+    { status: 'PAUSED' },
+    { status: 'ARCHIVED' },
+    { sharedOverflowAllowed: false },
+    { name: 'New name' },
+    { name: 'New name', status: 'PAUSED' },
+  ],
+  [`PUT ${SUPPLY}/pools/:id/members/:accountId`]: [
+    { enabled: false },
+    { enabled: false, weight: 1, priority: 0 },
+  ],
+  [`POST ${SUPPLY}/incidents/:id/acknowledge`]: [{}],
+  [`POST ${SUPPLY}/accounts/import`]: [{ dryRun: true }],
+  [`PATCH ${WORKSPACE}/api-keys/:id`]: [{ name: 'New name' }],
+  [`POST ${WORKSPACE}/invitations`]: [{ role: 'MEMBER' }],
+  [`PATCH ${WORKSPACE}/members/:userId`]: [{ role: 'MEMBER' }],
+};
+
 export interface ClassifiedRoute extends Route {
   class: RouteClass | null;
   /** With each of them the route has to ask for the proof, if its class needs one. */
   bodies: object[];
+  /** With each of these it must not ask. */
+  atOnce: object[];
 }
 
 /** Every route that changes something and belongs to an operator, an admin or a reseller. */
@@ -212,8 +359,15 @@ export function privilegedRoutes(t: TestApp): ClassifiedRoute[] {
         RouteClass | null,
         ...object[],
       ];
-      return { ...route, class: name, bodies: bodies.length > 0 ? bodies : [{}] };
+      return {
+        ...route,
+        class: name,
+        bodies: bodies.length > 0 ? bodies : [{}],
+        atOnce: name === 'protective' ? [{}] : (AT_ONCE[route.name] ?? []),
+      };
     });
 }
 
-export const classifiedNames = (): string[] => Object.keys(CLASSES);
+export const classifiedNames = (): string[] => [
+  ...new Set([...Object.keys(CLASSES), ...Object.keys(AT_ONCE)]),
+];
