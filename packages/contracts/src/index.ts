@@ -36,6 +36,7 @@
 // 0.2.4  wallet.low_balance.thresholdPercent is any configured percent; supply.margin_breach
 //        severity; event billing.exchange_rate_expiring (H5).
 // 0.2.5  SupplyReliabilityPort / SourceReliability (token SUPPLY_RELIABILITY_PORT).
+// 0.2.6  SupplyCostPort.effectiveUnitCostsOf: batched cost-rate read, not cacheable by callers.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

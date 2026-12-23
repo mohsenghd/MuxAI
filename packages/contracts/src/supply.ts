@@ -760,6 +760,15 @@ export interface SupplyCostPort {
     at: Date,
   ): Promise<EffectiveUnitCosts | null>;
   /**
+   * The same answer for every candidate account in one read. An account without an entry has no
+   * rate. Never cached by the caller: a rate published a moment ago decides the next request.
+   */
+  effectiveUnitCostsOf(
+    accountIds: readonly string[],
+    modelId: string,
+    at: Date,
+  ): Promise<Map<string, EffectiveUnitCosts>>;
+  /**
    * Writes the fixed expenses of a purchased or renewed term, once, inside the caller's
    * transaction (the one that creates the term). Serving a request never calls this.
    */
