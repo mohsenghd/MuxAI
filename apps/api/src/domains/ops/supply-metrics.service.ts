@@ -14,6 +14,7 @@ import { PrismaService } from '../../common/prisma.service.ts';
 import { ReconciliationService } from '../billing/ledger/reconciliation.service.ts';
 import { CapacityInvariantsService } from '../supply/capacity/capacity-invariants.service.ts';
 import { ProcurementReconciliationService } from '../supply/economics/procurement-reconciliation.service.ts';
+import { IdentityService } from '../supply/inventory/identity.service.ts';
 
 const RECONCILIATION_TTL_MS = 60_000;
 const MEASURED_ACCOUNTS = 500;
@@ -129,13 +130,14 @@ export class SupplyMetricsService {
   private async reconcile(): Promise<Reconciliation> {
     const differences = (what: string, check: () => PromiseLike<unknown[]>) =>
       this.part(`${what} reconciliation`, async () => (await check()).length);
-    const [ledger, procurement, capacity] = await Promise.all([
+    const [ledger, procurement, capacity, inventory] = await Promise.all([
       differences('ledger', async () => this.find(ReconciliationService).findDifferences()),
       differences('procurement', async () =>
         this.find(ProcurementReconciliationService).findDifferences(),
       ),
       differences('capacity', async () => this.find(CapacityInvariantsService).check()),
+      differences('inventory', async () => this.find(IdentityService).check()),
     ]);
-    return { ledger, procurement, capacity };
+    return { ledger, procurement, capacity, inventory };
   }
 }

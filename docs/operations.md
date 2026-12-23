@@ -33,7 +33,8 @@ is **not** a valid backup.
 2. Copy `.data\postgres`, `.data\postgres.password`, `storage\` and `.env` to a safe place.
 3. Start again: `powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1`.
 
-Keep `.env` with the backup: without its keys stored provider credentials cannot be decrypted. The
+Keep `.env` with the backup: without its keys stored provider and supplier credentials cannot be
+decrypted, and supplier keys cannot be compared (see [Lost encryption key](#lost-encryption-key)). The
 copy holds secrets and customer data, so protect it like the live system.
 
 ### Restore
@@ -54,6 +55,8 @@ then are active again, so repeat those changes too.
    ```
 
 5. Check the ledger and the stack: `powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1`.
+   `supplier account identity` must pass: `could not run` means the restored database and `.env` do
+   not belong together.
 
 ### What was exercised
 
@@ -90,8 +93,8 @@ stored data is covered by automated tests only.
 
 ### Credential encryption key
 
-`CREDENTIALS_ENCRYPTION_KEY` encrypts provider and supplier credentials, second-factor secrets and
-the contents of API batches.
+`CREDENTIALS_ENCRYPTION_KEY` encrypts provider and supplier credentials, second-factor secrets, the
+contents of API batches and the key of the supplier-key fingerprints.
 
 1. Put the old value into `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS` (comma separated if several), set a
    new value (32 random bytes in base64) and restart every process.
@@ -99,6 +102,35 @@ the contents of API batches.
    `credentials --check` only reports.
 3. Remove the previous key only when the command says so. An unreadable row is listed by ID: set
    that credential again.
+
+A rotation encrypts the fingerprint key again but does not change it, so the fingerprint history of
+supplier keys stays valid.
+
+### Lost encryption key
+
+`503 supply_identity_unavailable` means that this database cannot compare supplier keys: the key its
+fingerprint key was sealed with is not configured, typically after a restore with the wrong `.env`.
+The supplier key being entered is not wrong. There is also an error in the log at start, and the
+`inventory` reconciliation says `could not run`.
+
+**If the old key still exists**, add it to `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS`, restart and follow
+the rotation steps above. Nothing is lost.
+
+**If it is lost for good**, treat it as a security event. These steps were rehearsed on a private
+database (ORION):
+
+1. Run `DELETE FROM supply_identity_keys;` on the database. The next credential that is set, or the
+   worker job, makes a new fingerprint key.
+2. Enter every live credential again on its own account, **accounts under a hold first**: until an
+   account's key is entered again, another account can take it. `reconcile.js inventory` lists every
+   live account whose credential is still unreadable.
+3. Until all are entered, set no key on any other account.
+
+Lost for good: recognition of every key that is not entered again, including removed and replaced
+keys and those of archived accounts. Supplier references are still recognised. The fingerprint
+history keeps its old rows (it cannot be edited) and goes on working for new keys. Provider
+credentials and second-factor secrets are sealed with the same key; their recovery was not part of
+this rehearsal (see [Lost second factor](#lost-second-factor)).
 
 ### API key pepper
 
@@ -113,10 +145,23 @@ the contents of API batches.
 ## Second factor
 
 A user can turn on a time-based one-time code (TOTP) under their account. Turning it on ends their
-other sessions and shows ten recovery codes once. Signing in then needs a code, and sensitive
-operator actions (approving a payment or a supply agreement, granting operator rights, setting a
-supplier credential, recording expenses and cost rates, resetting another user) need a code entered
-in the last 15 minutes.
+other sessions and shows ten recovery codes once. Signing in then needs a code, and the actions below
+need a code entered in the last 15 minutes. This applies only to users who turned it on; an account
+without a second factor is not asked. **Operators should turn it on.**
+
+| Who | Actions that ask for a fresh code |
+|---|---|
+| Operator: access | granting operator rights, resetting another user's second factor, issuing a password reset link |
+| Operator: supply | approving an agreement; setting or linking a supplier credential (which includes taking over an archived account's key); recording a term or renewal; a CSV import that writes (the dry run does not ask); enabling routing and moving an account to ACTIVE (both also in bulk); recording or reversing an expense; publishing a cost rate |
+| Operator: limits | creating, editing or archiving a quota definition; confirming a supplier figure by hand; resolving a capacity reservation; lifting an enforcement hold |
+| Operator: providers | setting or removing provider credentials; changing a provider's address; recording provider credit purchases and confirmed balances; publishing route costs |
+| Operator: money | approving or refunding a payment; grants, adjustments, reversals and usage refunds; resolving a held request or unknown usage under reconciliation |
+| Operator: terms of sale | billing settings (everything except alert thresholds, seller details and the hold lifetime: bank account, exchange rate, tax, default margin); publishing or withdrawing prices, margins and volume discounts; creating or changing a subscription plan, or putting one on sale |
+| Any member with API keys | creating or rotating an API key |
+| Workspace admin | reseller credit transfers; buying or renewing a subscription |
+
+Not asked, because these only stop or limit things: rejecting a payment, taking a plan off sale,
+placing a hold, suspending an account, disabling routing and removing an account's credential.
 
 ### Lost second factor
 
@@ -158,35 +203,61 @@ sign-in accepted, temporary operator's rights removed.
 
 ## Reconciliation
 
-Three checks, all of which must report no difference:
+Four checks, all of which must report no difference:
 
 | Check | Compares |
 |---|---|
 | `ledger` | every cached balance with the sum of its ledger entries |
 | `procurement` | supplier expense figures and closed months with the recorded entries |
 | `capacity` | quota counters and in-flight figures with the capacity reservations |
+| `inventory` | live supplier subscriptions with each other: no two with one supplier key or one supplier reference (IDs only). `could not run` when keys cannot be compared |
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
 ```
 
-runs all three against the database of the running stack and names it in its first lines. To run
+runs all four against the database of the running stack and names it in its first lines. To run
 one alone, after `pnpm build`, with the same environment as the stack:
 
 ```powershell
-node apps/api/dist/reconcile.js                 # all three
-node apps/api/dist/reconcile.js capacity        # ledger | procurement | capacity
+node apps/api/dist/reconcile.js                 # all four
+node apps/api/dist/reconcile.js capacity        # ledger | procurement | capacity | inventory
 ```
 
 Each check ends with `reconcile: <name>: <n> difference(s)` or `could not run`; exit code 0, 1
 (differences) or 2. The operator also sees the ledger check under **Financial Reports** and all
-three counts in the system metrics. If there is a difference, stop and investigate before taking
+four counts in the system metrics. If there is a difference, stop and investigate before taking
 further payments; never edit ledger or capacity rows.
+
+## Supplier accounts and their keys
+
+One account at a supplier is **one** subscription in MuxAI, because holds, limits and used allowance
+belong to the supplier's account. A credential therefore belongs to one subscription only. Several
+subscriptions behind one supplier key are entered as one account with several terms and quota
+definitions.
+
+MuxAI remembers every key an account has ever had as a keyed fingerprint (HMAC; never the key
+itself), and every supplier reference it gave up. The history survives removing the credential,
+archiving the account and `rotate-keys.js credentials`. It cannot be edited.
+
+| What the operator sees | Meaning and what to do |
+|---|---|
+| "This key already belongs to another supplier subscription" (`CREDENTIAL_OF_OTHER_ACCOUNT`) | Use that subscription, or enter this one's own key. It cannot be overridden |
+| "This key belongs to an archived supplier subscription" (`CREDENTIAL_OF_ARCHIVED_ACCOUNT`) | **Take over** with a reason and a fresh second-factor code. Refused while a hold, an exhausted limit or usage in a current window stands against the archived account; audited as `supply.credential.taken_over` |
+| "... has, or had, this supplier account reference" (`REFERENCE_TAKEN`), or the same as a reason on enabling routing | Correct the reference, or use the existing subscription |
+| `503 supply_identity_unavailable` | See [Lost encryption key](#lost-encryption-key) |
+
+The worker job `supply.inventory.identity` runs at start and every hour. It fingerprints stored keys
+that have none yet and logs a warning with account IDs when two live accounts are the same at the
+supplier (possible in data from before this rule) or a key cannot be read. It disables nothing: an
+operator decides which account is the real one. Neither account gets routing enabled again until
+then. A key that cannot be read cannot be compared; the `inventory` reconciliation reports each such
+live account as a difference.
 
 ## Supply operations
 
-Screens are under **Supply** in the operator console. These steps follow the server contract; they
-have not yet been walked through in a browser by the author of this page. Without a real supplier
+Screens are under **Supply** in the operator console. These steps follow the server contract. The browser
+tests (`tests/e2e/specs/supply`) drive parts of them; not every step was walked through. Without a real supplier
 they apply to the synthetic one only (see [SUPPLIER_INTEGRATION.md](SUPPLIER_INTEGRATION.md)).
 
 | Task | How |
@@ -227,8 +298,10 @@ The credit of a request stays held (reservation status `RECONCILE`) in three cas
 | `usage_unknown` | An answer came without a usable token count |
 | `interrupted` | The request never reported an end. The worker parks its expired hold; there is no usage record |
 
-Every minute the worker releases expired holds of requests that were never sent to a provider and
-parks the others. So keep the worker running.
+Each request is marked as dispatched just before every call to a model, on every plan. A request
+without the mark has provably sent nothing. Every minute the worker looks at expired holds: without the
+mark the credit is returned (reason `UNDISPATCHED`), with it the hold is parked for an operator. That
+sweep is the only automatic release. So keep the worker running.
 
 The operator sees held requests under **Financial Reports** and, for each, either **settles** it with
 the usage from the provider's console or **releases** it. Both need a reason, can state the supplier

@@ -12,6 +12,8 @@ that any real supplier behaves this way.
 - Only supplier-documented programmatic credentials: `API_KEY`, `OAUTH_CLIENT`, `SERVICE_ACCOUNT`
   or `DOCUMENTED_TOKEN`. Never a portal password, browser session, cookie or copied token.
 - Never to get around a supplier's limit or enforcement decision.
+- One account at the supplier is one subscription in MuxAI. A key belongs to one subscription only;
+  several subscriptions behind one key are one account with several terms and quota definitions.
 - If a supplier offers no programmatic interface, its capacity cannot be integrated.
 
 ## What a real supplier must provide
@@ -22,7 +24,7 @@ Collect all of these before any engineering. An empty row blocks the integration
 |---|---|---|---|
 | 1 | Written authorization | A signed document that allows use through this platform: API distribution and/or Studio use, sharing between customers, permitted customers or segments, data requirements, permitted routing, start and end | Agreement record; `documentRef` at approval |
 | 2 | Integration specification | Base URL, API version, operations, request and response formats, streaming, with a source document for each | Adapter |
-| 3 | Programmatic credentials | Documented type and header; per account or one per agreement; rotation and revocation | Credential of the account |
+| 3 | Programmatic credentials | Documented type and header; what one key covers (one account or several subscriptions); the account's own reference; rotation and revocation | Credential and supplier account reference of the account |
 | 4 | Quota and usage endpoints | Windows, units, scopes (account, group, contract), reset times; a usage report if any, and whether usage is in each answer | Quota definitions; `quotaReport`, `usageInResponse` |
 | 5 | Enforcement semantics | The exact answers for: wrong credential, expired term, policy restriction, unknown model, exhausted quota (whose, until when), too many parallel requests | `classifyFailure` |
 | 6 | Connection check | A free call that proves the credential works, or a statement that there is none | `nonBillableHealthCheck` |
@@ -40,7 +42,10 @@ Operator work, in order. Screens are under **Supply** in the operator console; t
 3. **Suppliers**: add the supplier; add the agreement with exactly the permissions of item 1;
    submit it; approve it with the document reference (2FA). A working connection is not an approval.
 4. Add the plan, then the account (**Subscriptions**), choosing the technical connection (provider).
-5. Set the credential (2FA). It is write-only and stored encrypted.
+   One account per account at the supplier (per key), with the supplier's own reference for it.
+5. Set the credential (2FA). It is write-only and stored encrypted. A key that another subscription
+   has, or had, is refused; only an archived account's key can be taken over, with a reason
+   ([what the operator sees](operations.md#supplier-accounts-and-their-keys)).
 6. Record the term and its price (**Record purchase or renewal**). Record other costs as expenses (2FA).
 7. Define every limit the supplier states (quota definitions). An account without one never routes.
 8. Publish a cost rate (2FA). Without one the margin guard treats the source as cost unknown and

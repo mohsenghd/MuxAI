@@ -1,7 +1,8 @@
 // Reconciliations for scripts/verify.ps1 and the test harnesses. Owner: ATLAS.
 // Runs the domains' own checks against the configured database: the customer ledger (billing), the
-// procurement book (supply economics) and the capacity invariants (supply capacity).
-// Usage: node reconcile.js [ledger] [procurement] [capacity]   (no argument = all three)
+// procurement book (supply economics), the capacity invariants (supply capacity) and the supplier
+// account identities (supply inventory: no two live accounts with one key or reference; IDs only).
+// Usage: node reconcile.js [ledger] [procurement] [capacity] [inventory]   (no argument = all)
 // One summary line per check: "reconcile: <check>: <n> difference(s)" or "...: could not run".
 // Exit code: 0 no differences, 1 differences found, 2 a check could not run.
 import 'reflect-metadata';
@@ -11,8 +12,9 @@ import { createProcessLogger } from './domains/ops/process-logger.ts';
 import { ReconciliationService } from './domains/billing/ledger/reconciliation.service.ts';
 import { CapacityInvariantsService } from './domains/supply/capacity/capacity-invariants.service.ts';
 import { ProcurementReconciliationService } from './domains/supply/economics/procurement-reconciliation.service.ts';
+import { IdentityService } from './domains/supply/inventory/identity.service.ts';
 
-const CHECKS = ['ledger', 'procurement', 'capacity'] as const;
+const CHECKS = ['ledger', 'procurement', 'capacity', 'inventory'] as const;
 type Check = (typeof CHECKS)[number];
 
 const say = (line: string): void => void process.stdout.write(`reconcile: ${line}\n`);
@@ -33,6 +35,8 @@ async function bootstrap(): Promise<number> {
     procurement: () =>
       app.get(ProcurementReconciliationService, { strict: false }).findDifferences(),
     capacity: () => app.get(CapacityInvariantsService, { strict: false }).check(),
+    // Throws when the identity key cannot be opened: then nothing can be compared.
+    inventory: () => app.get(IdentityService, { strict: false }).check(),
   };
   let code = 0;
   try {

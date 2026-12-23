@@ -16,9 +16,20 @@ A quota definition belongs to an account, a quota group or an agreement, for all
   late, never early), `CALENDAR` (day, week or month with time zone and anchor day),
   `SUPPLIER_SCHEDULE` (the supplier's reset time).
 - How a definition counts cannot be changed: archive it and create another.
-- Concurrency limits can be set on an account, a quota group and a pool.
+- Concurrency limits can be set on an account, a quota group and a pool. A request over one is refused
+  with `concurrency`; a pool limit counts the requests that come through that pool.
 - A capacity account without any definition that measures the request never routes
   (`no_quota_defined`); without a current paid term it is `expired`.
+
+## Changing limits
+
+Creating, editing and archiving a definition, confirming a figure, resolving a reservation and lifting
+a hold need a fresh second factor from users who have one; placing a hold does not.
+
+- A new definition starts with what its scope has already used, so archiving a limit and creating it
+  again does not forget usage.
+- A definition the supplier has declared used up cannot be archived until its reset (409
+  `LIMIT_EXHAUSTED`, with the time).
 
 ## Reservations
 
@@ -36,26 +47,44 @@ old state or the new one. A reservation is marked dispatched immediately before 
 an unmarked one proves nothing was sent.
 
 What a closed attempt counts: reported usage always wins. Without it, a definitive supplier error
-before any content counts one request plus the input estimate; a timeout, abort or cut stream
-counts the whole hold. A hold that crosses a window boundary is taken off the old window and the
+before any content counts one request plus the input estimate. Broken-off streams (contract 0.2.7):
+
+| Who ended the stream after content | The limit is booked | The customer pays |
+| --- | --- | --- |
+| the supplier | the gateway's count of what was produced | what was delivered |
+| the customer left, the gateway's timeout ended it, or nobody counted | the whole hold, as an `ESTIMATED` upper bound, until a supplier report or an operator corrects it | what was delivered |
+
+So an aborted stream books its `max_tokens` against the limit. A hold that crosses a window boundary is taken off the old window and the
 usage counted in the window current at settle.
 
 ### Where the engine is stricter than S05
 
 1. Holds crossing a boundary keep limiting the new window until settled.
-2. A reservation cannot be marked dispatched once it expired or its scope got an enforcement hold.
+2. A reservation cannot be marked dispatched once it expired, its scope got an enforcement hold, its
+   agreement is no longer approved or its account is out of service.
 3. A closed attempt number cannot be reserved again (409 `CAPACITY_ATTEMPT_REUSED`).
 4. Settling an `AUTHENTICATION` or `POLICY_RESTRICTION` failure places the hold itself.
 5. A second authentication failure escalates to the narrowest shared scope.
 6. Exhaustion without a known reset time blocks for at most one hour; a definition's window reset
    wins.
 
+All six were confirmed in review.
+
 ## The RECONCILE state
 
 The process died or lost the answer after dispatch. The held amount counts as `ESTIMATED`
 consumption until a late result or an operator replaces it. See them with
 `GET /api/admin/supply/capacity/reservations?state=RECONCILE`; resolve one with
-`POST capacity/reservations/:id/resolve` and a reason. The metrics count them.
+`POST capacity/reservations/:id/resolve`, a reason and one outcome:
+
+| Outcome         | Meaning                                                                       |
+| --------------- | ----------------------------------------------------------------------------- |
+| `NOT_SENT`      | the supplier shows that the request never arrived: the estimate is taken back |
+| `KEEP_ESTIMATE` | nothing better will be known: the figure stays an estimate                    |
+| `CONFIRM_USAGE` | figures read at the supplier replace it                                       |
+
+Only an attempt in `RECONCILE` can be resolved (409 `CAPACITY_NOT_IN_RECONCILE`), and the decision is
+audited. It moves no customer money. The metrics count the waiting ones.
 
 ## Supplier figures and confidence
 
@@ -66,12 +95,19 @@ never shown as confirmed.
 - A supplier report replaces what MuxAI counted up to the report's moment; later usage is added. A
   lower figure is believed only when nothing was counted since. A report never raises the allowance
   above the contract.
+- The worker job `supply.quota-sync` (every 60 s) asks for reports for the limits that expect them, once
+  the last report has used up half of its freshness period; for a shared limit it tries up to three
+  members until one answers. An account under an enforcement hold is not called. A supplier that does
+  not answer leaves the limit to go stale.
 - An operator may confirm a figure read at the supplier (`POST accounts/:id/snapshots`, with reason,
   audited).
 - Stale data: `REDUCE_WHEN_STALE` (default) keeps a safety margin of 20 % of the allowance;
   `BLOCK_WHEN_STALE` admits nothing.
-- A supplier that answers "quota exhausted" blocks that limit until it resets. The account shows
-  `QUOTA_EXHAUSTED`; the block, not the label, stops requests.
+- A supplier that answers "quota exhausted" blocks that limit until it resets.
+- `QUOTA_EXHAUSTED` is a display state only; the engine's stored block decides. It is shown on accounts
+  in service when a limit that stops every request is used up (not for one model's or for image quota),
+  and taken back by the next sweep after the reset (`SUPPLY_SWEEP_INTERVAL_SECONDS`), unless a hold
+  exists or there is no current term.
 
 ## Holds by enforcement
 

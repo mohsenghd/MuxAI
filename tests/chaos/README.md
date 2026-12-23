@@ -24,12 +24,32 @@ own database so that this happens within the run.
 The last line is `PASS:`, `FAIL:` or `COULD NOT RUN:` (exit 0, 1, 2). Evidence:
 `.local/chaos/<scenario>-<time>.md`, process logs in the directory of the same name.
 
+## How long, and what can run in the release gate
+
+No script is part of `pnpm test`, of `scripts/verify.ps1` or of the CI workflow; each is run by
+hand. The default `--name chaos` shares one database, build directory and port, so run them one
+after another. Times are from runs on the build machine and include the build and the seed.
+
+| Scenario                               | Measured             | In the release gate                                                     |
+| -------------------------------------- | -------------------- | ----------------------------------------------------------------------- |
+| `kill-api-midstream.mjs` (+`--supply`) | about 2 min each     | yes, every gate run                                                     |
+| `kill-worker.mjs`                      | 1.5 min or less      | yes, every gate run                                                     |
+| `kill-api-idempotency.mjs`             | 11.5 to 12 min       | when there is time for it; needed when idempotency or recovery changes  |
+| `restart-data.mjs`                     | never run (estimate) | only from an isolated copy of the repository with its own data services |
+| `soak.mjs --minutes 30`                | never run            | no; a separate run before a release, on a machine with nothing else on  |
+
+The idempotency scenario is slow because `gateway.close-interrupted` only closes a request older
+than a margin of ten minutes that is fixed in the product code, and the script waits for the real
+job instead of changing it.
+
 ## Holds after a crash
 
 A killed request that had reached a supplier keeps its customer hold: the sweeper marks it
 `RECONCILE` after its lifetime and an operator decides. The scripts record that state, then release
 the hold through the operator API, and only then require `reserved = 0`. They shorten the hold
-lifetime to 30 s in their own database; the default is 900 s.
+lifetime to 30 s in their own database; the default is 900 s. A request killed before anything was sent
+(no dispatch mark) is different: the sweeper releases its hold. Every current scenario kills after
+dispatch, so none of them exercises that path.
 
 ## Probes
 

@@ -107,7 +107,7 @@ try {
         }
     }
 
-    Write-Step 'Reconciliations (customer ledger, procurement book, supply capacity)'
+    Write-Step 'Reconciliations (customer ledger, procurement book, supply capacity, supplier accounts)'
     $apiDir = Join-Path $Script:Root 'apps\api'
     $apiDist = 'dist'
     if ($env:MUXAI_AGENT) { $apiDist = "dist-$($env:MUXAI_AGENT)" }
@@ -117,6 +117,7 @@ try {
         ledger      = 'ledger reconciliation'
         procurement = 'procurement reconciliation'
         capacity    = 'supply capacity invariants'
+        inventory   = 'supplier account identity'
     }
     if (-not (Test-Path -LiteralPath $reconcile)) {
         foreach ($name in $checks.Values) { Add-Result 'SKIP' $name "not run: $reconcile is missing (run start.ps1 to build)" }

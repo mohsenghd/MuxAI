@@ -52,6 +52,13 @@ the 40 % default target margin, the lowest price of each model (cached input) al
 | Fixed capacity, a fee set, usage unknown (or fees unknown) | unknown |
 | Fixed capacity, fee set, usage known | the fee |
 
+An attempt the supplier refused before any answer (429 or another definitive error) carries the
+estimate the capacity engine books: no fee and no open cost, unless the supplier reports usage for the
+failure. This holds for metered and fixed supply. Its tokens count as consumption (in
+`consumedTokens`, `ESTIMATED` / LOW, with a planning value and no revenue), so they lower revenue per
+1M tokens and take a share of the month's split. A broken-off answer costs what was delivered; silence,
+or an error without a usage figure, stays unknown.
+
 `allocated_cost` on a usage attempt is the planning value of what was consumed; without a planning
 rate it is null. It is an estimate, not an expense.
 
@@ -70,6 +77,24 @@ rate it is null. It is an estimate, not an expense.
   (`SEVERAL_POOLS`).
 - Attributed revenue is paid credit net of refunds. Promotional and subscription usage are shown
   apart. Results and forecasts are separate fields and are never added.
+
+## Why economics and the capacity engine can differ
+
+Account economics and the summary carry `capacityComparison` for the same range as their figures.
+An attempt can be in several counts; all zero means both sides count the same attempts.
+
+| Field | Meaning |
+| --- | --- |
+| `unrecordedAttempts` | counted by the engine, no usage record (the process stopped before billing heard of the request). Part of `unknownUsageAttempts`; nothing was charged |
+| `unrecordedTokens` | their tokens as the engine measured or estimated them; upper bounds excluded |
+| `upperBoundAttempts` | nobody counted: the engine holds the most they may have used, economics less |
+| `parkedHolds` | the customer's credit is still held, so revenue may still come |
+| `operatorCorrections` | an operator decided the usage in the engine only; billing does not follow |
+| `acrossRangeEdge` | counted inside the range by one side and outside it by the other |
+
+A running request can count as unrecorded for a moment between the two settlements. Unrecorded
+attempts lower the confidence of the figures. A closed month keeps its split without a flag, and the
+overview and procurement plan show only confidence and `unknownUsageAttempts`.
 
 ## Two rounding rules, on purpose
 

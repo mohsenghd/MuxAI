@@ -226,3 +226,42 @@ Model: Sonnet 5.6 (`claude-sonnet-5-6`).
 - Supply chain regenerated: 408 production packages (undici now production), 4 flagged licences, 811 SBOM
   components; `pnpm audit` 4 advisories (dev paths), `--prod` none.
 - Waiting: chaos (c), soak, recorded performance runs, H10 rehearsals.
+
+## ATLAS report — Phase 2: documentation and upkeep while the tree is busy (2026-12-23)
+
+Model: Sonnet 5.6 (`claude-sonnet-5-6`).
+
+- `docs/api-reference.md`: idempotency refusals, response headers and key reuse as in `http/gateway.ts`.
+- `docs/QUOTA_MANAGEMENT.md`: pool concurrency, RECONCILE outcomes, `supply.quota-sync`, `QUOTA_EXHAUSTED` as display.
+- `docs/operations.md`, `docs/SUPPLY_ARCHITECTURE.md`: second factor list from the decorators in the working tree,
+  no caching of supply facts, automatic hold release only when nothing was dispatched.
+- Left out until in the code: second factor on API key create/rotate, provider credentials, credit purchases;
+  credential fingerprint history.
+- `tests/chaos/README.md`: measured durations and which scenarios belong in the release gate.
+- `compose.yaml` (retention variable, comments), `ci.yml` (comment). Both still Blocked: never run.
+- No suites run (documentation only). Prettier: parses both YAML files; QUOTA and chaos README formatted;
+  the other three documents and `compose.yaml` were unformatted at HEAD and were not reformatted.
+
+## ATLAS report — Phase 2: inventory reconciliation, supplier-account docs, dispatch mark (2026-12-23)
+
+Model: Sonnet 5.6 (`claude-sonnet-5-6`).
+
+- Fourth reconciliation `inventory` (`IdentityService.check()`): `reconcile.ts`, `verify.ps1`, supply metrics,
+  `http/ops.ts`; "could not run" (exit 2, `null` in metrics) when the identity key cannot be opened.
+- Docs: one supplier-side account = one account, takeover, refusals, lost encryption key, hourly job
+  (operations, SUPPLY_ARCHITECTURE, SUPPLIER_INTEGRATION, new `docs/security/supplier-credentials.md`);
+  second-factor list; dispatch mark and single automatic release (`releaseAbandoned` removed);
+  cache statement corrected.
+- Chaos: every scenario kills after dispatch, so expectations are unchanged; no chaos script was run.
+- `test/ops` 8 files, 43 passed; api typecheck and eslint on my paths clean; `reconcile.js inventory` exit 0 and,
+  with an unopenable identity key in the private database, exit 2; `verify.ps1` (Windows PowerShell 5.1, no stack
+  running) shows the new line PASS and FAIL. PowerShell 7 is not on PATH: not run.
+
+## ATLAS report — Phase 2: documentation of the latest decisions (2026-12-23)
+
+Model: Sonnet 5.6 (`claude-sonnet-5-6`). Docs only; no tests, no servers.
+
+- operations.md: lost identity key procedure as rehearsed by ORION; second-factor table with limits, holds and
+  ACTIVE transition; unreadable credentials now reported by the `inventory` check.
+- QUOTA_MANAGEMENT.md, SUPPLY_ARCHITECTURE.md, api-reference.md: broken-off streams (0.2.7), limit edit rules.
+- SUBSCRIPTION_ACCOUNTING.md: refused attempts, `capacityComparison`.

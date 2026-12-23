@@ -1,7 +1,8 @@
 # CI mirrors the local gates. BLOCKED, never executed: this repository has no CI runner, and this
 # file has only been reviewed by reading it. Owner: ATLAS.
 # The synthetic supplier (a test fixture, not a real provider) is started by the tests themselves on
-# loopback. The browser tests are not part of this workflow. No step contacts an AI provider.
+# loopback. The browser tests and the chaos scripts (tests/chaos) are not part of this workflow.
+# No step contacts an AI provider.
 name: ci
 on:
   push:

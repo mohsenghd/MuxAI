@@ -395,6 +395,10 @@ output limit.
 | You closed the connection after the model had begun to answer (run for a stream; without streaming from the code) | - | prompt and the output so far | rest returned |
 | Complete answer, but the reported token count is unusable (from the code, not run) | 200 | nothing yet | **stays** until resolved |
 
+A stream you break off is charged only for what was delivered. Set a realistic output limit all the same:
+where a model is served from a subscription, such a stream counts its whole maximum against that
+supplier's capacity, which can leave less for your next requests.
+
 Why a hold stays: the request was passed on and nobody reported what it used. The model may have done the
 work, so it is not assumed to be free. The operator then either charges the usage that turns out to have
 happened or returns the hold. There is no time limit for that decision.
@@ -416,7 +420,8 @@ connection closed before any content           14.969242350      0.000809750
 
 **After a timeout or a lost connection, do not repeat blindly.** Answers are not stored, so MuxAI cannot send the
 first one again. Without an `Idempotency-Key` a repeated request is a new one, with its own hold and its own
-charge. With the key (section 3.9) the repeat is refused instead of being run twice. To find out what happened:
+charge. With the key (section 3.9) a repeat is not run twice; it runs again only when the first request was
+refused, or failed with nothing charged and no hold left. To find out what happened:
 
 1. Keep the `x-request-id` of the response (a 504 has it too; after a lost connection use the time).
 2. Find the request in the usage list of the web app. It shows what was charged, or **Credit held** if that is
@@ -646,15 +651,21 @@ together with the API key, the endpoint and the body (field order and white spac
 
 | A second request with the same key | Answer |
 |---|---|
-| The first is still running, or its charge is not confirmed yet | 409 `idempotency_request_in_progress` |
-| The first has finished, was partial, was cut off, or failed with an unknown outcome | 409 `idempotency_request_completed` |
-| Another body, endpoint or API key | 422 `idempotency_key_reused` |
-| The first was refused, or failed with nothing charged and no hold left | runs as a new request |
+| Same request, the first still in flight or its hold not yet closed | 409 `idempotency_request_in_progress`, `retry-after: 1` |
+| Same request, the first finished (completed, partial, cut off, or failed with an unknown outcome, a charge or a hold) | 409 `idempotency_request_completed` |
+| Another body, endpoint or API key of the workspace | 422 `idempotency_key_reused` |
+| Same request, the first was refused, or failed with nothing charged and no hold left | runs as a new request |
 
 Nothing is held, reserved or sent for a refused repeat, and **answers are not stored**: the 409 says what
-happened, not what was answered. Response headers of a completed one: `x-muxai-original-request-id`,
-`x-muxai-original-status` (`completed`, `partial`, `failed`, `interrupted`) and, once final,
-`x-muxai-original-charge-nano-usd`. Run on the demo provider:
+happened, not what was answered. The completed and reused refusals carry `x-should-retry: false`.
+
+| Response header of the 409 | Value |
+|---|---|
+| `x-muxai-original-request-id` | the first request's ID; on a completed one `x-request-id` carries it too |
+| `x-muxai-original-status` | completed refusal: `completed`, `partial`, `failed` or `interrupted` |
+| `x-muxai-original-charge-nano-usd` | completed refusal: integer nano-USD, before any refund. **Absent while the charge is not final** (usage unknown, an operator has yet to decide). Absent never means free |
+
+Run on the demo provider:
 
 ```
 first                  200
@@ -669,10 +680,13 @@ On `/v1/messages` the same 409 has Anthropic's shape (type `invalid_request_erro
 `"status":"ABORTED"` and the reason `IDEMPOTENCY_REQUEST_COMPLETED`. The 422 was run on the OpenAI path only.
 `/v1/batches` keeps its own rule: the same key returns the first batch.
 
-**Interrupted requests.** If the server process handling a request dies, the worker later closes the record:
-as failed when nothing had been sent to the model, otherwise as `INTERRUPTED` with settlement `UNKNOWN`,
-because what was delivered and used is not known. No usage is invented; the held credit waits for an operator.
-This takes a while (several times the longest route timeout plus ten minutes).
+**Interrupted requests.** If the server process handling a request dies, the worker cleans up later. If
+nothing was sent to a model (the request is marked just before every such call), the held credit is returned
+automatically when the hold expires (15 minutes by default), the record is closed as failed and the key is
+free again. Anything that may have been sent stays held until an operator decides; its record is closed as
+`INTERRUPTED` with settlement `UNKNOWN` after several times the longest route timeout plus ten minutes, no
+usage is invented, and the key is never run again. Until then a repeat is answered
+`idempotency_request_in_progress`.
 
 ## 4. Compatibility gaps
 

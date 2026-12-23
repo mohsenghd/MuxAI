@@ -82,6 +82,8 @@ export const supplyMetricsSchema = z.object({
     ledger: count.nullable(),
     procurement: count.nullable(),
     capacity: count.nullable(),
+    /** Supplier keys or references shared by live accounts. */
+    inventory: count.nullable(),
   }),
 });
 export type SupplyMetrics = z.infer<typeof supplyMetricsSchema>;

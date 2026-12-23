@@ -13,7 +13,9 @@
 #
 # The synthetic subscription supplier (a test fixture, demo only) is NOT part of this file: it
 # listens on loopback only and so cannot be reached from another container. Under Compose the demo
-# data has no supplier subscriptions. The supply jobs run in the worker like all jobs.
+# data has no supplier subscriptions. The supply jobs (capacity sweep, supplier quota sync, expiry, health
+# probe, period close) run in the worker like all jobs; the migrate service applies every migration,
+# the supply tables included.
 name: muxai
 
 x-app: &app
@@ -43,6 +45,7 @@ x-app-env: &app-env
   MAIL_FROM: ${MAIL_FROM:-}
   API_KEY_PEPPER_PREVIOUS: ${API_KEY_PEPPER_PREVIOUS:-}
   SUPPLY_SWEEP_INTERVAL_SECONDS: ${SUPPLY_SWEEP_INTERVAL_SECONDS:-60}
+  ROUTING_DECISION_RETENTION_DAYS: ${ROUTING_DECISION_RETENTION_DAYS:-90}
 
 services:
   postgres:

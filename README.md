@@ -25,7 +25,7 @@ their addresses. It is safe to run again.
 
 | What | Command |
 |---|---|
-| Check the running stack (processes, health, database, migrations, three reconciliations) | `powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1` |
+| Check the running stack (processes, health, database, migrations, four reconciliations) | `powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1` |
 | Stop the application, keep the data services | `powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1` |
 | Stop the data services too | add `-Services` |
 
@@ -159,7 +159,7 @@ Set a spending limit in the vendor's own console first. These steps were not run
 | [docs/operations.md](docs/operations.md) | Backup and restore, key rotation, second factor, reconciliation, supply operations, chaos tests, deployment checklist |
 | [docs/SUPPLY_ARCHITECTURE.md](docs/SUPPLY_ARCHITECTURE.md) | Supply Orchestrator: design and monitoring |
 | [docs/SUPPLIER_INTEGRATION.md](docs/SUPPLIER_INTEGRATION.md) | Onboarding checklist and adapter guide |
-| [docs/security](docs/security) | Dependency audit, licences, bill of materials |
+| [docs/security](docs/security) | Dependency audit, licences, bill of materials, supplier-credential notes |
 | [docs/performance.md](docs/performance.md) | Load test and its results |
 | [docs/gateway-library-evaluation.md](docs/gateway-library-evaluation.md) | Why no gateway library is embedded |
 

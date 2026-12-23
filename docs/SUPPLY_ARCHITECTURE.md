@@ -44,13 +44,37 @@ allocation) are in `packages/gateway` and `packages/billing` and take time as an
 4. The survivors are ordered: the pool's strategy inside a pool, the model's hybrid policy between
    supply types.
 5. For a capacity source: check the agreement again, reserve capacity, read the credential, mark
-   the reservation dispatched, call the adapter.
+   the reservation dispatched. For every source: mark the request dispatched, then call the adapter.
 6. The reservation is closed once (settle, release or, after a crash, reconcile). Then the
    customer's hold is settled from the measured usage, as in Phase 1.
 7. A supplier refusal places holds or incidents before the request answers, and limits what else
    may be tried (see [ROUTING_ENGINE.md](ROUTING_ENGINE.md)).
 
 The simulator and a policy preview use the same planner in dry mode: nothing is reserved or sent.
+
+## Rules that hold across requests
+
+- **Supply facts are read, not remembered.** Cost rates, the status of an agreement, account, pool and
+  term, enforcement holds, quota and capacity are never cached across requests. Model, route and provider
+  rows are reused only while one query per request shows that no row changed (no age limit). Routing
+  policies, routing weights and rate-limit rules are kept for at most 5 seconds and dropped earlier when
+  changed through the application.
+- **One supplier-side account is one MuxAI account.** A supplier key or reference never belongs to two
+  subscriptions; keys are remembered as keyed fingerprints
+  ([operations.md](operations.md#supplier-accounts-and-their-keys)).
+- **A customer's hold is given back automatically only when nothing was provably dispatched.** The request
+  is marked right before every adapter call, after the capacity mark; `gateway_requests.dispatched_at` NULL
+  proves nothing was sent, on every plan. Billing's sweep releases such holds (`UNDISPATCHED`); it is the
+  only automatic release. Anything marked waits for an operator, as does the supplier's capacity
+  (`RECONCILE`).
+- **What was delivered is booked only when the supplier ended the answer.** A stream the customer or a
+  gateway timeout broke off books the whole capacity hold as an estimate; the customer pays for what was
+  delivered ([QUOTA_MANAGEMENT.md](QUOTA_MANAGEMENT.md#reservations)).
+- **A refused attempt costs nothing** unless the supplier reports usage for it. It does consume capacity.
+- **A limit cannot be edited away.** A new quota definition starts with the usage of its scope, and one the
+  supplier declared used up cannot be archived before its reset.
+- **Sensitive changes need a fresh second factor** from users who have one
+  ([operations.md](operations.md#second-factor) has the list).
 
 ## Background jobs
 
@@ -61,9 +85,10 @@ They run in the worker (`apps/api/src/worker.ts`) through `JobRegistry` (pg-boss
 | `supply.capacity-sweep` | `SUPPLY_SWEEP_INTERVAL_SECONDS` (60) | releases or reconciles expired reservations |
 | `supply.quota-sync` | 60 s | asks suppliers that document it for their usage report |
 | `supply.health-probe` | 60 s | non-billable connection checks |
+| `supply.inventory.identity` | 1 h and at worker start | fingerprints supplier keys that have none; warns about duplicate accounts |
 | `supply.inventory.expiry` | 60 s | term expiry and warnings |
 | `supply.close-periods` | 1 h | stores the cost allocation of ended UTC months |
-| `gateway.close-interrupted` | 60 s | closes requests whose process died |
+| `gateway.close-interrupted` | 60 s | closes requests whose process died: failed if nothing was dispatched, else interrupted with unknown settlement |
 | `gateway.retention` | 1 h | expired idempotency keys, old routing decisions |
 
 The System Health screen lists every queue with its last run, waiting jobs and lag.
@@ -74,7 +99,7 @@ The System Health screen lists every queue with its last run, waiting jobs and l
 totals and counters, for a monitor) need a platform operator's session. Supply totals: accounts and
 how many admit a request, the fullest window, requests in flight, open capacity and enforcement
 holds, reservations waiting for a figure, sweeper lag, open incidents and the number of differences
-of the three reconciliations (repeated at most once a minute). They name no account or customer.
+of the four reconciliations (repeated at most once a minute). They name no account or customer.
 Process counters are per API process and reset on restart. There is no external metrics exporter.
 
 ## What is not verified
