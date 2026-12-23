@@ -245,7 +245,7 @@ reaches none of these.
 |---|---|
 | Operator: access | granting operator rights, resetting another user's second factor, issuing a password reset link |
 | Operator: workspaces | inviting an administrator into a workspace, linking a workspace to a reseller, reactivating a workspace |
-| Operator: supply | approving an agreement; setting or linking a supplier credential (which includes taking over an archived account's key); recording a term or renewal; a CSV import that writes (the dry run does not ask); enabling routing and moving an account to ACTIVE (both also in bulk); adding accounts to a pool in bulk, or adding or changing a pool member other than to disable it; giving a pool a status other than paused or archived; changing which workspaces a pool serves, its dedicated workspace or allowing shared overflow; changing an account's dedicated workspace; setting a workspace's supply profile; activating a routing policy; resolving an incident; recording or reversing an expense; publishing a cost rate |
+| Operator: supply | approving an agreement; setting or linking a supplier credential (which includes taking over an archived account's key); recording a term or renewal; a CSV import that writes (the dry run does not ask); enabling routing and moving an account to ACTIVE (both also in bulk); adding accounts to a pool in bulk, or adding or changing a pool member other than to disable it (a change of weight or priority too: the request puts an enabled member again); giving a pool a status other than paused or archived; changing which workspaces a pool serves, its dedicated workspace or allowing shared overflow; changing an account's dedicated workspace; setting a workspace's supply profile; activating a routing policy; resolving an incident; recording or reversing an expense; publishing a cost rate |
 | Operator: limits | creating, editing or archiving a quota definition; confirming a supplier figure by hand; resolving a capacity reservation; lifting an enforcement hold |
 | Operator: providers | switching a provider, model or route on; changing a provider's address, supply type, supply agreement or options, or a route's options; setting or removing provider credentials; recording provider credit purchases and confirmed balances; publishing route costs |
 | Operator: money | approving or refunding a payment; grants, adjustments, reversals and usage refunds; resolving a held request or unknown usage under reconciliation |
@@ -265,8 +265,11 @@ an incident, inviting or changing somebody to member, removing a member, revokin
 key, renaming a key, unlinking a reseller, creating a workspace and switching the reseller flag.
 
 Also open, by decision: deleting a workspace or a user (it needs the admin's request, the typed name and
-the acknowledgement); raising rate limits and budgets; concurrency limits and quota groups of accounts
-and routes; creating providers, models and routes (they are always created switched off) and drafts.
+the acknowledgement); raising rate limits and budgets; the gateway routing weights
+(`PUT /api/admin/routing`); an account's `quotaGroupId` and `maxConcurrency`; editing a quota group
+(`PATCH /api/admin/supply/quota-groups/:id`); a route's `maxConcurrency`; a model's `contextWindow` and
+`maxOutputTokens`; creating providers, models and routes (they are always created switched off) and
+drafts.
 
 ### Lost second factor
 

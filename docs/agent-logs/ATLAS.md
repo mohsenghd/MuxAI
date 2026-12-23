@@ -316,3 +316,15 @@ customer-side daily notification counts (operations.md "Held requests").
 Model: Sonnet 5.6 (claude-sonnet-5-6). Docs only, nothing run: the guarding rule, the new actions in the
 operations.md table, open-by-decision list, live-mode first-start steps 4 and 5, api-reference.md routes.
 Also corrected: API keys are a workspace admin's, not "any member's".
+
+## ATLAS report — Supply browser suite on ce67674
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). `node tests/e2e/supply-stack.mjs` (fresh build, database
+muxai_test_atlas, ports 4141/4142/3122): 52 passed, 0 failed, 0 skipped, 13 per project, exit 0 (4.7 min).
+Output: .local/atlas-runs/supply-e2e-final.log. No spec or product file changed.
+
+## ATLAS report — Persian README and open-by-decision actions
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). Docs only, nothing run. README.fa.md brought in line with
+README.md (sections reordered, documents table, developing section, supply and second-factor text,
+limitations); operations.md and api-reference.md name the actions left open and the pool-member case.

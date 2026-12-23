@@ -31,6 +31,9 @@ anything. It runs locally on Windows.
    - `S06-subscription-accounting.md` — fixed-cost accounting and unit economics + test vectors
    - `S07-acceptance-map.md` — Tests 1–16 and release-candidate gates
    - `S08-commercial-hardening.md` — what a commercial release still needs
+5. Results: `docs/SUPPLY_QA_REPORT.md` (Phase 2 evidence, defect log, changes to tests) and
+   `docs/COMMERCIAL_READINESS.md` (what is verified, what is blocked and by what, known limits,
+   what a real supplier must provide, steps before commercial activation).
 
 Precedence: `SPEC.md` and `SUPPLY_SPEC.md` > planning docs > personal preference. ASTRA may overturn a planning
 decision when verification shows it is wrong, and must log it in `BUILD_STATE.md`.
@@ -171,6 +174,17 @@ Append the same summary to `docs/agent-logs/<NAME>.md`. A report is a claim; AST
   `apps/api/src/domains/billing` and `apps/api/src/domains/supply/economics`: no `Math.*`,
   `Number`, `parseInt` or `parseFloat` there, also not for time arithmetic. Run
   `pnpm --filter @muxai/billing test` with every change under those directories.
+- Second factor (`@RequireSecondFactor`, `apps/api/src/common/auth`): a route is guarded when it
+  moves or grants money or credit, sets a price or margin, exposes or changes a credential or key,
+  puts supplier capacity into service, gives a person rights over a workspace or operator rights,
+  hands a workspace to another party, or starts again something that was stopped for protection.
+  Stopping, taking away and reading stay open and must work at once. The predicate reads the raw
+  body: only the exact stopping value or an absent field is open, odd values count as asking.
+  Every state-changing route has an entry in `apps/api/test/supply/adversarial/route-classes.ts`
+  (VEGA) with bodies that must ask and bodies that must not; a new route without one is a defect.
+  Web edit forms send only the fields that changed (`changesOnly` on `ActionDialog`).
+- A test never depends on the real time of day: a quota window, a term or a notification day is
+  anchored to the test's own start, never read as "the current one" after a clock advance.
 - Dependency versions shared across packages come from the `catalog:` in `pnpm-workspace.yaml`.
 - No package-level ESLint config. `no-explicit-any`, `no-console` (except warn/error) and unused
   variables are errors.

@@ -607,13 +607,17 @@ subscriptions, rights over a workspace, switching things on, supplier capacity) 
 | Operator | `PATCH /api/admin/models/:id` | `enabled` other than `false` |
 | Operator | `PATCH /api/admin/routes/:id` | `enabled` other than `false`, or `options` |
 | Operator | `PATCH /api/admin/supply/pools/:id` | `status` other than `PAUSED` or `ARCHIVED`, `sharedOverflowAllowed` other than `false`, or `authorizedWorkspaceIds` or `dedicatedWorkspaceId` |
-| Operator | `PUT /api/admin/supply/pools/:id/members/:accountId` | unless `enabled` is `false` |
+| Operator | `PUT /api/admin/supply/pools/:id/members/:accountId` | unless `enabled` is `false` (so also a change of `weight` or `priority`) |
 | Operator | `POST /api/admin/supply/accounts/bulk` | `add_to_pool`, `enable_routing`, or a transition to `ACTIVE` |
 | Operator | `PATCH /api/admin/supply/accounts/:id` | with `dedicatedWorkspaceId` |
 | Operator | `PUT /api/admin/supply/workspace-profiles/:workspaceId`, `POST /api/admin/supply/routing/policies/:id/activate`, `POST /api/admin/supply/incidents/:id/resolve` | always |
 
 "Asks" applies to users with a second factor, and to operators who must have one. In a `PATCH` a field
 that is present counts, also with its old value: send only what changes.
+
+Open by decision, among others: `PUT /api/admin/routing` (gateway routing weights), `quotaGroupId` and
+`maxConcurrency` of a supply account, `PATCH /api/admin/supply/quota-groups/:id`, `maxConcurrency` of a
+route, and `contextWindow` and `maxOutputTokens` of a model.
 
 ### 3.7 Rate limits
 
