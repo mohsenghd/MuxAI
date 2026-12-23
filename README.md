@@ -1,7 +1,8 @@
 # MuxAI
 
 Multi-tenant access to AI models for organisations: prepaid API credit, workspace subscriptions,
-an OpenAI-compatible gateway, AI Studio, reseller accounts and an operator console. The interface
+an OpenAI-compatible gateway, AI Studio, reseller accounts, an operator console and a Supply
+Orchestrator for capacity bought from suppliers. The interface
 is in Persian (default, right to left) and English.
 
 This is a local MVP. It runs on one Windows machine and has not been deployed anywhere.
@@ -24,7 +25,7 @@ their addresses. It is safe to run again.
 
 | What | Command |
 |---|---|
-| Check the running stack (processes, health, database, migrations, ledger) | `powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1` |
+| Check the running stack (processes, health, database, migrations, three reconciliations) | `powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1` |
 | Stop the application, keep the data services | `powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1` |
 | Stop the data services too | add `-Services` |
 
@@ -37,6 +38,7 @@ Default addresses, on this machine only:
 | Readiness | http://localhost:4000/health/ready |
 | PostgreSQL | 127.0.0.1:54320 |
 | Redis-compatible server | 127.0.0.1:63790 |
+| Synthetic supplier (demo mode only, a test fixture) | http://127.0.0.1:4500 |
 
 If 3000 or 4000 is busy, the next free port is used and printed. Choose ports yourself with
 `-ApiPort` and `-WebPort`. Logs are in `.data\logs`.
@@ -93,7 +95,8 @@ and the rules of the command are in [docs/operations.md](docs/operations.md#live
 ## Using the API
 
 Base URL `http://localhost:4000/v1`, with `Authorization: Bearer <API key>`. Create keys under
-**API Access**. Executed examples for cURL, PowerShell, Python, JavaScript and the OpenAI SDK are
+**API Access**. Send an `Idempotency-Key` header to keep a retry from being run and charged twice
+([rules](docs/api-reference.md#39-idempotency-key)). Executed examples for cURL, PowerShell, Python, JavaScript and the OpenAI SDK are
 in [docs/api-examples](docs/api-examples/README.md).
 
 The gateway serves `/v1/models`, `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`,
@@ -106,6 +109,26 @@ accepted, ignored and refused fields, errors and compatibility gaps are in the
 A subscription plan lists the Studio features it includes (assistants, knowledge base, image, audio,
 video). Chat, playground and comparison are in every plan. The demo data has a full "Team" plan and a
 "Starter" plan without those features. Rules: [docs/financial-rules.md](docs/financial-rules.md#subscriptions).
+
+## Supply Orchestrator
+
+Under **Supply** in the operator console: suppliers and their agreements, purchased subscriptions,
+capacity pools, routing, usage, economics, renewals and incidents. It serves models from capacity
+already paid for, only under an approved agreement and within the supplier's limits.
+
+**No real supplier is integrated.** In demo mode a synthetic supplier (a local test fixture) is
+started and seeded so the screens and routing can be tried; live mode starts with nothing.
+
+- [Architecture](docs/SUPPLY_ARCHITECTURE.md), [routing](docs/ROUTING_ENGINE.md),
+  [quotas](docs/QUOTA_MANAGEMENT.md), [accounting](docs/SUBSCRIPTION_ACCOUNTING.md)
+- [What a real supplier must provide, and how to add one](docs/SUPPLIER_INTEGRATION.md)
+- [Operating it](docs/operations.md#supply-operations)
+
+## Second factor
+
+Any user can turn on a time-based one-time code with recovery codes. With it on, signing in and
+sensitive operator actions ask for a code. API keys are not affected. A lost second factor:
+[docs/operations.md](docs/operations.md#second-factor).
 
 ## Configuring a real provider
 
@@ -133,7 +156,10 @@ Set a spending limit in the vendor's own console first. These steps were not run
 | [docs/api-examples](docs/api-examples/README.md) | API calls with real output |
 | [docs/providers.md](docs/providers.md) | Provider matrix |
 | [docs/financial-rules.md](docs/financial-rules.md) | How credit, holds, charges and subscriptions work |
-| [docs/operations.md](docs/operations.md) | Backup and restore, key rotation, reconciliation, held requests, deployment checklist |
+| [docs/operations.md](docs/operations.md) | Backup and restore, key rotation, second factor, reconciliation, supply operations, chaos tests, deployment checklist |
+| [docs/SUPPLY_ARCHITECTURE.md](docs/SUPPLY_ARCHITECTURE.md) | Supply Orchestrator: design and monitoring |
+| [docs/SUPPLIER_INTEGRATION.md](docs/SUPPLIER_INTEGRATION.md) | Onboarding checklist and adapter guide |
+| [docs/security](docs/security) | Dependency audit, licences, bill of materials |
 | [docs/performance.md](docs/performance.md) | Load test and its results |
 | [docs/gateway-library-evaluation.md](docs/gateway-library-evaluation.md) | Why no gateway library is embedded |
 
@@ -174,14 +200,14 @@ A second, separate stack (own ports, database, logs and credentials file) is sta
 - No online payment gateway: top-ups are manual bank transfers approved by the operator.
 - Invoices are pro forma documents and are not connected to an official tax system.
 - Performance numbers describe one development machine only.
-- `Idempotency-Key` works on batches only: a client that retries any other request is charged again.
+- No real supplier is integrated; the Supply Orchestrator has run against the synthetic one only.
+- `Idempotency-Key` does not store answers: a repeat is refused, not replayed.
 - A changed plan reaches a running subscription only when its renewed term starts. This includes a
   database seeded before the demo plan had Studio features: seed a fresh one to get them at once.
 - No enterprise contracts, only negotiated price lists per workspace.
 - Payments are in TOMAN; IRR is only a label and is never accepted.
 - Batches have no discount.
-- Alert thresholds (70, 90, 100 %) are fixed.
+- Alert thresholds (default 70, 90, 100 %) are platform-wide settings, not per workspace.
 - Gemini clients must set the API version to `v1beta`.
-- No second sign-in factor.
-- The audit log does not record profile edits or workspace switches.
-- `API_KEY_PEPPER` cannot be changed without invalidating every API key.
+- The only operator who loses both the second-factor device and the recovery codes has no
+  supported way back in.

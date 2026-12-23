@@ -191,3 +191,22 @@ Model: Sonnet 5.6 (`claude-sonnet-5-6`).
   verify 15/0, stop.
 - A seed run against another stack's synthetic supplier replaces that stack's account secrets:
   tests and harnesses always set their own `SYNTHETIC_SUPPLIER_URL`.
+
+## ATLAS report — Phase 2: supply documentation, H9, H14 upkeep, README and API docs (2026-12-23)
+
+Model: Sonnet 5.6 (`claude-sonnet-5-6`).
+
+- Docs: `docs/SUPPLY_ARCHITECTURE.md`, `SUPPLIER_INTEGRATION.md`, `SUBSCRIPTION_ACCOUNTING.md` (includes the two
+  rounding rules and the demo planning rates with their reason), `ROUTING_ENGINE.md`, `QUOTA_MANAGEMENT.md`;
+  `operations.md` (keys, second factor, three reconciliations, supply how-tos, chaos/soak, Blocked table);
+  README, README.fa, `api-reference.md` (Idempotency-Key, INTERRUPTED/UNKNOWN). The supply how-tos were not walked
+  through in a browser.
+- H9: `supply` totals on `/api/admin/system/health` and new `/api/admin/system/metrics`
+  (`ops/supply-metrics.service.ts`); tests `test/ops/supply-metrics.test.ts`, `supply-log-redaction.test.ts`.
+  The redaction test found a supplier key reaching the log when returned as the error `code`; NOVA fixed it and
+  added account, pool and capacity reservation to the attempt log lines.
+- H14: compose and CI updated (CI database renamed to `muxai_test_ci`); both Blocked, never run.
+- Run: `test/ops` 8 files, 42 passed (`--push` database `muxai_test_atlas`); api typecheck and eslint on my paths
+  clean; `reconcile.js` and `rotate-keys.js credentials --check | api-keys` against an empty private database, exit 0;
+  Idempotency-Key example over HTTP on port 4140.
+- Waiting: chaos (c), soak, recorded performance runs, H10 rehearsals, e2e specs; re-run `supply-chain.mjs`.

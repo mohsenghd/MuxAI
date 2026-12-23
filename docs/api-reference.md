@@ -372,8 +372,7 @@ other `custom_id`s is a 400:
 but keep the `custom_id`s and the key, you get the first batch back and the change is not noticed. Use a new
 key for new content.
 
-`Idempotency-Key` works on `POST /v1/batches` only. On the other endpoints it has no effect: repeating a
-request runs and charges it again.
+The generation endpoints and `/v1/embeddings` accept `Idempotency-Key` too, with other rules (section 3.9).
 
 ## 3. Cross-cutting behaviour
 
@@ -416,8 +415,8 @@ connection closed before any content           14.969242350      0.000809750
 (Between the last two lines two other requests were charged 0.000035200.)
 
 **After a timeout or a lost connection, do not repeat blindly.** Answers are not stored, so MuxAI cannot send the
-first one again: a repeated request is a new one, with its own hold and its own charge, also with the same
-`Idempotency-Key`. Instead:
+first one again. Without an `Idempotency-Key` a repeated request is a new one, with its own hold and its own
+charge. With the key (section 3.9) the repeat is refused instead of being run twice. To find out what happened:
 
 1. Keep the `x-request-id` of the response (a 504 has it too; after a lost connection use the time).
 2. Find the request in the usage list of the web app. It shows what was charged, or **Credit held** if that is
@@ -557,6 +556,8 @@ The path decides the shape, also for errors such as 401 and 404. Branch on `code
 | 403 | `permission_denied` | `invalid_request_error` | `permission_error` | `PERMISSION_DENIED` | the key may not use this model, or the model has no price |
 | 404 | `model_not_found` | `invalid_request_error` | `not_found_error` | `NOT_FOUND` | unknown or disabled model |
 | 404 | `invalid_request` | `invalid_request_error` | `not_found_error` | `NOT_FOUND` | unknown path, wrong method, unknown batch |
+| 409 | `idempotency_request_in_progress`, `idempotency_request_completed` | `invalid_request_error` | `invalid_request_error` | `ABORTED` | a repeated `Idempotency-Key` (section 3.9) |
+| 422 | `idempotency_key_reused` | `invalid_request_error` | `invalid_request_error` | not checked | the key belongs to a different request |
 | 413 | `invalid_request` | `invalid_request_error` | `request_too_large` | `INVALID_ARGUMENT` | body over 20 MiB |
 | 429 | `rate_limit_exceeded` | `rate_limit_error` | `rate_limit_error` | `RESOURCE_EXHAUSTED` | request or token limit |
 | 429 | `spend_limit_exceeded` | `insufficient_quota` | `rate_limit_error` | `RESOURCE_EXHAUSTED` | budget or spending cap of the workspace, member or key |
@@ -569,7 +570,7 @@ The path decides the shape, also for errors such as 401 and 404. Branch on `code
 - In Gemini's shape both 429 cases have the reason `LIMIT_EXCEEDED`; only the message differs.
 - Missing credit is a 402. A client that waits for a 429 with the type `insufficient_quota` sees that only for
   budgets and spending caps. The OpenAI Node SDK does not retry a 402.
-- No endpoint answers 409. A conflicting `Idempotency-Key` is a 400.
+- On `/v1/batches` a key that was used for a different batch is a 400, not a 422.
 - Validation stops at the first problem.
 
 ### 3.7 Rate limits
@@ -637,6 +638,42 @@ The OpenAI Node SDK sends such a request once and raises `RateLimitError` (check
 
 The operator can change the timeouts per model.
 
+### 3.9 `Idempotency-Key`
+
+Send a header of 1 to 255 visible ASCII characters with `/v1/chat/completions`, `/v1/responses`,
+`/v1/embeddings`, `/v1/messages` or the Gemini generate methods. The key counts per workspace for 24 hours,
+together with the API key, the endpoint and the body (field order and white space do not matter).
+
+| A second request with the same key | Answer |
+|---|---|
+| The first is still running, or its charge is not confirmed yet | 409 `idempotency_request_in_progress` |
+| The first has finished, was partial, was cut off, or failed with an unknown outcome | 409 `idempotency_request_completed` |
+| Another body, endpoint or API key | 422 `idempotency_key_reused` |
+| The first was refused, or failed with nothing charged and no hold left | runs as a new request |
+
+Nothing is held, reserved or sent for a refused repeat, and **answers are not stored**: the 409 says what
+happened, not what was answered. Response headers of a completed one: `x-muxai-original-request-id`,
+`x-muxai-original-status` (`completed`, `partial`, `failed`, `interrupted`) and, once final,
+`x-muxai-original-charge-nano-usd`. Run on the demo provider:
+
+```
+first                  200
+same key, same body    409  x-muxai-original-status: completed  x-muxai-original-charge-nano-usd: 21600
+{"error":{"message":"The request with this key was completed; it was charged 21600 nano-USD. It is not run
+again and nothing was charged for this one. Answers are not stored. Request ID: req_...","type":"invalid_request_error",
+"param":"Idempotency-Key","code":"idempotency_request_completed"}}
+same key, other body   422  "code":"idempotency_key_reused"
+```
+
+On `/v1/messages` the same 409 has Anthropic's shape (type `invalid_request_error`); on Gemini paths it has
+`"status":"ABORTED"` and the reason `IDEMPOTENCY_REQUEST_COMPLETED`. The 422 was run on the OpenAI path only.
+`/v1/batches` keeps its own rule: the same key returns the first batch.
+
+**Interrupted requests.** If the server process handling a request dies, the worker later closes the record:
+as failed when nothing had been sent to the model, otherwise as `INTERRUPTED` with settlement `UNKNOWN`,
+because what was delivered and used is not known. No usage is invented; the held credit waits for an operator.
+This takes a while (several times the longest route timeout plus ten minutes).
+
 ## 4. Compatibility gaps
 
 **Supported** = works. **Ignored** = accepted without effect. **Refused** = 400. **Missing** = no such
@@ -674,7 +711,7 @@ endpoint (404) or field. `-` = that API has no such feature here.
 | Stored responses, `previous_response_id`, conversations | `store` Ignored | Refused, `store` Ignored | - | - |
 | Background mode | - | Refused | - | - |
 | Beta or version headers | - | - | Not read | - |
-| `Idempotency-Key` | Not read: a repeat is a new, charged request | same | same | same |
+| `Idempotency-Key` | Supported (section 3.9) | Supported | Supported | Supported |
 
 ### Endpoints
 

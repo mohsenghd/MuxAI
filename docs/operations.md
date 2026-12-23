@@ -82,28 +82,111 @@ read after a later one succeeds. A second instance (`MUXAI_AGENT`) uses `.data\l
 
 ## Keys
 
-- `CREDENTIALS_ENCRYPTION_KEY` encrypts stored provider credentials and the contents of API batches
-  (results are deleted 72 hours after a batch completes, so keep an old key at least that long). To
-  rotate it: put the old value
-  into `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS` (comma separated if there are several), set a new value
-  (32 random bytes in base64), and restart. New credentials use the new key; old ones are still
-  readable through the previous key. Nothing re-encrypts them automatically: open each provider and
-  **Set credentials** again, and only then remove the old key.
-- `API_KEY_PEPPER` protects customer API keys and signs download links. Changing it makes **every
-  issued API key stop working**. There is no gradual rotation.
+`.env` holds two server keys. Rotation is gradual for both. Back up `.env` first. The command is
+`node apps/api/dist/rotate-keys.js` (after `pnpm build`, from the repository root). Exit code 0: the
+previous key is no longer needed; 1: something still needs it; 2: could not run. Both forms were run
+on this machine against an empty private database, where there was nothing to rotate; a rotation with
+stored data is covered by automated tests only.
+
+### Credential encryption key
+
+`CREDENTIALS_ENCRYPTION_KEY` encrypts provider and supplier credentials, second-factor secrets and
+the contents of API batches.
+
+1. Put the old value into `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS` (comma separated if several), set a
+   new value (32 random bytes in base64) and restart every process.
+2. `node apps/api/dist/rotate-keys.js credentials` encrypts every stored value again (audited).
+   `credentials --check` only reports.
+3. Remove the previous key only when the command says so. An unreadable row is listed by ID: set
+   that credential again.
+
+### API key pepper
+
+`API_KEY_PEPPER` protects customer API keys and signs download links.
+
+1. Put the old value into `API_KEY_PEPPER_PREVIOUS`, set a new pepper (at least 32 characters) and
+   restart.
+2. Old keys keep working and move to the new pepper when next used.
+3. `node apps/api/dist/rotate-keys.js api-keys` lists keys not used since. Removing the previous
+   pepper stops those keys: ask their owners to use or replace them first.
+
+## Second factor
+
+A user can turn on a time-based one-time code (TOTP) under their account. Turning it on ends their
+other sessions and shows ten recovery codes once. Signing in then needs a code, and sensitive
+operator actions (approving a payment or a supply agreement, granting operator rights, setting a
+supplier credential, recording expenses and cost rates, resetting another user) need a code entered
+in the last 15 minutes.
+
+### Lost second factor
+
+1. Device lost, recovery codes kept: enter a recovery code where a code is asked for (each works
+   once), then disable and enrol again.
+2. Both lost: **another** operator resets it (`POST /api/admin/users/<id>/second-factor/reset`, or
+   from the user list in the operator console). That operator needs a fresh code if they have one. The user's sessions end and
+   they sign in with the password alone, then enrol again. Verify who is asking before doing this.
+3. The only operator has lost both: there is no command or screen for this. Keep a second operator,
+   or keep the recovery codes somewhere safe.
 
 ## Reconciliation
 
-The ledger check compares every cached balance with the sum of its ledger entries.
+Three checks, all of which must report no difference:
+
+| Check | Compares |
+|---|---|
+| `ledger` | every cached balance with the sum of its ledger entries |
+| `procurement` | supplier expense figures and closed months with the recorded entries |
+| `capacity` | quota counters and in-flight figures with the capacity reservations |
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
 ```
 
-Its first lines name the database it checked, taken from the running stack. A healthy result
-includes `reconcile: 0 difference(s)`. The operator can also see the check under
-**Financial Reports**. If there is a difference, stop and investigate before taking further
-payments; never edit ledger rows.
+runs all three against the database of the running stack and names it in its first lines. To run
+one alone, after `pnpm build`, with the same environment as the stack:
+
+```powershell
+node apps/api/dist/reconcile.js                 # all three
+node apps/api/dist/reconcile.js capacity        # ledger | procurement | capacity
+```
+
+Each check ends with `reconcile: <name>: <n> difference(s)` or `could not run`; exit code 0, 1
+(differences) or 2. The operator also sees the ledger check under **Financial Reports** and all
+three counts in the system metrics. If there is a difference, stop and investigate before taking
+further payments; never edit ledger or capacity rows.
+
+## Supply operations
+
+Screens are under **Supply** in the operator console. These steps follow the server contract; they
+have not yet been walked through in a browser by the author of this page. Without a real supplier
+they apply to the synthetic one only (see [SUPPLIER_INTEGRATION.md](SUPPLIER_INTEGRATION.md)).
+
+| Task | How |
+|---|---|
+| Register subscription inventory | **Suppliers**: supplier, agreement, submit, approve. **Subscriptions**: plan, account, credential, purchase (term and price), verify, set to Active, enable routing. CSV import takes metadata only, never secrets |
+| Configure capacity pools | **Capacity Pools**: add a pool, add accounts with weight and priority; optionally list the workspaces it serves or dedicate it to one. Shared limits: quota groups |
+| Set limits | on the account, group or agreement (quota definitions). An account without one never routes |
+| Configure routing | **Routing**: new draft for a pool (strategy) or model (hybrid policy), preview, activate. Try the simulator. To undo, activate a draft with the older content |
+| Monitor usage | **Usage**, the account's quota tab, **Incidents**, System Health. Estimates are marked as such |
+| Review profitability | **Economics**: per account and summary, with unused capacity shown apart; margin breaches and the procurement plan (advice only, nothing is bought) |
+| After a supplier refusal | **Incidents**: read it, settle the matter with the supplier, then lift the hold with a reason. Resolving the incident alone lifts nothing |
+
+A renewal records what an operator has paid. MuxAI never buys or renews at a supplier.
+
+## Chaos and soak
+
+[tests/chaos/README.md](../tests/chaos/README.md) has the options. Each script uses a private
+database that it drops and recreates, starts its own processes and stops only those.
+
+```powershell
+node tests/chaos/kill-api-midstream.mjs            # API killed during a streamed answer
+node tests/chaos/kill-api-midstream.mjs --supply   # the same through supply routing
+node tests/chaos/kill-worker.mjs                   # worker killed with work due
+node tests/chaos/soak.mjs --minutes 30             # soak
+```
+
+`restart-data.mjs` restarts PostgreSQL and the Redis-compatible server and must run in an isolated
+copy of the project only. It and the 30-minute soak have not been run yet.
 
 ## Held requests
 
@@ -262,3 +345,12 @@ Nothing has been deployed. Before putting this in front of real users:
 - [ ] Build and run the Docker setup (never run yet), and run CI (never run yet).
 - [ ] Load test on the target hardware.
 - [ ] Get a security review and legal and tax review.
+
+## Blocked: not verifiable on the build machine
+
+| Item | Missing | State |
+|---|---|---|
+| `compose.yaml`, `infra/docker` | Docker | kept current with the variables; never run. The synthetic supplier is not part of it |
+| `.github/workflows/ci.yml` | a Git host with a runner | never run; no browser tests in it |
+| BullMQ queue driver | a real Redis | not available |
+| PowerShell 7 | not installed | scripts run on Windows PowerShell 5.1 only |

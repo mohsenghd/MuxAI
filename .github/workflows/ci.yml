@@ -1,5 +1,7 @@
-# CI mirrors the local gates. NOT executed: this repository has no CI runner yet, and this file
-# has only been reviewed by reading it. Owner: ATLAS.
+# CI mirrors the local gates. BLOCKED, never executed: this repository has no CI runner, and this
+# file has only been reviewed by reading it. Owner: ATLAS.
+# The synthetic supplier (a test fixture, not a real provider) is started by the tests themselves on
+# loopback. The browser tests are not part of this workflow. No step contacts an AI provider.
 name: ci
 on:
   push:
@@ -16,10 +18,11 @@ jobs:
         env:
           POSTGRES_USER: muxai
           POSTGRES_PASSWORD: ci-only-password
-          POSTGRES_DB: muxai_dev
+          # Tests refuse any database that is not named muxai_test_<name>.
+          POSTGRES_DB: muxai_test_ci
         ports: ['127.0.0.1:54320:5432']
         options: >-
-          --health-cmd "pg_isready -U muxai -d muxai_dev" --health-interval 5s
+          --health-cmd "pg_isready -U muxai -d muxai_test_ci" --health-interval 5s
           --health-timeout 3s --health-retries 20
       redis:
         image: redis:8
@@ -29,7 +32,7 @@ jobs:
     env:
       MUXAI_MODE: demo
       NODE_ENV: test
-      DATABASE_URL: postgresql://muxai:ci-only-password@127.0.0.1:54320/muxai_dev
+      DATABASE_URL: postgresql://muxai:ci-only-password@127.0.0.1:54320/muxai_test_ci
       REDIS_URL: redis://127.0.0.1:63790
     steps:
       - uses: actions/checkout@v4
@@ -53,6 +56,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
+        env:
+          REDIS_KEY_PREFIX: 'ci:'
       - run: pnpm build
         env:
           NODE_ENV: production

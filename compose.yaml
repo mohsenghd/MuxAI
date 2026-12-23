@@ -1,5 +1,5 @@
 # Docker Compose for machines that have Docker. Owner: ATLAS.
-# NOT TESTED: the build machine has no Docker. The verified local path is scripts/start.ps1 with
+# BLOCKED, NEVER RUN: the build machine has no Docker. The verified local path is scripts/start.ps1 with
 # project-local data services. All published ports bind to localhost only.
 #
 # Secrets have no default and must come from the environment or from .env (never committed):
@@ -10,6 +10,10 @@
 # Demo data:       docker compose --profile demo run --rm seed
 #                  (needs MUXAI_MODE=demo; credentials land in the muxai_demo volume)
 # Data services only (what start.ps1 -DataServices docker uses): docker compose up -d --wait postgres redis
+#
+# The synthetic subscription supplier (a test fixture, demo only) is NOT part of this file: it
+# listens on loopback only and so cannot be reached from another container. Under Compose the demo
+# data has no supplier subscriptions. The supply jobs run in the worker like all jobs.
 name: muxai
 
 x-app: &app
@@ -37,6 +41,8 @@ x-app-env: &app-env
   MAIL_DRIVER: ${MAIL_DRIVER:-none}
   SMTP_URL: ${SMTP_URL:-}
   MAIL_FROM: ${MAIL_FROM:-}
+  API_KEY_PEPPER_PREVIOUS: ${API_KEY_PEPPER_PREVIOUS:-}
+  SUPPLY_SWEEP_INTERVAL_SECONDS: ${SUPPLY_SWEEP_INTERVAL_SECONDS:-60}
 
 services:
   postgres:
