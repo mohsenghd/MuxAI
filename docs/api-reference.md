@@ -705,7 +705,9 @@ What was actually run:
 | OpenAI Node SDK configured by `OPENAI_BASE_URL` and `OPENAI_API_KEY`: responses, streamed responses, model list and extension, failure inside a stream, no retry of a request that is too large | run |
 | Anthropic JavaScript SDK (`@anthropic-ai/sdk` 1.25.0), results below | run by ASTRA |
 | Google Gen AI JavaScript SDK (`@google/genai` 3.12.0) with `v1beta`, results below | run by ASTRA |
-| OpenAI Python SDK, Anthropic and Google SDKs for other languages | **not run** |
+| OpenAI Python SDK (`openai` 3.76.1, Python 3.14.5), results below | run by ASTRA |
+| Anthropic Python SDK (`anthropic` 2.25.0, Python 3.14.5): single answer with usage, stream (`text_stream`, `get_final_message()`), unknown model (`NotFoundError`, 404) | run by ASTRA |
+| OpenAI and Anthropic SDKs for languages other than JavaScript and Python, Google SDKs for languages other than JavaScript | **not run** |
 | AI coding tools (editor extensions, terminal agents) | **not run.** None was tried against this build |
 
 | Call | Anthropic JavaScript SDK | Google Gen AI JavaScript SDK |
@@ -720,6 +722,20 @@ What was actually run:
 | Model list | works, 3 models; entries have the OpenAI fields | works, 2 chat models |
 | Token counting | 404 | 404 |
 | Embeddings | - | 404, use `/v1/embeddings` |
+
+| Call | OpenAI Python SDK |
+|---|---|
+| Chat completion | works, with usage |
+| Chat stream with `include_usage` | works, usage in the stream |
+| Tool call | works, `finish_reason` is `tool_calls` |
+| Response, single and streamed | works, with usage; the last event is `response.completed` |
+| Embeddings, two inputs | works, 2 vectors of 256 numbers, with usage |
+| Model list | works, 3 models |
+| Unknown model | `NotFoundError`, 404, `model_not_found` |
+| Invalid key | `AuthenticationError`, 401 |
+| Failure inside a stream | `APIError`, "The model provider returned an error." |
+
+The Python clients were created with `max_retries=0`, so their automatic retries were not exercised.
 
 All runs used the demo provider. A tool that supports a custom base URL may work, but expect trouble where it
 depends on something in section 4. Likely points for coding tools: more than 128 tools, built-in or

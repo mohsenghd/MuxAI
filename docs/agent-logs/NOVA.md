@@ -165,3 +165,4 @@ Known limitations: no reasoning capability in the model record; the usage list d
 - Gemini generation under `/v1` was considered and not added: model listing through that SDK would still be
   silently empty, so its users need the `v1beta` pin anyway, and `?key=` on `/v1` would need a change in the
   identity domain. No code changed, no tests run.
+- Follow-up: added the OpenAI and Anthropic Python SDK results to §5 (run by ASTRA). Documentation only.
