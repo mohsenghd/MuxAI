@@ -57,6 +57,8 @@ snapshot (`node .local/phase1-dump.mjs snapshot <db>`).
 | 10:11 | LUNA + SOL Wave 2 (cee49f8) | `pnpm --filter @muxai/web test` | 13 files, 69 passed |
 | 10:19 | ATLAS seed, reconcile, monitoring (e911a2f) | `vitest run test/ops` | 6 files, 33 passed (seed idempotent, live mode empty) |
 | 10:24 | NOVA H1 + H2 (7bf92b1) | gateway package; `test/gateway`; `test/supply/routing`; `test/limits` | 376; 150; 121; 22 passed. Code read: connection.ts (lookup-time address check, per-request dispatcher, no redirects), idempotency key and fingerprint |
+| 10:33–10:37 | ORION Wave 2 + H3/H4/H6/H7 + shutdown fix (4e43957) | `vitest run test/identity`; `vitest run test/supply/inventory` | 23 files, 231 passed; 9 files, 63 passed. Code read: totp.ts, second-factor.service.ts, secrets.ts, csrf.ts diff |
+| 10:35 | LUNA Wave 3 (9ea9de2) | web test, ui test, typechecks, eslint | 71; 13 passed; clean. Browser only against LUNA's mock |
 
 ## 4. Acceptance tests 1–16
 
@@ -71,6 +73,7 @@ Filled in as each is run.
 
 | # | Found by | Defect | Fix | Verified |
 |---|---|---|---|---|
+| P2-4 | ORION, after ASTRA's full identity run reported `purge-job.test.ts` failed at file level | Phase 1 defect in shutdown order: Prisma disconnected while event handlers started by the purge job were still running, the event drain never finished and `app.close()` hung (a production worker could hang the same way on stop). | ORION: jobs stop first, then events drain, then database and Redis close; `test/identity/shutdown.test.ts` covers the order. | ASTRA 10:33Z: `test/identity` 23 files, 231 passed on a fresh database; other domains' suites against the new order run at the gate |
 | P2-3 | ATLAS (H9 log redaction test) | A supplier that echoes the account's API key in the error `code` / `type` field got it into `UpstreamError.detail` and the orchestrator's warn line (`upstreamCode()` accepted any short token). Phase 1 code path, reachable with any provider. | Assigned to NOVA 10:27Z: nothing derived from an upstream answer may contain a value of the call's credentials. | Open; proof `apps/api/test/ops/supply-log-redaction.test.ts` last case |
 | P2-2 | ATLAS (chaos a, b) | Phase 1 gap: a request whose API process is killed in flight stayed `PENDING` in `gateway_requests` forever, also after its customer hold was resolved. | NOVA: worker job `gateway.close-interrupted` closes such requests after 4 × the longest route timeout + 10 min as `FAILED/abandoned` (never dispatched) or `INTERRUPTED` with settlement `UNKNOWN` (dispatched); no usage invented, no money or capacity touched. | Pending ASTRA's run |
 | P2-1 | ATLAS (git archive copy), confirmed by ASTRA with `git check-ignore -v` | Phase 1 defect: `apps/api/src/common/storage/local-storage.ts` was never in git because the ignore rule `storage/` was not anchored; a fresh clone could not start the API. Phase 1's "start from nothing" check ran in the working tree and could not see it. | `.gitignore` anchored to `/storage/` and `/apps/api/storage/`; file tracked (64bd716). No other ignored source file under apps, packages, tests, infra, scripts. | Tracked file listed by `git ls-files`. A start from a `git archive` copy is added to final acceptance. |
@@ -96,3 +99,7 @@ No Phase 1 test was deleted or weakened. Adaptations:
 - `apps/api/test/supply/economics` (TERRA, Phase 2 tests): expected objects gained the Wave 2
   fields; the append-only probe row uses amount 0 so the new `period_allocation` reconciliation
   check is not handed an invented allocation.
+- `apps/web/test/headers.test.ts` (Phase 1 test, LUNA, H8): the expectation
+  `script-src 'self' 'unsafe-inline'` became `script-src 'self'` and an assertion for the
+  per-page nonce policy was added. Stricter than before; nothing removed.
+- `apps/api/test/isolation` route lists (ORION): the new routes were added; no assertion changed.
