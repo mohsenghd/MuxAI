@@ -53,11 +53,25 @@ payments; never edit ledger rows.
 
 ## Held requests
 
+The credit of a request stays held (reservation status `RECONCILE`) in three cases:
+
+| Reason shown to the customer | What happened |
+|---|---|
+| `outcome_unknown` | The answer timed out or was cut off before any usage arrived; the provider may have done the work |
+| `usage_unknown` | An answer came without a usable token count |
+| `interrupted` | The request never reported an end. The worker parks its expired hold; there is no usage record |
+
 Every minute the worker releases expired holds of requests that were never sent to a provider and
-sets aside the others, because a provider may have charged for them. Those appear under
-**Financial Reports** for the operator, who either settles them with the usage from the provider's
-console or releases them, giving a reason. The same page lists usage whose supplier cost is still
-unknown. So keep the worker running.
+parks the others. So keep the worker running.
+
+The operator sees held requests under **Financial Reports** and, for each, either **settles** it with
+the usage from the provider's console or **releases** it. Both need a reason, can state the supplier
+cost, and cannot be undone. The same page lists usage whose supplier cost is still unknown.
+
+Customers see their holds too: in the usage list (`hold`, and `reviewed` once an operator has decided
+the charge), in the usage CSV (`held_usd`, `held_reason`, `reviewed`) and at `GET /api/billing/holds`
+with a signed-in session (an admin sees the workspace's, a member their own; API keys get 401). The
+held amounts are part of the reserved balance, which also includes requests still running.
 
 ## Live mode, first start
 

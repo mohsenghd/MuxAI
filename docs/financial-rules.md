@@ -28,6 +28,9 @@ request finishes, the actual usage is charged and the rest of the hold is return
   as estimated.
 - If a provider times out, the hold stays until the outcome is settled by the system or by the
   operator. It is never assumed to be free.
+- The hold also stays when an answer arrives without a usable token count, or when a request never
+  reports how it ended. Held requests are listed for the workspace with their amount and reason, and
+  a usage entry says when an operator reviewed its charge.
 - If real usage exceeds the held maximum, the excess is taken from the available balance if there
   is any; the balance never goes below zero.
 - The price in force when the request was accepted applies, even if prices change meanwhile.

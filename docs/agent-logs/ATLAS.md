@@ -99,3 +99,6 @@ Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 5
 ## ATLAS report summary — mail channel documents (2026-12-23)
 - README (en, fa), docs/operations.md (E-mail section, checklist), compose.yaml (MAIL_DRIVER, SMTP_URL, MAIL_FROM), invite.spec.ts skips when /api/meta says smtp, verify.ps1 prints the mail mode.
 - invite.spec: 4 passed with none, 4 skipped with smtp; verify.ps1 11/0/0 with smtp; e2e lint and typecheck clean. ASTRA's health.controller.ts line kept.
+
+## ATLAS report summary — held requests and model list (2026-12-23)
+- operations.md "Held requests" and financial-rules.md brought in line with holds.service.ts; api-examples shows the current model entry shape, marked as not captured (:4000 does not serve it yet).

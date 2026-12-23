@@ -64,6 +64,23 @@ Anthropic shape, missing field:
 HTTP 400
 ```
 
+## Model list
+
+Each entry of `GET /v1/models` also carries a `muxai` object with the model's name, kind, capabilities,
+token limits and your prices. The `## models` outputs below were captured before that object was added,
+so they show only the OpenAI fields. The shape of one entry now, taken from the
+[API reference](../api-reference.md#21-get-v1models) and not captured by these scripts:
+
+```json
+{"id":"muxai-demo-small","object":"model","created":1797994088,"owned_by":"muxai",
+ "muxai":{"display_name":"MuxAI Demo Small (local demo fixture)","kind":"chat","demo":true,
+  "capabilities":{"streaming":true,"tools":true,"structured_output":true,"vision":false,"embeddings":false},
+  "context_window":32000,"max_output_tokens":4096,
+  "prices":{"currency":"USD",
+   "per_million_tokens":{"input":"0.200000000","cached_input":"0.020000000","cache_write":"0.250000000","output":"0.800000000"},
+   "per_unit":{}}}}
+```
+
 ## cURL
 
 Script: [tests/examples/chat.sh](../../tests/examples/chat.sh)
