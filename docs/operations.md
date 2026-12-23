@@ -175,11 +175,17 @@ arguments (not tried).
 
 ## Provider notifications
 
-Every active operator is notified in the app when a provider balance runs low, when a provider fails
-and when it recovers. A low balance is re-announced to the system about once a minute until it
-recovers (operators get one notification per episode), so a lost event is made up for. A health
-change is announced once and can be lost if the process dies at that moment; the health page still
-shows the right status.
+Every active platform operator gets an in-app notification when a provider's balance runs low
+(`provider.low_balance`), when a provider fails (`provider.unhealthy`) and when it recovers
+(`provider.recovered`), with the provider's name (`params.providerName`). The rows belong to no
+workspace and are shown only while the user is an operator, with or without an active workspace, on
+the `/api/notifications` routes (list, unread count, mark one read, mark all read; signed-in session).
+Anyone else without an active workspace gets 403 `NO_ACTIVE_WORKSPACE`.
+
+Each operator gets one notification per episode. A low balance is announced again about every minute
+while it lasts: repeats are dropped, a lost event is made up for, and an operator created during the
+episode is told at the next run. **Limitation:** a health change is announced once; if the process
+dies at that moment it is not repeated. The health page still shows the current status.
 
 ## Deployment checklist
 

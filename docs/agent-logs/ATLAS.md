@@ -112,3 +112,6 @@ Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 5
 - Plan tools, allowance alerts, security headers, provider notifications, live-mode upstream rule, known limitations.
 - Dockerfile/compose pass API_PUBLIC_URL to the web build (compose untested). start.ps1 verified: CSP on 3120 allows localhost:4140.
 - E2E on a fresh private DB: 59 passed, 3 skipped.
+
+## ATLAS report summary — operator notifications documentation (2026-12-23)
+- docs/operations.md "Provider notifications" matched to platform-notifications.ts and notification.controller.ts. No "four migrations" text in docs or READMEs. Nothing else needed changing.
