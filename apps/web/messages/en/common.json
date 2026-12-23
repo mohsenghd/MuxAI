@@ -205,6 +205,7 @@
     "audio": "Audio studio",
     "video": "Video studio"
   },
+  "enrolmentRequired": "Turn on two-step sign-in before this action. Open <link>Settings</link>.",
   "stepUp": {
     "title": "Confirm it is you",
     "body": "This action needs a fresh code from your authenticator app. It is repeated after the code is accepted.",

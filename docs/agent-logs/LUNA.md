@@ -231,3 +231,10 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - Checkboxes, multi-selects and the CSV file input are tied to hint and error; no visual change.
   New `apps/web/test/dialog-aria.test.tsx`. ui 21, web 148 passed; typechecks and eslint clean.
 - Not done: the planning-rate refusal date lives in SOL's `planning-rate.tsx`.
+
+## LUNA report — H3 enrolment refusal, held-work notifications (claude-sonnet-5-6)
+- `SECOND_FACTOR_ENROLMENT_REQUIRED`: sentence in errors en/fa; Settings link in ActionDialog,
+  ConfirmButton, create-key and take-over; no code dialog.
+- `holds.customer_waiting` / `holds.capacity_waiting` texts and links; SectionTabs reads `?tab=`.
+- Not covered by the link: SOL's planning-rate form (plain sentence).
+- errors en/fa: SECOND_FACTOR_MANDATORY, with a test.

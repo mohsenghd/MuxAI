@@ -47,6 +47,10 @@
       "margin_breach": "نقض حاشیه سود: هزینه {accountName} برای مدل {modelId} زیاد است و در فهرست قیمت‌های مربوط به کار نمی‌رود.",
       "margin_warning": "هشدار حاشیه سود: {accountName} برای مدل {modelId} به حاشیه سود هدف نزدیک است."
     },
+    "holds": {
+      "customer_waiting": "{count, number} درخواست نگه‌داشته‌شدهٔ مشتری منتظر تصمیم شماست. قدیمی‌ترین از {oldestSince}.",
+      "capacity_waiting": "{count, number} رزرو ظرفیت تأمین‌کننده منتظر تصمیم شماست. قدیمی‌ترین از {oldestSince}."
+    },
     "billing": {
       "exchange_rate_expiring": "اعتبار نرخ ارز در {expiresAt} تمام می‌شود.",
       "exchange_rate_expired": "نرخ ارز در {expiresAt} منقضی شده و هنوز به کار می‌رود."
@@ -64,5 +68,7 @@
   "openRenewals": "مشاهده تمدیدها",
   "undatedRate": "نرخ ارز هرگز تأیید نشده است.",
   "openRate": "بررسی نرخ ارز",
+  "openHeldRequests": "مشاهدهٔ درخواست‌های نگه‌داشته‌شده",
+  "openReservations": "مشاهدهٔ رزروها",
   "openEconomics": "بازکردن اقتصاد تأمین"
 }

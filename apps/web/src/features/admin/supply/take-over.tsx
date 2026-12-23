@@ -6,6 +6,7 @@ import { Button, Field, Textarea, toast } from '@muxai/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
+import { FailureText } from '@/components/failure-text';
 import { RefusalAccountLink } from '@/components/refusal-account';
 import { ApiError, apiData } from '@/lib/api/client';
 import { useErrorMessage } from '@/lib/errors';
@@ -57,7 +58,7 @@ export function TakeOverStep({ refusal, body, url, method, close }: { refusal: u
       </Field>
       {failure !== null && (
         <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-danger">
-          {message(failure)}
+          <FailureText text={message(failure)} />
         </p>
       )}
       <div className="flex flex-wrap gap-2">

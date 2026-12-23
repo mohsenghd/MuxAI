@@ -4,6 +4,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, Button, toast, type
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
+import { FailureText, isEnrolmentRefusal } from './failure-text.tsx';
 import { useErrorMessage } from '@/lib/errors';
 import { accountOfRefusal, RefusalAccountLink } from './refusal-account.tsx';
 
@@ -46,7 +47,8 @@ export function ConfirmButton({
       if (success) toast.success(success);
       setOpen(false);
     } catch (error) {
-      if (accountOfRefusal(error)) setRefusal(error);
+      // Refusals with something to follow stay in the dialog; a toast would take the link away.
+      if (accountOfRefusal(error) || isEnrolmentRefusal(error)) setRefusal(error);
       else toast.error(message(error));
     } finally {
       setBusy(false);
@@ -68,7 +70,9 @@ export function ConfirmButton({
         <AlertDialogContent title={title} description={description}>
           {refusal !== null && (
             <div role="alert" className="grid w-full gap-1 rounded-md bg-danger-soft px-3 py-2 text-danger">
-              <span>{message(refusal)}</span>
+              <span>
+                <FailureText text={message(refusal)} />
+              </span>
               <RefusalAccountLink error={refusal} />
             </div>
           )}

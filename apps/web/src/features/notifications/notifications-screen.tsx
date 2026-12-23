@@ -105,6 +105,16 @@ function List({ workspaceId, operator }: { workspaceId: string; operator: boolea
                             {t('openEconomics')}
                           </Link>
                         )}
+                        {operator && n.kind === 'holds.customer_waiting' && (
+                          <Link href="/admin/reports?tab=reconciliation" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
+                            {t('openHeldRequests')}
+                          </Link>
+                        )}
+                        {operator && n.kind === 'holds.capacity_waiting' && (
+                          <Link href="/admin/supply/incidents" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
+                            {t('openReservations')}
+                          </Link>
+                        )}
                         {operator && n.kind.startsWith('supply.expir') && (
                           <Link href="/admin/supply/renewals" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
                             {t('openRenewals')}

@@ -20,6 +20,7 @@ import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { FailureText } from '@/components/failure-text';
 import { SecretBox } from '@/components/secret-box';
 import { api } from '@/lib/api/endpoints';
 import { useMembers, useModels } from '@/lib/api/options';
@@ -158,7 +159,7 @@ function CreateKeyForm({
       </fieldset>
       {failure && (
         <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-danger">
-          {failure}
+          <FailureText text={failure} />
         </p>
       )}
       <Button type="submit" data-testid="create-api-key-submit" loading={isSubmitting}>

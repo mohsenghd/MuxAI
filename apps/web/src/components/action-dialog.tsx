@@ -23,6 +23,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import type { z } from 'zod';
+import { FailureText } from './failure-text.tsx';
 import { invalidPaths, useErrorMessage } from '@/lib/errors';
 import { RefusalAccountLink } from './refusal-account.tsx';
 import { useUiLocale } from '@/lib/locale';
@@ -313,7 +314,7 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
         })}
       {failure && (
         <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-danger">
-          {failure}
+          <FailureText text={failure} />
         </p>
       )}
       <RefusalAccountLink error={cause} />

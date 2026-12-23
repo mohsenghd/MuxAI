@@ -41,3 +41,26 @@ describe('notification sentences', () => {
       for (const locale of ['en', 'fa'] as const) expect(sentence(locale, kind, { providerName: 'Acme' })).toContain('Acme');
   });
 });
+
+describe('held work waiting for an operator', () => {
+  const oldestSince = '2027-01-15T12:00:00.000Z';
+
+  it('counts in the singular and the plural and dates the oldest', () => {
+    expect(sentence('en', 'holds.customer_waiting', { count: 1, oldestSince })).toMatch(/^1 held customer request waits .*2027/);
+    expect(sentence('en', 'holds.customer_waiting', { count: 3, oldestSince })).toContain('3 held customer requests wait ');
+    expect(sentence('en', 'holds.capacity_waiting', { count: 1, oldestSince })).toContain('1 supplier capacity reservation waits');
+    expect(sentence('en', 'holds.capacity_waiting', { count: 2, oldestSince })).toContain('2 supplier capacity reservations wait ');
+  });
+
+  it('uses Persian digits and calendar', () => {
+    for (const kind of ['holds.customer_waiting', 'holds.capacity_waiting']) {
+      const fa = sentence('fa', kind, { count: 3, oldestSince });
+      expect(fa).toContain('۳');
+      expect(fa).toContain('۱۴۰۵');
+    }
+  });
+
+  it('falls back to the generic sentence without a count', () => {
+    expect(sentence('en', 'holds.customer_waiting', { oldestSince })).toContain('holds.customer_waiting');
+  });
+});

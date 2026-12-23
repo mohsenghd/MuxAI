@@ -47,6 +47,10 @@
       "margin_breach": "Margin breach: {accountName} costs too much for model {modelId}; it is not used on the affected price lists.",
       "margin_warning": "Margin warning: {accountName} is close to the target margin for model {modelId}."
     },
+    "holds": {
+      "customer_waiting": "{count, plural, one {# held customer request waits} other {# held customer requests wait}} for your decision. The oldest since {oldestSince}.",
+      "capacity_waiting": "{count, plural, one {# supplier capacity reservation waits} other {# supplier capacity reservations wait}} for your decision. The oldest since {oldestSince}."
+    },
     "billing": {
       "exchange_rate_expiring": "The exchange rate expires on {expiresAt}.",
       "exchange_rate_expired": "The exchange rate expired on {expiresAt} and is still in use."
@@ -64,5 +68,7 @@
   "openRenewals": "Open renewals",
   "undatedRate": "The exchange rate has never been confirmed.",
   "openRate": "Review exchange rate",
+  "openHeldRequests": "Open held requests",
+  "openReservations": "Open reservations",
   "openEconomics": "Open economics"
 }
