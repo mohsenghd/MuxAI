@@ -10,7 +10,6 @@ import {
   type CreateApiKeyRequest,
   type CreatedApiKeyDto,
   type EventBus,
-  type NanoUsd,
   type SessionPrincipal,
   type UpdateApiKeyRequest,
 } from '@muxai/contracts';
@@ -20,7 +19,6 @@ import { AuditService } from '../audit/audit.service.ts';
 import { fromAllowedModels, toAllowedModels } from '../model-access.ts';
 import { ApiKeyVerifier } from './api-key-verifier.ts';
 
-const MAX_BIGINT_COLUMN = 9_223_372_036_854_775_807n;
 
 /** Everything a response needs; key ID and verifier are never selected. */
 const DTO_FIELDS = {
@@ -63,7 +61,7 @@ export class ApiKeyService {
   async create(workspaceId: string, principal: SessionPrincipal, input: CreateApiKeyRequest): Promise<CreatedApiKeyDto> {
     const now = this.clock.now();
     const expiresAt = this.parseExpiry(input.expiresAt);
-    const spendingLimitNano = input.spendingLimit ? parseLimit(input.spendingLimit) : null;
+    const spendingLimitNano = input.spendingLimit ? parseNanoUsd(input.spendingLimit) : null;
     const ownerUserId = input.ownerUserId ?? null;
     const generated = this.keys.generate();
 
@@ -110,7 +108,7 @@ export class ApiKeyService {
       ...(input.expiresAt === undefined ? {} : { expiresAt: this.parseExpiry(input.expiresAt) }),
       ...(input.spendingLimit === undefined
         ? {}
-        : { spendingLimitNano: input.spendingLimit === null ? null : parseLimit(input.spendingLimit) }),
+        : { spendingLimitNano: input.spendingLimit === null ? null : parseNanoUsd(input.spendingLimit) }),
       ...(input.allowedModels === undefined ? {} : fromAllowedModels(input.allowedModels)),
       ...(input.ownerUserId === undefined ? {} : { ownerUserId: input.ownerUserId }),
     };
@@ -235,14 +233,6 @@ export class ApiKeyService {
       allowedModels: toAllowedModels(row),
     };
   }
-}
-
-function parseLimit(value: string): NanoUsd {
-  const amount = parseNanoUsd(value);
-  if (amount > MAX_BIGINT_COLUMN) {
-    throw AppError.badRequest('SPENDING_LIMIT_TOO_LARGE', 'The spending limit is too large');
-  }
-  return amount;
 }
 
 function keyNotActive(): AppError {

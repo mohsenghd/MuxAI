@@ -94,7 +94,7 @@
 // by the person who receives them in the response. The UI must not say "email sent".
 //
 // Error codes
-//   400 VALIDATION_ERROR, EXPIRY_IN_PAST, SPENDING_LIMIT_TOO_LARGE, OWNER_NOT_A_MEMBER,
+//   400 VALIDATION_ERROR, EXPIRY_IN_PAST, OWNER_NOT_A_MEMBER,
 //       INVALID_INVITATION, INVALID_RESET_TOKEN (both: unknown, expired, used or revoked),
 //       CONFIRMATION_MISMATCH, JSON_TOO_DEEP
 //   401 UNAUTHENTICATED, INVALID_CREDENTIALS
@@ -114,7 +114,7 @@
 import { z } from 'zod';
 import { isoDateTime, localeSchema, modeSchema, pageQuerySchema } from './common.ts';
 import { workspaceRoleSchema } from '../principal.ts';
-import { nonNegativeMoneyStringSchema } from '../money.ts';
+import { nonNegativeMoneyStringSchema, usdAmountInputSchema } from '../money.ts';
 
 export const loginRequestSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
@@ -173,7 +173,8 @@ export type ApiKeyDto = z.infer<typeof apiKeyDtoSchema>;
 export const createApiKeyRequestSchema = z.object({
   name: z.string().trim().min(1).max(80),
   expiresAt: isoDateTime.nullable().optional(),
-  spendingLimit: nonNegativeMoneyStringSchema.nullable().optional(),
+  /** Hard cap; null = none. */
+  spendingLimit: usdAmountInputSchema.nullable().optional(),
   allowedModels: z.array(z.string().min(1).max(200)).max(200).nullable().optional(),
   /** Attribute usage and member limits to this active member. Default: workspace service key. */
   ownerUserId: z.string().min(1).nullable().optional(),

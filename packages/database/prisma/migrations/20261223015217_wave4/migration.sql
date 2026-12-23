@@ -1,0 +1,383 @@
+-- CreateEnum
+CREATE TYPE "ActivitySubject" AS ENUM ('WORKSPACE', 'USER');
+
+-- AlterTable
+ALTER TABLE "studio_assistants" ADD COLUMN     "max_cost_nano_usd" BIGINT;
+
+-- CreateTable
+CREATE TABLE "activity_slots" (
+    "slot" TIMESTAMPTZ(0) NOT NULL,
+    "subject" "ActivitySubject" NOT NULL,
+    "subject_id" TEXT NOT NULL,
+
+    CONSTRAINT "activity_slots_pkey" PRIMARY KEY ("slot","subject","subject_id")
+);
+
+-- ======== apps/api/src/domains/billing/sql/01-billing-constraints.sql (verbatim)
+-- Billing: rules Prisma cannot express. Idempotent. Copied verbatim into a migration by ORION.
+
+-- ---------------------------------------------------------------- append-only tables
+CREATE OR REPLACE FUNCTION billing_reject_mutation() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION '% is append-only: % rejected', TG_TABLE_NAME, TG_OP
+    USING ERRCODE = 'restrict_violation';
+END;
+$$;
+
+DO $$
+DECLARE
+  t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY[
+    'ledger_accounts', 'ledger_transactions', 'ledger_legs', 'price_versions', 'price_entries',
+    'plan_versions', 'volume_discount_versions'
+  ] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t || '_append_only', t);
+    EXECUTE format(
+      'CREATE TRIGGER %I BEFORE UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION billing_reject_mutation()',
+      t || '_append_only', t);
+    EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t || '_no_truncate', t);
+    EXECUTE format(
+      'CREATE TRIGGER %I BEFORE TRUNCATE ON %I FOR EACH STATEMENT EXECUTE FUNCTION billing_reject_mutation()',
+      t || '_no_truncate', t);
+  END LOOP;
+END;
+$$;
+
+-- ---------------------------------------------------------------- payment snapshot
+CREATE OR REPLACE FUNCTION billing_guard_payment() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'payments cannot be deleted' USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF (NEW.id, NEW.invoice_sequence, NEW.workspace_id, NEW.purpose, NEW.amount_toman, NEW.tax_bps,
+      NEW.tax_toman, NEW.total_toman, NEW.toman_per_usd, NEW.credit_amount, NEW.created_at,
+      NEW.subscription_id, NEW.plan_version_id, NEW.interval)
+     IS DISTINCT FROM
+     (OLD.id, OLD.invoice_sequence, OLD.workspace_id, OLD.purpose, OLD.amount_toman, OLD.tax_bps,
+      OLD.tax_toman, OLD.total_toman, OLD.toman_per_usd, OLD.credit_amount, OLD.created_at,
+      OLD.subscription_id, OLD.plan_version_id, OLD.interval) THEN
+    RAISE EXCEPTION 'the financial snapshot of a payment is immutable'
+      USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF OLD.invoice_parties IS NOT NULL AND NEW.invoice_parties IS DISTINCT FROM OLD.invoice_parties THEN
+    RAISE EXCEPTION 'the seller and payee of a submitted payment are immutable'
+      USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF OLD.status IN ('APPROVED', 'REJECTED') AND NEW.status IS DISTINCT FROM OLD.status THEN
+    RAISE EXCEPTION 'a decided payment cannot change status' USING ERRCODE = 'restrict_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS payments_guard ON payments;
+CREATE TRIGGER payments_guard BEFORE UPDATE OR DELETE ON payments
+  FOR EACH ROW EXECUTE FUNCTION billing_guard_payment();
+
+-- ---------------------------------------------------------------- subscription terms
+CREATE OR REPLACE FUNCTION billing_guard_subscription_term() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' OR OLD.cancelled_at IS NOT NULL
+     OR to_jsonb(NEW) - 'cancelled_at' IS DISTINCT FROM to_jsonb(OLD) - 'cancelled_at' THEN
+    RAISE EXCEPTION 'subscription terms are immutable' USING ERRCODE = 'restrict_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS subscription_terms_guard ON subscription_terms;
+CREATE TRIGGER subscription_terms_guard BEFORE UPDATE OR DELETE ON subscription_terms
+  FOR EACH ROW EXECUTE FUNCTION billing_guard_subscription_term();
+
+-- ---------------------------------------------------------------- CHECK constraints
+ALTER TABLE ledger_accounts DROP CONSTRAINT IF EXISTS ledger_accounts_scope_check;
+ALTER TABLE ledger_accounts ADD CONSTRAINT ledger_accounts_scope_check
+  CHECK ((kind::text IN ('WALLET_AVAILABLE', 'WALLET_RESERVED')) = (workspace_id IS NOT NULL));
+
+ALTER TABLE ledger_legs DROP CONSTRAINT IF EXISTS ledger_legs_amount_check;
+ALTER TABLE ledger_legs ADD CONSTRAINT ledger_legs_amount_check CHECK (amount > 0);
+ALTER TABLE ledger_legs DROP CONSTRAINT IF EXISTS ledger_legs_accounts_check;
+ALTER TABLE ledger_legs ADD CONSTRAINT ledger_legs_accounts_check
+  CHECK (from_account_id <> to_account_id);
+
+ALTER TABLE ledger_transactions DROP CONSTRAINT IF EXISTS ledger_transactions_original_check;
+ALTER TABLE ledger_transactions ADD CONSTRAINT ledger_transactions_original_check
+  CHECK ((original_amount IS NULL) = (original_currency IS NULL)
+         AND (original_amount IS NULL OR original_amount > 0)
+         AND (toman_per_usd IS NULL OR toman_per_usd > 0));
+
+ALTER TABLE wallet_balances DROP CONSTRAINT IF EXISTS wallet_balances_available_check;
+ALTER TABLE wallet_balances ADD CONSTRAINT wallet_balances_available_check CHECK (available >= 0);
+ALTER TABLE wallet_balances DROP CONSTRAINT IF EXISTS wallet_balances_reserved_check;
+ALTER TABLE wallet_balances ADD CONSTRAINT wallet_balances_reserved_check CHECK (reserved >= 0);
+
+ALTER TABLE credit_lots DROP CONSTRAINT IF EXISTS credit_lots_amounts_check;
+ALTER TABLE credit_lots ADD CONSTRAINT credit_lots_amounts_check
+  CHECK (original_amount > 0 AND remaining >= 0 AND remaining <= original_amount);
+
+ALTER TABLE reservations DROP CONSTRAINT IF EXISTS reservations_amounts_check;
+ALTER TABLE reservations ADD CONSTRAINT reservations_amounts_check
+  CHECK (amount >= 0 AND (charged IS NULL OR charged >= 0) AND (released IS NULL OR released >= 0));
+
+ALTER TABLE reservations DROP CONSTRAINT IF EXISTS reservations_meter_check;
+ALTER TABLE reservations ADD CONSTRAINT reservations_meter_check
+  CHECK ((funding::text = 'SUBSCRIPTION') = (allowance_meter_id IS NOT NULL));
+
+ALTER TABLE usage_records DROP CONSTRAINT IF EXISTS usage_records_amounts_check;
+ALTER TABLE usage_records ADD CONSTRAINT usage_records_amounts_check
+  CHECK (computed_charge >= 0 AND charged >= 0 AND written_off >= 0
+         AND refunded BETWEEN 0 AND charged AND refunded_paid BETWEEN 0 AND charged_paid
+         AND refunded_paid <= refunded AND refunded - refunded_paid <= charged_promo
+         AND known_supplier_cost >= 0 AND (supplier_cost IS NULL OR supplier_cost >= 0)
+         AND charged_paid >= 0 AND charged_promo >= 0
+         AND (funding::text <> 'WALLET' OR charged_paid + charged_promo = charged));
+
+ALTER TABLE reservations DROP CONSTRAINT IF EXISTS reservations_discount_check;
+ALTER TABLE reservations ADD CONSTRAINT reservations_discount_check
+  CHECK (discount_bps BETWEEN 0 AND 9999);
+ALTER TABLE usage_records DROP CONSTRAINT IF EXISTS usage_records_discount_check;
+ALTER TABLE usage_records ADD CONSTRAINT usage_records_discount_check
+  CHECK (discount_bps BETWEEN 0 AND 9999);
+
+ALTER TABLE billing_alerts DROP CONSTRAINT IF EXISTS billing_alerts_values_check;
+ALTER TABLE billing_alerts ADD CONSTRAINT billing_alerts_values_check
+  CHECK (threshold_percent IN (70, 90, 100) AND total > 0 AND used >= 0
+         AND (kind::text = 'BUDGET') = (budget_scope IS NOT NULL)
+         AND (kind::text = 'BUDGET') = (budget_scope_id IS NOT NULL));
+
+ALTER TABLE price_versions DROP CONSTRAINT IF EXISTS price_versions_scope_check;
+ALTER TABLE price_versions ADD CONSTRAINT price_versions_scope_check
+  CHECK ((scope::text = 'PUBLIC') = (scope_workspace_id IS NULL));
+
+ALTER TABLE price_entries DROP CONSTRAINT IF EXISTS price_entries_amounts_check;
+ALTER TABLE price_entries ADD CONSTRAINT price_entries_amounts_check
+  CHECK (input >= 0 AND cached_input >= 0 AND cache_write >= 0 AND output >= 0
+         AND COALESCE(per_image, 0) >= 0 AND COALESCE(per_audio_second, 0) >= 0
+         AND COALESCE(per_video_second, 0) >= 0 AND COALESCE(per_request, 0) >= 0
+         AND (target_margin_bps IS NULL OR target_margin_bps BETWEEN 0 AND 9999));
+
+ALTER TABLE billing_settings DROP CONSTRAINT IF EXISTS billing_settings_values_check;
+ALTER TABLE billing_settings ADD CONSTRAINT billing_settings_values_check
+  CHECK (id = 'default' AND toman_per_usd > 0 AND tax_bps BETWEEN 0 AND 10000
+         AND default_target_margin_bps BETWEEN 0 AND 9999 AND reservation_ttl_seconds > 0);
+ALTER TABLE billing_settings DROP CONSTRAINT IF EXISTS billing_settings_payee_check;
+ALTER TABLE billing_settings ADD CONSTRAINT billing_settings_payee_check
+  CHECK (payee_iban IS NULL OR payee_iban ~ '^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$');
+
+ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_amounts_check;
+ALTER TABLE payments ADD CONSTRAINT payments_amounts_check
+  CHECK (amount_toman > 0 AND tax_bps >= 0 AND tax_toman >= 0
+         AND total_toman = amount_toman + tax_toman AND toman_per_usd > 0 AND credit_amount > 0);
+ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_state_check;
+ALTER TABLE payments ADD CONSTRAINT payments_state_check
+  CHECK ((status::text = 'REQUESTED' OR bank_reference IS NOT NULL)
+         AND ((status::text IN ('APPROVED', 'REJECTED')) = (decided_at IS NOT NULL)));
+
+ALTER TABLE payments DROP CONSTRAINT IF EXISTS payments_purpose_check;
+ALTER TABLE payments ADD CONSTRAINT payments_purpose_check
+  CHECK ((purpose::text = 'SUBSCRIPTION') = (subscription_id IS NOT NULL)
+         AND (purpose::text = 'SUBSCRIPTION') = (plan_version_id IS NOT NULL)
+         AND (purpose::text = 'SUBSCRIPTION') = (interval IS NOT NULL));
+
+ALTER TABLE budgets DROP CONSTRAINT IF EXISTS budgets_amounts_check;
+ALTER TABLE budgets ADD CONSTRAINT budgets_amounts_check
+  CHECK (consumed >= 0 AND reserved >= 0 AND (limit_amount IS NULL OR limit_amount >= 0)
+         AND (scope::text = 'API_KEY') = (limit_amount IS NULL));
+
+ALTER TABLE plan_versions DROP CONSTRAINT IF EXISTS plan_versions_values_check;
+ALTER TABLE plan_versions ADD CONSTRAINT plan_versions_values_check
+  CHECK (COALESCE(monthly_price, annual_price) IS NOT NULL
+         AND COALESCE(monthly_price, 1) > 0 AND COALESCE(annual_price, 1) > 0
+         AND seat_count > 0 AND allowance_per_seat > 0 AND api_credit_grant >= 0);
+
+ALTER TABLE subscriptions DROP CONSTRAINT IF EXISTS subscriptions_state_check;
+ALTER TABLE subscriptions ADD CONSTRAINT subscriptions_state_check
+  CHECK ((status::text NOT IN ('ACTIVE', 'EXPIRED') OR (starts_at IS NOT NULL AND ends_at IS NOT NULL))
+         AND (status::text <> 'CANCELLED' OR cancelled_at IS NOT NULL));
+
+ALTER TABLE subscription_terms DROP CONSTRAINT IF EXISTS subscription_terms_values_check;
+ALTER TABLE subscription_terms ADD CONSTRAINT subscription_terms_values_check
+  CHECK (amount > 0 AND ends_at > starts_at AND start_month >= 0 AND months > 0);
+
+ALTER TABLE subscription_seats DROP CONSTRAINT IF EXISTS subscription_seats_user_check;
+ALTER TABLE subscription_seats ADD CONSTRAINT subscription_seats_user_check
+  CHECK ((user_id IS NULL) = (assigned_at IS NULL));
+
+ALTER TABLE allowance_meters DROP CONSTRAINT IF EXISTS allowance_meters_values_check;
+ALTER TABLE allowance_meters ADD CONSTRAINT allowance_meters_values_check
+  CHECK (limit_amount >= 0 AND consumed >= 0 AND reserved >= 0
+         AND consumed + reserved <= limit_amount AND period_end > period_start);
+
+-- ---------------------------------------------------------------- reference rows
+INSERT INTO ledger_accounts (id, kind) VALUES
+  ('platform:EXTERNAL_PAYMENTS', 'EXTERNAL_PAYMENTS'),
+  ('platform:PROMO_FUNDING', 'PROMO_FUNDING'),
+  ('platform:REVENUE_USAGE', 'REVENUE_USAGE'),
+  ('platform:SUBSCRIPTION_DEFERRED', 'SUBSCRIPTION_DEFERRED'),
+  ('platform:REVENUE_SUBSCRIPTION', 'REVENUE_SUBSCRIPTION'),
+  ('platform:BREAKAGE', 'BREAKAGE'),
+  ('platform:ADJUSTMENTS', 'ADJUSTMENTS'),
+  ('platform:WRITE_OFF', 'WRITE_OFF')
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO billing_settings (id) VALUES ('default') ON CONFLICT (id) DO NOTHING;
+
+-- ======== apps/api/src/domains/gateway/sql/01-constraints.sql (verbatim)
+-- Gateway constraints Prisma cannot express. Idempotent. Owner: NOVA.
+
+CREATE OR REPLACE FUNCTION gateway_reject_cost_version_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'route_cost_versions is immutable: % rejected', TG_OP USING ERRCODE = 'restrict_violation';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS route_cost_versions_immutable ON route_cost_versions;
+CREATE TRIGGER route_cost_versions_immutable
+  BEFORE UPDATE OR DELETE ON route_cost_versions
+  FOR EACH ROW EXECUTE FUNCTION gateway_reject_cost_version_change();
+
+ALTER TABLE route_cost_versions DROP CONSTRAINT IF EXISTS route_cost_versions_non_negative;
+ALTER TABLE route_cost_versions ADD CONSTRAINT route_cost_versions_non_negative CHECK (
+  input >= 0 AND cached_input >= 0 AND cache_write >= 0 AND output >= 0
+  AND COALESCE(per_image, 0) >= 0 AND COALESCE(per_audio_second, 0) >= 0
+  AND COALESCE(per_video_second, 0) >= 0 AND COALESCE(per_request, 0) >= 0
+);
+
+ALTER TABLE provider_routes DROP CONSTRAINT IF EXISTS provider_routes_limits_positive;
+ALTER TABLE provider_routes ADD CONSTRAINT provider_routes_limits_positive CHECK (
+  first_content_timeout_ms > 0 AND idle_timeout_ms > 0 AND total_timeout_ms > 0
+  AND (max_concurrency IS NULL OR max_concurrency > 0)
+);
+
+-- ======== apps/api/src/domains/gateway/sql/02-administration.sql (verbatim)
+-- Provider administration and rate-limit constraints. Idempotent. Owner: NOVA.
+
+CREATE OR REPLACE FUNCTION gateway_reject_credit_entry_change() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'provider_credit_entries is append-only: % rejected', TG_OP USING ERRCODE = 'restrict_violation';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS provider_credit_entries_append_only ON provider_credit_entries;
+CREATE TRIGGER provider_credit_entries_append_only
+  BEFORE UPDATE OR DELETE ON provider_credit_entries
+  FOR EACH ROW EXECUTE FUNCTION gateway_reject_credit_entry_change();
+
+ALTER TABLE provider_credit_entries DROP CONSTRAINT IF EXISTS provider_credit_entries_amounts;
+ALTER TABLE provider_credit_entries ADD CONSTRAINT provider_credit_entries_amounts CHECK (
+  amount >= 0 AND COALESCE(fees, 0) >= 0
+  AND (type <> 'PURCHASE' OR (amount > 0 AND fees IS NOT NULL))
+);
+
+ALTER TABLE gateway_rate_limit_rules DROP CONSTRAINT IF EXISTS gateway_rate_limit_rules_valid;
+ALTER TABLE gateway_rate_limit_rules ADD CONSTRAINT gateway_rate_limit_rules_valid CHECK (
+  "window" IN ('1m', '5m', '1h', '1d', '7d', '30d')
+  AND (max_requests IS NOT NULL OR max_tokens IS NOT NULL)
+  AND COALESCE(max_requests, 1) > 0 AND COALESCE(max_tokens, 1) > 0
+  AND (scope <> 'WORKSPACE' OR target_id IS NULL)
+  AND (workspace_id IS NOT NULL OR platform)
+);
+
+-- One rule per subject and window for each owner (workspace or platform).
+DROP INDEX IF EXISTS gateway_rate_limit_rules_subject;
+CREATE UNIQUE INDEX gateway_rate_limit_rules_subject ON gateway_rate_limit_rules
+  (COALESCE(workspace_id, ''), scope, COALESCE(target_id, ''), "window", platform);
+
+-- ======== apps/api/src/domains/identity/sql/01-core-constraints.sql (verbatim)
+-- Identity rules Prisma cannot express. Idempotent: applied after `prisma db push` by
+-- packages/database/scripts/test-db.mjs and copied verbatim into the migration.
+
+-- Emails are compared and stored in lower case; a mixed-case duplicate account is impossible.
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_lowercase;
+ALTER TABLE users ADD CONSTRAINT users_email_lowercase CHECK (email = lower(email));
+ALTER TABLE invitations DROP CONSTRAINT IF EXISTS invitations_email_lowercase;
+ALTER TABLE invitations ADD CONSTRAINT invitations_email_lowercase CHECK (email = lower(email));
+
+-- One reseller level: a workspace is a reseller or a reseller's customer, never both. Together
+-- with the service check that the parent is a reseller this makes deeper trees unrepresentable.
+ALTER TABLE workspaces DROP CONSTRAINT IF EXISTS workspaces_reseller_one_level;
+ALTER TABLE workspaces ADD CONSTRAINT workspaces_reseller_one_level
+  CHECK (reseller_workspace_id IS NULL OR (is_reseller = false AND reseller_workspace_id <> id));
+
+ALTER TABLE api_keys DROP CONSTRAINT IF EXISTS api_keys_spending_limit_non_negative;
+ALTER TABLE api_keys ADD CONSTRAINT api_keys_spending_limit_non_negative
+  CHECK (spending_limit_nano IS NULL OR spending_limit_nano >= 0);
+ALTER TABLE api_keys DROP CONSTRAINT IF EXISTS api_keys_revoked_consistent;
+ALTER TABLE api_keys ADD CONSTRAINT api_keys_revoked_consistent
+  CHECK ((status = 'REVOKED') = (revoked_at IS NOT NULL));
+
+-- An invitation is closed at most one way.
+ALTER TABLE invitations DROP CONSTRAINT IF EXISTS invitations_closed_once;
+ALTER TABLE invitations ADD CONSTRAINT invitations_closed_once
+  CHECK (accepted_at IS NULL OR revoked_at IS NULL);
+
+-- One open invitation per email and workspace.
+CREATE UNIQUE INDEX IF NOT EXISTS invitations_one_open_per_email
+  ON invitations (workspace_id, email)
+  WHERE accepted_at IS NULL AND revoked_at IS NULL;
+
+-- Append-only audit log. The default SQLSTATE (P0001) keeps the message intact through Prisma.
+CREATE OR REPLACE FUNCTION audit_log_reject_mutation() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'audit_log is append-only (% rejected)', TG_OP;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER audit_log_append_only
+  BEFORE UPDATE OR DELETE ON audit_log
+  FOR EACH ROW EXECUTE FUNCTION audit_log_reject_mutation();
+
+CREATE OR REPLACE TRIGGER audit_log_no_truncate
+  BEFORE TRUNCATE ON audit_log
+  FOR EACH STATEMENT EXECUTE FUNCTION audit_log_reject_mutation();
+
+-- ======== apps/api/src/domains/identity/sql/02-data-deletion.sql (verbatim)
+-- Deletion records: one open or completed record per subject. Idempotent. Owner: ORION.
+CREATE UNIQUE INDEX IF NOT EXISTS data_deletions_one_open
+  ON data_deletions (subject, subject_id) WHERE status <> 'CANCELLED';
+
+ALTER TABLE data_deletions DROP CONSTRAINT IF EXISTS data_deletions_closed_consistent;
+ALTER TABLE data_deletions ADD CONSTRAINT data_deletions_closed_consistent
+  CHECK ((status = 'REQUESTED') = (closed_at IS NULL));
+
+-- ======== apps/api/src/domains/studio/sql/01-constraints.sql (verbatim)
+-- Studio rules Prisma cannot express. Idempotent. Owner: SOL.
+
+-- At most one answer is being generated per conversation (no two concurrent turns).
+CREATE UNIQUE INDEX IF NOT EXISTS studio_messages_one_streaming
+  ON studio_messages (conversation_id) WHERE status = 'STREAMING';
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'studio_messages_charged_not_negative') THEN
+    ALTER TABLE studio_messages
+      ADD CONSTRAINT studio_messages_charged_not_negative CHECK (charged_nano_usd IS NULL OR charged_nano_usd >= 0);
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'studio_documents_charged_not_negative') THEN
+    ALTER TABLE studio_documents
+      ADD CONSTRAINT studio_documents_charged_not_negative CHECK (charged_nano_usd IS NULL OR charged_nano_usd >= 0);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'studio_media_jobs_charged_not_negative') THEN
+    ALTER TABLE studio_media_jobs
+      ADD CONSTRAINT studio_media_jobs_charged_not_negative CHECK (charged_nano_usd IS NULL OR charged_nano_usd >= 0);
+  END IF;
+END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'studio_assistants_max_cost_positive') THEN
+    ALTER TABLE studio_assistants
+      ADD CONSTRAINT studio_assistants_max_cost_positive CHECK (max_cost_nano_usd IS NULL OR max_cost_nano_usd > 0);
+  END IF;
+END $$;

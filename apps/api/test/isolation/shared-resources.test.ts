@@ -36,6 +36,11 @@ const QUESTION = 'What is the launch code of project Falcon?';
 const secret = (code: string) => `Project Falcon\n\nThe launch code of project Falcon is ${code}.`;
 const PRIVATE_CODE = 'HIDDEN-444';
 const SHARED_CODE = 'OPEN-333';
+/** A complete one-pixel picture. */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 type Target = [Method, string, object?];
 
@@ -55,6 +60,7 @@ describe('Test B: Studio resources and billing reports', () => {
   let privateAssistant: AssistantDto;
   let sharedAssistant: AssistantDto;
   let mediaJob: MediaJobDto;
+  let editJob: MediaJobDto;
   let conversationId: string;
   let attachmentId: string;
 
@@ -63,9 +69,12 @@ describe('Test B: Studio resources and billing reports', () => {
     expect(res.statusCode, `${method} ${url}: ${res.body}`).toBeLessThan(300);
     return res.json<{ data: T }>().data;
   };
-  const uploadTo = (session: SessionClient, url: string, name: string, text: string) => {
+  const uploadTo = (session: SessionClient, url: string, name: string, body: string | Buffer, fields: Record<string, string> = {}) => {
     const boundary = 'isolation-boundary';
-    const head = `--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="${name}"\r\ncontent-type: text/plain\r\n\r\n`;
+    const values = Object.entries(fields).map(
+      ([key, value]) => `--${boundary}\r\ncontent-disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`,
+    );
+    const head = `${values.join('')}--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="${name}"\r\ncontent-type: text/plain\r\n\r\n`;
     return t.app.inject({
       method: 'POST',
       url,
@@ -75,7 +84,7 @@ describe('Test B: Studio resources and billing reports', () => {
         [CSRF_HEADER]: session.me.csrfToken,
         'content-type': `multipart/form-data; boundary=${boundary}`,
       },
-      payload: `${head}${text}\r\n--${boundary}--\r\n`,
+      payload: Buffer.concat([Buffer.from(head), Buffer.from(body), Buffer.from(`\r\n--${boundary}--\r\n`)]),
     });
   };
   /** Upload, then run the job the worker would run. */
@@ -165,9 +174,19 @@ describe('Test B: Studio resources and billing reports', () => {
       model: 'muxai-demo-speech',
       text: 'A private recording',
     });
-    await t.app.get(StudioMediaJobRunner, { strict: false }).run({ workspaceId: wsA, payload: { jobId } });
-    mediaJob = (await data<MediaJobDto[]>(ann, 'GET', `${STUDIO}/media/jobs`)).find((j) => j.id === jobId) as MediaJobDto;
-    expect(mediaJob).toMatchObject({ status: 'COMPLETE', files: [{ index: 0 }] });
+    const finished = async (id: string): Promise<MediaJobDto> => {
+      await t.app.get(StudioMediaJobRunner, { strict: false }).run({ workspaceId: wsA, payload: { jobId: id } });
+      const job = (await data<MediaJobDto[]>(ann, 'GET', `${STUDIO}/media/jobs`)).find((j) => j.id === id);
+      expect(job).toMatchObject({ status: 'COMPLETE', files: [{ index: 0 }] });
+      return job as MediaJobDto;
+    };
+    mediaJob = await finished(jobId);
+    const edit = await uploadTo(ann, `${STUDIO}/media/image-edits`, 'private.png', PNG, {
+      model: 'muxai-demo-image',
+      prompt: 'make it blue',
+    });
+    expect(edit.statusCode, edit.body).toBe(201);
+    editJob = await finished(edit.json<{ data: MediaJobDto }>().data.id);
 
     conversationId = (await ask(ann, privateAssistant.id)).id;
     const attached = await uploadTo(ann, `${STUDIO}/conversations/${conversationId}/attachments`, 'a.txt', 'attached');
@@ -182,11 +201,12 @@ describe('Test B: Studio resources and billing reports', () => {
     document: privateDoc.id,
     assistant: privateAssistant.id,
     job: mediaJob.id,
+    edit: editJob.id,
     conversation: conversationId,
     attachment: attachmentId,
   });
   type Ids = ReturnType<typeof ids>;
-  const NOWHERE: Ids = { document: 'nope', assistant: 'nope', job: 'nope', conversation: 'nope', attachment: 'nope' };
+  const NOWHERE: Ids = { document: 'nope', assistant: 'nope', job: 'nope', edit: 'nope', conversation: 'nope', attachment: 'nope' };
   const targets = (r: Ids): Target[] => [
     ['PATCH', `${STUDIO}/documents/${r.document}`, { visibility: 'WORKSPACE' }],
     ['POST', `${STUDIO}/documents/${r.document}/retry`],
@@ -197,6 +217,9 @@ describe('Test B: Studio resources and billing reports', () => {
     ['GET', `${STUDIO}/media/jobs/${r.job}/files/0`],
     ['POST', `${STUDIO}/media/jobs/${r.job}/cancel`],
     ['DELETE', `${STUDIO}/media/jobs/${r.job}`],
+    ['GET', `${STUDIO}/media/jobs/${r.edit}/files/0`],
+    ['POST', `${STUDIO}/media/jobs/${r.edit}/cancel`],
+    ['DELETE', `${STUDIO}/media/jobs/${r.edit}`],
     ['GET', `${STUDIO}/conversations/${r.conversation}`],
     ['PATCH', `${STUDIO}/conversations/${r.conversation}`, { title: 'hijacked' }],
     ['POST', `${STUDIO}/conversations/${r.conversation}/messages`, { text: 'hi' }],
@@ -281,7 +304,7 @@ describe('Test B: Studio resources and billing reports', () => {
   });
 
   it('binds document and media links to the member they were made for', async () => {
-    for (const url of [`documents/${privateDoc.id}/download`, `media/jobs/${mediaJob.id}/files/0`]) {
+    for (const url of [`documents/${privateDoc.id}/download`, `media/jobs/${mediaJob.id}/files/0`, `media/jobs/${editJob.id}/files/0`]) {
       const link = await data<DownloadLinkDto>(ann, 'GET', `${STUDIO}/${url}`);
       const { pathname, search } = new URL(link.url, t.env.API_PUBLIC_URL);
       expect((await ann.request('GET', pathname + search)).statusCode, url).toBe(200);

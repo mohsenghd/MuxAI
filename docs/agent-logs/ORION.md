@@ -205,3 +205,15 @@ Integration requirements (what others must change or call):
 ## ORION note — DirectoryPort.isApiKeyActive
 
 Implemented with a test (active, revoked, expired to the millisecond, other workspace, unknown). It checks the key only, not a suspended workspace or owner. Fakes without the method: `test/billing/harness.ts`, `test/gateway/harness.ts` (both `Partial<DirectoryPort>`, so typecheck does not flag them).
+
+## ORION note — API key in the URL, amounts typed by a person
+
+- `?key=` authenticates on `/v1beta/...` only (matched route, not raw URL); everywhere else only headers. Its access log line shows `key=[redacted]`, asserted by test.
+- `spendingLimit` uses `usdAmountInputSchema`. Above 10,000,000 USD the answer is `VALIDATION_ERROR`; `SPENDING_LIMIT_TOO_LARGE` no longer exists.
+
+## ORION report — Migration 4 (wave4)
+
+- `packages/database/prisma/migrations/20261223015217_wave4/migration.sql` cut, additive only: enum `ActivitySubject`, table `activity_slots`, column `studio_assistants.max_cost_nano_usd`, plus the domain SQL files. Not applied to `muxai_dev` by ORION.
+- Upgrade proof on init + wave2 + wave3 populated by the demo seed and one assistant row: 707 rows, counts and content unchanged, reconciliation 0 differences before and after, all domain SQL re-applies, no drift (upgraded and fresh).
+- `POST /api/studio/media/image-edits` listed as a member route; an image-edit job is covered by the isolation matrix.
+- `test/scaffold.test.ts test/identity test/isolation` on a migrations-built database: 20 files, 200 passed, 0 failed.

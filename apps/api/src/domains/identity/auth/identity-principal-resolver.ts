@@ -64,13 +64,16 @@ export class IdentityPrincipalResolver extends PrincipalResolver {
 }
 
 /**
- * Accepted locations, in order: `Authorization: Bearer`, `x-api-key`, `x-goog-api-key`, `?key=`.
+ * Accepted locations, in order: `Authorization: Bearer`, `x-api-key`, `x-goog-api-key`, and `?key=`
+ * on the Gemini dialect only, whose own clients send it. URLs end up in histories and proxy logs.
  * SDKs may fill more than one with placeholders, so the first MuxAI-shaped value wins.
  */
 function extractApiKey(request: FastifyRequest): string | null {
   const { authorization } = request.headers;
   const bearer = authorization ? /^Bearer +(\S+)$/i.exec(authorization)?.[1] : undefined;
-  const query = request.query as Record<string, unknown> | undefined;
+  // The matched route, not the raw URL, which has many spellings.
+  const isGemini = request.routeOptions.url?.startsWith('/v1beta/') ?? false;
+  const query = isGemini ? (request.query as Record<string, unknown> | undefined) : undefined;
   const candidates = [bearer, request.headers['x-api-key'], request.headers['x-goog-api-key'], query?.key];
   return candidates.find((v): v is string => typeof v === 'string' && v.startsWith('mux_')) ?? null;
 }

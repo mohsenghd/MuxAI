@@ -87,12 +87,34 @@ describe('API keys', () => {
       await bearer(secret),
       await whoami({ 'x-api-key': secret }),
       await whoami({ 'x-goog-api-key': secret }),
-      await whoami({}, `?key=${secret}`),
       await whoami({ authorization: 'Bearer placeholder', 'x-api-key': secret }),
     ]) {
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual(expected);
     }
+  });
+
+  it('accepts ?key= on the Gemini dialect only, and logs it redacted', async () => {
+    const { secret } = await create();
+    const status = async (url: string) => (await t.app.inject({ method: 'GET', url })).statusCode;
+    expect(await status(`/v1beta/models?key=${secret}`)).toBe(200);
+    for (const url of [
+      `/v1/models?key=${secret}`,
+      `/v1/_whoami?key=${secret}`,
+      `/v1/models?key=${secret}&x=/v1beta/`,
+      `/v1/models?%6bey=${secret}`,
+    ]) {
+      expect(await status(url), url.replace(secret, '...')).toBe(401);
+    }
+    // The headers work on both, also next to a key in the URL that is ignored.
+    for (const url of ['/v1/models', '/v1beta/models', '/v1/models?key=ignored']) {
+      const res = await t.app.inject({ method: 'GET', url, headers: { 'x-goog-api-key': secret } });
+      expect(res.statusCode, url).toBe(200);
+    }
+    const lines = t.logs().split('\n').filter((line) => line.includes('/v1beta/models?'));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).toContain('"/v1beta/models?key=[redacted]"');
+    expect(t.logs()).not.toContain(secret.slice(21));
   });
 
   it('rejects missing, malformed, tampered and unknown keys', async () => {
@@ -189,10 +211,28 @@ describe('API keys', () => {
     const bad = await admin.request('POST', KEYS, { name: 'k', ownerUserId: outsider.userId });
     expect(bad.json().error.code).toBe('OWNER_NOT_A_MEMBER');
     const huge = await admin.request('POST', KEYS, { name: 'k', spendingLimit: '99999999999.000000000' });
-    expect(huge.json().error.code).toBe('SPENDING_LIMIT_TOO_LARGE');
+    expect(huge.statusCode).toBe(400);
+    expect(huge.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { issues: [{ path: 'spendingLimit' }] } });
     expect((await admin.request('POST', KEYS, { name: 'k', spendingLimit: '-1.000000000' })).statusCode).toBe(400);
     expect((await admin.request('POST', KEYS, { name: 'k', spendingLimit: 5 })).statusCode).toBe(400);
     expect((await create({ spendingLimit: '0.000000000' })).apiKey.spendingLimit).toBe('0.000000000');
+  });
+
+  it('stores the same limit however the amount is typed, on create and on update', async () => {
+    const limitOf = async (id: string) =>
+      (await t.db.apiKey.findUniqueOrThrow({ where: { id } })).spendingLimitNano;
+    for (const spendingLimit of ['5', '5.0', '5.000000000']) {
+      const { apiKey } = await create({ spendingLimit });
+      expect(apiKey.spendingLimit).toBe('5.000000000');
+      expect(await limitOf(apiKey.id)).toBe(5_000_000_000n);
+      await admin.request('PATCH', `${KEYS}/${apiKey.id}`, { spendingLimit: '2.5' });
+      expect(await limitOf(apiKey.id)).toBe(2_500_000_000n);
+      await admin.request('PATCH', `${KEYS}/${apiKey.id}`, { spendingLimit: null });
+      expect(await limitOf(apiKey.id)).toBeNull();
+    }
+    for (const spendingLimit of ['', '1e3', '5.0000000001', '+5']) {
+      expect((await admin.request('POST', KEYS, { name: 'k', spendingLimit })).statusCode, spendingLimit).toBe(400);
+    }
   });
 
   it('intersects workspace, member and key model restrictions', async () => {

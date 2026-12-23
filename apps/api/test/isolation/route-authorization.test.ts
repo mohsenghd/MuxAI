@@ -85,6 +85,7 @@ const MEMBER = [
   'POST /api/studio/documents',
   'POST /api/studio/documents/:id/retry',
   'POST /api/studio/media/estimate',
+  'POST /api/studio/media/image-edits',
   'POST /api/studio/media/jobs',
   'POST /api/studio/media/jobs/:id/cancel',
   'POST /api/studio/media/transcriptions',
