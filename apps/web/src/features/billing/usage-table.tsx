@@ -11,6 +11,7 @@ const tone = { completed: 'success', partial: 'warning', failed: 'danger' } as c
 
 export function UsageTable({ rows }: { rows: UsageRecordDto[] }) {
   const t = useTranslations('billing.usage');
+  const holds = useTranslations('billing.holds');
   const locale = useUiLocale();
   return (
     <DataTable
@@ -61,10 +62,22 @@ export function UsageTable({ rows }: { rows: UsageRecordDto[] }) {
         {
           header: t('outcome'),
           cell: (row) => (
-            <span className="flex flex-wrap gap-1">
-              <Badge tone={tone[row.outcome]}>{t(`outcomes.${row.outcome}`)}</Badge>
-              {row.usageSource !== 'provider' && <Badge>{t(`sources.${row.usageSource}`)}</Badge>}
-            </span>
+            <>
+              <span className="flex flex-wrap gap-1">
+                <Badge tone={tone[row.outcome]}>{t(`outcomes.${row.outcome}`)}</Badge>
+                {row.usageSource !== 'provider' && <Badge>{t(`sources.${row.usageSource}`)}</Badge>}
+                {row.reviewed && <Badge>{holds('reviewed')}</Badge>}
+              </span>
+              {row.hold && (
+                <details className="mt-1 whitespace-normal" data-testid="usage-hold">
+                  <summary>
+                    <Badge tone="warning">{holds('held')}</Badge>{' '}
+                    <Money value={row.hold.amount} locale={locale} precision="cost" />
+                  </summary>
+                  <p className="mt-1 max-w-64 text-xs text-fg-muted">{holds(`reasons.${row.hold.reason}`)}</p>
+                </details>
+              )}
+            </>
           ),
         },
         { header: t('requestId'), cell: (row) => <Reference value={row.requestId} /> },

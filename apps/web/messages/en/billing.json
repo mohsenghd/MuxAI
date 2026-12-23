@@ -262,5 +262,28 @@
     "amount": "Amount",
     "count": "Transactions",
     "you": "You"
+  },
+  "holds": {
+    "title": "Held credit",
+    "held": "Credit held",
+    "reviewed": "Reviewed by operator",
+    "walletHeld": "Held from the wallet",
+    "allowanceHeld": "Held from the subscription allowance",
+    "note": "Held until an operator reviews these requests. This is part of what is shown as reserved.",
+    "since": "Since",
+    "model": "Model",
+    "funding": "Funding",
+    "amount": "Amount",
+    "reason": "Reason",
+    "truncated": "Showing the newest 200. The totals include all of them.",
+    "fundings": {
+      "wallet": "Wallet",
+      "subscription": "Subscription allowance"
+    },
+    "reasons": {
+      "outcome_unknown": "The answer was cut off or timed out. The reserved credit stays held until an operator reviews the request; it is returned or charged then.",
+      "usage_unknown": "The answer arrived without a usable token count. The reserved credit stays held until an operator reviews the request.",
+      "interrupted": "The request never reported how it ended."
+    }
   }
 }

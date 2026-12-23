@@ -207,6 +207,7 @@ createServer(async (req, res) => {
   const path = url.pathname;
 
   // MOCK_MAIL=smtp shows the dialogs of a server that mails its links.
+  if (path === '/api/billing/holds') return data(res, { walletHeld: '0.000000000', allowanceHeld: '0.000000000', holds: [], truncated: false });
   if (path === '/api/meta') return data(res, { mode: 'demo', version: 'mock', mail: process.env.MOCK_MAIL === 'smtp' ? 'smtp' : 'none' });
   if (path === '/api/auth/login') {
     const input = await body(req);

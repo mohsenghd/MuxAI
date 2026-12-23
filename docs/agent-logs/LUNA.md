@@ -56,3 +56,11 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
   sink): `test/real-api/{flows,states,mail,theme,check}.ts`. Web tests 28/28, ui 10/10.
 - Not started: held-credit badge and panel (`UsageRecordDto.hold/reviewed`, `GET /api/billing/holds`).
 - `docs/screenshots/wave3` (about 100 MB) is not git-ignored.
+
+## LUNA report — held credit
+
+- Done: hold badge with expandable reason and "Reviewed by operator" on usage rows; "Held credit"
+  panel (`features/billing/holds.tsx`) on the billing page for admins and members.
+- Browser (real API, `test/real-api/holds.ts`): `outcome_unknown`, wallet (admin) and allowance
+  (member), en/fa at 1280 and 375. `usage_unknown`, `interrupted` and the reviewed badge: web test only.
+- Web tests 31/31.

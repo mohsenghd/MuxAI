@@ -38,6 +38,7 @@ import { PaymentStatusBadge } from './status.tsx';
 import { ExportLink } from './exports.tsx';
 import { Reports } from './reports.tsx';
 import { TopUpDialog } from './top-up-dialog.tsx';
+import { HeldCredit } from './holds.tsx';
 import { UsageTable } from './usage-table.tsx';
 import { VolumeDiscountCard } from './volume-discount.tsx';
 
@@ -238,6 +239,7 @@ function Billing({ workspaceId, isAdmin }: { workspaceId: string; isAdmin: boole
       <div className="grid grid-cols-1 gap-4">
         <AllowanceCard workspaceId={workspaceId} />
         {!isAdmin && <MyBudget workspaceId={workspaceId} />}
+        <HeldCredit workspaceId={workspaceId} />
         {isAdmin && (
         <Card>
           <QueryState query={wallet} rows={2}>
