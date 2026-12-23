@@ -155,6 +155,7 @@
     "subscriptionValue": "Customer-subscription usage value (not revenue)",
     "whyPending": "Not calculated while a cost is pending",
     "whyNoRevenue": "No revenue to compare with",
+    "whyRefundsExceed": "Refunds exceed the recorded cost",
     "whyNoCost": "No recorded cost",
     "whyNoTokens": "No consumed tokens",
     "capacityTitle": "Capacity and utilisation now",

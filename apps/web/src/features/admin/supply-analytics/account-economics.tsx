@@ -70,9 +70,9 @@ export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
   const locale = useUiLocale();
   const a = data.actual;
   const pending = a.pendingCostRecords;
-  // The server sums the recorded entries; with none, its zeros mean "nothing recorded".
-  const unrecorded = data.termId === null && /^0\.0+$/.test(a.purchaseCost) && /^0\.0+$/.test(a.landedCost);
-  const cost = (value: string | null) => <Amount value={unrecorded ? null : value} reason={t('whyNoCost')} />;
+  // `null` cost: no term is recorded for the account. `termId` does not say that, it only echoes the query.
+  const unrecorded = a.landedCost === null;
+  const cost = (value: string | null) => <Amount value={value} reason={t('whyNoCost')} />;
   const marginReason = pending > 0 ? t('whyPending') : t('whyNoRevenue');
   const u = data.utilization;
   const f = data.forecast;
@@ -95,7 +95,7 @@ export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
         </Stat>
         <Stat label={t('grossMargin')}><Percent bps={a.grossMarginBps} reason={marginReason} /></Stat>
         <Stat label={t('returnOnCost')}><Percent bps={a.returnOnCostBps} reason={pending > 0 ? t('whyPending') : t('whyNoCost')} /></Stat>
-        <Stat label={t('costPerMillion')}><Amount value={a.costPerMillionTokens} reason={t('whyNoTokens')} /></Stat>
+        <Stat label={t('costPerMillion')}><Amount value={a.costPerMillionTokens} reason={unrecorded ? t('whyNoCost') : t('whyNoTokens')} /></Stat>
         <Stat label={t('revenuePerMillion')}><Amount value={a.revenuePerMillionTokens} reason={t('whyNoTokens')} /></Stat>
         <Stat label={t('tokens')}>
           {quantity(a.consumedTokens)}
@@ -113,7 +113,9 @@ export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
       <Stats>
         <Stat label={t('breakEven')}>{cost(data.targets.breakEvenRevenue)}</Stat>
         <Stat label={t('targetMargin')}><Percent bps={data.targets.targetMarginBps} /></Stat>
-        <Stat label={t('targetRevenue')}>{cost(data.targets.targetRevenue)}</Stat>
+        <Stat label={t('targetRevenue')}>
+          <Amount value={data.targets.targetRevenue} reason={unrecorded ? t('whyNoCost') : t('whyRefundsExceed')} />
+        </Stat>
       </Stats>
 
       <h3 className="font-medium">{t('utilization')}</h3>

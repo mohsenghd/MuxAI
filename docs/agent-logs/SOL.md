@@ -254,3 +254,9 @@ Also: apps/web/src and messages were edited by others after my browser runs, so 
 - web vitest 78 passed; typecheck, eslint and web build clean.
 - Open (others): economics counts estimated attempts as "unknown usage" and leaves their tokens out, the usage
   route includes them (TERRA/VEGA); account without a term gets "0" costs instead of null (TERRA).
+
+## SOL report — Phase 2: null cost for accounts without a term (2026-12-23)
+- TERRA now sends `null` for purchase/landed cost and both targets; the screens test `landedCost === null` (not
+  `termId`), render Unknown with a reason, and say why a target is missing when refunds exceed the cost.
+- Estimated usage (after P2-5): economics and usage both use `SourceMark`, so no code change was needed.
+- web vitest, typecheck and eslint on own paths clean. No browser run (not requested).

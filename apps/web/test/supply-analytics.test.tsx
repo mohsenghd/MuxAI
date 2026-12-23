@@ -323,12 +323,26 @@ describe('found in the browser pass', () => {
     expect(screen.getByText('$0.012914').getAttribute('title')).toBe('0.012913999 USD');
   });
 
-  it('does not show a cost or a target of zero for an account with nothing purchased', () => {
-    const zero = '0.000000000';
-    const data = economics({ purchaseCost: zero, landedCost: zero, recognizedExpense: zero });
-    view(<AccountFigures data={{ ...data, targets: { breakEvenRevenue: zero, targetMarginBps: 4000, targetRevenue: zero } }} />);
+  it('shows unknown, never zero, for an account without a recorded term (null costs)', () => {
+    const data = economics({ purchaseCost: null, landedCost: null, recognizedExpense: '0.000000000', pendingCostRecords: 0 });
+    view(<AccountFigures data={{ ...data, targets: { breakEvenRevenue: null, targetMarginBps: 4000, targetRevenue: null } }} />);
     expect(screen.getByText(analytics.economics.nothingRecorded)).toBeTruthy();
-    expect(screen.getAllByText(analytics.economics.whyNoCost).length).toBeGreaterThanOrEqual(4);
+    // Purchase, landed, return on cost, cost per million, break-even and target revenue.
+    expect(screen.getAllByText(analytics.economics.whyNoCost)).toHaveLength(6);
+    for (const label of ['purchaseCost', 'landedCost', 'breakEven', 'targetRevenue'] as const) {
+      const value = screen.getByText(analytics.economics[label]).parentElement!.querySelector('dd')!;
+      expect(value.textContent).toContain(analytics.economics.whyNoCost);
+      expect(value.textContent).not.toContain('$');
+    }
+  });
+
+  it('keeps a recorded cost when termId is null, and says why a target is missing', () => {
+    const data = economics({ pendingCostRecords: 0 });
+    view(<AccountFigures data={{ ...data, targets: { ...data.targets, targetRevenue: null } }} />);
+    expect(data.termId).toBeNull();
+    expect(screen.getByText('$100.00')).toBeTruthy();
+    expect(screen.queryByText(analytics.economics.nothingRecorded)).toBeNull();
+    expect(screen.getByText(analytics.economics.whyRefundsExceed)).toBeTruthy();
   });
 
   it('draws quota windows as cards in a narrow container', () => {
