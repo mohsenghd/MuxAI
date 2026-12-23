@@ -1,5 +1,9 @@
 // HTTP DTOs of the identity domain. File owner: ORION (extend freely; ASTRA reviews).
-// Wave 1 surface (normative so the web app can be built in parallel):
+// Wave 1 surface (normative so the web app can be built in parallel).
+// Error codes: UNAUTHENTICATED 401, INVALID_CREDENTIALS 401, ACCOUNT_SUSPENDED 403,
+// CSRF_INVALID 403, ORIGIN_NOT_ALLOWED 403, NO_ACTIVE_WORKSPACE 403, FORBIDDEN 403, NOT_FOUND 404,
+// TOO_MANY_ATTEMPTS 429 (details.retryAfterSeconds), VALIDATION_ERROR 400.
+// `status: SUSPENDED` in a membership also covers a suspended workspace: it cannot be activated.
 //   POST /api/auth/login            loginRequestSchema  -> { data: MeResponse }  (sets cookie)
 //   POST /api/auth/logout           -> { data: { ok: true } }
 //   GET  /api/me                    -> { data: MeResponse }
@@ -52,6 +56,8 @@ export const apiKeyDtoSchema = z.object({
   status: z.enum(['ACTIVE', 'REVOKED', 'EXPIRED']),
   createdAt: isoDateTime,
   createdByUserId: z.string().nullable(),
+  /** Member the key spends for; null = workspace service key. */
+  ownerUserId: z.string().nullable(),
   expiresAt: isoDateTime.nullable(),
   lastUsedAt: isoDateTime.nullable(),
   revokedAt: isoDateTime.nullable(),
@@ -66,7 +72,9 @@ export const createApiKeyRequestSchema = z.object({
   name: z.string().trim().min(1).max(80),
   expiresAt: isoDateTime.nullable().optional(),
   spendingLimit: nonNegativeMoneyStringSchema.nullable().optional(),
-  allowedModels: z.array(z.string().min(1)).max(200).nullable().optional(),
+  allowedModels: z.array(z.string().min(1).max(200)).max(200).nullable().optional(),
+  /** Attribute usage and member limits to this active member. Default: workspace service key. */
+  ownerUserId: z.string().min(1).nullable().optional(),
 });
 export type CreateApiKeyRequest = z.infer<typeof createApiKeyRequestSchema>;
 

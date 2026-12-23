@@ -1,12 +1,256 @@
 // Identity domain models: users, sessions, workspaces, memberships, invitations, API keys,
 // audit log, notifications. Owner: ORION.
+//
+// Conventions
+// - No relations to or from models in other domains' files; cross-domain references are plain
+//   string ID columns.
+// - `modelsRestricted` + `allowedModels`: when the flag is false every model is permitted and the
+//   list is ignored; when it is true only the listed models are (an empty list permits none).
+// - Rules Prisma cannot express (append-only trigger, CHECKs, partial unique indexes) live in
+//   apps/api/src/domains/identity/sql.
 
-// Scaffold probe used by gate G1 only. ORION: replace with the real models.
-model ScaffoldProbe {
-  id        String   @id @default(cuid())
-  note      String
-  amount    BigInt
-  createdAt DateTime @default(now()) @map("created_at")
+enum Locale {
+  fa
+  en
+}
 
-  @@map("scaffold_probe")
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum WorkspaceType {
+  ORGANIZATION
+  PERSONAL
+}
+
+enum WorkspaceStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum MembershipRole {
+  ADMIN
+  MEMBER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum ApiKeyStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum AuditActorType {
+  USER
+  API_KEY
+  SYSTEM
+}
+
+model User {
+  id                 String     @id @default(cuid())
+  /// Always lower case (CHECK users_email_lowercase).
+  email              String     @unique
+  /// argon2id PHC string.
+  passwordHash       String     @map("password_hash")
+  name               String
+  locale             Locale     @default(fa)
+  isPlatformOperator Boolean    @default(false) @map("is_platform_operator")
+  status             UserStatus @default(ACTIVE)
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sessions            Session[]
+  memberships         Membership[]
+  passwordResetTokens PasswordResetToken[]
+  notifications       Notification[]
+  invitationsSent     Invitation[]         @relation("InvitationInviter")
+  apiKeysCreated      ApiKey[]             @relation("ApiKeyCreator")
+  apiKeysOwned        ApiKey[]             @relation("ApiKeyOwner")
+
+  @@map("users")
+}
+
+model Session {
+  id                String    @id @default(cuid())
+  /// SHA-256 (hex) of the opaque cookie token. The token itself is never stored.
+  tokenHash         String    @unique @map("token_hash")
+  userId            String    @map("user_id")
+  activeWorkspaceId String?   @map("active_workspace_id")
+  csrfSecret        String    @map("csrf_secret")
+  createdAt         DateTime  @map("created_at") @db.Timestamptz(3)
+  lastSeenAt        DateTime  @map("last_seen_at") @db.Timestamptz(3)
+  idleExpiresAt     DateTime  @map("idle_expires_at") @db.Timestamptz(3)
+  absoluteExpiresAt DateTime  @map("absolute_expires_at") @db.Timestamptz(3)
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(3)
+  revokedReason     String?   @map("revoked_reason")
+  userAgent         String?   @map("user_agent")
+  ip                String?
+
+  user            User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activeWorkspace Workspace? @relation(fields: [activeWorkspaceId], references: [id], onDelete: SetNull)
+
+  @@index([userId, revokedAt])
+  @@index([absoluteExpiresAt])
+  @@map("sessions")
+}
+
+model Workspace {
+  id                  String          @id @default(cuid())
+  name                String
+  /// PERSONAL exists in the model only; the services create ORGANIZATION workspaces.
+  type                WorkspaceType   @default(ORGANIZATION)
+  status              WorkspaceStatus @default(ACTIVE)
+  isReseller          Boolean         @default(false) @map("is_reseller")
+  /// One level only: a customer of a reseller can never be a reseller itself.
+  resellerWorkspaceId String?         @map("reseller_workspace_id")
+  modelsRestricted    Boolean         @default(false) @map("models_restricted")
+  allowedModels       String[]        @default([]) @map("allowed_models")
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  reseller       Workspace?     @relation("ResellerCustomers", fields: [resellerWorkspaceId], references: [id], onDelete: Restrict)
+  customers      Workspace[]    @relation("ResellerCustomers")
+  memberships    Membership[]
+  sessions       Session[]
+  invitations    Invitation[]
+  apiKeys        ApiKey[]
+  notifications  Notification[]
+
+  @@index([resellerWorkspaceId])
+  @@map("workspaces")
+}
+
+model Membership {
+  id               String           @id @default(cuid())
+  workspaceId      String           @map("workspace_id")
+  userId           String           @map("user_id")
+  role             MembershipRole   @default(MEMBER)
+  status           MembershipStatus @default(ACTIVE)
+  modelsRestricted Boolean          @default(false) @map("models_restricted")
+  allowedModels    String[]         @default([]) @map("allowed_models")
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+/// Single use: accepted_at or revoked_at closes it. Flows land in Wave 2.
+model Invitation {
+  id               String         @id @default(cuid())
+  workspaceId      String         @map("workspace_id")
+  /// Always lower case (CHECK invitations_email_lowercase).
+  email            String
+  role             MembershipRole @default(MEMBER)
+  /// SHA-256 (hex) of the token sent to the invitee.
+  tokenHash        String         @unique @map("token_hash")
+  invitedByUserId  String?        @map("invited_by_user_id")
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt        DateTime       @map("expires_at") @db.Timestamptz(3)
+  acceptedAt       DateTime?      @map("accepted_at") @db.Timestamptz(3)
+  acceptedByUserId String?        @map("accepted_by_user_id")
+  revokedAt        DateTime?      @map("revoked_at") @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedBy User?     @relation("InvitationInviter", fields: [invitedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@map("invitations")
+}
+
+/// Single use: used_at closes it. Flows land in Wave 2.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  /// SHA-256 (hex) of the token sent to the user.
+  tokenHash String    @unique @map("token_hash")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model ApiKey {
+  id                 String       @id @default(cuid())
+  workspaceId        String       @map("workspace_id")
+  /// Public part of `mux_<keyId>_<secret>`; the lookup key.
+  keyId              String       @unique @map("key_id")
+  /// HMAC-SHA-256 (hex) of the secret under API_KEY_PEPPER. The secret is never stored.
+  verifier           String
+  name               String
+  displayPrefix      String       @map("display_prefix")
+  /// EXPIRED is derived from expires_at when reading.
+  status             ApiKeyStatus @default(ACTIVE)
+  expiresAt          DateTime?    @map("expires_at") @db.Timestamptz(3)
+  lastUsedAt         DateTime?    @map("last_used_at") @db.Timestamptz(3)
+  revokedAt          DateTime?    @map("revoked_at") @db.Timestamptz(3)
+  createdByUserId    String?      @map("created_by_user_id")
+  /// Member the key spends for; null = workspace service key.
+  ownerUserId        String?      @map("owner_user_id")
+  modelsRestricted   Boolean      @default(false) @map("models_restricted")
+  allowedModels      String[]     @default([]) @map("allowed_models")
+  /// Hard cap in nano-USD; null = none. Enforced by billing.
+  spendingLimitNano  BigInt?      @map("spending_limit_nano")
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User?     @relation("ApiKeyCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  owner     User?     @relation("ApiKeyOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, createdAt])
+  @@index([ownerUserId])
+  @@map("api_keys")
+}
+
+/// Append-only (trigger audit_log_append_only). No foreign keys: entries outlive their subjects.
+model AuditLogEntry {
+  id          String         @id @default(cuid())
+  occurredAt  DateTime       @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  workspaceId String?        @map("workspace_id")
+  actorType   AuditActorType @map("actor_type")
+  /// User ID or API key ID; null for SYSTEM.
+  actorId     String?        @map("actor_id")
+  action      String
+  targetType  String         @map("target_type")
+  targetId    String?        @map("target_id")
+  metadata    Json           @default("{}")
+  requestId   String?        @map("request_id")
+  ip          String?
+
+  @@index([workspaceId, occurredAt])
+  @@index([actorId, occurredAt])
+  @@index([action, occurredAt])
+  @@map("audit_log")
+}
+
+/// One row per recipient.
+model Notification {
+  id          String    @id @default(cuid())
+  workspaceId String    @map("workspace_id")
+  userId      String    @map("user_id")
+  kind        String
+  params      Json      @default("{}")
+  dedupeKey   String?   @map("dedupe_key")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  readAt      DateTime? @map("read_at") @db.Timestamptz(3)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId, dedupeKey])
+  @@index([userId, workspaceId, createdAt])
+  @@map("notifications")
 }

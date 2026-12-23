@@ -1,0 +1,132 @@
+// Boots the real HTTP stack in process against the private test database.
+import { randomUUID } from 'node:crypto';
+import { Writable } from 'node:stream';
+import { Test } from '@nestjs/testing';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import type { Type } from '@nestjs/common';
+import { loadEnv, type Env } from '@muxai/config';
+import { CLOCK, CSRF_HEADER, SESSION_COOKIE, type Clock, type MeResponse, type WorkspaceRole } from '@muxai/contracts';
+import { AppModule } from '../../src/app.module.ts';
+import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
+import { PrismaService } from '../../src/common/prisma.service.ts';
+import { IdentityProvisioningService } from '../../src/domains/identity/provisioning/identity-provisioning.service.ts';
+
+export class TestClock implements Clock {
+  private offsetMs = 0;
+  now(): Date {
+    return new Date(Date.now() + this.offsetMs);
+  }
+  advance(ms: number): void {
+    this.offsetMs += ms;
+  }
+  reset(): void {
+    this.offsetMs = 0;
+  }
+}
+
+export interface TestApp {
+  app: NestFastifyApplication;
+  clock: TestClock;
+  env: Env;
+  /** Every log line written so far. */
+  logs: () => string;
+  db: PrismaService['client'];
+  identity: IdentityProvisioningService;
+}
+
+export async function startTestApp(options: { controllers?: Type[]; env?: Partial<Env> } = {}): Promise<TestApp> {
+  const env: Env = { ...loadEnv(), LOG_LEVEL: 'info', ...options.env };
+  if (!/\/muxai_test_\w+/.test(env.DATABASE_URL)) {
+    throw new Error('identity tests need DATABASE_URL to point at a muxai_test_<name> database');
+  }
+  const clock = new TestClock();
+  const chunks: string[] = [];
+  const sink = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      chunks.push(chunk.toString('utf8'));
+      callback();
+    },
+  });
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule], controllers: options.controllers ?? [] })
+    .overrideProvider(CLOCK)
+    .useValue(clock)
+    .compile();
+  const { adapter, logger } = createHttpStack(env, sink);
+  const app = moduleRef.createNestApplication<NestFastifyApplication>(adapter);
+  await configureApp(app, env, logger);
+  await app.init();
+  await adapter.getInstance().ready();
+  return {
+    app,
+    clock,
+    env,
+    logs: () => chunks.join(''),
+    db: app.get(PrismaService).client,
+    identity: app.get(IdentityProvisioningService),
+  };
+}
+
+export interface Actor {
+  userId: string;
+  email: string;
+  password: string;
+}
+
+export function uniqueEmail(label = 'user'): string {
+  return `${label}-${randomUUID()}@example.test`;
+}
+
+export async function createUser(t: TestApp, extra: { isPlatformOperator?: boolean } = {}): Promise<Actor> {
+  const email = uniqueEmail();
+  const password = `pw-${randomUUID()}`;
+  const user = await t.identity.ensureUser({ email, password, name: 'Test User', ...extra });
+  return { userId: user.id, email, password };
+}
+
+export async function createWorkspaceWith(t: TestApp, actor: Actor, role: WorkspaceRole = 'ADMIN'): Promise<string> {
+  const workspace = await t.identity.ensureWorkspace({ name: `ws ${randomUUID().slice(0, 8)}` });
+  await t.identity.ensureMembership({ workspaceId: workspace.id, userId: actor.userId, role });
+  return workspace.id;
+}
+
+export class SessionClient {
+  constructor(
+    private readonly t: TestApp,
+    readonly token: string,
+    readonly me: MeResponse,
+  ) {}
+
+  request(method: 'GET' | 'POST', url: string, payload?: object, headers: Record<string, string> = {}) {
+    return this.t.app.inject({
+      method,
+      url,
+      cookies: { [SESSION_COOKIE]: this.token },
+      headers: { origin: this.t.env.WEB_ORIGIN, [CSRF_HEADER]: this.me.csrfToken, ...headers },
+      ...(payload ? { payload } : {}),
+    });
+  }
+}
+
+export function postLogin(t: TestApp, email: string, password: string, remoteAddress = randomIp()) {
+  return t.app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    remoteAddress,
+    headers: { origin: t.env.WEB_ORIGIN },
+    payload: { email, password },
+  });
+}
+
+export async function login(t: TestApp, actor: Actor): Promise<SessionClient> {
+  const res = await postLogin(t, actor.email, actor.password);
+  if (res.statusCode !== 200) throw new Error(`login failed: ${res.statusCode} ${res.body}`);
+  const cookie = res.cookies.find((c) => c.name === SESSION_COOKIE);
+  if (!cookie) throw new Error('no session cookie');
+  return new SessionClient(t, cookie.value, res.json<{ data: MeResponse }>().data);
+}
+
+/** A fresh source address per call, so suites do not share the per-IP counter. */
+export function randomIp(): string {
+  const part = () => Math.floor(Math.random() * 65_536).toString(16);
+  return `fd00::${part()}:${part()}:${part()}:${part()}`;
+}

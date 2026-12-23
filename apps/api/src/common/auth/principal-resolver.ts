@@ -13,7 +13,7 @@ export abstract class PrincipalResolver {
   abstract resolveApiKey(request: FastifyRequest): Promise<ApiKeyPrincipal | null>;
 }
 
-/** Scaffold default: nobody is authenticated. Replaced by the identity domain. */
+/** Test default for module graphs without the identity domain: nobody is authenticated. */
 @Injectable()
 export class DenyAllPrincipalResolver extends PrincipalResolver {
   async resolveSession(): Promise<SessionPrincipal | null> {

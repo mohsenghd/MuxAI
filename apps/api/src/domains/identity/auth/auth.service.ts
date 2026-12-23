@@ -1,0 +1,155 @@
+import { Inject, Injectable } from '@nestjs/common';
+import type { Env } from '@muxai/config';
+import { AppError, type LoginRequest, type MembershipDto, type MeResponse, type SessionPrincipal } from '@muxai/contracts';
+import { PrismaService } from '../../../common/prisma.service.ts';
+import { ENV } from '../../../common/tokens.ts';
+import { AuditService } from '../audit/audit.service.ts';
+import { LoginLimiter } from './login-limiter.ts';
+import { PasswordService } from './password.service.ts';
+import { SessionService } from './session.service.ts';
+
+export interface ClientInfo {
+  ip: string;
+  userAgent: string | null;
+}
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly passwords: PasswordService,
+    private readonly sessions: SessionService,
+    private readonly limiter: LoginLimiter,
+    private readonly audit: AuditService,
+    @Inject(ENV) private readonly env: Env,
+  ) {}
+
+  async login(
+    input: LoginRequest,
+    client: ClientInfo,
+    previousToken: string | undefined,
+  ): Promise<{ token: string; me: MeResponse }> {
+    await this.limiter.consume(client.ip, input.email);
+
+    const user = await this.prisma.client.user.findUnique({ where: { email: input.email } });
+    const valid = await this.passwords.verify(user?.passwordHash ?? null, input.password);
+    if (!user || !valid) {
+      // Written for unknown emails too, so both failures do the same work.
+      await this.recordFailure(user?.id ?? null, 'invalid_credentials');
+      throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
+    }
+    if (user.status !== 'ACTIVE') {
+      await this.recordFailure(user.id, 'account_suspended');
+      throw new AppError(403, 'ACCOUNT_SUSPENDED', 'This account is suspended');
+    }
+    await this.limiter.succeed(client.ip, input.email);
+
+    const memberships = await this.listMemberships(user.id);
+    const activeWorkspaceId = memberships.find((m) => m.status === 'ACTIVE')?.workspaceId ?? null;
+    if (previousToken) await this.sessions.revokeByToken(previousToken, 'replaced');
+
+    const { token, session } = await this.prisma.client.$transaction(async (tx) => {
+      const created = await this.sessions.create(tx, { userId: user.id, activeWorkspaceId, ...client });
+      await this.audit.recordIn(
+        tx,
+        {
+          principal: null,
+          workspaceId: activeWorkspaceId,
+          action: 'auth.login',
+          targetType: 'session',
+          targetId: created.session.id,
+        },
+        { actorType: 'USER', actorId: user.id },
+      );
+      return created;
+    });
+    return {
+      token,
+      me: this.toMe(user, memberships, session.activeWorkspaceId, session.csrfSecret),
+    };
+  }
+
+  async logout(principal: SessionPrincipal): Promise<void> {
+    await this.prisma.client.$transaction(async (tx) => {
+      await this.sessions.revoke(tx, principal.sessionId, 'logout');
+      await this.audit.recordIn(tx, {
+        principal,
+        workspaceId: principal.workspaceId || null,
+        action: 'auth.logout',
+        targetType: 'session',
+        targetId: principal.sessionId,
+      });
+    });
+  }
+
+  async me(principal: SessionPrincipal): Promise<MeResponse> {
+    const session = await this.prisma.client.session.findUnique({
+      where: { id: principal.sessionId },
+      include: { user: true },
+    });
+    if (!session) throw AppError.unauthenticated();
+    const memberships = await this.listMemberships(principal.userId);
+    return this.toMe(session.user, memberships, session.activeWorkspaceId, session.csrfSecret);
+  }
+
+  /** 404 for unknown, foreign and suspended workspaces alike. */
+  async switchWorkspace(principal: SessionPrincipal, workspaceId: string): Promise<MeResponse> {
+    const memberships = await this.listMemberships(principal.userId);
+    if (!memberships.some((m) => m.workspaceId === workspaceId && m.status === 'ACTIVE')) {
+      throw AppError.notFound('Workspace not found');
+    }
+    await this.prisma.client.session.updateMany({
+      where: { id: principal.sessionId, revokedAt: null },
+      data: { activeWorkspaceId: workspaceId },
+    });
+    return this.me(principal);
+  }
+
+  private async recordFailure(userId: string | null, reason: string): Promise<void> {
+    await this.audit.record({
+      principal: null,
+      workspaceId: null,
+      action: 'auth.login_failed',
+      targetType: 'user',
+      targetId: userId,
+      metadata: { reason },
+    });
+  }
+
+  private async listMemberships(userId: string): Promise<MembershipDto[]> {
+    const rows = await this.prisma.client.membership.findMany({
+      where: { userId },
+      include: { workspace: { select: { name: true, isReseller: true, status: true } } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => ({
+      workspaceId: row.workspaceId,
+      workspaceName: row.workspace.name,
+      role: row.role,
+      isReseller: row.workspace.isReseller,
+      status: row.status === 'ACTIVE' && row.workspace.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED',
+    }));
+  }
+
+  private toMe(
+    user: { id: string; email: string; name: string; locale: 'fa' | 'en'; isPlatformOperator: boolean },
+    memberships: MembershipDto[],
+    activeWorkspaceId: string | null,
+    csrfToken: string,
+  ): MeResponse {
+    const usable = memberships.some((m) => m.workspaceId === activeWorkspaceId && m.status === 'ACTIVE');
+    return {
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        locale: user.locale,
+        isPlatformOperator: user.isPlatformOperator,
+      },
+      memberships,
+      activeWorkspaceId: usable ? activeWorkspaceId : null,
+      csrfToken,
+      mode: this.env.MUXAI_MODE,
+    };
+  }
+}

@@ -9,7 +9,21 @@ export type AccessRule =
   | { kind: 'public' }
   /** Customer API surface: authenticated by a MuxAI API key instead of a session. */
   | { kind: 'api_key' }
-  | { kind: 'session'; role?: WorkspaceRole; operator?: boolean; reseller?: boolean };
+  | {
+      kind: 'session';
+      role?: WorkspaceRole;
+      operator?: boolean;
+      reseller?: boolean;
+      /** The route also serves users without an active workspace. */
+      workspaceOptional?: boolean;
+    };
+
+/**
+ * `workspaceId` of a session principal without a usable active workspace (operator without a
+ * membership, suspended membership or workspace). It matches no row. The guard lets such a
+ * principal reach only operator routes and routes marked `WorkspaceOptional`.
+ */
+export const NO_WORKSPACE_ID = '';
 
 /** No authentication (health, login, public meta). */
 export const Public = () => SetMetadata(ACCESS_KEY, { kind: 'public' } satisfies AccessRule);
@@ -24,6 +38,10 @@ export const RequireOperator = () =>
 /** Session + ADMIN of a workspace that has the reseller capability. */
 export const RequireReseller = () =>
   SetMetadata(ACCESS_KEY, { kind: 'session', role: 'ADMIN', reseller: true } satisfies AccessRule);
+
+/** Session only; works without an active workspace (profile, workspace switch, logout). */
+export const WorkspaceOptional = () =>
+  SetMetadata(ACCESS_KEY, { kind: 'session', workspaceOptional: true } satisfies AccessRule);
 
 export interface RequestWithPrincipal {
   principal?: Principal;

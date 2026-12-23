@@ -4,6 +4,7 @@
 import { Catch, HttpException, Logger, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import { AppError, BillingError, GatewayError } from '@muxai/contracts';
+import { describeError, redactUrl } from '../logging/redact.ts';
 
 const BILLING_STATUS: Record<string, number> = {
   INSUFFICIENT_CREDIT: 402,
@@ -24,6 +25,9 @@ export class AppExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const reply = host.switchToHttp().getResponse<FastifyReply>();
     if (reply.sent || reply.raw.headersSent) return;
+
+    const retryAfter = retryAfterSeconds(exception);
+    if (retryAfter !== null) void reply.header('retry-after', String(retryAfter));
 
     if (exception instanceof AppError) {
       void reply.status(exception.status).send({
@@ -46,12 +50,33 @@ export class AppExceptionFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       void reply.status(status).send({
-        error: { code: status === 404 ? 'NOT_FOUND' : `HTTP_${status}`, message: exception.message },
+        error: { code: status === 404 ? 'NOT_FOUND' : `HTTP_${status}`, message: redactUrl(exception.message) },
+      });
+      return;
+    }
+    // Client errors raised by Fastify plugins inside a handler, e.g. an oversized upload.
+    const fastifyStatus = fastifyClientErrorStatus(exception);
+    if (fastifyStatus !== null) {
+      void reply.status(fastifyStatus).send({
+        error: { code: `HTTP_${fastifyStatus}`, message: redactUrl((exception as Error).message) },
       });
       return;
     }
     // Never leak internals. The request ID in the log line correlates with the response header.
-    this.logger.error(exception instanceof Error ? (exception.stack ?? exception.message) : String(exception));
+    this.logger.error(describeError(exception));
     void reply.status(500).send({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
   }
+}
+
+function fastifyClientErrorStatus(exception: unknown): number | null {
+  if (!(exception instanceof Error) || !('code' in exception) || !('statusCode' in exception)) return null;
+  const { code, statusCode } = exception;
+  const isClientError = typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500;
+  return typeof code === 'string' && code.startsWith('FST_') && isClientError ? statusCode : null;
+}
+
+function retryAfterSeconds(exception: unknown): number | null {
+  if (!(exception instanceof AppError || exception instanceof GatewayError)) return null;
+  const value = exception.details?.retryAfterSeconds;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.ceil(value) : null;
 }

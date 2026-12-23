@@ -36,10 +36,20 @@ describe('scaffold (gate G1)', () => {
 
   it('round-trips bigint money through Prisma on real PostgreSQL', async () => {
     const prisma = app.get(PrismaService).client;
-    const row = await prisma.scaffoldProbe.create({ data: { note: 'g1', amount: 10_000_000_000n } });
-    const read = await prisma.scaffoldProbe.findUniqueOrThrow({ where: { id: row.id } });
-    expect(read.amount).toBe(10_000_000_000n);
-    await prisma.scaffoldProbe.delete({ where: { id: row.id } });
+    const workspace = await prisma.workspace.create({ data: { name: 'g1' } });
+    const row = await prisma.apiKey.create({
+      data: {
+        workspaceId: workspace.id,
+        keyId: `g1-${workspace.id}`,
+        verifier: 'unusable',
+        name: 'g1',
+        displayPrefix: 'g1',
+        spendingLimitNano: 10_000_000_000n,
+      },
+    });
+    const read = await prisma.apiKey.findUniqueOrThrow({ where: { id: row.id } });
+    expect(read.spendingLimitNano).toBe(10_000_000_000n);
+    await prisma.workspace.delete({ where: { id: workspace.id } });
   });
 });
 
