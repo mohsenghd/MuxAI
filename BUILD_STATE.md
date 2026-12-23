@@ -7,7 +7,7 @@ Concise and current. Update after every integration milestone and before context
 - Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
 - Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
 - Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
-- Elapsed at last update: ≈H3:22 (03:08Z). G4 passed; mail channel, API reference, NOVA follow-up, TERRA held-credit view committed (HEAD 2b635be); LUNA second round and ATLAS docs touch-up running; final acceptance not started.
+- Elapsed at last update: ≈H3:44 (03:30Z). Hardening round running on all six engineers (from the feature inventories); integration stack STOPPED; final acceptance starts when the round is committed.
 
 ## Runtime verification
 
@@ -46,12 +46,12 @@ Gate G4 passed at ≈H2:30. `muxai_dev` was reset by ASTRA at ≈02:06Z and rebu
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
-| ORION (opus) | acafe2ea1f59e82f5 | none | — | idle; create-operator (714d6a7) and mail channel (2b84858) committed |
-| TERRA (opus) | a2f8fd7a51f0e5163 | none | — | idle; hold marker (d567fdb) and held-credit view (2b635be) committed |
-| NOVA (opus) | a110756eda10c8b1a | none | — | idle; API reference (f5aeabf) and follow-up (e718b91) committed |
-| SOL (sonnet) | af0582638dc4316ae | none | — | idle; follow-up committed (a38cb90) |
-| LUNA (sonnet) | a7d13c003291184d0 | Second round + queue: copy defects, usage report screens, provider forms, nullable invite/reset URLs, member tile labels, invoice word-break, dark mode, mail delivery states, hold/reviewed badges, held-credit panel | ≈H2:20 | running |
-| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | docs/operations.md "Held requests" + api-examples model list sample | ≈H3:28 | running |
+| ORION (opus) | acafe2ea1f59e82f5 | Hardening: TRUSTED_PROXY_HOPS wiring + tests; operator notifications for provider.low_balance / provider.health_changed | ≈H3:40 | running |
+| TERRA (opus) | a2f8fd7a51f0e5163 | Hardening: plan tools restricted to PLAN_TOOLS (input validation, versions); optional allowance alerts 70/90/100 | ≈H3:40 | running |
+| NOVA (opus) | a110756eda10c8b1a | Hardening: demo vision path + HTTP image tests; tests for day/month windows, renewal date, route off, requested model never changed; x-ratelimit headers on 429 | ≈H3:40 | running |
+| SOL (sonnet) | af0582638dc4316ae | Hardening: enforce plan tools in Studio (server + honest unavailable tab); tests for instructions/system prompt, Markdown sanitising, TXT, download, share, compare failure, assistant edit/delete | ≈H3:40 | running |
+| LUNA (sonnet) | a7d13c003291184d0 | Hardening: web security headers + CSP; plan tools checkboxes; (queued) hide demo provider kind in live mode | ≈H3:40 | running |
+| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Hardening: seed plan tools + demo-large vision; docs links, TRUSTED_PROXY_HOPS docs, compose; full Playwright on own stack, theme and held-credit specs | ≈H3:40 | running |
 
 ## Architecture decisions (deviations from docs/planning only)
 
@@ -103,6 +103,12 @@ Gate G4 passed at ≈H2:30. `muxai_dev` was reset by ASTRA at ≈02:06Z and rebu
 
 ## Decisions after planning (ASTRA)
 
+- ≈H3:40 Feature inventories from ORION, TERRA, NOVA, SOL (saved in `.local/inventory/*.md` and the agent logs) showed gaps; hardening round started instead of only reporting them.
+- ≈H3:40 Plan `tools` gets real meaning: vocabulary `PLAN_TOOLS` (assistants, knowledge, image, audio, video; contracts 0.1.11); chat, playground and comparison belong to every plan; enforced on the server by Studio. Reason: the field was stored and shown but enforced nowhere (no-fake-functionality rule).
+- ≈H3:40 `TRUSTED_PROXY_HOPS` (config, default 0) because with `trustProxy: false` every client behind a reverse proxy shares one address in sign-in limits and audit.
+- ≈H3:40 No idempotency key on synchronous /v1 requests: responses are never stored, so a replay cannot be answered; documented, a client retry is a new charged request.
+- ≈H3:40 Gemini-compatible endpoints stay on `/v1beta` only (no `/v1` alias): clients must pin `v1beta` (documented).
+- ≈H3:43 Live mode accepts only public HTTPS upstreams (SSRF rule), so a self-hosted OpenAI-compatible server on a private address cannot be connected in live mode. Kept; goes into the final report as a limitation.
 - Audit entries are written inside the business transaction (`AuditPort.record(entry, { transaction })`, contract 0.1.3); the earlier "audit after commit" rule is withdrawn.
 - Workspace deletion never moves money: the wallet closes, credit stays a liability until an operator refund or adjustment; confirmation requires `acknowledgeCredit`.
 - API keys get 401 (not 404) on session-only routes.
@@ -122,25 +128,29 @@ Gate G4 passed at ≈H2:30. `muxai_dev` was reset by ASTRA at ≈02:06Z and rebu
 
 ## Next executable actions
 
-State at 03:08Z (≈H3:22). HEAD 2b635be. Integration stack RUNNING (API :4000, worker, web :3000) from a
-build made at ≈02:07Z — it predates create-operator, mail, NOVA follow-up and TERRA holds: REBUILD before
-final acceptance.
+State at 03:30Z (≈H3:44). HEAD after this commit. Integration stack STOPPED (stop.ps1); data services running.
+muxai_dev is dirty (old runs) and must be reset (drop schemas public AND pgboss) before final acceptance.
+muxai_test_live holds the live-mode check (operator owner@live.muxai.test, password in .local/live-op.txt).
 
-1. LUNA (a7d13c003291184d0) is running its second round plus queued items (nullable invite/reset URLs,
-   member tile labels, invoice word-break at 390 px, dark mode, mail delivery states, hold badge,
-   reviewed badge, held-credit panel). On its report: typecheck, lint, web + ui tests, production build,
-   screenshots; commit LUNA paths only (never apps/web/next-env.d.ts).
-2. ATLAS (aa9c39e6c26a4b5a6) is updating docs/operations.md "Held requests" and the api-examples model
-   list sample. Review and commit.
-3. Final acceptance A–L by ASTRA when engineers are idle: scripts/stop.ps1; reset muxai_dev (drop schemas
-   public AND pgboss); scripts/start.ps1 (rebuild); verify.ps1; full Playwright (commit fresh
+1. Hardening round (all six engineers, see Active agents). On each report: read the critical code, run the
+   suites named in the report on muxai_test_astra, typecheck, lint, commit that engineer's paths only.
+   After SOL + NOVA + ATLAS: tell SOL the demo vision model exists (image attachment browser check).
+   After ORION: tell LUNA notification type names if message keys are needed; tell ATLAS to document.
+   Queued for LUNA: defect 22 (demo provider kind preselected in live mode).
+2. Final acceptance A–L by ASTRA when the round is committed and engineers are idle:
+   reset muxai_dev; scripts/start.ps1 (rebuild); verify.ps1; full Playwright (commit fresh
    docs/screenshots/acceptance); API examples; .local/g2-manual.mjs, g3-manual.mjs, h-failover*.mjs,
-   adversarial.mjs; pnpm typecheck && pnpm lint && pnpm test && pnpm build; tests/perf/run.mjs (Test L,
-   only muxai_test_*, MUXAI_AGENT=perf, main stack stopped); full restart incl. data services with
-   .local/snapshot.mjs before/after (Test A); backup/restore rehearsal while stopped; pnpm operator:create
-   on a private DB in live mode; Test K browser pass incl. dark mode.
-4. Complete QA_REPORT.md: acceptance table A–L, quality gates per module, feature status matrix,
-   provider verification, performance, screenshots, remaining work + deployment checklist.
-5. G5 freeze at 19:46Z. Final report to the owner in Persian per SPEC §25. Stop the stack at the end.
+   adversarial.mjs; SDK scripts .local/sdk-compat/run.mjs + run.py; API key with a spending limit run to
+   refusal by hand (no end-to-end test exists); pnpm typecheck && pnpm lint && pnpm test && pnpm build;
+   tests/perf/run.mjs (Test L; muxai_test_perf, MUXAI_AGENT=perf, main stack stopped);
+   restart incl. data services with .local/snapshot.mjs before/after (Test A); backup/restore rehearsal;
+   clean-configuration start (drop schemas, stop -Services, move .env aside, start.ps1, verify.ps1);
+   Test K browser pass: operate the Studio controls SOL marked "rendered, never operated" (rename, delete,
+   regenerate, reopen history, copy, playground controls, calculator, document delete, downloads, audio
+   playback), image attachment, plan-tool restriction, dark mode, fa + en, 375 + 1440.
+3. Complete QA_REPORT.md: acceptance table A–L, quality gates per module, feature status matrix (from the
+   inventories + my checks), provider verification, performance, screenshots, remaining work + deployment
+   checklist.
+4. G5 freeze at 19:46Z. Final report to the owner in Persian per SPEC §25. Stop the stack at the end.
 
 Do not delete .data\atlas space test\ (owner was asked once; no answer; do not ask again).

@@ -405,7 +405,7 @@ member overview at 390 px and Studio inspected: readable contrast, no overflow, 
 say so (defect 14 closed). Defect 15: digits and wording fixed; native date inputs still show the
 browser's format, with a caption in the locale's calendar (accepted limitation).
 
-### LIVE mode on an empty private database (2026-12-23 03:25–03:32Z, ≈H3:39–H3:46)
+### LIVE mode on an empty private database (2026-12-23 03:22–03:29Z, ≈H3:36–H3:43)
 
 By ASTRA: instance built from HEAD a55834f with `MUXAI_AGENT=live MUXAI_MODE=live` on `muxai_test_live`,
 API :4000, web :3000 (`start.ps1`; seed step printed "skipped, demo data is only created with
