@@ -20,6 +20,8 @@ export const envSchema = z
     REDIS_KEY_PREFIX: z.string().default('muxai:'),
     /** HMAC pepper for API key verifiers. */
     API_KEY_PEPPER: z.string().min(32),
+    /** Verify-only peppers kept during rotation: comma-separated, at least 32 characters each. */
+    API_KEY_PEPPER_PREVIOUS: z.string().optional(),
     /** Base64 of 32 random bytes; AES-256-GCM key for provider credentials. */
     CREDENTIALS_ENCRYPTION_KEY: z.string().min(40),
     /** Decrypt-only keys kept during rotation: comma-separated base64, 32 bytes each. */

@@ -30,6 +30,7 @@
 //        capacityReservationId, failureClass; DomainEvent gains the supply.* events.
 // 0.2.1  CapacityScopes.poolMaxConcurrency (pool concurrency is enforced by the capacity engine),
 //        SupplyDirectoryPort.quotaGroupExists.
+// 0.2.2  RouteCost.providerId (optional; filled by the gateway).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

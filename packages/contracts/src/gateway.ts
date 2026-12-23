@@ -280,6 +280,8 @@ export interface GatewayDispatchPort {
 export interface RouteCost {
   routeId: string;
   modelId: string;
+  /** The provider connection of the route; lets supply economics name routes in margin breaches. */
+  providerId?: string;
   /** Supplier cost plus procurement fees now in force; `null` = unknown. */
   landedUnitCosts: UnitPrices | null;
 }
