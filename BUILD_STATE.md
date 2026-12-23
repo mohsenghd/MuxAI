@@ -7,7 +7,7 @@ Concise and current. Update after every integration milestone and before context
 - Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
 - Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
 - Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
-- Elapsed at last update: H1:46 (01:32Z). G3 passed; Wave 3 in progress for NOVA, SOL, LUNA; TERRA, ORION, ATLAS on follow-up briefs.
+- Elapsed at last update: H1:55 (01:41Z). G3 passed; all six engineers running on Wave 3 follow-ups; integrated stack STOPPED (data services up).
 
 ## Runtime verification
 
@@ -29,7 +29,7 @@ Concise and current. Update after every integration milestone and before context
 
 ## Current phase
 
-Wave 3 (P1 breadth). G3 PASSED at ≈H1:45 (far ahead of the plan's H11). Next gate G4: P1 features reviewed and committed, typecheck/lint/tests green on a fresh migrations database, route net green after ASTRA reviews SOL's new routes. The integrated stack (API :4000, worker, web :3000) is RUNNING, started by ASTRA with scripts/start.ps1; stop it with scripts/stop.ps1 before any migration.
+Wave 3 (P1 breadth). G3 PASSED at ≈H1:45 (far ahead of the plan's H11). Next gate G4: P1 features reviewed and committed, typecheck/lint/tests green on a fresh migrations database, route net green after ASTRA reviews SOL's new routes. The integrated stack is STOPPED (stopped by ASTRA at 01:39Z with scripts/stop.ps1; data services still running). Contracts are at 0.1.7 (RouteCostPort, BillingPort.closeWallet).
 
 ## Gates
 
@@ -46,11 +46,11 @@ Wave 3 (P1 breadth). G3 PASSED at ≈H1:45 (far ahead of the plan's H11). Next g
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
-| ORION (opus) | acafe2ea1f59e82f5 | Operator figures (active workspaces/users), abuse limits on public routes, atomicity of credit check vs deletion, headers/CORS test | H1:44 | running (route net + production check accepted, commit ee759a2) |
-| TERRA (opus) | a2f8fd7a51f0e5163 | Contracts 0.1.6 import, wallet balance admin-only, customer reports (by member, key, model, subscription usage, allocations), SPEC §18 coverage table, subscription revenue recognition proof | H1:42 | running (Wave 3 accepted, commit 97ff299) |
+| ORION (opus) | acafe2ea1f59e82f5 | Operator activity figures (`activity_slots`, needs migration 4), abuse limits on public routes, deletion via `BillingPort.closeWallet` + `expectedCredit`, headers/CORS test, route net update (18 Studio routes reviewed by ASTRA; wallet admin-only; 3 member report routes) with isolation matrix | H1:44 | running (route net + production check accepted, commit ee759a2) |
+| TERRA (opus) | a2f8fd7a51f0e5163 | closeWallet done (uncommitted, read by ASTRA), money input 1-9 digits, contracts 0.1.6 import, wallet balance admin-only, customer reports (by member, key, model, subscription usage, allocations), SPEC §18 coverage table, subscription revenue recognition proof | H1:42 | running (Wave 3 accepted, commit 97ff299) |
 | NOVA (opus) | a110756eda10c8b1a | Wave 3: adapters (Anthropic, Gemini, presets), /v1/responses, media, batch, ops data; plus RouteCostPort provider, model-listing test fix | H1:14 | running (Wave 2 accepted, commit 17a318b; Wave 3 uncommitted in tree) |
 | ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Phase 3 items 5-7: Test L perf harness, README/Persian quick start/API examples/provider matrix, compose secrets, verify.ps1 database, full Playwright rerun after LUNA's invite fix | H1:43 | running (items 1-4 accepted, commit 96b5f92) |
-| SOL (sonnet) | af0582638dc4316ae | Wave 3: compare, assistants, knowledge base/RAG, media studios (18 new member routes await ASTRA review, then ORION adds them to the route net) | H1:12 | running (Wave 1 accepted, commit adf55e4; later work uncommitted in tree) |
+| SOL (sonnet) | af0582638dc4316ae | Follow-up: stale media jobs, assistant usage limits, Persian document tests, image editing or honest unavailable state, WAV-only notice, browser check of the seeded member on a production build, BillingPort fakes | H1:50 | running (Wave 3 accepted, commit 0e70e77) |
 | LUNA (sonnet) | a7d13c003291184d0 | Wave 2 items 4-6, layout fixes, real-API verification; queued: invite preview defect, deletion confirmation with acknowledgeCredit, billing texts/exports/reports/discounts, member views without wallet balance | H0:58 | running (Wave 1 accepted, commit dd00097; Wave 2 uncommitted in tree) |
 
 ## Architecture decisions (deviations from docs/planning only)
@@ -83,7 +83,9 @@ Wave 3 (P1 breadth). G3 PASSED at ≈H1:45 (far ahead of the plan's H11). Next g
 - Leftover `.data/atlas space test/` (ATLAS clean-install copy, ≈1.8 GB, ignored by git). ATLAS's deletion was blocked by the permission system; ASTRA did not delete it on ATLAS's behalf and asked the owner once (no answer). Do not delete, do not ask again unless the owner raises it.
 - Minimum-price check at publication is inactive until NOVA provides `RouteCostPort` (contract 0.1.6); today it only logs a warning. The per-request margin guard in routing is active.
 - Route authorization net is red on purpose: 18 member-level Studio routes (assistants, documents, media) await ASTRA's review; `GET /api/billing/wallet` will move from member to admin when TERRA's change lands (ORION updates the list on ASTRA's call).
-- `apps/api` typecheck: one error at 01:28Z in NOVA's in-progress `test/gateway/real-modules.test.ts(536,51)`. Must be zero before G4.
+- `pnpm typecheck` was green for all 9 packages at 01:41Z (working tree with in-progress work).
+- `muxai_dev` contains disabled leftovers of ASTRA's manual failover check (model `astra-failover-*`, two `ASTRA mock` providers and their routes, one extra disabled provider) and G2/G3 test data: reset and reseed it before final acceptance.
+- `POST /api/admin/pricing` accepts money only with exactly nine fraction digits; gateway admin accepts 1-9. TERRA asked to accept 1-9 on input everywhere.
 - Shared tree hazard: at 01:24Z the API could not boot for about a minute (NOVA mid-edit, provider injected before it was added to the module). NOVA told to make such edits atomic.
 - `test/ops/seed.test.ts` failed once (file level) and passed on repeat; ATLAS could not reproduce, now uses a database and Redis prefix per run.
 - A closed (deleted) workspace's wallet answers `WORKSPACE_SUSPENDED` with `details.deleted: true`; no separate `WORKSPACE_DELETED` code (decision, see below).
