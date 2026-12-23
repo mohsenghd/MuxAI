@@ -131,6 +131,8 @@ Browser pass by ASTRA, 15:58–16:03Z, operator, 1440 wide: Supply overview in e
 
 | # | Found by | Defect | Fix | Verified |
 |---|---|---|---|---|
+| P2-12 | TERRA (measurement ordered by ASTRA) | `inventory/expiry.test.ts` grows with the database: every run of the expiry job handles every account and notifies every operator (0.7 s fresh, 21 s with 601 accounts, fails at 30 s with 601 accounts and 81 operators). The job’s cost with nothing due is not measured. | Assigned 16:20Z to ORION: measure one run at 2,400 accounts, make a run with nothing due cheap, make the test independent of leftovers without raising a timeout. | Open |
+| P2-11 | TERRA (measurement ordered by ASTRA) | An account-month with about 190,000 requests or more (6,300 a day) can never be closed: the month-close transaction hits the 15 s transaction timeout at every hourly run (P2028); later months of that account wait. No figure is lost or wrong and other accounts close. About 75 µs per request; 6 s of the 15 s came from the upper-bound lookup added today. | Decision 16:20Z: A — a 300 s timeout for this one transaction; B — the usage query with a materialized record set and one join (15.4 s → 6.4 s measured), guarded by an equivalence test recorded from the old query; a regression test for a close that outlasts the default timeout. TERRA. | Open |
 | P2-10 | ASTRA (browser pass 14:16Z) | The Supply overview counted accounts the router cannot use (routing off, agreement suspended or not approved, open hold) as active accounts and as available capacity and days of cover. | TERRA: one rule `notInServiceReasons` (`economics/in-service.ts`); such accounts are listed in `accounts.notInService` with every reason and never added to capacity. | In the tree; next gate run and browser pass |
 | P2-9 | ORION's own flaky test, sent back by ASTRA | The shared secret-text rule accepted about 1 in 13,000 random base64 keys (a pasted key could reach an operator note and the audit log). | ORION: rule tightened; deterministic seeded corpus of 300,000 forms with 0 misses. Residual (about 3 in 2,000,000 random keys) goes to the readiness document. | In the tree; next gate run |
 | P2-8 | ASTRA (gate run s-g2), cause by TERRA | Test 12 hit its 30 s limit only in the full run. Not a lock: with the test clock in 2029 the month-close job closed 4,048 months of 140 accounts left by earlier test files. | Tests only: suites that close months use dates before all other data. Product: one short committed transaction per account-month, resumable, safe under two workers; 5.6 ms per empty month measured. Heavy months and a lease overrun are not measured → readiness note. | In the tree; next gate run |
@@ -216,3 +218,8 @@ No Phase 1 test was deleted or weakened. Adaptations:
 - `test/supply/economics/planning.test.ts` (TERRA): the overview case follows the decided rule
   (only accounts in service count as active or as capacity) and a case for `notInService` reasons
   was added.
+- `tests/e2e/specs/supply/supply.spec.ts` (ATLAS, a Phase 2 spec) "a pool draft can be previewed
+  with the model choice the dialog starts with": the server now refuses the preview of a pool
+  without members (409 `POOL_SERVES_NO_MODEL`, by design: there is no model to choose); the spec
+  asserts that sentence, then adds a member and previews as before. `tests/e2e/supply-stack.mjs`
+  applies the migrations instead of `db push`.
