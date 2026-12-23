@@ -308,6 +308,8 @@ export interface AgreementView {
   permittedWorkspaceIds: string[];
   /** Tags the workspace must all carry. */
   dataRequirements: string[];
+  /** Strategies a pool serving this agreement's accounts may use; `null` = any. Checked when a pool policy is activated. */
+  permittedRoutingStrategies: RoutingStrategy[] | null;
   /** Approval record. A connection that works is not an approval. */
   documentRef: string | null;
   approvedBy: string | null;
@@ -474,6 +476,12 @@ export interface SupplyDirectoryPort {
   capacityScopes(accountId: string): Promise<CapacityScopes | null>;
   /** `accountIds` omitted = every account, archived ones included. */
   accountSummaries(accountIds?: readonly string[]): Promise<SupplyAccountSummary[]>;
+  /**
+   * How many supply accounts and stored supply credentials point at a provider connection. The
+   * gateway refuses to move a provider to another origin while credentials > 0: a supplier key
+   * must never be sent to a host it was not entered for.
+   */
+  providerUsage(providerId: string): Promise<{ accounts: number; credentials: number }>;
   /**
    * Validates the lifecycle transition, writes the account event and the audit entry. Returns
    * `changed: false` when `expectedFrom` did not match or the account is already in `to`.

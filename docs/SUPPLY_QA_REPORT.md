@@ -65,3 +65,7 @@ No Phase 1 test was deleted or weakened. Adaptations:
   `synthetic_subscription`, which is excluded from the live list in the same way, and the test
   now also asserts that this kind is `demo_only`, has no default base URL and no credential
   fields, and that the live list still has its 12 kinds. Every earlier assertion is unchanged.
+- `packages/billing/test/money-guard.test.ts` (TERRA): the scan for floating-point money now also
+  covers `apps/api/src/domains/supply/economics` and `supply-economics.prisma`. Nothing removed.
+- `apps/api/test/billing/harness.ts` (TERRA): `startHarness` takes an optional extension (extra
+  modules and fake ports); called without arguments it behaves as before.
