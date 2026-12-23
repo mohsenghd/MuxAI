@@ -37,6 +37,8 @@
 //        severity; event billing.exchange_rate_expiring (H5).
 // 0.2.5  SupplyReliabilityPort / SourceReliability (token SUPPLY_RELIABILITY_PORT).
 // 0.2.6  SupplyCostPort.effectiveUnitCostsOf: batched cost-rate read, not cacheable by callers.
+// 0.2.7  CapacitySettleInput: broken-off streams. Supplier ended it after content = counted
+//        estimate; customer left or gateway timeout = usage null = whole hold (upper bound).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

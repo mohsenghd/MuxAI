@@ -588,8 +588,15 @@ export interface CapacitySettleInput {
   reachedProvider: boolean;
   /**
    * true = the supplier answered with a definitive error before any content. Then a failed
-   * attempt counts 1 request plus the input estimate. Otherwise (timeout, abort, cut stream)
-   * a failed attempt without usage counts the whole hold. Reported usage always wins.
+   * attempt counts 1 request plus the input estimate. Otherwise the attempt counts what
+   * `usage` carries, and the whole hold when `usage` is null. Reported usage always wins.
+   *
+   * Broken-off streams (0.2.7): when the SUPPLIER ended the stream after content, the caller
+   * passes the gateway's counted estimate (what was produced is what was received). When the
+   * customer left, the gateway's own timeout ended the attempt, or nobody counted anything,
+   * the caller passes `usage: null`: the supplier may have gone on generating, so the whole
+   * hold is booked as an ESTIMATED upper bound until a supplier report or an operator corrects
+   * it. The customer is still charged only for what was delivered.
    */
   definitiveError: boolean;
   /** Supplier-reported (`source: 'provider'`) or counted by the gateway (`'estimated'`); `null` = none. */
