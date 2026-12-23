@@ -7,12 +7,14 @@ import {
   GATEWAY_CLIENT,
   JOB_REGISTRY,
   MAX_AUDIO_BYTES,
+  MAX_EDIT_IMAGE_BYTES,
   STORAGE_PORT,
 } from '@muxai/contracts';
 import type {
   CanonicalMediaRequest,
   DownloadLinkDto,
   GatewayClient,
+  ImageEdit,
   JobRegistry,
   MediaJobDto,
   MediaModelDto,
@@ -27,11 +29,16 @@ import type { Prisma, StudioMediaJob } from '@muxai/database';
 import { DownloadLinks } from '../../common/downloads/download-links.service.ts';
 import { PrismaService } from '../../common/prisma.service.ts';
 import { sanitizeFileName } from '../../common/storage/local-storage.ts';
+import { detectFile } from './file-type.ts';
 import { StudioModelsService } from './models.service.ts';
 import { wavSeconds } from './wav.ts';
 
 export const MEDIA_JOB = 'studio.media';
 const MAX_LISTED = 30;
+/** A queued job no worker has taken for this long will not be taken. */
+export const STALE_QUEUED_MS = 15 * 60_000;
+/** A running job reports a heartbeat; silence this long means its worker is gone. */
+export const STALE_RUNNING_MS = 3 * 60_000;
 
 export interface StoredMedia {
   objectId: string;
@@ -78,6 +85,7 @@ export class MediaService {
               voices: model.media.voices ?? [],
               maxCount: model.media.maxCount ?? 1,
               maxDurationSeconds: model.media.maxDurationSeconds ?? null,
+              imageEdit: model.media.imageEdit ?? false,
               demo: model.demo,
             },
           ]
@@ -106,6 +114,49 @@ export class MediaService {
       model: input.model,
       prompt: input.type === 'speech' ? input.text : input.prompt,
       params: params as Prisma.InputJsonValue,
+    });
+  }
+
+  /** Changes an uploaded picture. The type is checked by content; the file is kept privately. */
+  async editImage(
+    principal: SessionPrincipal,
+    edit: ImageEdit,
+    fileName: string,
+    body: Buffer,
+  ): Promise<MediaJobDto> {
+    await this.requireSubscription(principal);
+    if (body.length > MAX_EDIT_IMAGE_BYTES) {
+      throw new AppError(413, 'FILE_TOO_LARGE', 'The file exceeds the size limit', { limitBytes: MAX_EDIT_IMAGE_BYTES });
+    }
+    const name = sanitizeFileName(fileName);
+    const file = detectFile(name, body);
+    if (file.kind !== 'image') {
+      throw new AppError(415, 'UNSUPPORTED_FILE_TYPE', 'Upload a PNG, JPEG or WEBP picture');
+    }
+    // Refuses a model that cannot edit, or an unsupported size, before anything is stored.
+    await this.gateway.estimateMedia(
+      {
+        type: 'image',
+        model: edit.model,
+        prompt: edit.prompt,
+        count: edit.count,
+        ...(edit.size ? { size: edit.size } : {}),
+        source: { data: body, mediaType: file.mediaType },
+      },
+      principal,
+      'subscription',
+    );
+    const stored = await this.storage.put({ workspaceId: principal.workspaceId, area: 'media', name }, body, {
+      contentType: file.mediaType,
+    });
+    const input: StoredMedia = { objectId: stored.objectId, name, mediaType: file.mediaType, size: body.length };
+    const params: MediaParams = { count: edit.count, ...(edit.size ? { size: edit.size } : {}) };
+    return this.queue(principal, {
+      operation: 'image',
+      model: edit.model,
+      prompt: edit.prompt,
+      params: params as Prisma.InputJsonValue,
+      input: input as unknown as Prisma.InputJsonValue,
     });
   }
 
@@ -144,7 +195,26 @@ export class MediaService {
     });
   }
 
+  /**
+   * A job whose worker died would stay "running" forever; it is shown as failed instead. Only the
+   * job record changes: any hold belongs to billing, whose sweeper releases or parks it.
+   */
+  private async expireLost(principal: SessionPrincipal): Promise<void> {
+    const before = (ms: number) => new Date(Date.now() - ms);
+    await this.prisma.client.studioMediaJob.updateMany({
+      where: {
+        ...own(principal),
+        OR: [
+          { status: 'QUEUED', updatedAt: { lt: before(STALE_QUEUED_MS) } },
+          { status: 'RUNNING', updatedAt: { lt: before(STALE_RUNNING_MS) } },
+        ],
+      },
+      data: { status: 'FAILED', errorCode: 'WORKER_LOST' },
+    });
+  }
+
   async list(principal: SessionPrincipal, operation?: MediaOperationName): Promise<MediaJobDto[]> {
+    await this.expireLost(principal);
     const rows = await this.prisma.client.studioMediaJob.findMany({
       where: { ...own(principal), ...(operation ? { operation } : {}) },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -164,6 +234,7 @@ export class MediaService {
   }
 
   async remove(principal: SessionPrincipal, id: string): Promise<{ id: string }> {
+    await this.expireLost(principal);
     const row = await this.require(principal, id);
     const { count } = await this.prisma.client.studioMediaJob.deleteMany({
       where: { id, ...own(principal), status: { notIn: ['QUEUED', 'RUNNING'] } },

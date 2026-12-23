@@ -134,6 +134,16 @@ export const studioApi = {
     data<MediaJobDto[]>(await request('GET', `/media/jobs?operation=${operation}`)),
   createMediaJob: async (body: MediaRequestInput) =>
     data<MediaJobDto>(await request('POST', '/media/jobs', { body })),
+  /** Text fields go before the file, so the server has them when the file arrives. */
+  editImage: async (file: File, input: Extract<MediaRequestInput, { type: 'image' }>) => {
+    const form = new FormData();
+    form.append('model', input.model);
+    form.append('prompt', input.prompt);
+    form.append('count', String(input.count ?? 1));
+    if (input.size) form.append('size', input.size);
+    form.append('file', file);
+    return data<MediaJobDto>(await request('POST', '/media/image-edits', { body: form }));
+  },
   transcribe: async (file: File, model: string, language: '' | 'fa' | 'en') => {
     const form = new FormData();
     form.append('file', file);

@@ -103,7 +103,9 @@
     "UNSUPPORTED_AUDIO": "Upload a WAV recording.",
     "JOB_STILL_RUNNING": "Cancel the job before deleting it.",
     "JOB_FAILED": "The generation failed.",
-    "OWNER_NOT_ACTIVE": "Your membership is not active."
+    "OWNER_NOT_ACTIVE": "Your membership is not active.",
+    "ASSISTANT_COST_LIMIT": "This answer could cost more than the assistant's limit, so it was not run.",
+    "WORKER_LOST": "The worker stopped before finishing this job. You can delete it and try again."
   },
   "playground": {
     "settings": "Request",
@@ -205,7 +207,10 @@
     "workspaceBadge": "Workspace",
     "privateBadge": "Private",
     "save": "Save",
-    "invalid": "Check the name and the numbers."
+    "invalid": "Check the name and the numbers.",
+    "costLimit": "Maximum cost per answer (USD)",
+    "costLimitHint": "Empty means no limit. An answer that could cost more is refused before it starts. Document search embeddings are not counted.",
+    "costLimitShort": "limit"
   },
   "knowledge": {
     "title": "Knowledge base",
@@ -266,7 +271,7 @@
     "duration": "Length in seconds (up to {max})",
     "voice": "Voice",
     "audioFile": "Recording",
-    "audioHint": "WAV, up to 10 MB",
+    "audioHint": "Accepted: WAV (.wav) only, up to 10 MB",
     "language": "Language",
     "languageAuto": "Not specified",
     "maxCost": "Maximum cost:",
@@ -283,6 +288,11 @@
       "FAILED": "Failed",
       "CANCELLED": "Cancelled"
     },
-    "cancelNote": "Cancelling stops the work. If the provider had already started, nothing is charged now, but the reserved amount stays held until it is reviewed."
+    "cancelNote": "Cancelling stops the work. You pay only what the provider reports for it; if it cannot report, the reserved amount stays held until it is reviewed.",
+    "sourceImage": "Picture to change (optional)",
+    "sourceImageHint": "PNG, JPEG or WEBP, up to 5 MB. Without a picture a new image is generated.",
+    "edit": "Edit image",
+    "editUnavailable": "Editing is not available with the configured models.",
+    "editOtherModel": "This model cannot edit pictures. Choose another model to edit."
   }
 }

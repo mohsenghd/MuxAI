@@ -282,7 +282,9 @@ export class ChatService {
       request.maxOutputTokens = Math.min(assistant.maxOutputTokens, request.maxOutputTokens ?? assistant.maxOutputTokens);
     }
     const tools = assistant.tools as AssistantTool[];
-    if (!tools.length) return {};
+    const maxCost = assistant.maxCostNanoUsd;
+    // Without tools or a cost limit an assistant answer is one ordinary call.
+    if (!tools.length && maxCost === null) return {};
     // Attached documents the member cannot read are not searched; that never widens to all.
     const documentIds = assistant._count.documents ? assistant.documents.map((d) => d.document.id) : null;
     return {
@@ -290,7 +292,7 @@ export class ChatService {
         runAssistant(
           { gateway: this.gateway, knowledge: this.knowledge },
           principal,
-          { tools, maxSteps: assistant.maxSteps, documentIds },
+          { tools, maxSteps: assistant.maxSteps, documentIds, maxCost },
           request,
           signal,
         ),

@@ -1,6 +1,7 @@
 // One assistant answer: a bounded number of model calls with read-only tools (document search and
 // arithmetic). Every call is its own gateway request with its own reservation. Nothing here can
 // run code or act outside: a tool call the assistant does not know is answered with an error.
+import { AppError, formatNanoUsd } from '@muxai/contracts';
 import type {
   AssistantStepDto,
   AssistantTool,
@@ -32,6 +33,8 @@ export interface AssistantConfig {
   maxSteps: number;
   /** Documents the search tool may use; null = everything the member may read. */
   documentIds: string[] | null;
+  /** Most the model calls of this answer may cost; null = no limit. */
+  maxCost: NanoUsd | null;
 }
 
 const DEFINITIONS: Record<AssistantTool, CanonicalTool> = {
@@ -69,6 +72,8 @@ export async function* runAssistant(
   const sources: { ref: CitationRef; citation: CitationDto }[] = [];
   let total: NormalizedUsage | null = null;
   let charged: NanoUsd | undefined = 0n;
+  /** What the limit counts: the charge, or the reserved maximum when no charge was reported. */
+  let spent: NanoUsd = 0n;
 
   for (let step = 1; step <= config.maxSteps; step += 1) {
     if (signal.aborted) return;
@@ -79,8 +84,21 @@ export async function* runAssistant(
       : step === 1 && config.tools.includes('knowledge_search')
         ? { name: 'knowledge_search' }
         : ('auto' as const);
+    const call = { ...request, messages, ...(tools.length ? { tools, toolChoice } : {}) };
+    // Checked before every call with the amount billing would reserve for it, so the answer can
+    // never cost more than the author's limit. The first check happens before anything is billed.
+    let estimate: NanoUsd = 0n;
+    if (config.maxCost !== null) {
+      estimate = await deps.gateway.estimate(call, principal, 'subscription');
+      if (spent + estimate > config.maxCost) {
+        throw new AppError(409, 'ASSISTANT_COST_LIMIT', 'The cost limit of this assistant does not allow this answer', {
+          limit: formatNanoUsd(config.maxCost),
+          required: formatNanoUsd(spent + estimate),
+        });
+      }
+    }
     const events = deps.gateway.chat(
-      { ...request, messages, ...(tools.length ? { tools, toolChoice } : {}) },
+      call,
       principal,
       { funding: 'subscription', requestId: newRequestId(), surface: 'studio_assistant', signal },
     );
@@ -109,6 +127,7 @@ export async function* runAssistant(
         }
         case 'usage':
           total = addUsage(total, event.usage);
+          spent += event.charged ?? estimate;
           charged = charged === undefined || event.charged === undefined ? undefined : charged + event.charged;
           // Cumulative, so a later stop or failure still records what was already charged.
           yield { type: 'usage', usage: total, ...(charged === undefined ? {} : { charged }) };

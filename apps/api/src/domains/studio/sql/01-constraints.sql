@@ -23,3 +23,11 @@ BEGIN
       ADD CONSTRAINT studio_media_jobs_charged_not_negative CHECK (charged_nano_usd IS NULL OR charged_nano_usd >= 0);
   END IF;
 END $$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'studio_assistants_max_cost_positive') THEN
+    ALTER TABLE studio_assistants
+      ADD CONSTRAINT studio_assistants_max_cost_positive CHECK (max_cost_nano_usd IS NULL OR max_cost_nano_usd > 0);
+  END IF;
+END $$;

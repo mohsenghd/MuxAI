@@ -4,6 +4,7 @@
 // tab says it is unavailable. Demo results are always labelled.
 import {
   MAX_AUDIO_BYTES,
+  MAX_EDIT_IMAGE_BYTES,
   MAX_MEDIA_PROMPT_CHARS,
   mediaRequestSchema,
   type MediaJobDto,
@@ -99,7 +100,11 @@ function MediaForm({
   const [language, setLanguage] = useState<'' | 'fa' | 'en'>('');
   const file = useRef<HTMLInputElement>(null);
   const [audio, setAudio] = useState<File | null>(null);
+  const [rejected, setRejected] = useState<string | null>(null);
   const model = models.find((m) => m.id === modelId) ?? models[0]!;
+  const sourceInput = useRef<HTMLInputElement>(null);
+  const [source, setSource] = useState<File | null>(null);
+  const editing = operation === 'image' && model.imageEdit && source !== null;
 
   const candidate = {
     type: operation,
@@ -127,13 +132,16 @@ function MediaForm({
   });
 
   const create = useMutation({
-    mutationFn: () =>
-      operation === 'transcription'
-        ? studioApi.transcribe(audio!, model.id, language)
-        : studioApi.createMediaJob(request!),
+    mutationFn: () => {
+      if (operation === 'transcription') return studioApi.transcribe(audio!, model.id, language);
+      if (editing && request?.type === 'image') return studioApi.editImage(source, request);
+      return studioApi.createMediaJob(request!);
+    },
     onSuccess: () => {
       setAudio(null);
       if (file.current) file.current.value = '';
+      setSource(null);
+      if (sourceInput.current) sourceInput.current.value = '';
       void client.invalidateQueries({ queryKey: ['ws', workspaceId, 'studio', 'media-jobs', operation] });
     },
   });
@@ -162,11 +170,25 @@ function MediaForm({
                 accept=".wav,audio/wav"
                 onChange={(e) => {
                   const chosen = e.target.files?.[0] ?? null;
-                  if (chosen && chosen.size > MAX_AUDIO_BYTES) toast.error(describe({ code: 'FILE_TOO_LARGE' }));
-                  setAudio(chosen && chosen.size <= MAX_AUDIO_BYTES ? chosen : null);
+                  // `accept` is only a hint to the file dialog; the server checks the content again.
+                  const problem = !chosen
+                    ? null
+                    : !/\.wav$/i.test(chosen.name)
+                      ? 'UNSUPPORTED_AUDIO'
+                      : chosen.size > MAX_AUDIO_BYTES
+                        ? 'FILE_TOO_LARGE'
+                        : null;
+                  setRejected(problem);
+                  if (problem) e.target.value = '';
+                  setAudio(problem ? null : chosen);
                 }}
               />
             </Field>
+            {rejected && (
+              <p role="alert" className="text-sm text-danger">
+                {describe({ code: rejected })}
+              </p>
+            )}
             <Field id="media-language" label={t('language')}>
               <Select id="media-language" value={language} onChange={(e) => setLanguage(e.target.value as typeof language)}>
                 <option value="">{t('languageAuto')}</option>
@@ -186,6 +208,39 @@ function MediaForm({
               onChange={(e) => setPrompt(e.target.value)}
             />
           </Field>
+        )}
+        {operation === 'image' &&
+          (model.imageEdit ? (
+            <Field id="image-source" label={t('sourceImage')} hint={t('sourceImageHint')}>
+              <Input
+                id="image-source"
+                ref={sourceInput}
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                onChange={(e) => {
+                  const chosen = e.target.files?.[0] ?? null;
+                  const problem = !chosen
+                    ? null
+                    : !/\.(png|jpe?g|webp)$/i.test(chosen.name)
+                      ? 'UNSUPPORTED_FILE_TYPE'
+                      : chosen.size > MAX_EDIT_IMAGE_BYTES
+                        ? 'FILE_TOO_LARGE'
+                        : null;
+                  setRejected(problem);
+                  if (problem) e.target.value = '';
+                  setSource(problem ? null : chosen);
+                }}
+              />
+            </Field>
+          ) : (
+            <p className="text-xs text-fg-muted">
+              {t(models.some((m) => m.imageEdit) ? 'editOtherModel' : 'editUnavailable')}
+            </p>
+          ))}
+        {operation === 'image' && rejected && (
+          <p role="alert" className="text-sm text-danger">
+            {describe({ code: rejected })}
+          </p>
         )}
         <div className="grid gap-3 sm:grid-cols-2">
           {(operation === 'image' || operation === 'video') && model.sizes.length > 0 && (
@@ -228,7 +283,7 @@ function MediaForm({
         )}
         <div className="flex flex-wrap items-center gap-3">
           <Button disabled={!ready} loading={create.isPending} onClick={() => create.mutate()}>
-            {t(`generate.${operation}`)}
+            {t(editing ? 'edit' : `generate.${operation}`)}
           </Button>
           <p className="text-xs text-fg-muted" aria-live="polite">
             {estimate.data && debounced === serialized && debounced ? (

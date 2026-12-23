@@ -195,10 +195,10 @@ describe('media studios', () => {
     const failed = await owner.generate({ ...image, prompt: '[[demo:error]] x' });
     expect(failed).toMatchObject({ status: 'FAILED', errorCode: 'UPSTREAM_ERROR', charged: null });
 
-    // Nothing is charged. The cancel reached a provider that was already working, so billing keeps
-    // that one hold for review (the supplier may have charged); the failed call's hold is released.
-    const videoHold = (await owner.data<{ maxCost: string }>('POST', '/media/estimate', video)).maxCost;
-    expect(await owner.remaining()).toMatchObject({ consumed: before.consumed, reserved: videoHold });
+    // Nothing is charged and nothing stays held: the demo provider reports what a cancelled call
+    // cost (nothing), so billing settles the hold. A provider that cannot report it leaves the hold
+    // for review, which is billing's rule.
+    expect(await owner.remaining()).toMatchObject({ consumed: before.consumed, reserved: before.reserved });
   });
 
   it('refuses bad parameters and members without a subscription before queuing anything', async () => {
@@ -208,6 +208,63 @@ describe('media studios', () => {
     const outsider = await member(false);
     expect((await outsider.call('POST', '/media/jobs', image)).statusCode).toBe(402);
     expect(await t.db.studioMediaJob.count({ where: { workspaceId: { in: [owner.workspaceId, outsider.workspaceId] } } })).toBe(0);
+  });
+});
+
+describe('lost workers and image editing', () => {
+  it('shows a job whose worker died as failed, and lets it be removed', async () => {
+    const owner = await member();
+    const running = await owner.data<MediaJobDto>('POST', '/media/jobs', video);
+    const queued = await owner.data<MediaJobDto>('POST', '/media/jobs', image);
+    const fresh = await owner.data<MediaJobDto>('POST', '/media/jobs', image);
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    await t.db.studioMediaJob.update({ where: { id: running.id }, data: { status: 'RUNNING', updatedAt: ago(4) } });
+    await t.db.studioMediaJob.update({ where: { id: queued.id }, data: { updatedAt: ago(16) } });
+
+    expect(await owner.job(running.id)).toMatchObject({ status: 'FAILED', errorCode: 'WORKER_LOST' });
+    expect(await owner.job(queued.id)).toMatchObject({ status: 'FAILED', errorCode: 'WORKER_LOST' });
+    expect(await owner.job(fresh.id)).toMatchObject({ status: 'QUEUED', errorCode: null });
+    // A worker that comes back late does not run it again.
+    await owner.run(queued.id);
+    expect(await owner.job(queued.id)).toMatchObject({ status: 'FAILED', charged: null });
+    expect((await owner.call('DELETE', `/media/jobs/${running.id}`)).statusCode).toBe(200);
+    expect((await owner.call('DELETE', `/media/jobs/${queued.id}`)).statusCode).toBe(200);
+  });
+
+  it('edits an uploaded picture and keeps the result labelled as demo', async () => {
+    const owner = await member();
+    expect((await owner.data<MediaModelDto[]>('GET', '/media/models')).find((x) => x.id === image.model)!.imageEdit).toBe(true);
+    const boundary = 'studio-test-boundary';
+    const field = (name: string, value: string) => `--${boundary}\r\ncontent-disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+    const upload = (name: string, body: Buffer) =>
+      t.app.inject({
+        method: 'POST',
+        url: '/api/studio/media/image-edits',
+        cookies: owner.cookies,
+        headers: { ...owner.headers, 'content-type': `multipart/form-data; boundary=${boundary}` },
+        payload: Buffer.concat([
+          Buffer.from(
+            field('model', image.model) +
+              field('prompt', 'make it blue') +
+              field('count', '1') +
+              `--${boundary}\r\ncontent-disposition: form-data; name="file"; filename="${name}"\r\ncontent-type: image/png\r\n\r\n`,
+          ),
+          body,
+          Buffer.from(`\r\n--${boundary}--\r\n`),
+        ]),
+      });
+    expect((await upload('a.png', Buffer.from('not a picture'))).statusCode).toBeGreaterThanOrEqual(400);
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082', 'hex');
+    const res = await upload('a.png', png);
+    expect(res.statusCode, res.body).toBeLessThan(300);
+    const { id } = res.json<{ data: MediaJobDto }>().data;
+    const stored = await t.db.studioMediaJob.findFirstOrThrow({ where: { id } });
+    expect(stored.input).toMatchObject({ mediaType: 'image/png', size: png.length });
+    await owner.run(id);
+    const done = await owner.job(id);
+    expect(done).toMatchObject({ status: 'COMPLETE', demo: true });
+    expect(done.files).toHaveLength(1);
+    expect((await owner.call('DELETE', `/media/jobs/${id}`)).statusCode).toBe(200);
   });
 });
 

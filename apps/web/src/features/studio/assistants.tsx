@@ -17,6 +17,7 @@ import {
   Field,
   Input,
   Ltr,
+  Money,
   normalizeDigits,
   Textarea,
   toast,
@@ -26,6 +27,7 @@ import { MessageSquare, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState, type FormEvent } from 'react';
 import { QueryState } from '@/components/page';
+import { useUiLocale } from '@/lib/locale';
 import { studioApi } from './api.ts';
 import { toFailure, useStudioError } from './errors.ts';
 import { ModelSelect } from './model-select.tsx';
@@ -42,6 +44,7 @@ export function Assistants({
   const t = useTranslations('studio.assistants');
   const common = useTranslations('common');
   const describe = useStudioError();
+  const locale = useUiLocale();
   const client = useQueryClient();
   const [editing, setEditing] = useState<AssistantDto | 'new' | null>(null);
   const [deleting, setDeleting] = useState<AssistantDto | null>(null);
@@ -90,6 +93,12 @@ export function Assistants({
                       <p className="text-xs text-fg-muted">
                         <Ltr>{a.model}</Ltr>
                         {a.tools.map((tool) => ` · ${t(tool)}`)}
+                        {a.maxCostPerRun && (
+                          <>
+                            {' · '}
+                            {t('costLimitShort')} <Money value={a.maxCostPerRun} locale={locale} precision="cost" />
+                          </>
+                        )}
                       </p>
                     </div>
                     <Button variant="secondary" size="sm" onClick={() => onChat(a.id)}>
@@ -165,6 +174,7 @@ function AssistantForm({
   const [temperature, setTemperature] = useState(assistant?.temperature?.toString() ?? '');
   const [maxTokens, setMaxTokens] = useState(assistant?.maxOutputTokens?.toString() ?? '');
   const [maxSteps, setMaxSteps] = useState(String(assistant?.maxSteps ?? 4));
+  const [maxCost, setMaxCost] = useState(assistant?.maxCostPerRun?.replace(/\.?0+$/, '') ?? '');
   const [tools, setTools] = useState<AssistantTool[]>(assistant?.tools ?? []);
   const [documentIds, setDocumentIds] = useState<string[]>(assistant?.documents.map((d) => d.id) ?? []);
   const [shared, setShared] = useState(assistant?.visibility === 'WORKSPACE');
@@ -179,6 +189,8 @@ function AssistantForm({
     temperature: numberOrNull(temperature),
     maxOutputTokens: numberOrNull(maxTokens),
     maxSteps: numberOrNull(maxSteps) ?? 4,
+    // Persian digits are accepted; the schema turns a typed amount into the wire form.
+    maxCostPerRun: maxCost.trim() ? normalizeDigits(maxCost) : null,
     tools: canUseTools ? tools : [],
     documentIds: canUseTools && tools.includes('knowledge_search') ? documentIds : [],
     visibility: shared ? 'WORKSPACE' : 'PRIVATE',
@@ -218,6 +230,9 @@ function AssistantForm({
           <Input id="as-steps" dir="ltr" inputMode="numeric" value={maxSteps} onChange={(e) => setMaxSteps(e.target.value)} />
         </Field>
       </div>
+      <Field id="as-cost" label={t('costLimit')} hint={t('costLimitHint')}>
+        <Input id="as-cost" dir="ltr" inputMode="decimal" value={maxCost} onChange={(e) => setMaxCost(e.target.value)} />
+      </Field>
       <fieldset className="grid gap-1">
         <legend className="text-sm font-medium">{t('tools')}</legend>
         {canUseTools ? (

@@ -87,3 +87,19 @@ media job the provider already started leaves its hold in RECONCILE; assistants 
 provider only; live-mode unavailable state not exercised in a browser.
 Integration requirements: ORION add studio routes to the isolation test's reviewed list; worker process
 needed for indexing and media.
+
+## SOL report — Wave 3 follow-up (stale jobs, assistant cost limit, Persian documents, image editing, WAV, seeded-member check)
+
+Work completed:
+- Media jobs: worker heartbeat every 30 s; QUEUED over 15 min or RUNNING silent over 3 min is shown as FAILED / WORKER_LOST and can be removed. Studio makes no billing call for it.
+- Assistants: `maxCostPerRun` (contract `positiveUsdAmountInputSchema`), checked with `gateway.estimate` before every model call; refusal ASSISTANT_COST_LIMIT (409 before output, stream error afterwards). Embedding search cost is not counted.
+- Persian: PDF lines containing RTL text are rebuilt from glyph positions (`pdf-rtl.ts`); comparison form ignores digit script, Arabic yeh/kaf and half-space (`search-text.ts`); retrieval also keeps passages holding 60% of the question's words.
+- Image editing: `POST /api/studio/media/image-edits` (multipart), source field in the Image tab.
+- WAV-only transcription stated and enforced in the UI.
+- Browser check with the seeded member@funded.demo.muxai.test on the production build, fa/en, 1440/390.
+
+Tests: test/studio 56 passed, 1 skipped; web vitest 20 passed; test/isolation 47 passed, 1 failed (route list lacks the new image-edits route, ORION); api/web typecheck, eslint on studio paths, prisma validate, next build passed.
+
+Known limitations: demo embeddings are weak on long passages (mitigated by word matching); Edge-printed PDFs carry no half-space; PDF reconstruction tested with one producer (Edge); heartbeat has no test of its own; documents indexed before this change should be re-indexed; chat.test.ts still uses fake gateway/entitlements.
+
+Schema: studio.prisma settled (adds studio_assistants.max_cost_nano_usd; CHECK in sql/01-constraints.sql).

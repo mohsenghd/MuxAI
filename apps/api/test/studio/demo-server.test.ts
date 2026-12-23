@@ -1,18 +1,35 @@
 // MANUAL TOOL, skipped in normal runs: serves the API on :4130 for browser checks of Studio,
 // with the real gateway, local demo provider and a real subscription bought with test payments.
 // Start: STUDIO_DEMO_SERVER=1 STUDIO_DEMO_PASSWORD=... WEB_ORIGIN=http://localhost:3110
+// With STUDIO_DEMO_SEED=1 it applies the demo seed instead of creating a fixture user, so the
+// seeded members can be checked; credentials go to .local/demo-credentials-sol.txt.
 // Stop it with any request to http://127.0.0.1:4131.
 import { createServer } from 'node:http';
+import path from 'node:path';
 import { Test } from '@nestjs/testing';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { describe, it } from 'vitest';
-import { loadEnv } from '@muxai/config';
+import { findRepoRoot, loadEnv } from '@muxai/config';
 import { AppModule } from '../../src/app.module.ts';
 import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
+import { runSeed } from '../../src/domains/ops/seed/run-seed.ts';
 import { IdentityProvisioningService } from '../../src/domains/identity/provisioning/identity-provisioning.service.ts';
 import { principalOf, setUpBilling } from './subscription.ts';
 
 export const DEMO_EMAIL = 'studio-fixture@example.test';
+
+async function createFixture(app: NestFastifyApplication): Promise<void> {
+  const identity = app.get(IdentityProvisioningService);
+  const user = await identity.ensureUser({
+    email: DEMO_EMAIL,
+    password: process.env.STUDIO_DEMO_PASSWORD!,
+    name: 'Studio Fixture',
+  });
+  const workspace = await identity.ensureWorkspace({ name: 'Studio fixture workspace' });
+  await identity.ensureMembership({ workspaceId: workspace.id, userId: user.id, role: 'ADMIN' });
+  const billing = await setUpBilling(app);
+  await billing.subscribe(principalOf(user.id, workspace.id), user.id, { allowancePerSeat: '20.000000000' });
+}
 
 describe.skipIf(!process.env.STUDIO_DEMO_SERVER)('studio demo server', () => {
   it(
@@ -26,16 +43,11 @@ describe.skipIf(!process.env.STUDIO_DEMO_SERVER)('studio demo server', () => {
       await configureApp(app, env, logger);
       await app.listen({ port: 4130, host: '127.0.0.1' });
 
-      const identity = app.get(IdentityProvisioningService);
-      const user = await identity.ensureUser({
-        email: DEMO_EMAIL,
-        password: process.env.STUDIO_DEMO_PASSWORD!,
-        name: 'Studio Fixture',
-      });
-      const workspace = await identity.ensureWorkspace({ name: 'Studio fixture workspace' });
-      await identity.ensureMembership({ workspaceId: workspace.id, userId: user.id, role: 'ADMIN' });
-      const billing = await setUpBilling(app);
-      await billing.subscribe(principalOf(user.id, workspace.id), user.id, { allowancePerSeat: '20.000000000' });
+      if (process.env.STUDIO_DEMO_SEED) {
+        await runSeed(app, { credentialsFile: path.join(findRepoRoot(), '.local', 'demo-credentials-sol.txt') });
+      } else {
+        await createFixture(app);
+      }
 
       await new Promise<void>((resolve) => {
         const control = createServer((_request, response) => {

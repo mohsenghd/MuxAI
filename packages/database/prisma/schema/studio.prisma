@@ -139,6 +139,8 @@ model StudioAssistant {
   tools           String[]         @default([])
   /// Model calls one answer may take.
   maxSteps        Int              @default(4) @map("max_steps")
+  /// Most one answer may cost in model calls, integer nano-USD. Null = no limit of its own.
+  maxCostNanoUsd  BigInt?          @map("max_cost_nano_usd")
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 

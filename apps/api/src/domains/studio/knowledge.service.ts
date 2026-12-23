@@ -6,10 +6,13 @@ import type { CitationDto, GatewayClient, ModelDescriptor, SessionPrincipal } fr
 import { PrismaService } from '../../common/prisma.service.ts';
 import { readableBy } from './access.ts';
 import { newRequestId } from './stream-run.ts';
+import { searchText, searchWords, wordCoverage } from './search-text.ts';
 
 const TOP_PASSAGES = 5;
 /** Below this similarity a passage is noise, not an answer. */
 const MIN_SCORE = 0.08;
+/** A passage with this share of the question's words is kept whatever its vector says. */
+const MIN_WORD_COVERAGE = 0.6;
 const MAX_SCANNED_PASSAGES = 20_000;
 const EXCERPT_CHARS = 600;
 
@@ -46,7 +49,7 @@ export class KnowledgeService {
     input: string[],
     signal?: AbortSignal,
   ): Promise<number[][]> {
-    const result = await this.gateway.embed({ model, input }, principal, {
+    const result = await this.gateway.embed({ model, input: input.map(searchText) }, principal, {
       funding: 'subscription',
       requestId: newRequestId(),
       surface: 'studio_assistant',
@@ -76,6 +79,8 @@ export class KnowledgeService {
     if ((await this.prisma.client.studioChunk.count({ where })) === 0) return [];
     const [vector] = await this.embed(principal, model.id, [query.slice(0, 4_000)], signal);
     if (!vector) return [];
+    // Vectors alone miss a short fact inside a long passage, so words are matched as well.
+    const words = searchWords(query);
     const rows = await this.prisma.client.studioChunk.findMany({
       where,
       take: MAX_SCANNED_PASSAGES,
@@ -89,10 +94,12 @@ export class KnowledgeService {
         page: row.page,
         text: row.text,
         score: cosine(vector, row.embedding),
+        coverage: wordCoverage(words, row.text),
       }))
-      .filter((r) => r.score >= MIN_SCORE)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, TOP_PASSAGES);
+      .filter((r) => r.score >= MIN_SCORE || r.coverage >= MIN_WORD_COVERAGE)
+      .sort((a, b) => b.score + b.coverage - (a.score + a.coverage))
+      .slice(0, TOP_PASSAGES)
+      .map(({ coverage: _, ...passage }) => passage);
   }
 
   /**

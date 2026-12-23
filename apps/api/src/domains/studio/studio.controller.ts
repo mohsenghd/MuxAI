@@ -6,6 +6,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   AppError,
+  imageEditSchema,
   mediaRequestSchema,
   transcriptionQuerySchema,
   type MediaRequestInput,
@@ -87,6 +88,21 @@ export class StudioController {
     @Body(new ZodPipe(mediaRequestSchema)) body: MediaRequestInput,
   ) {
     return { data: await this.media.create(asSession(principal), body) };
+  }
+
+  @Post('media/image-edits')
+  async editImage(@CurrentPrincipal() principal: Principal, @Req() request: FastifyRequest) {
+    const part = await request.file();
+    if (!part) throw AppError.badRequest('FILE_REQUIRED', 'A file is required');
+    const body = await part.toBuffer();
+    // Text fields are sent before the file, so they have arrived by now.
+    const fields = Object.fromEntries(
+      Object.entries(part.fields).flatMap(([name, field]) =>
+        field && !Array.isArray(field) && field.type === 'field' ? [[name, field.value]] : [],
+      ),
+    );
+    const edit = new ZodPipe(imageEditSchema).transform(fields);
+    return { data: await this.media.editImage(asSession(principal), edit, part.filename, body) };
   }
 
   @Post('media/transcriptions')

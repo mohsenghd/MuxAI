@@ -2,7 +2,7 @@
 // provider: everything goes through GatewayClient, and always with `funding: 'subscription'`,
 // so a member's usage can never fall through to the workspace wallet.
 import { nanoid } from 'nanoid';
-import { BillingError, formatNanoUsd, GatewayError } from '@muxai/contracts';
+import { AppError, BillingError, formatNanoUsd, GatewayError } from '@muxai/contracts';
 import type {
   CanonicalChatRequest,
   GatewayCallOptions,
@@ -65,6 +65,9 @@ export function toUsageDto(usage: NormalizedUsage): StudioUsageDto {
 }
 
 function errorEvent(error: unknown): Extract<StudioStreamEvent, { type: 'error' }> {
+  if (error instanceof AppError) {
+    return { type: 'error', code: error.code, message: error.message, details: { ...error.details } };
+  }
   if (error instanceof GatewayError || error instanceof BillingError) {
     return { type: 'error', code: error.code.toUpperCase(), message: error.message, details: { ...error.details } };
   }

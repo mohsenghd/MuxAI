@@ -2,6 +2,7 @@
 // real billing. The ingestion job is run directly (it only executes in the worker process).
 import { Test } from '@nestjs/testing';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadEnv, type Env } from '@muxai/config';
 import {
@@ -200,7 +201,84 @@ describe('knowledge base', () => {
   });
 });
 
+describe('Persian documents', () => {
+  // Stored with half-spaces (U+200C), Persian letters and Persian digits.
+  const PERSIAN = '# پروژه سیمرغ\n\nرمز ورود کتابخانه مرکزی سیمرغ ۷۳۹۵ است و کتاب‌ها هر هفته بازبینی می‌شوند.';
+
+  it('indexes a Persian Markdown file and finds it from a differently typed Persian question', async () => {
+    const owner = await member();
+    await owner.subscribe();
+    // Unrelated sections, long enough that the file is split into several passages.
+    const other = [
+      'ساعت کاری دفتر از شنبه تا چهارشنبه، هشت صبح تا چهار بعدازظهر است و پنجشنبه‌ها تعطیل است.',
+      'درخواست مرخصی باید دست‌کم سه روز پیش‌تر در سامانه منابع انسانی ثبت شود تا مدیر مستقیم آن را تأیید کند.',
+      'پارکینگ طبقه منفی دو ویژه مهمانان است و کارکنان می‌توانند خودرو خود را در طبقه منفی یک بگذارند.',
+      'غذاخوری هر روز ساعت دوازده باز می‌شود و فهرست غذای هفته بعد، هر چهارشنبه روی تابلو نصب خواهد شد.',
+      'برای دریافت رایانه همراه، فرم تحویل تجهیزات را تکمیل کنید و آن را به واحد فناوری اطلاعات بسپارید.',
+      'دوره آموزشی ایمنی و آتش‌نشانی سالی دو بار برگزار می‌شود و حضور همه همکاران در آن الزامی است.',
+      'هزینه‌های مأموریت پس از ارائه اصل فاکتورها حداکثر تا پانزده روز بعد به حساب همکار واریز می‌شود.',
+      'اتاق‌های جلسه را می‌توان از تقویم سازمانی رزرو کرد؛ رزروی که استفاده نشود پس از ده دقیقه آزاد می‌شود.',
+      'بیمه تکمیلی خانواده از نخستین ماه استخدام فعال است و مدارک درمانی باید تا دو ماه تحویل شود.',
+      'کارت ورود گم‌شده را فوری به نگهبانی گزارش دهید تا غیرفعال شود و کارت تازه برایتان صادر گردد.',
+      'درخواست خرید لوازم اداری در پایان هر ماه جمع‌بندی و یک‌جا برای تأمین‌کننده ارسال می‌شود.',
+      'خبرنامه داخلی، دستاوردهای تیم‌ها و برنامه رویدادهای فرهنگی فصل پیش رو را معرفی می‌کند.',
+      'دورکاری با هماهنگی مدیر تا دو روز در هفته ممکن است، به شرط آنکه در ساعت‌های کاری در دسترس باشید.',
+      'پیشنهادهای بهبود در صندوق مجازی ثبت می‌شوند و کمیته کیفیت هر فصل آن‌ها را بررسی می‌کند.',
+      'گلدان‌های راهرو را شرکت خدماتی آبیاری می‌کند؛ لطفاً آن‌ها را جابه‌جا نکنید.',
+    ].join('\n\n');
+    const document = await owner.index('simorgh.md', `${PERSIAN}\n\n${other}`);
+    expect(document.status).toBe('READY');
+    expect(document.chunkCount).toBeGreaterThan(1);
+    // The stored passages keep the author's characters.
+    const stored = await t.db.studioChunk.findMany({ where: { documentId: document.id }, orderBy: { position: 'asc' } });
+    expect(stored[0]!.text).toContain('۷۳۹۵');
+    expect(stored[0]!.text).toContain('کتاب‌ها');
+
+    // Arabic yeh and kaf, no half-space.
+    const { answer } = await owner.ask((await owner.assistant()).id, 'رمز ورود كتابخانه مركزي سيمرغ چيست؟');
+    expect(answer.citations[0]!.documentId).toBe(document.id);
+    expect(answer.citations[0]!.excerpt).toContain('۷۳۹۵');
+  });
+
+  it('keeps the reading order of a mixed Persian and English PDF printed by Edge', async () => {
+    const owner = await member();
+    await owner.subscribe();
+    const pdf = readFileSync(new URL('./fixtures/mixed-fa-en.pdf', import.meta.url));
+    const document = await owner.index('arash.pdf', pdf);
+    expect(document).toMatchObject({ status: 'READY' });
+    const text = (await t.db.studioChunk.findMany({ where: { documentId: document.id }, orderBy: { position: 'asc' } }))
+      .map((chunk) => chunk.text)
+      .join('\n');
+    expect(text).toContain('گزارش پروژه آرش');
+    expect(text).toContain('رمز پرتاب پروژه آرش برابر ۴۸۲۱ است و تیم عملیات از سامانه MuxAI Gateway');
+    expect(text).toContain('located in Tabriz. The review meeting');
+    // The producer leaves the half-space out of the text layer; search ignores it anyway.
+    expect(text).toContain('استفاده میکند');
+
+    const { answer } = await owner.ask((await owner.assistant()).id, 'رمز پرتاب پروژه آرش چیست؟');
+    expect(answer.citations[0]).toMatchObject({ documentId: document.id, page: 1 });
+    expect(answer.citations[0]!.excerpt).toContain('۴۸۲۱');
+  });
+});
+
 describe('assistant limits', () => {
+  it('refuses an answer that could cost more than the limit before anything is billed', async () => {
+    const owner = await member();
+    await owner.subscribe();
+    expect((await owner.call('POST', '/assistants', { name: 'x', model: 'muxai-demo-small', maxCostPerRun: '0.000000000' })).statusCode).toBe(400);
+    const tight = await owner.assistant({ tools: [], maxCostPerRun: '0.000000001' });
+    expect(tight.maxCostPerRun).toBe('0.000000001');
+    const refused = await owner.ask(tight.id, 'hello');
+    expect(refused.res.statusCode).toBe(409);
+    expect(refused.res.json<{ error: { code: string } }>().error.code).toBe('ASSISTANT_COST_LIMIT');
+    expect(await consumed(owner)).toBe(0n);
+
+    const roomy = await owner.assistant({ tools: [], maxCostPerRun: '1.000000000' });
+    const ok = await owner.ask(roomy.id, 'hello');
+    expect(ok.answer.text.length).toBeGreaterThan(0);
+    expect(await consumed(owner)).toBeGreaterThan(0n);
+  });
+
   it('stops at the step limit and charges every model call', async () => {
     const owner = await member();
     await owner.subscribe();

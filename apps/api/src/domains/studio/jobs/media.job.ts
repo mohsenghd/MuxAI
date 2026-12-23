@@ -7,6 +7,7 @@ import type {
   GatewayClient,
   JobEnvelope,
   JobRegistry,
+  MediaFile,
   StoragePort,
 } from '@muxai/contracts';
 import type { Prisma, StudioMediaJob } from '@muxai/database';
@@ -17,6 +18,7 @@ import { MEDIA_JOB, type MediaParams, type StoredMedia } from '../media.service.
 import { newRequestId } from '../stream-run.ts';
 
 const CANCEL_POLL_MS = 300;
+const HEARTBEAT_MS = 30_000;
 const EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'audio/wav': 'wav', 'audio/mpeg': 'mp3', 'video/mp4': 'mp4' };
 
 @Injectable()
@@ -57,6 +59,12 @@ export class StudioMediaJobRunner implements OnModuleInit {
         })
         .catch(() => undefined);
     }, CANCEL_POLL_MS);
+    // Tells readers this worker is alive, however long the provider takes.
+    const heartbeat = setInterval(() => {
+      db.studioMediaJob
+        .updateMany({ where: { ...where, status: 'RUNNING' }, data: { updatedAt: new Date() } })
+        .catch(() => undefined);
+    }, HEARTBEAT_MS);
     const fail = (errorCode: string) =>
       db.studioMediaJob.updateMany({ where: { ...where, status: 'RUNNING' }, data: { status: 'FAILED', errorCode } });
 
@@ -107,6 +115,7 @@ export class StudioMediaJobRunner implements OnModuleInit {
       }
     } finally {
       clearInterval(poll);
+      clearInterval(heartbeat);
     }
   }
 
@@ -115,24 +124,34 @@ export class StudioMediaJobRunner implements OnModuleInit {
     const { model, prompt, workspaceId } = job;
     switch (job.operation) {
       case 'image':
-        return { type: 'image', model, prompt, count: params.count ?? 1, ...(params.size ? { size: params.size } : {}) };
+        return {
+          type: 'image',
+          model,
+          prompt,
+          count: params.count ?? 1,
+          ...(params.size ? { size: params.size } : {}),
+          ...(job.input ? { source: await this.inputFile(workspaceId, job) } : {}),
+        };
       case 'speech':
         return { type: 'speech', model, text: prompt, ...(params.voice ? { voice: params.voice } : {}) };
       case 'video':
         return { type: 'video', model, prompt, durationSeconds: params.durationSeconds ?? 1, ...(params.size ? { size: params.size } : {}) };
-      default: {
-        const input = job.input as unknown as StoredMedia;
-        const stream = await this.storage.getForWorkspace({ workspaceId, area: 'media', objectId: input.objectId }, workspaceId);
-        const parts: Buffer[] = [];
-        for await (const part of stream) parts.push(Buffer.from(part));
+      default:
         return {
           type: 'transcription',
           model,
-          audio: { data: Buffer.concat(parts), mediaType: input.mediaType },
+          audio: await this.inputFile(workspaceId, job),
           durationSeconds: params.durationSeconds ?? 1,
           ...(params.language ? { language: params.language } : {}),
         };
-      }
     }
+  }
+
+  private async inputFile(workspaceId: string, job: StudioMediaJob): Promise<MediaFile> {
+    const input = job.input as unknown as StoredMedia;
+    const stream = await this.storage.getForWorkspace({ workspaceId, area: 'media', objectId: input.objectId }, workspaceId);
+    const parts: Buffer[] = [];
+    for await (const part of stream) parts.push(Buffer.from(part));
+    return { data: Buffer.concat(parts), mediaType: input.mediaType };
   }
 }

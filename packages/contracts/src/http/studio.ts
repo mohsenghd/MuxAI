@@ -46,7 +46,7 @@
 //   `details.billingCode`, `details.resetAt`, `details.retryAfterSeconds` where they apply).
 //   Stop: the client aborts the request; the server keeps what was generated as PARTIAL.
 import { z } from 'zod';
-import { nonNegativeMoneyStringSchema } from '../money.ts';
+import { positiveUsdAmountInputSchema } from '../money.ts';
 import type { ModelDto } from './gateway.ts';
 import type { MuxaiMode } from './common.ts';
 
@@ -88,10 +88,7 @@ export const assistantInputSchema = z.object({
   /** Model calls one answer may take. */
   maxSteps: z.number().int().min(1).max(MAX_ASSISTANT_STEPS).default(4),
   /** Most one answer may cost in model calls (USD string); null = no limit beyond the allowance. */
-  maxCostPerRun: nonNegativeMoneyStringSchema
-    .refine((v) => /[1-9]/.test(v), 'must be above zero')
-    .nullable()
-    .default(null),
+  maxCostPerRun: positiveUsdAmountInputSchema.nullable().default(null),
   visibility: visibilitySchema.default('PRIVATE'),
 });
 export type AssistantInput = z.infer<typeof assistantInputSchema>;

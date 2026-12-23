@@ -1,6 +1,6 @@
 // Custom assistants: named presets, private or shared with the workspace.
 import { Injectable } from '@nestjs/common';
-import { AppError } from '@muxai/contracts';
+import { AppError, formatNanoUsd, parseNanoUsd } from '@muxai/contracts';
 import type { AssistantDto, AssistantInput, AssistantTool, SessionPrincipal } from '@muxai/contracts';
 import type { StudioAssistant } from '@muxai/database';
 import { PrismaService } from '../../common/prisma.service.ts';
@@ -121,6 +121,7 @@ function data(input: AssistantInput) {
     maxOutputTokens: input.maxOutputTokens,
     tools: input.tools,
     maxSteps: input.maxSteps,
+    maxCostNanoUsd: input.maxCostPerRun === null ? null : parseNanoUsd(input.maxCostPerRun),
     visibility: input.visibility,
   };
 }
@@ -136,6 +137,7 @@ function toDto(row: LoadedAssistant, principal: SessionPrincipal): AssistantDto 
     maxOutputTokens: row.maxOutputTokens,
     tools: row.tools as AssistantTool[],
     maxSteps: row.maxSteps,
+    maxCostPerRun: row.maxCostNanoUsd === null ? null : formatNanoUsd(row.maxCostNanoUsd),
     visibility: row.visibility,
     documents: row.documents.map((d) => d.document),
     canManage: mayManage(principal, row),
