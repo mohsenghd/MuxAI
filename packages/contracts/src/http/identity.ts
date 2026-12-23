@@ -193,7 +193,7 @@ export const updateApiKeyRequestSchema = createApiKeyRequestSchema.partial();
 export type UpdateApiKeyRequest = z.infer<typeof updateApiKeyRequestSchema>;
 
 // ---------- Shared pieces ----------
-const emailSchema = z.string().trim().toLowerCase().email().max(254);
+export const emailSchema = z.string().trim().toLowerCase().email().max(254);
 const personNameSchema = z.string().trim().min(1).max(100);
 const workspaceNameSchema = z.string().trim().min(1).max(120);
 const oneTimeTokenSchema = z.string().min(1).max(200);

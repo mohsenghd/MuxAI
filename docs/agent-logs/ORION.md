@@ -217,3 +217,11 @@ Implemented with a test (active, revoked, expired to the millisecond, other work
 - Upgrade proof on init + wave2 + wave3 populated by the demo seed and one assistant row: 707 rows, counts and content unchanged, reconciliation 0 differences before and after, all domain SQL re-applies, no drift (upgraded and fresh).
 - `POST /api/studio/media/image-edits` listed as a member route; an image-edit job is covered by the isolation matrix.
 - `test/scaffold.test.ts test/identity test/isolation` on a migrations-built database: 20 files, 200 passed, 0 failed.
+
+## ORION report — First operator from the command line
+
+- `apps/api/src/create-operator.ts`: `node dist/create-operator.js --email <address> [--additional]`. Password from standard input only (hidden prompt asked twice, or one line from a pipe). Exit 0 created, 1 refused, 2 could not run.
+- `IdentityProvisioningService.createOperator`: under a table lock, refuses an existing email and (without `additional`) a second active operator; account and `operator.created` audit entry (SYSTEM, source `cli`) commit together. `emailSchema` is now exported from `packages/contracts/src/http/identity.ts`.
+- `test/identity/create-operator.test.ts` runs the built program, including a live production configuration and an unreachable database.
+- `test/scaffold.test.ts test/identity test/isolation` on a migrations-built database: 21 files, 213 passed, 0 failed.
+- The hidden prompt is tested with a simulated terminal, not yet by hand in a real console.

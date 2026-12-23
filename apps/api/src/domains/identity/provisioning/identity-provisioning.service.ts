@@ -1,8 +1,10 @@
-// Idempotent provisioning for the seed and for tests. No HTTP surface: callers are trusted code.
+// Provisioning for the seed, for tests and for create-operator.ts. No HTTP surface: callers are
+// trusted code. The ensure* methods are idempotent; createOperator refuses instead.
 import { Inject, Injectable } from '@nestjs/common';
-import { EVENT_BUS, type EventBus, type Locale, type WorkspaceRole } from '@muxai/contracts';
+import { AppError, EVENT_BUS, type EventBus, type Locale, type WorkspaceRole } from '@muxai/contracts';
 import type { Membership, User, Workspace } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
+import { AuditService } from '../audit/audit.service.ts';
 import { PasswordService } from '../auth/password.service.ts';
 import { fromAllowedModels } from '../model-access.ts';
 import { ResellerLinks } from '../workspaces/reseller-links.ts';
@@ -14,6 +16,15 @@ export interface EnsureUserInput {
   password: string;
   locale?: Locale;
   isPlatformOperator?: boolean;
+}
+
+export interface CreateOperatorInput {
+  /** Validated and lower case (`emailSchema`). */
+  email: string;
+  /** Validated (`newPasswordSchema`). */
+  password: string;
+  /** Allows another operator next to an active one. */
+  additional: boolean;
 }
 
 export interface EnsureWorkspaceInput {
@@ -39,6 +50,7 @@ export class IdentityProvisioningService {
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
     private readonly resellers: ResellerLinks,
+    private readonly audit: AuditService,
     @Inject(EVENT_BUS) private readonly events: EventBus,
   ) {}
 
@@ -59,6 +71,38 @@ export class IdentityProvisioningService {
       skipDuplicates: true,
     });
     return db.user.findUniqueOrThrow({ where: { email } });
+  }
+
+  /**
+   * Creates a platform operator without any membership, for a machine administrator at the command
+   * line. Never changes an existing account.
+   */
+  async createOperator({ email, password, additional }: CreateOperatorInput): Promise<{ id: string }> {
+    const passwordHash = await this.passwords.hash(password);
+    return this.prisma.client.$transaction(async (tx) => {
+      // Serializes concurrent runs, and grants or sign-ups that would change the two checks below.
+      await tx.$executeRaw`LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`;
+      if (await tx.user.findUnique({ where: { email }, select: { id: true } })) {
+        throw AppError.conflict('EMAIL_EXISTS', 'An account with this email already exists; it was not changed');
+      }
+      const active = await tx.user.count({ where: { isPlatformOperator: true, status: 'ACTIVE' } });
+      if (active > 0 && !additional) {
+        throw AppError.conflict('OPERATOR_EXISTS', 'An active operator already exists; pass --additional to add one');
+      }
+      const user = await tx.user.create({
+        data: { email, name: 'Platform operator', passwordHash, isPlatformOperator: true },
+        select: { id: true },
+      });
+      await this.audit.recordIn(tx, {
+        principal: null,
+        workspaceId: null,
+        action: 'operator.created',
+        targetType: 'user',
+        targetId: user.id,
+        metadata: { source: 'cli', additional: active > 0 },
+      });
+      return user;
+    });
   }
 
   /** Creates an ORGANIZATION workspace when `id` is new; otherwise returns the existing one. */
