@@ -1,0 +1,785 @@
+// Supply Orchestrator contracts (Phase 2). Owner: ASTRA.
+// Source: docs/planning/phase2/S04-contracts.md, with the decisions recorded in BUILD_STATE.md
+// ("Phase 2 contract decisions"). Erasable TypeScript only. Money is NanoUsd; quota amounts are
+// bigint in ports and decimal strings on the wire; IDs are opaque strings; times are ISO strings
+// unless a Date is stated.
+//
+// Supplier capacity and customer money are different resources: nothing in this file writes to
+// the customer ledger, and nothing in the billing contracts reserves supplier capacity.
+import type { NanoUsd } from './money.ts';
+import type { UnitPrices } from './billing.ts';
+import type { NormalizedUsage } from './usage.ts';
+import type { ProviderAdapter, RouteAttempt, UpstreamContext } from './gateway.ts';
+
+// ---------- 1. Vocabulary ----------
+
+export const SUPPLY_TYPES = [
+  'DIRECT_METERED',
+  'WHOLESALE_METERED',
+  'SUBSCRIPTION_CAPACITY',
+  'ENTERPRISE_CAPACITY',
+  'DEDICATED_CAPACITY',
+  'SELF_HOSTED',
+] as const;
+export type SupplyType = (typeof SUPPLY_TYPES)[number];
+
+/** For these an approved agreement and the capacity engine are mandatory. */
+export const CAPACITY_SUPPLY_TYPES = [
+  'SUBSCRIPTION_CAPACITY',
+  'ENTERPRISE_CAPACITY',
+  'DEDICATED_CAPACITY',
+] as const;
+export type CapacitySupplyType = (typeof CAPACITY_SUPPLY_TYPES)[number];
+export function isCapacitySupplyType(type: SupplyType): type is CapacitySupplyType {
+  return (CAPACITY_SUPPLY_TYPES as readonly string[]).includes(type);
+}
+
+export const AGREEMENT_STATUSES = [
+  'DRAFT',
+  'PENDING_VERIFICATION',
+  'APPROVED',
+  'EXPIRED',
+  'SUSPENDED',
+  'TERMINATED',
+] as const;
+export type AgreementStatus = (typeof AGREEMENT_STATUSES)[number];
+
+export const SUPPLY_ACCOUNT_STATES = [
+  'PENDING_SETUP',
+  'PENDING_VERIFICATION',
+  'READY',
+  'ACTIVE',
+  'LIMITED',
+  'QUOTA_EXHAUSTED',
+  'AWAITING_RESET',
+  'DEGRADED',
+  'MAINTENANCE',
+  'EXPIRING',
+  'EXPIRED',
+  'SUSPENDED',
+  'DISABLED',
+  'ARCHIVED',
+] as const;
+export type SupplyAccountState = (typeof SUPPLY_ACCOUNT_STATES)[number];
+
+/** DEGRADED is routable only when the pool's minimum health allows it. */
+export const ROUTABLE_ACCOUNT_STATES = ['ACTIVE', 'LIMITED', 'EXPIRING', 'DEGRADED'] as const;
+
+/**
+ * Programmatic credentials only. There is deliberately no password, cookie or session kind:
+ * portal logins are never stored or used.
+ */
+export const SUPPLY_CREDENTIAL_KINDS = [
+  'API_KEY',
+  'OAUTH_CLIENT',
+  'SERVICE_ACCOUNT',
+  'DOCUMENTED_TOKEN',
+] as const;
+export type SupplyCredentialKind = (typeof SUPPLY_CREDENTIAL_KINDS)[number];
+
+export const CAPACITY_SHARING_MODES = ['NONE', 'WITHIN_POOL', 'UNRESTRICTED'] as const;
+/**
+ * NONE: one customer workspace per account (the account must be dedicated to it).
+ * WITHIN_POOL: the account may serve only through pools that list their authorized workspaces.
+ * UNRESTRICTED: any workspace the agreement's customer scope permits.
+ */
+export type CapacitySharing = (typeof CAPACITY_SHARING_MODES)[number];
+
+export const QUOTA_UNITS = [
+  'REQUESTS',
+  'TOKENS_TOTAL',
+  'TOKENS_INPUT',
+  'TOKENS_OUTPUT',
+  'INFERENCE_UNITS',
+  'IMAGES',
+  'AUDIO_MS',
+  'VIDEO_MS',
+  'CREDITS',
+  'CUSTOM',
+] as const;
+export type QuotaUnit = (typeof QUOTA_UNITS)[number];
+
+export const QUOTA_WINDOW_KINDS = ['FIXED', 'ROLLING', 'CALENDAR', 'SUPPLIER_SCHEDULE'] as const;
+export type QuotaWindowKind = (typeof QUOTA_WINDOW_KINDS)[number];
+
+export const QUOTA_SCOPES = ['ACCOUNT', 'QUOTA_GROUP', 'AGREEMENT'] as const;
+export type QuotaScope = (typeof QUOTA_SCOPES)[number];
+
+export const STALE_POLICIES = ['REDUCE_WHEN_STALE', 'BLOCK_WHEN_STALE'] as const;
+export type StalePolicy = (typeof STALE_POLICIES)[number];
+
+/** Strongest first. An estimate is never displayed or exported as confirmed. */
+export const USAGE_SOURCES = [
+  'SUPPLIER_REPORTED',
+  'MANUALLY_CONFIRMED',
+  'MEASURED',
+  'ESTIMATED',
+] as const;
+export type UsageSource = (typeof USAGE_SOURCES)[number];
+
+export const USAGE_CONFIDENCE = ['CONFIRMED', 'HIGH', 'LOW'] as const;
+export type UsageConfidence = (typeof USAGE_CONFIDENCE)[number];
+
+export const CAPACITY_RESERVATION_STATES = ['HELD', 'SETTLED', 'RELEASED', 'RECONCILE'] as const;
+export type CapacityReservationState = (typeof CAPACITY_RESERVATION_STATES)[number];
+
+export const ROUTING_STRATEGIES = [
+  'ROUND_ROBIN',
+  'WEIGHTED',
+  'LEAST_UTILIZATION',
+  'LEAST_ACTIVE',
+  'LOWEST_EFFECTIVE_COST',
+  'LOWEST_LATENCY',
+  'HIGHEST_RELIABILITY',
+  'CAPACITY_AWARE',
+  'EXPIRY_AWARE',
+  'PRIORITY',
+  'DEDICATED',
+  'SMART_COMPOSITE',
+] as const;
+export type RoutingStrategy = (typeof ROUTING_STRATEGIES)[number];
+
+export const HYBRID_POLICIES = [
+  'SUBSCRIPTION_PREFERRED',
+  'API_PREFERRED',
+  'LOWEST_PREDICTED_COST',
+  'HIGHEST_RELIABILITY',
+  'DEDICATED_ONLY',
+  'BALANCED',
+] as const;
+export type HybridPolicy = (typeof HYBRID_POLICIES)[number];
+
+export const DEDICATED_MODES = [
+  'DEDICATED_ONLY',
+  'DEDICATED_WITH_SHARED_FALLBACK',
+  'SHARED_ONLY',
+] as const;
+export type DedicatedMode = (typeof DEDICATED_MODES)[number];
+
+export const SUPPLY_FAILURE_CLASSES = [
+  'TEMPORARY_UPSTREAM',
+  'QUOTA_EXHAUSTED',
+  'SUBSCRIPTION_EXPIRED',
+  'AUTHENTICATION',
+  'INVALID_CONFIGURATION',
+  'UNSUPPORTED_MODEL',
+  'POLICY_RESTRICTION',
+  'CAPACITY_UNAVAILABLE',
+  'NETWORK_TIMEOUT',
+] as const;
+export type SupplyFailureClass = (typeof SUPPLY_FAILURE_CLASSES)[number];
+
+/**
+ * After one of these on a source, no other source under the same quota group or agreement is
+ * tried for that request: failing over would route around the supplier's decision.
+ */
+export const NO_FAILOVER_WITHIN_SCOPE: readonly SupplyFailureClass[] = [
+  'POLICY_RESTRICTION',
+  'AUTHENTICATION',
+];
+
+export const COST_BASES = ['METERED', 'FIXED_CAPACITY'] as const;
+export type CostBasis = (typeof COST_BASES)[number];
+
+/** Added to the gateway's existing route rejection reasons. */
+export const SUPPLY_REJECTION_REASONS = [
+  'agreement_inactive',
+  'agreement_scope',
+  'account_state',
+  'not_dedicated_to_workspace',
+  'pool_closed',
+  'pool_workspace',
+  'data_requirements',
+  'capacity',
+  'concurrency',
+  'quota_stale',
+  'no_quota_defined',
+  'expired',
+  'enforcement_hold',
+] as const;
+export type SupplyRejectionReason = (typeof SUPPLY_REJECTION_REASONS)[number];
+
+export const SUPPLY_EXPENSE_KINDS = [
+  'PURCHASE',
+  'RENEWAL',
+  'PROCUREMENT_TAX',
+  'VERIFICATION',
+  'TRANSFER_FEE',
+  'OTHER_FEE',
+  'INCREMENTAL_USAGE',
+  'REFUND',
+  'SUPPLIER_CREDIT',
+] as const;
+export type SupplyExpenseKind = (typeof SUPPLY_EXPENSE_KINDS)[number];
+
+export const EXPENSE_RECOGNITION_METHODS = ['STRAIGHT_LINE', 'IMMEDIATE'] as const;
+export type ExpenseRecognition = (typeof EXPENSE_RECOGNITION_METHODS)[number];
+
+export const SUPPLY_SURFACES = ['api', 'studio'] as const;
+export type SupplySurface = (typeof SUPPLY_SURFACES)[number];
+
+// ---------- 2. Supply source ----------
+
+/** A capability a source may lack. Callers never assume it exists. */
+export type Supported<T> = { supported: true; value: T } | { supported: false; reason: string };
+
+/** Identifies what a request is dispatched to. */
+export interface SupplySourceRef {
+  routeId: string;
+  providerId: string;
+  /** `null` for metered provider-level supply (every Phase 1 route). */
+  accountId: string | null;
+  poolId: string | null;
+  agreementId: string | null;
+  supplyType: SupplyType;
+  costBasis: CostBasis;
+}
+
+export interface SupplyAdapterCapabilities {
+  /** The supplier documents a usage or quota report endpoint. */
+  quotaReport: boolean;
+  /** The supplier documents an account or plan endpoint (expiry, state). */
+  accountInfo: boolean;
+  /** Responses carry usage; when false every settlement is an estimate. */
+  usageInResponse: boolean;
+  /** `validateConnection` costs nothing at the supplier. When false health comes from traffic only. */
+  nonBillableHealthCheck: boolean;
+}
+
+export interface SupplierQuotaWindowReport {
+  /** The supplier's name for the window; matched to a quota definition's `supplierKey`. */
+  key: string;
+  unit: QuotaUnit;
+  /** `null` = the supplier does not state it. */
+  allowance: bigint | null;
+  consumed: bigint;
+  resetsAt: string | null;
+  /** True when the window is shared with other accounts (a quota group or the agreement). */
+  shared: boolean;
+  model?: string;
+}
+
+export interface SupplierQuotaReport {
+  source: 'supplier';
+  reportedAt: string;
+  windows: SupplierQuotaWindowReport[];
+}
+
+/** An operator's confirmation of a figure read from the supplier by hand. Audited. */
+export interface ManualQuotaReport {
+  source: 'manual';
+  definitionId: string;
+  consumed: bigint;
+  asOf: string;
+  operatorUserId: string;
+  reason: string;
+}
+
+/**
+ * The common interface of every supply source. It extends the existing adapter: `chat`, `embed`
+ * and `media` are SPEC §3's executeRequest and streamRequest. Health, availability, cost,
+ * reservation, settlement and reconciliation are platform services (ports below), not adapter
+ * methods: an adapter only talks to the supplier, through the supplier's documented
+ * programmatic interface.
+ */
+export interface SupplySourceAdapter extends ProviderAdapter {
+  capabilities(): SupplyAdapterCapabilities;
+  validateConnection(ctx: UpstreamContext): Promise<{ ok: boolean; detail?: string }>;
+  quotaSnapshot?(ctx: UpstreamContext): Promise<Supported<SupplierQuotaReport>>;
+  classifyFailure(error: unknown): SupplyFailureClass;
+}
+
+// ---------- 3. Agreements ----------
+
+export interface AgreementView {
+  id: string;
+  supplierId: string;
+  status: AgreementStatus;
+  /** Inclusive start; `null` = not set, which never routes. */
+  validFrom: string | null;
+  /** Exclusive end; `null` = open-ended. */
+  validTo: string | null;
+  apiDistributionAllowed: boolean;
+  studioUseAllowed: boolean;
+  capacitySharing: CapacitySharing;
+  /** RESTRICTED: the workspace must match a permitted segment or be listed by ID. */
+  customerScope: 'ANY' | 'RESTRICTED';
+  permittedSegments: string[];
+  permittedWorkspaceIds: string[];
+  /** Tags the workspace must all carry. */
+  dataRequirements: string[];
+  /** Approval record. A connection that works is not an approval. */
+  documentRef: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+}
+
+/** What `AgreementGate.check` needs to know about one request on one source. */
+export interface AgreementGateRequest {
+  at: Date;
+  surface: SupplySurface;
+  workspaceId: string;
+  workspaceSegment: string | null;
+  workspaceDataTags: readonly string[];
+  accountDedicatedWorkspaceId: string | null;
+  /** Authorized workspaces of the pool the source is reached through; `null` = the pool lists none. */
+  poolAuthorizedWorkspaceIds: readonly string[] | null;
+}
+
+export const AGREEMENT_CLAUSES = [
+  'status',
+  'dates',
+  'approval_record',
+  'api_distribution',
+  'studio_use',
+  'customer_scope',
+  'data_requirements',
+  'capacity_sharing',
+] as const;
+export type AgreementClause = (typeof AGREEMENT_CLAUSES)[number];
+
+/** Every refusal names the failed clause. */
+export type AgreementVerdict =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: Extract<SupplyRejectionReason, 'agreement_inactive' | 'agreement_scope' | 'data_requirements'>;
+      clause: AgreementClause;
+    };
+
+// ---------- 4. Directory port (inventory, ORION) ----------
+
+export interface SupplyWorkspaceProfile {
+  workspaceId: string;
+  /** Operator-managed. `null` = unclassified: fails any agreement that restricts by segment. */
+  segment: string | null;
+  dataTags: string[];
+  dedicatedMode: DedicatedMode;
+}
+
+export interface SupplyPoolMembershipView {
+  poolId: string;
+  poolStatus: 'ACTIVE' | 'PAUSED' | 'ARCHIVED';
+  /** `null` = not a dedicated pool. */
+  dedicatedWorkspaceId: string | null;
+  /** `null` = no explicit list (any workspace the agreements permit). */
+  authorizedWorkspaceIds: string[] | null;
+  /** A dedicated pool that lets other workspaces overflow into it (explicit configuration only). */
+  sharedOverflowAllowed: boolean;
+  /** `null` = every model the account supports. */
+  modelIds: string[] | null;
+  /** Lower number is preferred by the hybrid ordering between pools. */
+  poolPriority: number;
+  maxConcurrency: number | null;
+  /** DEGRADED sources are eligible only when true. */
+  allowDegraded: boolean;
+  weight: number;
+  memberPriority: number;
+  memberEnabled: boolean;
+}
+
+/**
+ * One account reachable for a model through one pool, with the facts routing needs. Unfiltered:
+ * the directory reports, the router decides and records the reason.
+ */
+export interface SupplySourceView {
+  providerId: string;
+  supplyType: SupplyType;
+  accountId: string;
+  accountState: SupplyAccountState;
+  routingEnabled: boolean;
+  dedicatedWorkspaceId: string | null;
+  /** End of the current paid term; `null` = no current term, which never routes. */
+  termEndsAt: string | null;
+  termId: string | null;
+  hasCredential: boolean;
+  /** `null` = every model of the provider's routes. */
+  supportedModelIds: string[] | null;
+  /** Nearest group first, then its ancestors. */
+  quotaGroupIds: string[];
+  agreement: AgreementView;
+  pool: SupplyPoolMembershipView;
+}
+
+export interface SupplySourcesResult {
+  workspace: SupplyWorkspaceProfile;
+  sources: SupplySourceView[];
+}
+
+export interface CapacityScopes {
+  accountId: string;
+  agreementId: string;
+  /** Nearest group first, then its ancestors. */
+  quotaGroupIds: string[];
+  accountMaxConcurrency: number | null;
+  /** By quota group ID. */
+  groupMaxConcurrency: Record<string, number | null>;
+  termEndsAt: string | null;
+}
+
+export interface SupplyAccountSummary {
+  id: string;
+  displayName: string;
+  supplierId: string;
+  supplierName: string;
+  agreementId: string;
+  providerId: string;
+  planId: string | null;
+  planName: string | null;
+  state: SupplyAccountState;
+  supplyType: SupplyType;
+  dedicatedWorkspaceId: string | null;
+  currentTermId: string | null;
+  termStartsAt: string | null;
+  termEndsAt: string | null;
+  poolIds: string[];
+  quotaGroupIds: string[];
+  archivedAt: string | null;
+}
+
+export interface TransitionCause {
+  kind: 'operator' | 'verification' | 'quota' | 'expiry' | 'health' | 'enforcement' | 'system';
+  /** `null` for jobs and the engine. */
+  actorUserId: string | null;
+  /** A stable code plus free text for the operator; never a secret. */
+  reason: string;
+  incidentId?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface TransitionOptions {
+  /** Compare-and-set: the transition happens only from one of these states. */
+  expectedFrom?: readonly SupplyAccountState[];
+  /** The caller's Prisma transaction client, as for AuditPort.record. */
+  transaction?: unknown;
+}
+
+export interface SupplyDirectoryPort {
+  /**
+   * Every account that could serve `modelId` through the given capacity-type providers for this
+   * workspace, one entry per pool membership. No eligibility decision is made here.
+   */
+  sourcesFor(input: {
+    providerIds: readonly string[];
+    modelId: string;
+    workspaceId: string;
+    surface: SupplySurface;
+    at: Date;
+  }): Promise<SupplySourcesResult>;
+  /** Decrypted programmatic credentials. Server-side only; never logged, returned or exported. */
+  credentialsOf(accountId: string): Promise<Record<string, string>>;
+  agreement(agreementId: string): Promise<AgreementView | null>;
+  workspaceProfile(workspaceId: string): Promise<SupplyWorkspaceProfile>;
+  /** Scope chain and concurrency limits the capacity engine applies to an account. */
+  capacityScopes(accountId: string): Promise<CapacityScopes | null>;
+  /** `accountIds` omitted = every account, archived ones included. */
+  accountSummaries(accountIds?: readonly string[]): Promise<SupplyAccountSummary[]>;
+  /**
+   * Validates the lifecycle transition, writes the account event and the audit entry. Returns
+   * `changed: false` when `expectedFrom` did not match or the account is already in `to`.
+   * Throws when the transition is not allowed by the lifecycle.
+   */
+  transition(
+    accountId: string,
+    to: SupplyAccountState,
+    cause: TransitionCause,
+    options?: TransitionOptions,
+  ): Promise<{ changed: boolean; from: SupplyAccountState }>;
+}
+
+// ---------- 5. Capacity port (quota engine, VEGA) ----------
+
+export interface CapacityEstimate {
+  requests: number;
+  inputTokens: number;
+  maxOutputTokens: number;
+  images?: number;
+  /** Milliseconds; usage seconds convert with ceil(seconds × 1000). */
+  audioMs?: number;
+  videoMs?: number;
+}
+
+/** What limited a reservation. */
+export type QuotaRef =
+  | {
+      kind: 'quota';
+      definitionId: string;
+      scope: QuotaScope;
+      scopeId: string;
+      unit: QuotaUnit;
+      windowKind: QuotaWindowKind;
+    }
+  | { kind: 'concurrency'; scope: 'ACCOUNT' | 'QUOTA_GROUP' | 'POOL'; scopeId: string; limit: number }
+  | { kind: 'hold'; holdId: string; scope: QuotaScope; scopeId: string }
+  | { kind: 'none' };
+
+export type CapacityRefusalReason = Extract<
+  SupplyRejectionReason,
+  'capacity' | 'concurrency' | 'quota_stale' | 'enforcement_hold' | 'no_quota_defined' | 'expired'
+>;
+
+export type CapacityReserveResult =
+  | { ok: true; reservationId: string; expiresAt: string }
+  | { ok: false; reason: CapacityRefusalReason; limitedBy: QuotaRef; resetsAt: string | null };
+
+export interface CapacityReserveInput {
+  source: SupplySourceRef;
+  /** The gateway request ID; with `attempt` the idempotency key of the reservation. */
+  requestId: string;
+  /** Equal to the gateway attempt sequence. */
+  attempt: number;
+  modelId: string;
+  workspaceId: string;
+  estimate: CapacityEstimate;
+  /** The route's total timeout; the engine adds its own margin to get the expiry. */
+  holdForMs: number;
+  /** Computes the answer and changes nothing (simulator, policy preview). */
+  dryRun?: boolean;
+}
+
+/** What the supplier said about its quota in an error response (S04 §6: 429 headers). */
+export interface QuotaSignal {
+  scope: 'account' | 'group';
+  resetsAt: string | null;
+  key?: string;
+}
+
+export interface CapacitySettleInput {
+  reservationId: string;
+  /** false = the request never left the gateway: everything is released. */
+  reachedProvider: boolean;
+  /**
+   * true = the supplier answered with a definitive error before any content. Then a failed
+   * attempt counts 1 request plus the input estimate. Otherwise (timeout, abort, cut stream)
+   * a failed attempt without usage counts the whole hold. Reported usage always wins.
+   */
+  definitiveError: boolean;
+  /** Supplier-reported (`source: 'provider'`) or counted by the gateway (`'estimated'`); `null` = none. */
+  usage: NormalizedUsage | null;
+  failure?: SupplyFailureClass;
+  quotaSignal?: QuotaSignal;
+}
+
+export interface CapacitySettlement {
+  state: Extract<CapacityReservationState, 'SETTLED' | 'RELEASED'>;
+  /** `null` when released. */
+  usageSource: UsageSource | null;
+  confidence: UsageConfidence | null;
+}
+
+export interface QuotaWindowView {
+  definitionId: string;
+  scope: QuotaScope;
+  scopeId: string;
+  unit: QuotaUnit;
+  windowKind: QuotaWindowKind;
+  /** `null` = every model. */
+  modelIds: string[] | null;
+  label: string | null;
+  allowance: bigint;
+  /** Allowance after the stale-safety margin. */
+  usableAllowance: bigint;
+  consumed: bigint;
+  reserved: bigint;
+  /** Never negative. */
+  available: bigint;
+  windowStart: string;
+  windowEnd: string | null;
+  nextResetAt: string | null;
+  lastSyncAt: string | null;
+  usageSource: UsageSource;
+  confidence: UsageConfidence;
+  stale: boolean;
+  /** Set by a supplier-reported exhaustion; nothing is admitted until then. */
+  exhaustedUntil: string | null;
+}
+
+export const ENFORCEMENT_HOLD_CAUSES = ['AUTHENTICATION', 'POLICY_RESTRICTION', 'OPERATOR'] as const;
+export type EnforcementHoldCause = (typeof ENFORCEMENT_HOLD_CAUSES)[number];
+
+export interface EnforcementHoldView {
+  id: string;
+  scope: QuotaScope;
+  scopeId: string;
+  cause: EnforcementHoldCause;
+  /** The account whose failure caused it; `null` for an operator hold. */
+  originAccountId: string | null;
+  incidentId: string | null;
+  placedAt: string;
+}
+
+export interface AvailabilityView {
+  accountId: string;
+  /** Whether a typical request would be admitted now, on capacity grounds alone. */
+  admits: boolean;
+  refusal: { reason: CapacityRefusalReason; limitedBy: QuotaRef; resetsAt: string | null } | null;
+  inFlight: number;
+  maxConcurrency: number | null;
+  /** Every window that applies: the account's own, its groups' and its agreement's. */
+  windows: QuotaWindowView[];
+  /** The window with the least headroom; `null` when no quota is defined. */
+  tightest: { definitionId: string; remaining: bigint; utilizationBps: number } | null;
+  /** The weakest confidence among the applicable windows. */
+  confidence: UsageConfidence;
+  holds: EnforcementHoldView[];
+}
+
+export interface CapacityInvariantDifference {
+  /** S05 §8 invariant number, 1 to 5. */
+  invariant: number;
+  subject: string;
+  expected: string;
+  actual: string;
+}
+
+export interface SupplyCapacityPort {
+  reserve(input: CapacityReserveInput): Promise<CapacityReserveResult>;
+  /**
+   * Called immediately before the adapter call of that attempt. Returns false unless the
+   * reservation is still HELD (the sweeper has not taken it): then the caller must not dispatch.
+   * A reservation never marked dispatched is released by the sweeper; a marked one becomes
+   * RECONCILE and its hold is counted as ESTIMATED consumption.
+   */
+  markDispatched(reservationId: string): Promise<boolean>;
+  /** Idempotent. A late settle of a RECONCILE reservation replaces the estimate once. */
+  settle(input: CapacitySettleInput): Promise<CapacitySettlement>;
+  /** Idempotent; only valid from HELD and only when nothing was dispatched. */
+  release(reservationId: string, reason: string): Promise<void>;
+  availability(
+    accountIds: readonly string[],
+    options?: { modelId?: string; at?: Date },
+  ): Promise<Map<string, AvailabilityView>>;
+  recordSnapshot(accountId: string, report: SupplierQuotaReport | ManualQuotaReport): Promise<void>;
+  /**
+   * Idempotent per open (scope, scopeId, cause). While a hold exists no member of the scope is
+   * eligible. A second AUTHENTICATION hold on a different account of the same quota group or
+   * agreement, while the first is unreviewed, is placed on the shared scope as well.
+   */
+  placeHold(input: {
+    scope: QuotaScope;
+    scopeId: string;
+    cause: EnforcementHoldCause;
+    originAccountId: string | null;
+    incidentId?: string;
+    detail: string;
+  }): Promise<string>;
+  /** Operator review only. Audited. */
+  liftHold(holdId: string, review: { operatorUserId: string; reason: string }): Promise<void>;
+  /** Number of HELD reservations on the account (archiving is refused while above zero). */
+  heldCount(accountId: string): Promise<number>;
+  /** S05 §8. Zero rows is the invariant. */
+  invariants(): Promise<CapacityInvariantDifference[]>;
+}
+
+// ---------- 6. Cost port (economics, TERRA) ----------
+
+export interface EffectiveUnitCosts {
+  /**
+   * Planning rate: landed term cost ÷ expected usable units, per model. Used for eligibility,
+   * ranking and live margin estimates only; never posted as an expense.
+   */
+  unitCosts: UnitPrices;
+  /** Per-usage fees the supplier really charges on top of the fixed price; usually all zero. */
+  incrementalUnitCosts: UnitPrices;
+  costRateId: string;
+}
+
+export interface TermExpenseLine {
+  kind: SupplyExpenseKind;
+  /** Decimal string in `currency`, exact (no floating point). Negative for REFUND and SUPPLIER_CREDIT. */
+  originalAmount: string;
+  /** ISO 4217 code. Nothing in the supply module names a particular currency. */
+  currency: string;
+  /** USD per one unit of `currency` when paid, decimal string; `null` only when the currency is USD. */
+  rateToUsd: string | null;
+  paidAt: string;
+  recognition: ExpenseRecognition;
+  /** Idempotency key of this line; the same key is recorded once. */
+  idempotencyKey: string;
+  reference?: string;
+  note?: string;
+}
+
+export interface RecordTermExpensesInput {
+  accountId: string;
+  agreementId: string;
+  termId: string;
+  servicePeriodStart: string;
+  servicePeriodEnd: string;
+  lines: TermExpenseLine[];
+  recordedByUserId: string;
+}
+
+export interface SupplyCostPort {
+  /** `null` = no rate: the margin guard treats the source as cost-unknown, hence ineligible. */
+  effectiveUnitCosts(accountId: string, modelId: string, at: Date): Promise<EffectiveUnitCosts | null>;
+  /**
+   * Writes the fixed expenses of a purchased or renewed term, once, inside the caller's
+   * transaction (the one that creates the term). Serving a request never calls this.
+   */
+  recordTermExpenses(
+    input: RecordTermExpensesInput,
+    options: { transaction: unknown },
+  ): Promise<{ expenseIds: string[]; landedCost: NanoUsd }>;
+  /** Total landed cost per term, from the immutable expense rows. */
+  termLandedCosts(termIds: readonly string[]): Promise<Map<string, NanoUsd>>;
+}
+
+// ---------- 7. Health and connection ports (routing, NOVA) ----------
+
+export interface AttemptOutcome {
+  requestId: string;
+  result: RouteAttempt['result'];
+  reachedProvider: boolean;
+  firstByteMs: number | null;
+  totalMs: number;
+  failureClass: SupplyFailureClass | null;
+  at: string;
+}
+
+export interface IncidentInput {
+  accountId: string | null;
+  agreementId: string | null;
+  providerId: string | null;
+  failureClass: SupplyFailureClass;
+  /** Stable code for localization, e.g. 'authentication_failed'. */
+  code: string;
+  /** For the operator; never a credential, prompt or customer content. */
+  detail: string;
+  requestId?: string;
+}
+
+export interface SupplyHealthPort {
+  report(source: SupplySourceRef, outcome: AttemptOutcome): Promise<void>;
+  /** Returns the open incident for the same account and code if one exists. */
+  openIncident(input: IncidentInput): Promise<string>;
+}
+
+/** Lets inventory verify an account and refresh its quota without knowing adapters. */
+export interface SupplyConnectionPort {
+  /** Supplier-supported, non-billable check. A success proves connectivity, not authorization. */
+  validate(accountId: string): Promise<{ ok: boolean; detail?: string; failureClass?: SupplyFailureClass }>;
+  fetchQuota(accountId: string): Promise<Supported<SupplierQuotaReport>>;
+}
+
+// ---------- 8. Credential vault (existing AES-256-GCM vault of the gateway domain, NOVA) ----------
+
+/**
+ * Seals and opens programmatic credentials. `bindingId` is authenticated with the blob, so a
+ * blob copied to another row does not open. Supply credentials bind `supply-credential:<id>`.
+ * Same token as the gateway's own vault, so there is one vault and one key set.
+ */
+export interface CredentialVaultPort {
+  seal(bindingId: string, credentials: Record<string, string>): Uint8Array<ArrayBuffer>;
+  /** Throws when the key is unknown or the blob was altered. The message carries no secret. */
+  open(bindingId: string, blob: Uint8Array): Record<string, string>;
+}
+export const CREDENTIAL_VAULT_PORT = Symbol.for('muxai.gateway.CredentialVault');
+
+// ---------- 9. DI tokens ----------
+
+export const SUPPLY_DIRECTORY_PORT = Symbol.for('muxai.SupplyDirectoryPort');
+export const SUPPLY_CAPACITY_PORT = Symbol.for('muxai.SupplyCapacityPort');
+export const SUPPLY_COST_PORT = Symbol.for('muxai.SupplyCostPort');
+export const SUPPLY_HEALTH_PORT = Symbol.for('muxai.SupplyHealthPort');
+export const SUPPLY_CONNECTION_PORT = Symbol.for('muxai.SupplyConnectionPort');

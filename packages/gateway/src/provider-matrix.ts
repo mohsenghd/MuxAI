@@ -218,4 +218,17 @@ export const PROVIDER_MATRIX: Record<ProviderKind, ProviderFacts> = {
       'The health check needs the permission aiplatform.endpoints.list, or set healthCheck to false.',
     ],
   },
+  // Added by ASTRA with contracts 0.2.0; the adapter is NOVA's (packages/gateway/src/supply).
+  synthetic_subscription: {
+    label: 'Synthetic subscription supplier (local test fixture)',
+    status: 'demo',
+    baseUrl: 'http://127.0.0.1:4500',
+    options: {},
+    sources: [],
+    checkedOn: null,
+    notes: [
+      'A local process that simulates fixed-price subscription capacity for tests and demo mode.',
+      'It is not a real supplier and is not available in live mode.',
+    ],
+  },
 };

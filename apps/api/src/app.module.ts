@@ -7,6 +7,7 @@ import { GatewayDomainModule } from './domains/gateway/gateway.module.ts';
 import { IdentityDomainModule } from './domains/identity/identity.module.ts';
 import { OpsDomainModule } from './domains/ops/ops.module.ts';
 import { StudioDomainModule } from './domains/studio/studio.module.ts';
+import { SupplyDomainModule } from './domains/supply/supply.module.ts';
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import { StudioDomainModule } from './domains/studio/studio.module.ts';
     BillingDomainModule,
     GatewayDomainModule,
     StudioDomainModule,
+    SupplyDomainModule,
     OpsDomainModule,
   ],
 })

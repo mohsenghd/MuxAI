@@ -2,6 +2,12 @@
 // A domain reads only its own tables; anything else comes through one of these.
 import type { NanoUsd } from './money.ts';
 import type { Principal, WorkspaceRole } from './principal.ts';
+import type {
+  AgreementStatus,
+  QuotaScope,
+  SupplyAccountState,
+  SupplyFailureClass,
+} from './supply.ts';
 
 // ---------- DI tokens (NestJS injection tokens) ----------
 export const BILLING_PORT = Symbol.for('muxai.BillingPort');
@@ -171,7 +177,46 @@ export type DomainEvent =
       healthy: boolean;
       occurredAt: string;
     }
-  | { type: 'provider.low_balance'; providerId: string; providerName: string; occurredAt: string };
+  | { type: 'provider.low_balance'; providerId: string; providerName: string; occurredAt: string }
+  // Supply (Phase 2). Operator-facing only: none of these is ever delivered to a customer.
+  | {
+      type: 'supply.account_state_changed';
+      accountId: string;
+      from: SupplyAccountState;
+      to: SupplyAccountState;
+      occurredAt: string;
+    }
+  | {
+      type: 'supply.quota_exhausted';
+      accountId: string;
+      definitionId: string;
+      scope: QuotaScope;
+      resetsAt: string | null;
+      occurredAt: string;
+    }
+  | { type: 'supply.expiring'; accountId: string; termId: string; daysLeft: number; expiresAt: string }
+  | { type: 'supply.expired'; accountId: string; termId: string; expiredAt: string }
+  | {
+      type: 'supply.incident_opened';
+      incidentId: string;
+      accountId: string | null;
+      failureClass: SupplyFailureClass;
+      occurredAt: string;
+    }
+  | {
+      type: 'supply.agreement_status_changed';
+      agreementId: string;
+      from: AgreementStatus;
+      to: AgreementStatus;
+      occurredAt: string;
+    }
+  | {
+      type: 'supply.margin_breach';
+      accountId: string;
+      modelId: string;
+      costRateId: string;
+      occurredAt: string;
+    };
 
 export type DomainEventType = DomainEvent['type'];
 

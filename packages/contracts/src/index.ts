@@ -22,6 +22,12 @@
 // 0.1.10 Meta.mail ('none' | 'smtp', default 'none'): the web app words link dialogs by it.
 // 0.1.11 PLAN_TOOLS / PlanTool: the vocabulary of plan `tools` (Studio features a seat may use).
 // 0.1.12 provider.low_balance / provider.health_changed carry providerName and occurredAt.
+// 0.2.0  Phase 2, Supply Orchestrator (docs/planning/phase2/S04-contracts.md): supply.ts (vocabulary,
+//        SupplySourceRef, SupplySourceAdapter, agreement gate types, SupplyDirectoryPort,
+//        SupplyCapacityPort, SupplyCostPort, SupplyHealthPort, SupplyConnectionPort and their tokens);
+//        http/supply.ts (operator DTOs, one section per owner); ProviderKind 'synthetic_subscription';
+//        RouteAttempt gains optional supplyAccountId, costBasis, planningUnitCosts, costRateId,
+//        capacityReservationId, failureClass; DomainEvent gains the supply.* events.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
@@ -30,9 +36,11 @@ export * from './billing.ts';
 export * from './gateway.ts';
 export * from './ports.ts';
 export * from './jobs.ts';
+export * from './supply.ts';
 export * from './http/common.ts';
 export * from './http/identity.ts';
 export * from './http/billing.ts';
 export * from './http/gateway.ts';
 export * from './http/studio.ts';
 export * from './http/ops.ts';
+export * from './http/supply.ts';

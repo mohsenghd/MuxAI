@@ -1,0 +1,5 @@
+// Supply Orchestrator — economics: procurement expenses (append-only), cost rates (immutable versions), revenue allocations. Owner: TERRA.
+// Every model and enum is prefixed Supply / Supplier (customer subscriptions keep Plan, Subscription,
+// SubscriptionTerm, SubscriptionSeat). No relations to other domains or other supply schema files:
+// foreign IDs are plain columns. Additive only; constraints and triggers that Prisma cannot express
+// go in apps/api/src/domains/supply/sql/. Leave the schema valid after every edit.

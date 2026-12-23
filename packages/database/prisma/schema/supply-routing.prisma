@@ -1,0 +1,5 @@
+// Supply Orchestrator — routing: pool routing policies (versioned), routing decisions, incidents, source health. Owner: NOVA.
+// Every model and enum is prefixed Supply / Supplier (customer subscriptions keep Plan, Subscription,
+// SubscriptionTerm, SubscriptionSeat). No relations to other domains or other supply schema files:
+// foreign IDs are plain columns. Additive only; constraints and triggers that Prisma cannot express
+// go in apps/api/src/domains/supply/sql/. Leave the schema valid after every edit.

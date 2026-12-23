@@ -41,7 +41,10 @@ describe('provider kinds', () => {
   it('labels every live adapter as unverified and names its sources', async () => {
     const { data } = await call<ProviderKindDto[]>('GET', '/provider-kinds');
     const of = (kind: string) => data.find((entry) => entry.kind === kind);
-    const live = PROVIDER_KINDS.filter((kind) => kind !== 'demo');
+    // Phase 2 added a second local fixture kind; every other kind is a live adapter, as before.
+    const live = PROVIDER_KINDS.filter(
+      (kind) => kind !== 'demo' && kind !== 'synthetic_subscription',
+    );
     for (const kind of live) {
       expect(of(kind)).toMatchObject({ availability: 'available', verification: 'unverified' });
       expect(of(kind)?.sources.length).toBeGreaterThan(0);
@@ -50,6 +53,13 @@ describe('provider kinds', () => {
       availability: 'demo_only',
       verification: 'not_applicable',
     });
+    expect(of('synthetic_subscription')).toMatchObject({
+      availability: 'demo_only',
+      verification: 'not_applicable',
+      defaultBaseUrl: null,
+      credentialFields: [],
+    });
+    expect(live).toHaveLength(12);
     const required = (kind: string) =>
       of(kind)
         ?.credentialFields.filter((field) => field.required)

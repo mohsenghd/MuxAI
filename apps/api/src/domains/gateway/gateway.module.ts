@@ -89,7 +89,8 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
     { provide: ROUTE_COST_PORT, useExisting: CatalogService },
     { provide: RATE_LIMIT_PORT, useExisting: RateLimitService },
   ],
-  exports: [GATEWAY_CLIENT, GATEWAY_DISPATCH, RATE_LIMIT_PORT, ROUTE_COST_PORT],
+  // CREDENTIAL_VAULT is exported for the supply inventory (contracts: CREDENTIAL_VAULT_PORT).
+  exports: [GATEWAY_CLIENT, GATEWAY_DISPATCH, RATE_LIMIT_PORT, ROUTE_COST_PORT, CREDENTIAL_VAULT],
 })
 export class GatewayDomainModule implements OnModuleInit {
   onModuleInit(): void {

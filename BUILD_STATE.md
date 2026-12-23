@@ -10,7 +10,7 @@ Phase 1 (MVP) is complete; its final state file and QA report are archived in
 - Phase 2 start: 2026-12-23T08:40:44Z (12:10 Asia/Tehran)
 - Hard deadline (start + 24h): 2026-12-24T08:40Z
 - Feature freeze (start + 20h): 2026-12-24T04:40Z
-- Elapsed at last update: H0:10 (08:50Z). Wave 0 in progress.
+- Elapsed at last update: H0:22 (09:02Z). Wave 0 done, S-G1 passed, Wave 1 launching.
 
 ## Runtime verification (Phase 2)
 
@@ -41,7 +41,7 @@ Phase 1 (MVP) is complete; its final state file and QA report are archived in
 
 | Gate | Target | Status | Evidence |
 |------|--------|--------|----------|
-| S-G1 contracts and scaffold green | H1:30 | in progress | |
+| S-G1 contracts and scaffold green | H1:30 | PASSED at H0:20 (09:01Z) | contracts 0.2.0 (`supply.ts`, `http/supply.ts`), four area modules, four schema files; typecheck, lint, prisma validate, tests (same counts as the baseline), build all green: `.local/gates/s-g1/summary.txt` |
 | S-G2 vertical slice, Tests 4 5 6 | H6 | | |
 | S-G3 Tests 1–15, Supply UI | H12 | | |
 | S-G4 H1 and H2 verified, hardening statuses | H17 | | |
@@ -50,9 +50,10 @@ Phase 1 (MVP) is complete; its final state file and QA report are archived in
 
 ## Regression baseline (Phase 1 tree, commit d07556f, tag `phase1-final`)
 
-Being recorded in Wave 0 (`.local/p2-baseline/`). Phase 1 final counts for comparison:
-contracts 6, ui 13, billing 47, gateway 216, web 43, api 729 passed + 1 skipped; Playwright 59
-passed, 3 skipped by design; `verify.ps1` 11/0/0.
+Recorded by ASTRA at 08:45–08:55Z on the untouched tree (`.local/p2-baseline/`): typecheck exit 0;
+lint exit 0; tests contracts 6, ui 13, billing 47, gateway 216, web 43, api 729 passed + 1 skipped;
+build ok; `start.ps1` + `verify.ps1` 11 passed / 0 failed / 0 skipped; Playwright 59 passed, 3
+skipped by design, 0 failed. Identical to the Phase 1 final counts. This is the floor for Test 16.
 
 ## Upgrade fixture
 
@@ -142,15 +143,18 @@ pgvector. Details in `CLAUDE.md` and `docs/history/phase1/BUILD_STATE.md`.
 
 ## Test results (latest run only; history in QA_REPORT.md and docs/SUPPLY_QA_REPORT.md)
 
-- Baseline run in progress (08:45Z–).
+- 08:55–09:01Z S-G1 gate on the scaffold: same counts as the baseline, all green.
+- Gate script: `bash .local/p2-gate.sh <label> [--push]` (use `--push` until the Phase 2 migration is cut).
 
 ## Next executable actions
 
-1. Finish the baseline (`.local/p2-baseline/summary.txt`), then `start.ps1`, `verify.ps1` and the
-   Playwright suite on `muxai_dev`; record counts above; `git tag phase1-final d07556f`.
-2. Commit the owner's Phase 2 documents and agent definitions, the archive and this file.
-3. Wire `supply.ts` into the contracts index, add the additive changes to `gateway.ts` and
-   `ports.ts`, scaffold `apps/api/src/domains/supply` (four area modules), the four schema files
-   and `http/supply.ts`; typecheck, lint, test, build; commit; gate S-G1.
-4. Launch Wave 1: ORION, VEGA, NOVA, ATLAS, TERRA (tasks per `S03` §4 plus the decisions above);
-   LUNA when the inventory DTOs exist.
+1. Wave 1 (S03 §4) is being launched: ORION (inventory, migration), VEGA (capacity engine),
+   NOVA (sources, gate, strategies, synthetic adapter), TERRA (expenses, recognition, cost rates),
+   ATLAS (synthetic supplier server, start.ps1 wiring, seed). LUNA starts when the inventory DTOs
+   exist. Record each agent ID in the table above.
+2. Review each hand-back by reading the code and re-running its suites; commit per engineer with
+   explicit `git add <paths>`.
+3. When all four schema files are stable: ORION cuts the Phase 2 migration and proves it on a
+   clone of `muxai_phase1_baseline`.
+4. Gate S-G2: run the slice script of S03 §4 by hand over HTTP on 4000/3000/4500, Tests 4, 5, 6,
+   baseline counts, both reconciliations zero.

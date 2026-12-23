@@ -52,6 +52,15 @@ export const envSchema = z
     SMTP_URL: z.string().optional(),
     /** Sender address, for example "MuxAI <no-reply@example.com>". Required for MAIL_DRIVER=smtp. */
     MAIL_FROM: z.string().optional(),
+    /**
+     * The local synthetic subscription supplier (tests and demo mode only). Loopback only. It is
+     * never started, registered or contacted when MUXAI_MODE=live.
+     */
+    SYNTHETIC_SUPPLIER_URL: z.string().url().default('http://127.0.0.1:4500'),
+    /** Token of the synthetic supplier's control plane. Never sent through MuxAI's request path. */
+    SYNTHETIC_SUPPLIER_CONTROL_TOKEN: z.string().min(16).default('synthetic-control-local-only'),
+    /** How often the supplier-capacity sweeper looks for expired holds. */
+    SUPPLY_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3600).default(60),
   })
   .superRefine((env, ctx) => {
     if (env.MAIL_DRIVER !== 'smtp') return;

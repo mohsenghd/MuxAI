@@ -4,6 +4,7 @@ import type { Principal } from './principal.ts';
 import type { NormalizedUsage } from './usage.ts';
 import type { Funding, RateLimitWindow, UnitPrices } from './billing.ts';
 import type { GatewayError } from './errors.ts';
+import type { CostBasis, SupplyFailureClass } from './supply.ts';
 
 export const PROVIDER_KINDS = [
   'demo',
@@ -19,6 +20,8 @@ export const PROVIDER_KINDS = [
   'bedrock',
   'vertex',
   'openai_compatible',
+  /** Local synthetic subscription supplier (tests and demo mode only; never registered in live mode). */
+  'synthetic_subscription',
 ] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
@@ -185,6 +188,21 @@ export interface RouteAttempt {
    */
   landedUnitCosts: UnitPrices | null;
   costVersionId: string | null;
+  // ---- Supply (Phase 2). All optional: absent means a Phase 1 metered provider-level route. ----
+  /** The supply account that served the attempt; absent or `null` for provider-level supply. */
+  supplyAccountId?: string | null;
+  /**
+   * Absent = 'METERED': supplier cost is usage × `landedUnitCosts`, as in Phase 1.
+   * 'FIXED_CAPACITY': the capacity was bought for a fixed price that is already recorded as an
+   * expense. Then `landedUnitCosts` holds only the incremental per-usage fees (usually zero), and
+   * billing stores usage × `planningUnitCosts` as the analytic `allocated_cost`, never as an expense.
+   */
+  costBasis?: CostBasis;
+  /** Planning rate snapshot of a FIXED_CAPACITY attempt; `null` or absent otherwise. */
+  planningUnitCosts?: UnitPrices | null;
+  costRateId?: string | null;
+  capacityReservationId?: string | null;
+  failureClass?: SupplyFailureClass | null;
 }
 
 export interface ModelCapabilities {
