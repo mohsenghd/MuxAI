@@ -217,6 +217,46 @@ describe('API keys', () => {
     ).toEqual({ allowedModels: [] });
   });
 
+  it('rotates in place: one new secret, the old one dead, the record and its cap kept', async () => {
+    const { apiKey, secret } = await create({ spendingLimit: '5.000000000' });
+    const rotate = () => admin.request('POST', `${KEYS}/${apiKey.id}/rotate`);
+    const rotated = (await rotate()).json<{ data: CreatedApiKeyDto }>().data;
+    expect(rotated.apiKey).toMatchObject({ id: apiKey.id, spendingLimit: '5.000000000', status: 'ACTIVE' });
+    expect(rotated.apiKey.rotatedAt).not.toBeNull();
+    expect((await bearer(secret)).statusCode).toBe(401);
+    expect((await bearer(rotated.secret)).statusCode).toBe(200);
+
+    // Of several simultaneous rotations, only secrets that were not replaced again may work.
+    const race = await Promise.all([rotate(), rotate(), rotate()]);
+    const secrets = race.filter((r) => r.statusCode === 200).map((r) => r.json<{ data: CreatedApiKeyDto }>().data.secret);
+    const statuses = await Promise.all(secrets.map(async (s) => (await bearer(s)).statusCode));
+    expect(statuses.filter((s) => s === 200)).toHaveLength(1);
+
+    await admin.request('POST', `${KEYS}/${apiKey.id}/revoke`);
+    expect((await rotate()).json().error.code).toBe('API_KEY_NOT_ACTIVE');
+  });
+
+  it('updates only the given fields, extends an expired key and refuses a revoked one', async () => {
+    const { apiKey, secret } = await create({ spendingLimit: '5.000000000', allowedModels: ['m1'] });
+    const patch = (body: object) => admin.request('PATCH', `${KEYS}/${apiKey.id}`, body);
+    const soon = new Date(t.clock.now().getTime() + 60_000).toISOString();
+    expect((await patch({ name: 'renamed', expiresAt: soon })).json().data).toMatchObject({
+      name: 'renamed',
+      expiresAt: soon,
+      spendingLimit: '5.000000000',
+      allowedModels: ['m1'],
+    });
+    t.clock.advance(61_000);
+    expect((await bearer(secret)).statusCode).toBe(401);
+    expect((await patch({ expiresAt: soon })).json().error.code).toBe('EXPIRY_IN_PAST');
+    const cleared = (await patch({ expiresAt: null, spendingLimit: null, allowedModels: null })).json().data;
+    expect(cleared).toMatchObject({ status: 'ACTIVE', expiresAt: null, spendingLimit: null, allowedModels: null });
+    expect((await bearer(secret)).statusCode).toBe(200);
+
+    await admin.request('POST', `${KEYS}/${apiKey.id}/revoke`);
+    expect((await patch({ name: 'x' })).json().error.code).toBe('API_KEY_NOT_ACTIVE');
+  });
+
   it('never writes secrets to the log', async () => {
     const { secret } = await create();
     await bearer(secret);

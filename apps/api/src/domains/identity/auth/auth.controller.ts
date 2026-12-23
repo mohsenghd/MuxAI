@@ -15,11 +15,14 @@ import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { assertTrustedOrigin } from '../../../common/security/csrf.ts';
 import { ENV } from '../../../common/tokens.ts';
 import { AuthService } from './auth.service.ts';
+import { clientInfo } from './client-info.ts';
+import { SessionCookies } from './session-cookies.ts';
 
 @Controller('api')
 export class AuthController {
   constructor(
     private readonly auth: AuthService,
+    private readonly cookies: SessionCookies,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -34,13 +37,10 @@ export class AuthController {
     assertTrustedOrigin(request, this.env.WEB_ORIGIN);
     const { token, me } = await this.auth.login(
       body,
-      { ip: request.ip, userAgent: request.headers['user-agent'] ?? null },
+      clientInfo(request),
       request.cookies[SESSION_COOKIE],
     );
-    reply.setCookie(SESSION_COOKIE, token, {
-      ...this.cookieOptions(),
-      maxAge: this.env.SESSION_ABSOLUTE_HOURS * 3600,
-    });
+    this.cookies.set(reply, token);
     return { data: me };
   }
 
@@ -52,7 +52,7 @@ export class AuthController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<ApiData<{ ok: true }>> {
     await this.auth.logout(asSession(principal));
-    reply.clearCookie(SESSION_COOKIE, this.cookieOptions());
+    this.cookies.clear(reply);
     return { data: { ok: true } };
   }
 
@@ -70,14 +70,5 @@ export class AuthController {
     @Body(new ZodPipe(switchWorkspaceRequestSchema)) body: { workspaceId: string },
   ): Promise<ApiData<MeResponse>> {
     return { data: await this.auth.switchWorkspace(asSession(principal), body.workspaceId) };
-  }
-
-  private cookieOptions() {
-    return {
-      path: '/',
-      httpOnly: true,
-      sameSite: 'lax' as const,
-      secure: this.env.WEB_ORIGIN.startsWith('https:'),
-    };
   }
 }

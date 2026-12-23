@@ -15,8 +15,8 @@ async function bootstrap(): Promise<void> {
   });
   await configureApp(app, env, logger);
   app.enableShutdownHooks();
-  // Local only: never bind to a public interface.
-  await app.listen({ port: env.API_PORT, host: '127.0.0.1' });
+  // API_HOST defaults to loopback; only a container sets another interface.
+  await app.listen({ port: env.API_PORT, host: env.API_HOST });
 }
 
 bootstrap().catch((error: unknown) => {

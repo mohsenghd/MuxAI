@@ -2,9 +2,10 @@
 // Owner: ORION (scaffolded by ASTRA). `/v1` dialect envelopes are produced by the gateway
 // domain's own filter, which must be bound on its controllers and takes precedence there.
 import { Catch, HttpException, Logger, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AppError, BillingError, GatewayError } from '@muxai/contracts';
 import { describeError, redactUrl } from '../logging/redact.ts';
+import { findErrorRenderer } from './error-renderer.registry.ts';
 
 const BILLING_STATUS: Record<string, number> = {
   INSUFFICIENT_CREDIT: 402,
@@ -28,6 +29,14 @@ export class AppExceptionFilter implements ExceptionFilter {
 
     const retryAfter = retryAfterSeconds(exception);
     if (retryAfter !== null) void reply.header('retry-after', String(retryAfter));
+
+    const render = findErrorRenderer(host.switchToHttp().getRequest<FastifyRequest>().url);
+    if (render) {
+      // The renderer decides what the client sees; unexpected faults are still logged here.
+      if (!isExpected(exception)) this.logger.error(describeError(exception));
+      render(reply, exception);
+      return;
+    }
 
     if (exception instanceof AppError) {
       void reply.status(exception.status).send({
@@ -79,4 +88,14 @@ function retryAfterSeconds(exception: unknown): number | null {
   if (!(exception instanceof AppError || exception instanceof GatewayError)) return null;
   const value = exception.details?.retryAfterSeconds;
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.ceil(value) : null;
+}
+
+function isExpected(exception: unknown): boolean {
+  return (
+    exception instanceof AppError ||
+    exception instanceof BillingError ||
+    exception instanceof GatewayError ||
+    exception instanceof HttpException ||
+    fastifyClientErrorStatus(exception) !== null
+  );
 }

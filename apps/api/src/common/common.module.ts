@@ -8,7 +8,7 @@ import { CLOCK, EVENT_BUS, JOB_REGISTRY, STORAGE_PORT } from '@muxai/contracts';
 import { PrincipalGuard } from './auth/principal.guard.ts';
 import { InProcessEventBus } from './events/in-process-event-bus.ts';
 import { AppExceptionFilter } from './http/app-exception.filter.ts';
-import { notImplementedPort } from './not-implemented.ts';
+import { jobRegistryProvider } from './jobs/index.ts';
 import { PrismaService } from './prisma.service.ts';
 import { LocalStorage } from './storage/local-storage.ts';
 import { SystemClock } from './system-clock.ts';
@@ -35,8 +35,7 @@ import { ENV, PROCESS_ROLE, REDIS, type ProcessRole } from './tokens.ts';
     { provide: APP_FILTER, useClass: AppExceptionFilter },
     { provide: STORAGE_PORT, useClass: LocalStorage },
     { provide: EVENT_BUS, useClass: InProcessEventBus },
-    // Stub until ATLAS registers the driver.
-    { provide: JOB_REGISTRY, useValue: notImplementedPort('JobRegistry') },
+    jobRegistryProvider,
   ],
   exports: [ENV, PROCESS_ROLE, REDIS, CLOCK, PrismaService, STORAGE_PORT, EVENT_BUS, JOB_REGISTRY],
 })

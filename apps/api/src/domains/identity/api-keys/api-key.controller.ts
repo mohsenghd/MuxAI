@@ -1,11 +1,13 @@
-import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post } from '@nestjs/common';
 import {
   createApiKeyRequestSchema,
+  updateApiKeyRequestSchema,
   type ApiData,
   type ApiKeyDto,
   type CreateApiKeyRequest,
   type CreatedApiKeyDto,
   type Principal,
+  type UpdateApiKeyRequest,
 } from '@muxai/contracts';
 import { asSession, CurrentPrincipal, RequireAdmin } from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
@@ -27,6 +29,21 @@ export class ApiKeyController {
     @Body(new ZodPipe(createApiKeyRequestSchema)) body: CreateApiKeyRequest,
   ): Promise<ApiData<CreatedApiKeyDto>> {
     return { data: await this.apiKeys.create(principal.workspaceId, asSession(principal), body) };
+  }
+
+  @Patch(':id')
+  async update(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Body(new ZodPipe(updateApiKeyRequestSchema)) body: UpdateApiKeyRequest,
+  ): Promise<ApiData<ApiKeyDto>> {
+    return { data: await this.apiKeys.update(principal.workspaceId, asSession(principal), id, body) };
+  }
+
+  @Post(':id/rotate')
+  @HttpCode(200)
+  async rotate(@CurrentPrincipal() principal: Principal, @Param('id') id: string): Promise<ApiData<CreatedApiKeyDto>> {
+    return { data: await this.apiKeys.rotate(principal.workspaceId, asSession(principal), id) };
   }
 
   @Post(':id/revoke')

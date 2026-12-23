@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { CSRF_HEADER, SESSION_COOKIE } from '@muxai/contracts';
-import { LOGIN_MAX_PER_EMAIL, LOGIN_MAX_PER_IP } from '../../src/domains/identity/auth/login-limiter.ts';
+import { ATTEMPT_POLICIES } from '../../src/domains/identity/auth/attempt-limiter.ts';
+import { SessionCookies } from '../../src/domains/identity/auth/session-cookies.ts';
 import {
   createUser,
   createWorkspaceWith,
@@ -14,6 +15,7 @@ import {
 } from './helpers.ts';
 
 const MINUTE = 60_000;
+const { perIp: LOGIN_MAX_PER_IP, perSubject: LOGIN_MAX_PER_EMAIL } = ATTEMPT_POLICIES.login;
 
 describe('authentication', () => {
   let t: TestApp;
@@ -47,15 +49,16 @@ describe('authentication', () => {
   });
 
   it('marks the cookie Secure when the web origin is https', async () => {
-    const { AuthController } = await import('../../src/domains/identity/auth/auth.controller.ts');
-    const controller = new AuthController({ logout: async () => undefined } as never, {
-      ...t.env,
-      WEB_ORIGIN: 'https://app.example.test',
-    });
-    let options: unknown;
-    const reply = { clearCookie: (_name: string, value: unknown) => (options = value) };
-    await controller.logout({ kind: 'session' } as never, reply as never);
-    expect(options).toMatchObject({ secure: true, httpOnly: true });
+    const cookies = new SessionCookies({ ...t.env, WEB_ORIGIN: 'https://app.example.test' });
+    const seen: unknown[] = [];
+    const reply = {
+      setCookie: (_name: string, _token: string, options: unknown) => seen.push(options),
+      clearCookie: (_name: string, options: unknown) => seen.push(options),
+    };
+    cookies.set(reply as never, 'token');
+    cookies.clear(reply as never);
+    expect(seen).toHaveLength(2);
+    for (const options of seen) expect(options).toMatchObject({ secure: true, httpOnly: true, sameSite: 'lax' });
   });
 
   it('answers a wrong password and an unknown email identically', async () => {

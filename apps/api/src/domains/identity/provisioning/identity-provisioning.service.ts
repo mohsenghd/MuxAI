@@ -1,10 +1,11 @@
 // Idempotent provisioning for the seed and for tests. No HTTP surface: callers are trusted code.
 import { Inject, Injectable } from '@nestjs/common';
-import { AppError, EVENT_BUS, type EventBus, type Locale, type WorkspaceRole } from '@muxai/contracts';
-import { Prisma, type Membership, type User, type Workspace } from '@muxai/database';
+import { EVENT_BUS, type EventBus, type Locale, type WorkspaceRole } from '@muxai/contracts';
+import type { Membership, User, Workspace } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { PasswordService } from '../auth/password.service.ts';
 import { fromAllowedModels } from '../model-access.ts';
+import { ResellerLinks } from '../workspaces/reseller-links.ts';
 
 export interface EnsureUserInput {
   email: string;
@@ -32,17 +33,12 @@ export interface EnsureMembershipInput {
 
 const WORKSPACE_ID = /^[A-Za-z0-9_-]{3,64}$/;
 
-interface LockedWorkspace {
-  id: string;
-  is_reseller: boolean;
-  reseller_workspace_id: string | null;
-}
-
 @Injectable()
 export class IdentityProvisioningService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
+    private readonly resellers: ResellerLinks,
     @Inject(EVENT_BUS) private readonly events: EventBus,
   ) {}
 
@@ -91,48 +87,11 @@ export class IdentityProvisioningService {
     });
   }
 
-  /** A reseller's customer cannot become a reseller; a reseller with customers cannot stop being one. */
   async setReseller(workspaceId: string, isReseller: boolean): Promise<void> {
-    await this.prisma.client.$transaction(async (tx) => {
-      const [workspace] = await this.lock(tx, [workspaceId]);
-      if (!workspace) throw AppError.notFound('Workspace not found');
-      if (workspace.is_reseller === isReseller) return;
-      if (isReseller && workspace.reseller_workspace_id) {
-        throw AppError.conflict('RESELLER_NESTING', 'A customer of a reseller cannot be a reseller');
-      }
-      if (!isReseller && (await tx.workspace.count({ where: { resellerWorkspaceId: workspaceId } })) > 0) {
-        throw AppError.conflict('RESELLER_HAS_CUSTOMERS', 'The reseller still has customers');
-      }
-      await tx.workspace.update({ where: { id: workspaceId }, data: { isReseller } });
-    });
+    await this.prisma.client.$transaction((tx) => this.resellers.setReseller(tx, workspaceId, isReseller));
   }
 
-  /** Links a customer to a reseller. Moving a customer between resellers is refused. */
   async linkCustomer(resellerWorkspaceId: string, customerWorkspaceId: string): Promise<void> {
-    if (resellerWorkspaceId === customerWorkspaceId) {
-      throw AppError.conflict('RESELLER_NESTING', 'A workspace cannot be its own reseller');
-    }
-    await this.prisma.client.$transaction(async (tx) => {
-      const rows = await this.lock(tx, [resellerWorkspaceId, customerWorkspaceId]);
-      const reseller = rows.find((r) => r.id === resellerWorkspaceId);
-      const customer = rows.find((r) => r.id === customerWorkspaceId);
-      if (!reseller || !customer) throw AppError.notFound('Workspace not found');
-      if (!reseller.is_reseller) throw AppError.conflict('NOT_A_RESELLER', 'The parent workspace is not a reseller');
-      if (customer.is_reseller) {
-        throw AppError.conflict('RESELLER_NESTING', 'A reseller cannot be a customer of another reseller');
-      }
-      if (customer.reseller_workspace_id === resellerWorkspaceId) return;
-      if (customer.reseller_workspace_id) {
-        throw AppError.conflict('ALREADY_LINKED', 'The workspace already belongs to another reseller');
-      }
-      await tx.workspace.update({ where: { id: customerWorkspaceId }, data: { resellerWorkspaceId } });
-    });
-  }
-
-  /** Row locks in ID order, so concurrent links cannot deadlock or race a reseller change. */
-  private lock(tx: Prisma.TransactionClient, ids: string[]): Promise<LockedWorkspace[]> {
-    return tx.$queryRaw<LockedWorkspace[]>`
-      SELECT id, is_reseller, reseller_workspace_id FROM workspaces
-      WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+    await this.prisma.client.$transaction((tx) => this.resellers.link(tx, resellerWorkspaceId, customerWorkspaceId));
   }
 }

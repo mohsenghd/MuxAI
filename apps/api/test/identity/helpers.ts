@@ -9,6 +9,7 @@ import { CLOCK, CSRF_HEADER, SESSION_COOKIE, type Clock, type MeResponse, type W
 import { AppModule } from '../../src/app.module.ts';
 import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
 import { PrismaService } from '../../src/common/prisma.service.ts';
+import { ENV } from '../../src/common/tokens.ts';
 import { IdentityProvisioningService } from '../../src/domains/identity/provisioning/identity-provisioning.service.ts';
 
 export class TestClock implements Clock {
@@ -48,6 +49,8 @@ export async function startTestApp(options: { controllers?: Type[]; env?: Partia
     },
   });
   const moduleRef = await Test.createTestingModule({ imports: [AppModule], controllers: options.controllers ?? [] })
+    .overrideProvider(ENV)
+    .useValue(env)
     .overrideProvider(CLOCK)
     .useValue(clock)
     .compile();
@@ -96,7 +99,7 @@ export class SessionClient {
     readonly me: MeResponse,
   ) {}
 
-  request(method: 'GET' | 'POST', url: string, payload?: object, headers: Record<string, string> = {}) {
+  request(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object, headers: Record<string, string> = {}) {
     return this.t.app.inject({
       method,
       url,
@@ -123,6 +126,24 @@ export async function login(t: TestApp, actor: Actor): Promise<SessionClient> {
   const cookie = res.cookies.find((c) => c.name === SESSION_COOKIE);
   if (!cookie) throw new Error('no session cookie');
   return new SessionClient(t, cookie.value, res.json<{ data: MeResponse }>().data);
+}
+
+/** Unauthenticated POST from the web origin. */
+export function publicPost(t: TestApp, url: string, payload: object, remoteAddress = randomIp()) {
+  return t.app.inject({ method: 'POST', url, remoteAddress, headers: { origin: t.env.WEB_ORIGIN }, payload });
+}
+
+/** The one-time token in the fragment of an invitation or reset link. */
+export function tokenOf(link: string): string {
+  const token = new URL(link).hash.replace('#token=', '');
+  if (!token) throw new Error('no token in link');
+  return token;
+}
+
+export async function addMember(t: TestApp, workspaceId: string, role: WorkspaceRole = 'MEMBER'): Promise<Actor> {
+  const actor = await createUser(t);
+  await t.identity.ensureMembership({ workspaceId, userId: actor.userId, role });
+  return actor;
 }
 
 /** A fresh source address per call, so suites do not share the per-IP counter. */

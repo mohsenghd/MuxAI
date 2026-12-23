@@ -47,3 +47,48 @@ Integration requirements (what others must change or call):
 - TERRA, NOVA: operator-only routes must not use `principal.workspaceId`; it can be `''`.
 - ATLAS seed: pass a stable `id` to `ensureWorkspace`; without one each call creates a workspace. `ensureUser` never changes an existing user.
 - LUNA: handle `activeWorkspaceId: null` and the error codes listed at the top of `http/identity.ts`; send credentials and `x-muxai-csrf`.
+
+## ORION report — Wave 2: identity administration, integration point 1
+
+Work completed:
+- Invitations (7 days, hashed, single use, one open per email; resend, revoke, preview, accept as new or signed-in user), development mailbox (demo only), members (role, models, suspend, reactivate, remove, last-admin rule under a workspace lock), own account (profile, sessions, password change, reset), workspace settings, API key update and in-place rotation, reseller customers, operator administration, audit views, notifications, access requests. Endpoint list and error codes: header of `packages/contracts/src/http/identity.ts`.
+- `init` migration (29 tables). `cut-migration.mjs` now refuses non-additive diffs and has `--dry-run`.
+- `main.ts` listens on `env.API_HOST`; `JOB_REGISTRY` is ATLAS's `jobRegistryProvider`; `registerErrorRenderer` in `common/http/error-renderer.registry.ts` (NOVA uses it).
+- Test B: `test/isolation/endpoint-matrix.test.ts`; a new identity route with a parameter fails it until listed there.
+
+Files modified:
+- `apps/api/src/main.ts`, `apps/api/src/common/{common.module.ts,http/**}`, `apps/api/src/domains/identity/**` (`auth/login-limiter.ts` replaced by `auth/attempt-limiter.ts`), `packages/contracts/src/http/identity.ts`, `packages/database/{prisma/schema/core.prisma,prisma/migrations/**,scripts/cut-migration.mjs}`, `apps/api/test/{identity,isolation}/**`
+
+Dependencies added: none.
+
+Tests executed (exact commands):
+- `node packages/database/scripts/test-db.mjs orion --push`
+- `DATABASE_URL=<muxai_test_orion> REDIS_KEY_PREFIX=orion: pnpm --filter @muxai/api exec vitest run test/scaffold.test.ts test/identity test/isolation`
+- `pnpm --filter @muxai/api typecheck`; `pnpm exec eslint` on the owned paths
+- `node packages/database/scripts/cut-migration.mjs wave2 --dry-run`
+- SWC build booted as API (127.0.0.1:4101) and as worker, both stopped.
+
+Actual results:
+- 10 files, 101 passed, 0 failed; typecheck and lint clean.
+- The previous run was 100/101: the renderer probe used a path under `/v1`, which NOVA's renderer now owns. The probe path was moved, the assertions are unchanged.
+- Dry run: additive only (13 tables); applies on top of `init`; domain SQL files are idempotent.
+
+Known limitations:
+- The second migration is NOT cut (waiting for ASTRA). `muxai_dev` lacks the 13 billing, gateway and studio tables until then.
+- Whoever creates an invitation sees its link and could accept it. A reseller could thus become the first admin of an empty customer; the trail shows who invited and that it was accepted. Inherent while no email is sent.
+- Live mode: self-service password reset delivers nothing; an operator issues the link.
+- Expired sessions, tokens and mailbox rows are never purged.
+- Not tested: limiters with Redis down; a real browser.
+
+Decisions to review:
+- Suspension or removal detaches the person's sessions from the workspace instead of signing them out: they may be active elsewhere. Access ends at the next request.
+- Removal revokes the member's own keys for good; suspension only blocks them.
+- Rotation keeps the key record, so a spending cap cannot be reset by rotating.
+- API keys get 401, not 404, on `/api/*`: that surface accepts sessions only.
+- Workspace audit view shows platform staff and resellers as PLATFORM, and hides metadata of other domains.
+
+Integration requirements (what others must change or call):
+- ASTRA: say when to cut migration 2. `AuditPort.record` runs outside the caller's transaction, so TERRA's audit entries survive a rollback; fixing it needs a contract change.
+- ATLAS: `worker.ts` uses the default Nest logger, without redaction; use `PinoNestLogger`.
+- TERRA, NOVA: triggers raising `restrict_violation` appear in Prisma as foreign-key errors.
+- LUNA: build against the header of `http/identity.ts`; never say that an email was sent.

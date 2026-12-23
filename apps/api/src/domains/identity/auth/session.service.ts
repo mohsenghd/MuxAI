@@ -84,19 +84,53 @@ export class SessionService {
     await this.revokeWhere(tx, { id: sessionId }, reason);
   }
 
-  /** For suspension and password change. */
-  async revokeAllForUser(tx: Prisma.TransactionClient, userId: string, reason: string): Promise<void> {
-    await this.revokeWhere(tx, { userId }, reason);
+  /** False when the user has no such live session. */
+  async revokeOwn(tx: Prisma.TransactionClient, userId: string, sessionId: string, reason: string): Promise<boolean> {
+    return (await this.revokeWhere(tx, { id: sessionId, userId }, reason)) > 0;
+  }
+
+  /** Returns how many live sessions ended. */
+  async revokeAllForUser(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    reason: string,
+    exceptSessionId?: string,
+  ): Promise<number> {
+    return this.revokeWhere(tx, { userId, ...(exceptSessionId ? { id: { not: exceptSessionId } } : {}) }, reason);
+  }
+
+  /**
+   * End the workspace context of a suspended or removed member. A session belongs to the person,
+   * who may be active elsewhere, so it stays signed in without an active workspace.
+   */
+  async detachFromWorkspace(tx: Prisma.TransactionClient, userId: string, workspaceId: string): Promise<void> {
+    await tx.session.updateMany({
+      where: { userId, activeWorkspaceId: workspaceId, revokedAt: null },
+      data: { activeWorkspaceId: null },
+    });
+  }
+
+  async listLive(userId: string): Promise<Session[]> {
+    return this.prisma.client.session.findMany({
+      where: { userId, ...this.live() },
+      orderBy: [{ lastSeenAt: 'desc' }, { id: 'desc' }],
+    });
+  }
+
+  private live() {
+    const now = this.clock.now();
+    return { revokedAt: null, idleExpiresAt: { gt: now }, absoluteExpiresAt: { gt: now } };
   }
 
   private async revokeWhere(
     tx: Prisma.TransactionClient,
     where: Prisma.SessionWhereInput,
     reason: string,
-  ): Promise<void> {
-    await tx.session.updateMany({
-      where: { ...where, revokedAt: null },
+  ): Promise<number> {
+    const { count } = await tx.session.updateMany({
+      where: { AND: [where, this.live()] },
       data: { revokedAt: this.clock.now(), revokedReason: reason },
     });
+    return count;
   }
 }

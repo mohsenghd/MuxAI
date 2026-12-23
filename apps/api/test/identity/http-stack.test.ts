@@ -1,7 +1,8 @@
-import { Controller, Get, HttpCode, Logger, Post, Req, Res } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpException, Logger, Post, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Public } from '../../src/common/auth/decorators.ts';
+import { registerErrorRenderer } from '../../src/common/http/error-renderer.registry.ts';
 import { startTestApp, type TestApp } from './helpers.ts';
 
 @Public()
@@ -24,7 +25,7 @@ class ProbeController {
     throw new Error('exploded with Bearer abcdefghijklmnop');
   }
 
-  @Post(['v1/_echo', 'api/_echo'])
+  @Post(['v1/_echo', '_dialect/echo', 'api/_echo'])
   @HttpCode(200)
   echo(): { ok: true } {
     return { ok: true };
@@ -133,5 +134,18 @@ describe('HTTP stack', () => {
     expect(missing.statusCode).toBe(404);
     expect(missing.json().error.code).toBe('NOT_FOUND');
     expect(missing.body).not.toContain('1234567890123456789');
+  });
+
+  it('lets a domain render errors for its own URL space, including malformed JSON and unknown paths', async () => {
+    registerErrorRenderer(/^\/_dialect(\/|$)/, (reply, exception) => {
+      const status = exception instanceof HttpException ? exception.getStatus() : 500;
+      void reply.status(status).send({ custom: true, status });
+    });
+    const inject = (url: string, payload: string) =>
+      t.app.inject({ method: 'POST', url, headers: { 'content-type': 'application/json' }, payload });
+    expect((await inject('/_dialect/echo', '{oops')).json()).toEqual({ custom: true, status: 400 });
+    expect((await inject('/_dialect/missing?x=/api/', '{}')).json()).toEqual({ custom: true, status: 404 });
+    expect((await inject('/api/missing?x=/_dialect', '{}')).json().error.code).toBe('NOT_FOUND');
+    expect(() => registerErrorRenderer(/x/g, () => undefined)).toThrow();
   });
 });

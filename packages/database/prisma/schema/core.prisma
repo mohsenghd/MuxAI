@@ -112,13 +112,13 @@ model Workspace {
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  reseller       Workspace?     @relation("ResellerCustomers", fields: [resellerWorkspaceId], references: [id], onDelete: Restrict)
-  customers      Workspace[]    @relation("ResellerCustomers")
-  memberships    Membership[]
-  sessions       Session[]
-  invitations    Invitation[]
-  apiKeys        ApiKey[]
-  notifications  Notification[]
+  reseller      Workspace?     @relation("ResellerCustomers", fields: [resellerWorkspaceId], references: [id], onDelete: Restrict)
+  customers     Workspace[]    @relation("ResellerCustomers")
+  memberships   Membership[]
+  sessions      Session[]
+  invitations   Invitation[]
+  apiKeys       ApiKey[]
+  notifications Notification[]
 
   @@index([resellerWorkspaceId])
   @@map("workspaces")
@@ -143,7 +143,7 @@ model Membership {
   @@map("memberships")
 }
 
-/// Single use: accepted_at or revoked_at closes it. Flows land in Wave 2.
+/// Single use: accepted_at or revoked_at closes it.
 model Invitation {
   id               String         @id @default(cuid())
   workspaceId      String         @map("workspace_id")
@@ -166,7 +166,7 @@ model Invitation {
   @@map("invitations")
 }
 
-/// Single use: used_at closes it. Flows land in Wave 2.
+/// Single use: used_at closes it.
 model PasswordResetToken {
   id        String    @id @default(cuid())
   userId    String    @map("user_id")
@@ -183,28 +183,30 @@ model PasswordResetToken {
 }
 
 model ApiKey {
-  id                 String       @id @default(cuid())
-  workspaceId        String       @map("workspace_id")
+  id                String       @id @default(cuid())
+  workspaceId       String       @map("workspace_id")
   /// Public part of `mux_<keyId>_<secret>`; the lookup key.
-  keyId              String       @unique @map("key_id")
+  keyId             String       @unique @map("key_id")
   /// HMAC-SHA-256 (hex) of the secret under API_KEY_PEPPER. The secret is never stored.
-  verifier           String
-  name               String
-  displayPrefix      String       @map("display_prefix")
+  verifier          String
+  name              String
+  displayPrefix     String       @map("display_prefix")
   /// EXPIRED is derived from expires_at when reading.
-  status             ApiKeyStatus @default(ACTIVE)
-  expiresAt          DateTime?    @map("expires_at") @db.Timestamptz(3)
-  lastUsedAt         DateTime?    @map("last_used_at") @db.Timestamptz(3)
-  revokedAt          DateTime?    @map("revoked_at") @db.Timestamptz(3)
-  createdByUserId    String?      @map("created_by_user_id")
+  status            ApiKeyStatus @default(ACTIVE)
+  expiresAt         DateTime?    @map("expires_at") @db.Timestamptz(3)
+  lastUsedAt        DateTime?    @map("last_used_at") @db.Timestamptz(3)
+  revokedAt         DateTime?    @map("revoked_at") @db.Timestamptz(3)
+  createdByUserId   String?      @map("created_by_user_id")
   /// Member the key spends for; null = workspace service key.
-  ownerUserId        String?      @map("owner_user_id")
-  modelsRestricted   Boolean      @default(false) @map("models_restricted")
-  allowedModels      String[]     @default([]) @map("allowed_models")
+  ownerUserId       String?      @map("owner_user_id")
+  modelsRestricted  Boolean      @default(false) @map("models_restricted")
+  allowedModels     String[]     @default([]) @map("allowed_models")
   /// Hard cap in nano-USD; null = none. Enforced by billing.
-  spendingLimitNano  BigInt?      @map("spending_limit_nano")
-  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  spendingLimitNano BigInt?      @map("spending_limit_nano")
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  /// Rotation replaces key_id and verifier in place, so spend counters stay with the key.
+  rotatedAt         DateTime?    @map("rotated_at") @db.Timestamptz(3)
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   createdBy User?     @relation("ApiKeyCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
@@ -253,4 +255,46 @@ model Notification {
   @@unique([workspaceId, userId, dedupeKey])
   @@index([userId, workspaceId, createdAt])
   @@map("notifications")
+}
+
+enum DevMailKind {
+  INVITATION
+  PASSWORD_RESET
+}
+
+/// Development mailbox. Written only when MUXAI_MODE=demo, because `link` holds a usable token.
+model DevMail {
+  id                String      @id @default(cuid())
+  kind              DevMailKind
+  recipient         String
+  link              String
+  /// Workspace context and user that triggered the message; null for public requests.
+  workspaceId       String?     @map("workspace_id")
+  triggeredByUserId String?     @map("triggered_by_user_id")
+  createdAt         DateTime    @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@index([workspaceId, triggeredByUserId, createdAt])
+  @@map("dev_mailbox")
+}
+
+enum AccessRequestStatus {
+  NEW
+  HANDLED
+}
+
+/// "Request access" submissions from the public site. No account is created from them.
+model AccessRequest {
+  id              String              @id @default(cuid())
+  company         String
+  name            String
+  email           String
+  message         String
+  status          AccessRequestStatus @default(NEW)
+  createdAt       DateTime            @map("created_at") @db.Timestamptz(3)
+  handledAt       DateTime?           @map("handled_at") @db.Timestamptz(3)
+  handledByUserId String?             @map("handled_by_user_id")
+
+  @@index([status, createdAt])
+  @@map("access_requests")
 }
