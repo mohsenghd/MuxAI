@@ -404,3 +404,32 @@ ui 10 passed; `next build` (separate output folder) ok; dark-mode screenshots of
 member overview at 390 px and Studio inspected: readable contrast, no overflow, wallet-only tiles now
 say so (defect 14 closed). Defect 15: digits and wording fixed; native date inputs still show the
 browser's format, with a caption in the locale's calendar (accepted limitation).
+
+### LIVE mode on an empty private database (2026-12-23 03:25–03:32Z, ≈H3:39–H3:46)
+
+By ASTRA: instance built from HEAD a55834f with `MUXAI_AGENT=live MUXAI_MODE=live` on `muxai_test_live`,
+API :4000, web :3000 (`start.ps1`; seed step printed "skipped, demo data is only created with
+MUXAI_MODE=demo"). Scripts `.local/live-e2e.mjs`, `.local/live-nocred.mjs`; browser pass in English.
+
+| Check | Result |
+|---|---|
+| `node apps/api/dist-live/create-operator.js --email …` (password on stdin) | created, exit 0; same e-mail again exit 1 "already exists; it was not changed"; second operator without `--additional` exit 1 |
+| Sign-in as that operator in the browser | lands on Payments; no demo badge; workspace screens say "No active workspace" |
+| `/api/meta` | `mode: live` |
+| Demo-only surfaces | `/api/dev/mailbox` 404; provider kind `demo` refused; `/v1/models` empty; `muxai-demo-small` → 404 `model_not_found` |
+| Admin overview on an empty system | zeros, "Activity is recorded since …" note, no invented numbers |
+| Provider destinations | `http://127.0.0.1` → "must use HTTPS"; `https://10.0.0.5`, `169.254.169.254`, `localhost` → "points to a private address" |
+| Provider without credentials (kind OpenAI, created in the browser; nothing was sent to the vendor) | status "Not configured"; enabling → 409 `PROVIDER_NOT_CONFIGURED` |
+| Customer onboarding | operator creates workspace → invitation link returned once (mail is off); accepted once, second accept 400 |
+| Manual payment 3,000,000 TOMAN at 300,000 | wallet 10.000000000; the workspace admin approving it → 403 |
+| Price below the minimum margin | refused (first attempt), accepted at 2×/2× cost |
+| Request to a priced, enabled model with no usable route (plain and streaming) | 503 `no_eligible_route`, wallet unchanged, reserved 0, no demo text |
+| Reconciliation | ok, 0 differences |
+
+Not possible here: a request served by a live route. Live mode accepts only public HTTPS upstreams, so
+a local mock cannot stand in; the same orchestrator path was exercised in demo mode against a local
+OpenAI-compatible mock (Test H failover). Consequence to state in the final report: a self-hosted
+OpenAI-compatible server on a private address cannot be connected in live mode.
+
+Defects found: (22) in live mode the "Add provider" dialog preselects "Local demo provider", which
+cannot be created there (hint says so) — queued for LUNA.
