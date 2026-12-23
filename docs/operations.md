@@ -57,12 +57,46 @@ sets aside the others, because a provider may have charged for them. Those appea
 console or releases them, giving a reason. The same page lists usage whose supplier cost is still
 unknown. So keep the worker running.
 
+## Live mode, first start
+
+Use a new, empty database: a database that has held demo data keeps it.
+
+1. In `.env` set `MUXAI_MODE=live`, and point `DATABASE_URL` at a new database name.
+2. Start: `powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1`. It applies the migrations,
+   builds, skips the demo data and starts the API, worker and web app. Without the script:
+   `pnpm services:start`, `pnpm db:migrate`, `pnpm build`, then start the three processes.
+3. Create the first operator: `pnpm operator:create --email <address>`.
+4. Sign in with it. Under **Providers**, add a provider and **Set credentials**.
+5. Under **Models & Pricing**, add a model and a route to that provider, then publish a customer
+   price. Review **Platform settings**.
+
+Run on the build machine, on a private database: migrations creating a new database, the start
+script in live mode, the command (the `node` form) and a sign-in through the API. Steps 4 and 5 were
+not run with a real provider, and the start without the script was not run as a whole. The script
+ends with a line saying demo credentials are "not generated yet"; in live mode none are created.
+
+### The operator command
+
+- `pnpm operator:create --email <address>`, or `node apps/api/dist/create-operator.js --email <address>`.
+  No `--` before the flags.
+- `--additional` is required when an active operator already exists. An existing e-mail address is
+  always refused and that account is not changed.
+- The password has at least 10 characters and is read from standard input only. On a terminal it is
+  asked twice and not shown; from a pipe or file the first line is used. A password given as an
+  argument is refused. Use the prompt for non-ASCII passwords: Windows PowerShell 5.1 can replace
+  such characters when piping.
+- Exit code 0: created. 1: refused, nothing changed. 2: could not run (configuration or database).
+- The account is named "Platform operator" until changed in the profile. An audit entry
+  `operator.created` (source `cli`) is written in the same transaction.
+- **Limitation:** the hidden prompt is tested with a simulated terminal only. It has not been tried
+  by hand in a real Windows console.
+
 ## Deployment checklist
 
 Nothing has been deployed. Before putting this in front of real users:
 
-- [ ] Create a way to bootstrap the first operator in live mode (none exists).
 - [ ] Set `MUXAI_MODE=live` and `NODE_ENV=production`; start from an empty database, never from demo data.
+- [ ] Create the first operator: `pnpm operator:create --email <address>` (see above).
 - [ ] Generate new `API_KEY_PEPPER`, `CREDENTIALS_ENCRYPTION_KEY` and database password. The API
       refuses weak or placeholder values in production.
 - [ ] Serve web and API over HTTPS behind a reverse proxy; do not expose PostgreSQL or Redis.

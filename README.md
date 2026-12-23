@@ -76,8 +76,18 @@ Move-Item .local\demo-credentials.txt .local\demo-credentials.old
 - **live**: the demo provider is absent and there is no fallback to demo answers. No demo data is
   created.
 
-**Limitation:** there is no command that creates the first operator account. Live mode on an empty
-database therefore has nobody who can sign in to the operator console.
+A live installation has no accounts at first. After `pnpm build` and with the migrations applied,
+create the first operator from the repository root:
+
+```powershell
+pnpm operator:create --email <address>
+# the same, without pnpm
+node apps/api/dist/create-operator.js --email <address>
+```
+
+Do not put `--` before the flags: pnpm 12 passes it on and the command refuses it. The password (at
+least 10 characters) is read from standard input only, never from an argument. The whole sequence
+and the rules of the command are in [docs/operations.md](docs/operations.md#live-mode-first-start).
 
 ## Using the API
 

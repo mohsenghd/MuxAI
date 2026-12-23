@@ -82,3 +82,7 @@ Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 5
 - Perf harness (tests/perf), examples (tests/examples), README (en, fa), docs, compose secrets without defaults (compose untested).
 - E2E 54/54 on a fresh private DB with the unmigrated schema diff applied (studio_assistants.max_cost_nano_usd, activity_slots): ORION must add that migration.
 - api test/ops 27/27, lint clean; perf clean at 5/20/50 clients.
+
+## ATLAS report summary — first-operator docs (2026-12-23)
+- README.md and docs/operations.md: operator:create documented, "Live mode, first start" added, stale "no command" lines removed.
+- Ran on muxai_test_atlas with dist-atlas in live mode: create (exit 0), duplicate and missing --additional (exit 1), API login 200. pnpm 12.25.1 passes "--" through, so it is documented without it.
