@@ -7,7 +7,7 @@ Concise and current. Update after every integration milestone and before context
 - Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
 - Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
 - Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
-- Elapsed at last update: ≈H4:20 (04:06Z). Hardening round committed (HEAD d57b9b8) except ORION's operator notifications + migration 5, which wait for ORION's final report on an intermittent test failure (interim: the test file's own worker re-announced a low balance on its schedule; test-only fix). All other engineers idle. Integration stack STOPPED; data services running.
+- Elapsed at last update: ≈H5:05 (04:51Z). Final acceptance in progress on a freshly reset `muxai_dev` (clean start from nothing at 04:26Z, HEAD cb3d6ce). Done and recorded in QA_REPORT: quality gate, Test L, clean start + verify 11/0/0, Playwright 59 passed, examples, C D E F G H I J by hand, failover, hostile input, SDKs, key spending limit, CSP walk, Test K browser pass. Integration stack RUNNING on 3000/4000 (built BEFORE LUNA's fix 9cd478e — rebuild needed). ATLAS is investigating a reported intermittent first-run seed failure on its own database — do NOT stop the data services until it reports.
 
 ## Runtime verification
 
@@ -29,7 +29,7 @@ Concise and current. Update after every integration milestone and before context
 
 ## Current phase
 
-Gate G4 passed at ≈H2:30. Hardening round after the feature inventories is committed except migration 5 (see Clock). `muxai_dev` is dirty and on four migrations; it must be reset (drop schemas `public` and `pgboss`) before final acceptance. Contracts at 0.1.12. Next, in order: (1) ASTRA reviews ORION's fix, runs `test/scaffold.test.ts test/identity test/isolation test/billing/alerts` several times on `muxai_test_astra`, commits ORION's paths; (2) final acceptance A–L on a reset `muxai_dev` (list under "Next executable actions"); (3) complete QA_REPORT.md (feature matrix draft in `.local/feature-matrix.md`, quality gates, performance, screenshots); (4) final report in Persian per SPEC §25.
+Final acceptance (G6) under way, far ahead of the clock. Contracts 0.1.12, five migrations. Remaining, in order: (1) ATLAS's report on the seed flake → review, run, commit; (2) Test A part 2: `node .local/snapshot.mjs` before → `scripts/stop.ps1 -Services` → `scripts/start.ps1` (rebuilds with 9cd478e) → snapshot after, compare; sign-in survives; (3) backup/restore rehearsal while stopped (copy `.data`, `storage`, `.env` inside the repo scratch, damage/restore, start, reconcile) and record that `docs/operations.md` says restore was not exercised → ATLAS updates the sentence if it works; (4) final `pnpm typecheck && pnpm lint && pnpm test && pnpm build` on HEAD; (5) final reset of `muxai_dev` + clean start so the delivered demo data is pristine (the current database holds ASTRA's test providers, keys, conversations), `verify.ps1`, full Playwright, commit fresh `docs/screenshots/acceptance`; (6) QA_REPORT: acceptance table A–L final, quality gates per module, feature status matrix from `.local/feature-matrix.md` (resolve the TO CONFIRM rows: all confirmed in the browser except backup/restore which waits for step 3), performance summary, screenshots list, defect 27 row; (7) final report in Persian per SPEC §25. Decide then whether to leave the stack running for the owner (say so in the report).
 
 ## Gates
 
@@ -46,12 +46,12 @@ Gate G4 passed at ≈H2:30. Hardening round after the feature inventories is com
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
-| ORION (opus) | acafe2ea1f59e82f5 | Final report on the intermittent failure in `test/identity/platform-notifications.test.ts` (6 consecutive combined runs) | ≈H4:05 | running; migration 5 + operator notifications uncommitted in the tree |
+| ORION (opus) | acafe2ea1f59e82f5 | none | — | idle; operator notifications + migration 5 committed 20ffff9 (flake explained: test-only, 4 + 6 green combined runs) |
 | TERRA (opus) | a2f8fd7a51f0e5163 | none | — | idle; plan tools + allowance alerts committed (3d10718) |
 | NOVA (opus) | a110756eda10c8b1a | none | — | idle; f1e78ce, 353a110, Persian demo image caption 739961c |
 | SOL (sonnet) | af0582638dc4316ae | none | — | idle; plan tools 9cf6428, image attachment per model + locked composer 5b046bd |
-| LUNA (sonnet) | a7d13c003291184d0 | none | — | idle; security headers etc. 9ca1070, tab strips eb8c3f4 |
-| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | none | — | idle; seed + e2e 63d1022, docs 645c6e9. Pending small task after migration 5 is committed: check the provider-notification paragraphs in docs/operations.md and docs/api-reference.md against the code |
+| LUNA (sonnet) | a7d13c003291184d0 | none | — | idle; signed Persian amounts fix committed 9cd478e |
+| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Reproduce and explain the intermittent first-run failure of the demo seed reported by LUNA (own database `muxai_test_atlas`, ≥12 loops) | ≈H5:00 | running; docs for operator notifications committed 004da72 |
 
 ## Architecture decisions (deviations from docs/planning only)
 
