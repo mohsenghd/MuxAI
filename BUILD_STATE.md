@@ -71,16 +71,19 @@ skipped by design, 0 failed. Identical to the Phase 1 final counts. This is the 
 
 | Name | Agent ID | Current task | Status |
 |------|----------|--------------|--------|
-| ORION (opus) | a6db7d4c2fb2ca010 | Wave 1 items 1–6 done and committed f64472e (ASTRA re-ran 83 tests). Now: contract additions (providerUsage, permittedRoutingStrategies), then Wave 2 inventory (renewals, warnings, CSV, bulk, Test 1). Migration waits for ASTRA's signal | running since 09:20Z |
+| ORION (opus, reported Opus 5.6) | a6db7d4c2fb2ca010 | Wave 1 committed f64472e. Step A + Wave 2 inventory (renewals, warnings, CSV import/export, bulk, Test 1) handed back 09:35Z — NOT yet re-run by ASTRA (tree would not boot while TERRA mid-edit), uncommitted. Now: follow-ups (landed cost on rows, provider-row lock, warning outbox, ARCHIVED pairs) then H6, H7, H4, H3 backend. Migration `phase2_supply` waits for ASTRA's signal (after Wave 2 schemas) | running since 09:36Z |
 | VEGA (opus) | a209f425a8db23d06 | Wave 1: quota engine, reservations, sweeper, Tests 4–7 | running since 09:03Z |
-| NOVA (opus) | a0ae42d4aa5358183 | Wave 1: sources, agreement gate, strategies, synthetic adapter, orchestrator | running since 09:05Z |
-| TERRA (opus, reported Opus 5.6) | a834325522ca6c3fc | Wave 1 done and committed (ASTRA re-ran billing 71, economics 32, test/billing 229). Now Wave 2: unit economics, allocation, margin protection, planning, overview, Tests 11, 12, 15 | running since 09:27Z |
-| ATLAS (sonnet) | a237a86d734fe6009 | Done: synthetic supplier cb58912, script wiring c4e5f29 (ASTRA to run at S-G2), H12 5f3885c. Now: chaos harness tests/chaos (a, b proven on short runs; c written, run later). Supply seed waits for ASTRA's signal | running since 09:20Z |
-| LUNA (sonnet) | a6c0fe1a4548b597c | Supply nav, Suppliers and agreements, Subscriptions table and forms, Pools | running since 09:20Z |
-| SOL (sonnet) | — | not started (Wave 2) | |
+| NOVA (opus, reported Opus 5.6) | a0ae42d4aa5358183 | Wave 1 accepted and committed 606d3ad (ASTRA read gate, eligibility, execution, router, orchestrator, supply-attempts; re-ran gateway 313, supply/routing 42, test/gateway 127, test/limits 22). Now Wave 2: recheck refresh, P2-2 open-request sweep, provider-row lock, twelve strategies, hybrid, policy versions, decisions, simulator, health, incidents, Tests 2, 3, 9, 10 | running since 09:35Z |
+| TERRA (opus, reported Opus 5.6) | a834325522ca6c3fc | Wave 1 committed 014cbfe. Wave 2: unit economics, allocation, margin protection, planning, overview, Tests 11, 12, 15 | running since 09:27Z |
+| ATLAS (sonnet, reported Sonnet 5.6) | a237a86d734fe6009 | Done: synthetic supplier cb58912, script wiring c4e5f29 (ASTRA to run at S-G2), H12 5f3885c, chaos harness 27ef511 (a, b, 1-minute soak PASS per ATLAS on --push tree; c only its port guard; not re-run by ASTRA yet). Waiting for ASTRA's signals: supply seed, supply variant of (a), quiet tree for (c) and 30-minute soak | idle since 09:33Z |
+| LUNA (sonnet, reported Sonnet 5.6) | a6c0fe1a4548b597c | Wave 1 UI committed 0fb2c9c (ASTRA re-ran web 49, typecheck, lint; browser seen only against LUNA's mock). Now Wave 2: renewals, bulk, CSV, quota groups, workspace profiles, then routing/simulator/incidents/overview as contracts land | running since 09:36Z |
+| SOL (sonnet) | a58759d165d7394e9 | Wave 2: usage monitoring, economics, drawer analytics tabs, routing charts | running since 09:36Z |
 
-Six engineers are running: the maximum. Models confirmed by each engineer's own report: NOVA and
-TERRA still to state theirs in their first hand-back; ATLAS reported Sonnet 5.6.
+Six engineers are running (NOVA, VEGA, TERRA, ORION, LUNA, SOL): the maximum. ATLAS is idle.
+Defect P2-2 (ATLAS chaos): a request killed in flight stays PENDING in `gateway_requests` after
+its hold is resolved — assigned to NOVA. Chaos finding: a killed request's customer hold becomes
+RECONCILE and stays until an operator decides (by design); chaos scripts release through the
+operator API before requiring zero.
 
 ## Phase 2 contract decisions (ASTRA; these settle open points in S02–S06)
 
