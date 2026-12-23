@@ -72,14 +72,14 @@ skipped by design, 0 failed. Identical to the Phase 1 final counts. This is the 
 | Name | Agent ID | Current task | Status |
 |------|----------|--------------|--------|
 | ORION (opus, reported Opus 5.6) | a6db7d4c2fb2ca010 | Wave 1 committed f64472e. Step A + Wave 2 inventory (renewals, warnings, CSV import/export, bulk, Test 1) handed back 09:35Z — NOT yet re-run by ASTRA (tree would not boot while TERRA mid-edit), uncommitted. Now: follow-ups (landed cost on rows, provider-row lock, warning outbox, ARCHIVED pairs) then H6, H7, H4, H3 backend. Migration `phase2_supply` waits for ASTRA's signal (after Wave 2 schemas) | running since 09:36Z |
-| VEGA (opus) | a209f425a8db23d06 | Wave 1: quota engine, reservations, sweeper, Tests 4–7 | running since 09:03Z |
+| VEGA (opus, reported Opus 5.6 at start) | a209f425a8db23d06 | Wave 1 accepted and committed ec151a7 (ASTRA read capacity-reservations.service.ts in full; re-ran test/supply/capacity: 126 passed). Now Wave 2: pool concurrency, QUOTA_EXHAUSTED transitions, usage route, snapshots/stale policy/manual reconciliation, crash recovery (Test 13), Tests 8, 14, then adversarial suite and H13 | running since 09:55Z |
 | NOVA (opus, reported Opus 5.6) | a0ae42d4aa5358183 | Wave 1 accepted and committed 606d3ad (ASTRA read gate, eligibility, execution, router, orchestrator, supply-attempts; re-ran gateway 313, supply/routing 42, test/gateway 127, test/limits 22). Now Wave 2: recheck refresh, P2-2 open-request sweep, provider-row lock, twelve strategies, hybrid, policy versions, decisions, simulator, health, incidents, Tests 2, 3, 9, 10 | running since 09:35Z |
 | TERRA (opus, reported Opus 5.6) | a834325522ca6c3fc | Wave 1 committed 014cbfe. Wave 2: unit economics, allocation, margin protection, planning, overview, Tests 11, 12, 15 | running since 09:27Z |
-| ATLAS (sonnet, reported Sonnet 5.6) | a237a86d734fe6009 | Done: synthetic supplier cb58912, script wiring c4e5f29 (ASTRA to run at S-G2), H12 5f3885c, chaos harness 27ef511 (a, b, 1-minute soak PASS per ATLAS on --push tree; c only its port guard; not re-run by ASTRA yet). Waiting for ASTRA's signals: supply seed, supply variant of (a), quiet tree for (c) and 30-minute soak | idle since 09:33Z |
+| ATLAS (sonnet, reported Sonnet 5.6) | a237a86d734fe6009 | Done: synthetic supplier cb58912, script wiring c4e5f29 (ASTRA to run at S-G2), H12 5f3885c, chaos harness 27ef511 (not re-run by ASTRA yet). Now: supply seed (demo only), reconcile.ts supply checks, supply job monitoring, supply variant of chaos (a), performance harness through supply routing. Scenario (c) and 30-minute soak still wait | running since 09:56Z |
 | LUNA (sonnet, reported Sonnet 5.6) | a6c0fe1a4548b597c | Wave 1 UI committed 0fb2c9c (ASTRA re-ran web 49, typecheck, lint; browser seen only against LUNA's mock). Now Wave 2: renewals, bulk, CSV, quota groups, workspace profiles, then routing/simulator/incidents/overview as contracts land | running since 09:36Z |
-| SOL (sonnet) | a58759d165d7394e9 | Wave 2: usage monitoring, economics, drawer analytics tabs, routing charts | running since 09:36Z |
+| SOL (sonnet, reported Sonnet 5.6) | a58759d165d7394e9 | Wave 2 UI committed 622ad75 (ASTRA re-ran web 63, lint; typecheck then failed only in LUNA's in-progress incidents-screen.tsx). Seen by SOL against a real API on its own DB with zero traffic; request-history table and routing charts not seen in a browser. Next: browser pass on seeded data once the seed exists | idle since 09:50Z |
 
-Six engineers are running (NOVA, VEGA, TERRA, ORION, LUNA, SOL): the maximum. ATLAS is idle.
+Six engineers are running (NOVA, VEGA, TERRA, ORION, LUNA, ATLAS): the maximum. SOL is idle.
 Defect P2-2 (ATLAS chaos): a request killed in flight stays PENDING in `gateway_requests` after
 its hold is resolved — assigned to NOVA. Chaos finding: a killed request's customer hold becomes
 RECONCILE and stays until an operator decides (by design); chaos scripts release through the
@@ -146,6 +146,19 @@ operator API before requiring zero.
   quiet tree; not applied now. Embedded PostgreSQL binaries ship no licence texts: readiness item.
 - Defect P2-1 (source file ignored by git) fixed in 64bd716; final acceptance starts from a
   `git archive` copy.
+
+- 09:55Z contracts 0.2.1 (0bd1dd8): `CapacityScopes.poolMaxConcurrency` (ORION fills, VEGA enforces
+  the limit of the reservation's pool) and `SupplyDirectoryPort.quotaGroupExists`.
+- VEGA's behaviours stricter than S05, all confirmed: holds crossing a window boundary keep limiting
+  the new window until settled; `markDispatched` is false when the reservation expired or its scope
+  got an enforcement hold; a closed attempt number cannot be reserved again; `settle` places the
+  AUTHENTICATION / POLICY_RESTRICTION hold itself (NOVA's `placeHold` is idempotent and adds the
+  incident); a second authentication failure escalates to the narrowest shared scope; exhaustion
+  without any known reset time blocks for at most one hour (a definition's window reset wins).
+- `QUOTA_EXHAUSTED` account state is moved in both directions by VEGA's engine after the admission
+  block is committed; the block is the source of truth, the state its display.
+- Hybrid ordering in Wave 1 is fixed "paid capacity first, then metered"; it becomes the routing
+  policy's decision in NOVA's Wave 2 (default unchanged).
 
 ## Deviations from the planning pack (still in force from Phase 1)
 
