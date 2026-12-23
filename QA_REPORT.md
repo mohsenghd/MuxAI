@@ -7,33 +7,44 @@ Implemented but unverified · Blocked · Deferred.
 
 ## Acceptance tests (SPEC §22)
 
-| Test | Subject | Automated evidence | ASTRA manual check | Result | Date/time |
-|------|---------|--------------------|--------------------|--------|-----------|
-| A | Startup, persistence, no duplicate credit | Playwright `startup` project 6 passed; `verify.ps1` 11/0/0 | stop.ps1 → start.ps1: row counts of all 56 tables and content hashes of the money tables identical; session survived. Data services were NOT restarted in this check (engineers were using them) | interim pass (gate G3); full restart incl. data services due at final acceptance | 2026-12-23 01:23Z |
-| B | Workspace isolation | `test/isolation` endpoint matrix + route authorization net (9 tests; 1 red on 18 unreviewed Studio routes still being built) | cross-workspace payment 404, operator wallet endpoint 403 for reseller, API key 401 on session routes | interim pass (gate G3); re-run at final acceptance | 2026-12-23 01:25Z |
-| C | Wallet funding 3,000,000 TOMAN → $10.00, double approval | `test/billing/payments` | real HTTP: credit 10.000000000 once, also under 8 parallel approvals; self-approval 403 | pass (gate G2); re-run at final acceptance | 2026-12-23 01:00Z |
-| D | Settlement 10.00 / 3.00 / 1.25 → 8.75, reservation 0 | `test/billing/settlement` | real HTTP: charged = wallet decrease, reserved 0 | pass (gate G2); re-run at final acceptance | 2026-12-23 01:00Z |
-| E | Concurrent spending 1.00 vs 2 × 0.80 | `test/billing` concurrency ×100 | 50×8 parallel: 1 ok, 399 × 402, never negative | pass (gate G2); re-run at final acceptance | 2026-12-23 01:00Z |
-| F | Subscriptions | `test/billing/subscriptions`, `test/studio` (real billing) | Studio chat over HTTP and in the browser as a seated member: allowance −31,800 nano = charged, wallet unchanged; seatless member 402 `ALLOWANCE_EXHAUSTED` | interim pass (gate G3) | 2026-12-23 01:20Z |
-| G | Reseller 100 / 30 / 4 → 70 / 26 / 96 | `test/billing/reseller` (exact vector) | transfer 1.00 twice with one idempotency key → moved once; above balance 409; non-customer 404; upward 403; customer spend leaves reseller unchanged; aggregates only | interim pass (gate G3) | 2026-12-23 01:15Z |
-| H | Gateway | `packages/gateway` + `test/gateway` (failover before first content, no failover after) | `[[demo:error]]` → 502, wallet delta 0, RELEASE; `[[demo:partial_error]]` → partial charge on estimated usage, reserved 0. Failover by hand at 01:37Z (see evidence): failure before content → second route answers, one charge; death after first content → no failover, partial charge | interim pass (gate G3 + failover check) | 2026-12-23 01:37Z |
-| I | Rate limits | `test/limits` | 5 req/1 min rule, 12 parallel over two keys → 5 ok, 7 × 429 with retry-after; `/api/limits` 5/5; revoked key 401 | interim pass (gate G3) | 2026-12-23 01:15Z |
-| J | Pricing 0.30 @ 40% → 0.50, history immutable | `packages/billing` pricing, `test/billing/pricing` | checked by hand at G2 | pass (gate G2); re-run at final acceptance | 2026-12-23 01:00Z |
-| K | Browser experience fa + en, desktop + mobile | ATLAS `tests/e2e/specs/workflows` (ATLAS's run: 46 of 54 passed; 4 invite failures open on a web defect) | ASTRA: fa desktop only so far | not run by ASTRA | |
-| L | Performance 5 / 20 / 50 clients, 30+ workspaces | | | not run | |
+| Test | Subject | Automated evidence | ASTRA's own check at final acceptance | Result | Date/time (UTC) |
+|------|---------|--------------------|---------------------------------------|--------|-----------------|
+| A | Startup, persistence, no duplicate credit | Playwright `startup` project; `verify.ps1` 11 passed / 0 failed | Start from nothing (no `.env`, empty database): five migrations, seed, all processes ready. Full stop including PostgreSQL and the Redis-compatible server, then start: row counts of all tables and content hashes of the money tables identical, seed "run 0, already present 55", a session opened before the stop still valid | **Pass** | 2026-12-23 04:26, 04:58–05:00 |
+| B | Workspace isolation | `test/isolation` (endpoint matrix, route authorization net, shared resources, headers) inside the api suite | Cross-workspace and cross-member reads 404 / 403 (`.local/adversarial.mjs`, `.local/g3-manual.mjs`); member cannot read the wallet; workspace admin and reseller refused on operator endpoints | **Pass** | 04:30 |
+| C | Wallet funding 3,000,000 TOMAN → 10.00 USD, double approval | `test/billing/payments` | 8 parallel approvals → credited 10,000,000,000 nano-USD once, one PAYMENT transaction; also through the browser in Playwright `top-up` ×4 | **Pass** | 04:29 |
+| D | Settlement, reservation back to 0 | `packages/billing`, `test/billing/settlement` (exact SPEC vector 10.00 / 3.00 / 1.25 → 8.75) | Real request: RESERVE, SETTLE, charged = wallet decrease, reserved 0 | **Pass** | 04:29 |
+| E | Concurrent spending | `test/billing` concurrency (exact SPEC vector 1.00 vs 2 × 0.80) | 50 × 8 parallel requests on a nearly empty wallet: 1 accepted, 399 × 402, never negative, reserved 0 | **Pass** | 04:29 |
+| F | Subscriptions | `test/billing/subscriptions`, `test/studio` | Studio chat as a seated member: allowance consumed = charged, wallet unchanged; member without a seat 402; plan tools enforced (locked tabs in the browser) | **Pass** | 04:30, 04:45 |
+| G | Reseller 100 / 30 / 4 → 70 / 26 / 96 | `test/billing/reseller` (exact vector) | Idempotent transfer, over-balance 409, foreign 404, upward 403, customer spend leaves the reseller unchanged, aggregates only; parallel whole-balance transfers conserve money | **Pass** | 04:30 |
+| H | Gateway | `packages/gateway` 216, `test/gateway` | Error before content → 502, no charge; error after content → partial charge; failover with two mock upstreams; official OpenAI, Anthropic and Google SDKs; five API examples | **Pass** (demo provider and local mocks only — no real provider) | 04:29–04:31 |
+| I | Rate limits | `test/limits` | 5 per minute, 12 parallel over two keys → 5 × 200, 7 × 429 with `retry-after`; key spending limit refused at the 31st request | **Pass** | 04:30–04:31 |
+| J | Pricing 0.30 @ 40 % → 0.50, history immutable | `packages/billing` pricing, `test/billing/pricing` | New price version charges new requests; the old usage record keeps its version and amount; price below the minimum margin refused (live-mode check 03:25) | **Pass** | 04:29 |
+| K | Browser experience fa + en, desktop + mobile | Playwright 59 passed, 3 skipped (by design), 0 failed | 228 page loads over four roles, two languages, two widths (+ dark) with automatic checks; Studio controls operated one by one; CSP walk 18 of 18; one defect found and fixed (27) | **Pass** | 04:27–04:48, 05:06 |
+| L | Performance 5 / 20 / 50 clients, 30 workspaces | `tests/perf/run.mjs` | 0 errors at every level, every request settled, nothing left reserved, reconciliation 0 differences; throughput flat at ≈ 79 gateway requests/s on one API process | **Pass** (correctness under load; not a capacity figure) | 04:24 |
+
+Every "Pass" above is on this Windows machine with the local demo provider. None involves a real AI
+provider, a real mail server, Docker or a reverse proxy.
 
 ## Quality gates per module
 
-| Module | Typecheck | Lint | Unit | Integration (real PostgreSQL) | Build | E2E |
+Final run by ASTRA on HEAD 8e5efc7 (2026-12-23 05:08–05:15Z): `pnpm typecheck` exit 0 (10 packages),
+`pnpm lint` exit 0 (`eslint . --max-warnings=0`), `pnpm test` exit 0 on a fresh five-migration
+database, `pnpm build` exit 0; then Playwright on a freshly seeded stack built from the same tree.
+
+| Module | Typecheck | Lint | Unit | Integration (real PostgreSQL + Redis-compatible server) | Build | E2E |
 |--------|-----------|------|------|-------------------------------|-------|-----|
-| packages/contracts | | | | | | |
-| packages/billing | | | | | | |
-| packages/gateway | | | | | | |
-| packages/database | | | | | | |
-| packages/ui | | | | | | |
-| apps/api | | | | | | |
-| apps/worker | | | | | | |
-| apps/web | | | | | | |
+| packages/contracts | pass | pass | 6 passed | — | source package, no build | — |
+| packages/config | pass | pass | covered by api tests (`production-config`, `loadEnv`) | — | source package | — |
+| packages/billing | pass | pass | 47 passed (incl. the SPEC money vectors) | — | source package | — |
+| packages/gateway | pass | pass | 216 passed (adapters against local mocks and documented payloads) | — | source package | — |
+| packages/database | pass | pass | — | `prisma validate` valid; five migrations applied to fresh databases in every run | client generated | — |
+| packages/ui | pass | pass | 13 passed | — | source package | via web |
+| apps/api | pass | pass | — | 729 passed, 1 skipped (68 files, 1 skipped file: a developer aid); in-process Nest app on real PostgreSQL 18 and Garnet | SWC, 208 files | via web |
+| worker (`apps/api/src/worker.ts`) | pass (same package) | pass | — | job handlers run in api tests with role `worker` | same build | ready in every `start.ps1`; purge, sweep, health and mail jobs exercised |
+| apps/web | pass | pass | 43 passed | 18-step CSP walk against the real API | `next build` | Playwright 59 passed, 3 skipped by design, 0 failed |
+| tests/e2e, tests/perf, scripts | pass | pass | — | — | — | `start.ps1`, `stop.ps1`, `verify.ps1` (11 / 0 / 0) on PowerShell 5.1 |
+
+Not run anywhere: `compose.yaml`, the CI workflow, PowerShell 7, the BullMQ job driver.
 
 ## Critical code paths reviewed directly by ASTRA
 
@@ -82,12 +93,206 @@ Defects found during the build, by whoever found them. "Regression run" names th
 | 22 | ASTRA (live-mode check) | In live mode the "Add provider" dialog preselected "Local demo provider", which cannot be created there | Kind list was the same in both modes | LUNA | yes (code read; LUNA checked it in a browser with the mode rewritten) | 9ca1070; web 42 passed |
 | 23 | ASTRA (review) | With SOL's first plan-tools change, another workspace's Studio resource answered 402 instead of 404, and members without a seat could not list or delete their own data: 4 isolation tests red | Plan check ran before the resource lookup | SOL (rule set by ASTRA: lookup first; own data never needs a seat) | yes | `test/isolation test/studio` 120 passed |
 | 24 | ASTRA (screenshots) | Tab strips showed a horizontal scrollbar under the tabs | Active-tab underline drawn with a negative margin inside a scrolling list | LUNA | yes | eb8c3f4; web 43, ui 10 passed |
-| 25 | ORION | Operators (seed and `operator:create`) have no workspace, so they could not receive provider warnings | `notifications.workspace_id` was NOT NULL | ORION (migration 5, exception to the schema freeze) | see "Operator notifications" evidence | see there |
-| 26 | ASTRA | `platform-notifications.test.ts` failed once in three combined runs ("never shows a platform row to somebody who is not, or no longer, an operator") | see "Operator notifications" evidence | ORION | see there | see there |
+| 25 | ORION | Operators (seed and `operator:create`) have no workspace, so they could not receive provider warnings | `notifications.workspace_id` was NOT NULL | ORION (migration 5, exception to the schema freeze) | yes (SQL read line by line) | combined run 258 passed ×4; low-balance notification seen in the browser by an operator without a workspace |
+| 26 | ASTRA | `platform-notifications.test.ts` failed once in three combined runs ("never shows a platform row to somebody who is not, or no longer, an operator") | Test defect: the file's own worker re-announced a low balance on its schedule and wrote a row for an operator created by a later test | ORION (test file only, no assertion weakened) | yes | combined run 258 passed, four times in a row (ASTRA), six (ORION) |
+| 27 | ASTRA (screenshots, final acceptance) | In Persian a negative or signed amount showed "دلار" on the wrong side of the number (operator overview gross profit; 32 of 48 amounts on `/fa/billing`) | `Intl` starts a signed fa-IR number with U+200E, which turned the amount left-to-right | LUNA (`packages/ui/src/lib/format.ts`) | yes | ui 13, web 43 passed; measured in the rebuilt app: 101 signed amounts, 0 wrong (9cd478e) |
+| 28 | LUNA (report), not reproduced | Demo seed exited 1 on the first run against a fresh database, twice, while the machine was under load; error not captured | Unknown. 83 runs by ATLAS under seven conditions passed. Suspected, unproven: Prisma's default 2 s wait for a connection | ATLAS (seed output now kept in `.data/logs/seed.log`), ORION (client-wide transaction limits 10 s / 15 s) | yes | see "Final acceptance, part 2" |
 
 ## Feature status matrix
 
-ASTRA fills one row per SPEC feature with one status from the vocabulary above.
+Vocabulary (SPEC §25): **Verified locally** = automated tests pass and ASTRA exercised it on the running local stack
+(demo provider or local mock); **Verified with live integration** = run against a real external service (none in this
+build); **Implemented but unverified** = code and tests against mocks or fixtures exist, but the real thing was never
+exercised; **Blocked** = could not be built or run on this machine; **Deferred** = not built.
+"Partial" notes say what is missing. Sources: engineers' inventories (agent logs, 2026-12-23 ≈03:25–03:40Z), checked by
+ASTRA's own runs recorded under "Gate evidence", last at final acceptance (04:19–05:20Z).
+
+### Platform, authentication and workspaces (SPEC §5, §7)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Landing page, sign in, request access | Verified locally | Request access stores a request for the operator; it creates no account |
+| Email + password sign-in, logout, sessions, session revocation | Verified locally | argon2id; 24 h idle / 14 days absolute |
+| Password reset | Verified locally | Without mail the link is issued by an operator (or the demo mailbox in demo mode) |
+| Invitations, single-use expiring links (7 days) | Verified locally | Concurrent acceptance creates one membership |
+| Outgoing mail (SMTP) for invitations and resets | Implemented but unverified | Verified against a local SMTP sink only; no real mail server, STARTTLS or smtps |
+| Workspace switching, member suspension and removal, profile settings | Verified locally | E-mail address cannot be changed |
+| Roles: operator, workspace admin, member; reseller capability | Verified locally | One reseller level |
+| Model restrictions per workspace, member and key | Verified locally | |
+| Workspace isolation (queries, caches, files, downloads, exports) | Verified locally | Endpoint matrix + route net + ASTRA's cross-workspace attempts |
+| Workspace isolation in background jobs | Implemented but unverified | Jobs filter by workspace; no test runs a job with a mismatched workspace |
+| Create first operator in live mode (`operator:create`) | Verified locally | Hidden password prompt tested with a simulated terminal only |
+| Enterprise SSO, hierarchies, self-sign-up | Deferred | Out of scope in the SPEC |
+
+### API keys (SPEC §8)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Create, name, secret shown once, revoke, rotate, expiry, last used | Verified locally | Rotation has no overlap period |
+| Model restriction per key | Verified locally | |
+| Spending limit per key | Verified locally | A key limited to 0.005 USD was refused at the 31st request, never above the limit |
+| Verifier storage (HMAC-SHA-256 with pepper) | Verified locally | The pepper cannot be rotated without invalidating every key |
+
+### AI gateway and customer API (SPEC §8)
+
+| Feature | Status | Notes |
+|---|---|---|
+| `GET /v1/models`, `POST /v1/chat/completions` | Verified locally | curl, PowerShell, Python, fetch, OpenAI SDKs (Node, Python) |
+| `POST /v1/responses` | Verified locally | Stateless subset |
+| `POST /v1/messages` | Verified locally | Anthropic SDKs (JS, Python); no `count_tokens` |
+| `POST /v1/embeddings` | Verified locally | |
+| Gemini `generateContent` / `streamGenerateContent` | Verified locally | `/v1beta` only; `@google/genai` must be pinned to `v1beta` |
+| Streaming, token usage, tool calling, structured output | Verified locally | |
+| Multimodal input | Partial — Verified locally for images | Images only (plus text documents on `/v1/messages`); demo provider counts images, does not read them; no audio, video or PDF input |
+| Capability discovery | Verified locally | `muxai` object on `/v1/models` |
+| Batches: create, status, cancel | Verified locally | MuxAI's own batch format, not OpenAI file batches; no batch discount |
+| Standardized errors per dialect, rate-limit headers on refusals | Verified locally | |
+| Idempotency for synchronous requests | Deferred | `Idempotency-Key` only on batches; a client retry is a new charged request |
+| Examples: PowerShell, cURL, Python, JavaScript, OpenAI SDK | Verified locally | |
+| AI coding tools against the API | Implemented but unverified | None was run against this build |
+
+### Provider adapters (SPEC §8) — none was ever run against the real service
+
+| Provider | Status | Notes |
+|---|---|---|
+| Local demo provider | Verified locally | Not reachable in live mode |
+| OpenAI, Anthropic, Google Gemini | Implemented but unverified | Local mock and documented payloads only |
+| DeepSeek, xAI, Mistral, Qwen, OpenRouter | Implemented but unverified | OpenAI-compatible presets; DeepSeek and Mistral refuse JSON schema |
+| Azure OpenAI | Implemented but unverified | No images or audio |
+| AWS Bedrock | Implemented but unverified | Signature checked with the AWS test vector |
+| Google Vertex AI | Implemented but unverified | Google models only |
+| Custom OpenAI-compatible | Verified locally (demo mode, local mock) / Implemented but unverified (live) | Live mode accepts only public HTTPS addresses |
+| Live video generation | Blocked | No provider adapter offers video; demo only |
+
+### Routing (SPEC §9)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Several suppliers per model, selection by eligibility, cost, capability, health, latency, reliability | Verified locally | Failover checked by hand with two mock upstreams |
+| Configurable weights, circuit breakers, health checks, load balancing, timeouts, bounded retries, backoff | Verified locally | |
+| Failover before first content; no replay after partial content | Verified locally | |
+| Requested model never changed | Verified locally | |
+| Minimum gross margin guard in routing | Verified locally | |
+| Remaining capacity | Partial — Verified locally | Our own concurrency limit per route, not the supplier's quota |
+| Supplier attempt cost tracked apart from customer charge | Verified locally | |
+
+### Provider administration (SPEC §10)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Connections, encrypted credentials (never returned), model mapping, supplier prices | Verified locally | |
+| Credit purchases, procurement fees, estimated vs confirmed balance, capacity, disable routes | Verified locally | Fees on a purchase are recorded only |
+| Latency and reliability review, route profitability | Verified locally | Last hour + 7 days of health checks |
+| Low-balance and health notifications to operators | Verified locally | Low balance seen in the browser by an operator without a workspace; unhealthy / recovered by automated test; a health change is announced once and can be lost if the process dies then |
+| Renewal dates | Verified locally | Stored and shown; no reminder |
+
+### Financial system (SPEC §11)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Wallets, append-only balanced ledger, reconciliation | Verified locally | |
+| Paid, trial and promotional credit, expiry | Verified locally | Trial credit is an operator grant, not automatic |
+| Reserve → settle once → release | Verified locally | Tests D, E |
+| Adjustments, refunds, reversals | Verified locally | Ledger only; the bank transfer back is manual |
+| Failed requests, partial streams, cancellation, timeouts, duplicates, late usage | Verified locally | Worker crash simulated by expired holds |
+| Held credit visible to customers and operator review | Verified locally | |
+| USD / TOMAN with operator-typed exchange rate | Verified locally | No live rate feed; rate has no expiry |
+| IRR | Deferred | Label only |
+
+### Pricing (SPEC §12)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Public, workspace (negotiated), reseller prices; immutable versions | Verified locally | Test J |
+| Minimum gross margin, volume discounts | Verified locally | |
+| Units: input, output, cached tokens, images, audio and video seconds, requests | Verified locally | Reasoning tokens are part of output |
+| Batch price | Deferred | Batch items are charged at normal prices |
+
+### Subscriptions (SPEC §13)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Monthly and annual plans, seats, allowance, monthly reset, expiry, cancellation, reassignment | Verified locally | Test F |
+| Renewal | Verified locally | By invoice and operator approval; never automatic payment |
+| Allowed models, plan rate limits | Verified locally | |
+| Plan tools (assistants, knowledge, image, audio, video) | Verified locally | Enforced on the server since the hardening round |
+| No spill-over between allowance and API credit | Verified locally | |
+
+### Manual payment and invoicing (SPEC §14)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Top-up request, bank reference, proof upload, approve / reject | Verified locally | Test C |
+| Pro forma invoice (printable), tax line | Verified locally | Not connected to an official tax system |
+| Customer confirmation | Verified locally | In-app notification |
+| Enterprise contract | Deferred | Negotiated price list only |
+| Online payment gateway | Deferred | Out of scope in the SPEC |
+
+### Budgets, limits and alerts (SPEC §15)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Workspace, member and key budgets; hard caps | Verified locally | A running request can exceed its estimate |
+| Rate limits: minute, 5 minutes, hour, day, week, month | Verified locally | Sliding windows (24 h, 7 d, 30 d) |
+| Scopes: workspace, member, key, model, plan | Verified locally | |
+| Alerts at 70 / 90 / 100 % | Verified locally | Wallet, budgets, seat allowance; thresholds fixed; none before credit expiry |
+
+### Reseller (SPEC §16)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Create customers, allocate funded credit, balances, aggregated usage, distributable credit | Verified locally | Test G |
+| Protections: double spend, circular, foreign, trial resale, negative | Verified locally | |
+| Link an existing workspace | Verified locally | Operator only |
+| Purchase history | Implemented but unverified | Generic payment list; no reseller-specific test |
+
+### AI Studio (SPEC §17)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Chat: multi-turn, streaming, model choice, history, temporary, rename, delete, regenerate, stop | Verified locally | Every control operated in a browser at final acceptance |
+| Markdown (sanitised), copy | Verified locally | Hostile HTML neither rendered nor executed |
+| Syntax highlighting of fenced code blocks | Implemented but unverified | Unit-tested renderer; the demo provider never emits a code block, so it was not seen in a browser |
+| File attachment (TXT, MD, PDF) | Verified locally | Scanned PDFs refused (no OCR) |
+| Image attachment | Verified locally | Only for models with vision (server refuses others with 415); the demo provider counts the image, it does not read it |
+| Playground | Verified locally | Parameters, JSON formats, tool definitions (never executed), API examples in four languages |
+| Model comparison | Verified locally | A column failing mid-answer is charged for what it delivered |
+| Assistants | Verified locally | Document search with sources seen in a browser; calculator arithmetic by automated test only (the demo model calls it with a fixed argument); limits: steps and cost per answer |
+| Knowledge base | Verified locally | Demo vectors are hashing, not semantic; live embedding route never run |
+| Image studio | Verified locally | Demo images, labelled |
+| Audio studio | Verified locally | Speech plays and downloads; transcription takes WAV only and the demo answer is fixed text, labelled |
+| Video studio | Verified locally (demo) / Blocked (live) | No live provider |
+
+### Reports (SPEC §18)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Customer reports, CSV exports | Verified locally | |
+| Operator reports | Verified locally | Failed requests: newest 20 + last-hour rate; provider performance: last hour + 7 days |
+
+### Security and privacy (SPEC §19)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Hashing, sessions, authorization, validation, CSRF, CORS, attempt limits, redaction, safe uploads | Verified locally | |
+| Audit log | Partial — Verified locally | Not profile edits or workspace switches |
+| Secret management | Partial — Verified locally | Old credential keys still decrypt; no re-encrypt command |
+| Web security headers | Partial — Verified locally | CSP allows inline script and style |
+| Data deletion | Verified locally | Purge needs the worker |
+| Reverse proxy setting | Implemented but unverified | No real proxy was used |
+| Second factor | Deferred | |
+
+### Local development and demo (SPEC §20)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Windows scripts, migrations, seed, health checks | Verified locally | Start from nothing, restart with data services, verify 11/0/0; PowerShell 5.1 only. One unreproduced report of a first-run seed failure under load (83 clean runs afterwards) |
+| Docker Compose | Blocked | No Docker on this machine; never run |
+| CI workflow | Blocked | Never run |
+| BullMQ driver | Blocked | Garnet has no Redis streams; pg-boss is used |
+| Demo provider and demo data | Verified locally | |
+| Backup and restore | Verified locally | Cold file copy and restore on the same machine, state identical; no restore on another machine, no logical dump, no point-in-time recovery |
+| Performance harness | Verified locally | 5 / 20 / 50 clients, 30 workspaces, 0 errors, ledger clean; demo provider on a laptop, not a capacity statement |
 
 ## Provider verification
 
@@ -117,9 +322,32 @@ nothing in the repository claims to know them.
 
 ## Performance results (Test L)
 
+Run by ASTRA on 2026-12-23 04:24Z; full table under "Final acceptance by ASTRA". Summary: 5, 20 and 50
+concurrent clients for 20 s each over 30 workspaces, mixed API-key and session traffic plus two web
+pages: 9,413 requests, 0 errors, 4,723 gateway requests all settled exactly once, nothing left reserved,
+ledger reconciliation 0 differences after each level. Chat p95: 82 ms (5 clients), 768 ms (20),
+1,082 ms (50). Throughput stays at about 157 requests/s (79 gateway requests/s): one API process on a
+16-thread laptop that also runs the database, the load generator and the web server. An earlier run by
+ATLAS is in `docs/performance.md`. Not measured: several API processes, a real provider's latency,
+long runs (hours), large tables (millions of usage rows).
+
 ## Screenshots
 
-Stored under `docs/screenshots/`; list file names and what each one proves.
+Stored under `docs/screenshots/`. All were taken from the running application with demo data; links
+that would grant access (invitation and reset links) are masked.
+
+| Folder | Taken by | What it shows |
+|---|---|---|
+| `acceptance/{fa,en}-{1440,390}/` | Playwright, last full run at final acceptance | The acceptance workflows in both languages, desktop and mobile: `signed-in-{operator,funded-admin,funded-member,reseller-admin}`, mobile menus (`menu-*`, 390 only), `invitation-pending`, `invitation-accepted`, `dev-mailbox`, `api-key-created` (secret shown once), `api-key-revoked`, `top-up-created`, `top-up-submitted-invoice`, `payment-waiting-for-operator`, `balance-after-approval`, `reseller-transfer`, `studio-answer` (labelled DEMO), `admin-{providers,models,payments,health}` |
+| `final/` (36 files) | ASTRA, page sweep on the freshly seeded final build (05:19Z) | `<role>-<language>-<width>-<theme>-<page>.png`: operator (overview, customers, providers, models and prices, payments, reports, health, settings), workspace admin (overview, billing, API access, people, models, settings), member (Studio, overview, billing), reseller (overview, customers, credit, usage); fa and en, 1440 and 375 px, light and dark |
+| `studio/` | SOL | AI Studio tabs (chat, playground, compare, assistants, knowledge, image, audio, video) in fa and en, desktop and mobile |
+| `wave1/` | LUNA | Design system, shell and the first customer screens during the build |
+
+Committed: `acceptance/` (85 files), `final/` (36), `studio/` (84), `wave1/` (70). LUNA's later working screenshots
+(`wave2/`, `wave2-mock/`, `wave3/`, about 1,300 files) are on this machine only and ignored by git.
+
+ASTRA's own final-acceptance screenshots (228 sweep pages and the Studio operation steps) are in the
+git-ignored `.local/k/`; they are evidence for this report, not a deliverable.
 
 ## Remaining work and deployment checklist
 
@@ -665,3 +893,39 @@ integration stack: 18 of 18 steps passed in light and dark, no CSP violation, no
   block with syntax highlighting (the demo answer is one line), and a real calculation by the
   calculator tool (the demo model calls it with a fixed argument; the tool answered "This is not an
   arithmetic expression").
+
+### Final acceptance by ASTRA, part 2 (2026-12-23 04:58–05:20Z)
+
+**Test A, part 2 — restart including the data services (04:58–05:00Z).** A session was opened and
+`.local/snapshot.mjs` taken (row count of every table, content hash of the money tables). `stop.ps1
+-Services` (PostgreSQL and the Redis-compatible server stopped, nothing listening on 3000, 4000, 54320,
+63790), then `start.ps1` (which also rebuilt with 9cd478e): no pending migrations, seed "demo requests
+run 0, refused 0, already present 55", all ready. Snapshot identical; the old session still answered 200
+on `/api/me` and the wallet; no credit was added twice.
+
+**Backup and restore rehearsal (05:00–05:04Z).** With everything stopped: `.data/postgres` (373 MB),
+`.data/postgres.password`, `storage/`, `.env` copied (9 s). Started; one more API request made (snapshot
+differs by one request). Stopped with `-Services`; live data moved aside; the copy put back; `start.ps1
+-SkipInstall -SkipBuild`. Snapshot identical to the backup point, the later request gone, session valid,
+`verify.ps1` 11 passed / 0 failed, reconciliation 0 differences. Documented by ATLAS in
+`docs/operations.md` with what was not tested (other machine, logical dump, point-in-time recovery).
+
+**Signed Persian amounts in the rebuilt app (05:06Z).** `.local/k/bidi.mjs` measures the drawn position
+of unit and digits for every signed amount: `/fa/billing` 100 amounts, `/fa/admin` 1 amount, 0 wrong.
+
+**Defect 28 — unreproduced seed failure.** ATLAS: 83 seed runs on emptied or recreated databases under
+seven conditions (alone, racing a booting API and worker, against a running API and worker, recreated
+database, 24 CPU burners, full `start.ps1`), 0 failures. ASTRA's own first-run seeds today: 4 of 4 clean
+(04:26, 05:16, 05:18 and the perf stack). Two changes were made anyway: the seed's output is kept in
+`.data/logs/seed.log` (bbce425, seen working in ASTRA's starts), and the database client now waits up to
+10 s for a connection and 15 s per transaction instead of Prisma's 2 s / 5 s, which 44 of 46 transactions
+were using (8e5efc7; ORION measured `P2028` after 2.0 s before and success after; per-call options still
+win). Whether that was the cause is not known; the report stays open as a risk.
+
+**Final quality gate (05:08–05:15Z)** on HEAD 8e5efc7: see "Quality gates per module".
+
+**Final state (05:16–05:20Z).** `muxai_dev` emptied and started from nothing twice more (each: five
+migrations, seed 55 / 0 / 0, `verify.ps1` 11 passed, 0 failed): once for the last Playwright run
+(59 passed, 3 skipped, 0 failed; screenshots committed 1166657), once more so that the delivered demo
+data holds no test leftovers. The 228-page sweep was repeated on that final stack: no console error, no
+failed request, no overflow. 36 of its screenshots are in `docs/screenshots/final/`.
