@@ -9,6 +9,8 @@
 // 0.1.1  DirectoryPort.getApiKeySpendingLimit; CanonicalChatRequest gains seed, frequencyPenalty,
 //        presencePenalty, parallelToolCalls, reasoningEffort (all optional).
 // 0.1.2  CanonicalStreamEvent 'usage' gains optional `charged` (set by the orchestrator after settle).
+// 0.1.3  AuditPort.record takes optional { transaction } (atomic audit); GatewayError code 'service_unavailable' (503);
+//        DomainEvent gains 'workspace.deleted' and 'user.deleted'.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

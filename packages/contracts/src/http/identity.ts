@@ -14,6 +14,8 @@
 //   GET    /api/me/sessions                            -> SessionDto[] (live sessions only)
 //   POST   /api/me/sessions/:id/revoke                 -> {ok}
 //   POST   /api/me/sessions/revoke-others              -> { revoked: number }
+//   POST   /api/me/delete                              deleteAccountRequestSchema -> {ok} (clears cookie)
+//          Irreversible. 409 LAST_ADMIN (details.workspaces: names) or LAST_OPERATOR.
 //   POST   /api/me/invitations/accept                  invitationTokenSchema -> MeResponse (workspace activated)
 //
 // Invitation links (public): `<web>/<locale>/invite#token=<token>`; reset links:
@@ -40,6 +42,10 @@
 //   PATCH  /api/workspaces/current/api-keys/:id        updateApiKeyRequestSchema -> ApiKeyDto
 //   POST   /api/workspaces/current/api-keys/:id/rotate -> CreatedApiKeyDto (same key record, new secret)
 //   POST   /api/workspaces/current/api-keys/:id/revoke -> ApiKeyDto
+//   GET    /api/workspaces/current/deletion            -> WorkspaceDeletionDto | null (open request)
+//   POST   /api/workspaces/current/deletion            requestWorkspaceDeletionSchema -> WorkspaceDeletionDto
+//          Nothing is deleted until an operator confirms; the workspace keeps working.
+//   DELETE /api/workspaces/current/deletion            -> {ok} (withdraws the request)
 //   GET    /api/workspaces/current/audit               auditQuerySchema, page of AuditEntryDto
 //
 // Notifications of the signed-in user in the active workspace
@@ -63,12 +69,20 @@
 //   POST   /api/admin/workspaces/:id/link-reseller     linkResellerRequestSchema -> AdminWorkspaceDto
 //   POST   /api/admin/workspaces/:id/unlink-reseller   -> AdminWorkspaceDto
 //   POST   /api/admin/workspaces/:id/admin-invitation  adminInvitationRequestSchema -> CreatedInvitation
+//   GET    /api/admin/deletion-requests                deletionRequestsQuerySchema, page of WorkspaceDeletionDto
+//   POST   /api/admin/workspaces/:id/delete            confirmWorkspaceDeletionSchema -> WorkspaceDeletionDto
+//          Irreversible. Needs an open request. Billing and audit records are kept.
 //   GET    /api/admin/users                            adminUsersQuerySchema, page of AdminUserDto
 //   POST   /api/admin/users/:id/operator               toggleRequestSchema -> AdminUserDto
+//   POST   /api/admin/users/:id/delete                 confirmUserDeletionSchema -> {ok} (irreversible)
 //   POST   /api/admin/users/:id/password-reset         -> CreatedPasswordReset
 //   GET    /api/admin/audit                            adminAuditQuerySchema, page of AuditEntryDto
 //   GET    /api/admin/access-requests                  accessRequestsQuerySchema, page of AccessRequestDto
 //   POST   /api/admin/access-requests/:id/handle       -> AccessRequestDto
+//
+// Files. Other domains return a short-lived `url` of this endpoint; open
+// it in the browser that is signed in. It works only for the user it was created for.
+//   GET    /api/downloads?token=...                    -> file. 404 not yours or gone; 410 LINK_EXPIRED
 //
 // Development mailbox (MUXAI_MODE=demo only; 404 in live)
 //   GET    /api/dev/mailbox                            page of DevMailDto. An operator sees every
@@ -79,14 +93,17 @@
 //
 // Error codes
 //   400 VALIDATION_ERROR, EXPIRY_IN_PAST, SPENDING_LIMIT_TOO_LARGE, OWNER_NOT_A_MEMBER,
-//       INVALID_INVITATION, INVALID_RESET_TOKEN (both: unknown, expired, used or revoked)
+//       INVALID_INVITATION, INVALID_RESET_TOKEN (both: unknown, expired, used or revoked),
+//       CONFIRMATION_MISMATCH, JSON_TOO_DEEP
 //   401 UNAUTHENTICATED, INVALID_CREDENTIALS
 //   403 FORBIDDEN, ACCOUNT_SUSPENDED, CSRF_INVALID, ORIGIN_NOT_ALLOWED, NO_ACTIVE_WORKSPACE,
 //       WRONG_PASSWORD (current password), INVITATION_EMAIL_MISMATCH
 //   404 NOT_FOUND
 //   409 ALREADY_MEMBER, INVITATION_OPEN, INVITATION_CLOSED, ACCOUNT_EXISTS, LAST_ADMIN,
 //       LAST_OPERATOR, API_KEY_NOT_ACTIVE, CUSTOMER_ALREADY_ONBOARDED, NOT_A_RESELLER,
-//       RESELLER_NESTING, RESELLER_HAS_CUSTOMERS, ALREADY_LINKED
+//       RESELLER_NESTING, RESELLER_HAS_CUSTOMERS, ALREADY_LINKED, USER_NOT_ACTIVE,
+//       DELETION_NOT_REQUESTED, WORKSPACE_DELETED, CONCURRENT_CHANGE (try again)
+//   410 LINK_EXPIRED (download link)
 //   429 TOO_MANY_ATTEMPTS (details.retryAfterSeconds)
 //   503 SERVICE_UNAVAILABLE
 // `status: SUSPENDED` in a membership of MeResponse also covers a suspended workspace: it cannot
@@ -463,6 +480,36 @@ export type AdminUserDto = z.infer<typeof adminUserDtoSchema>;
 /** Single-use link, returned exactly once and valid for one hour. The operator passes it on. */
 export const createdPasswordResetSchema = z.object({ resetUrl: z.string(), expiresAt: isoDateTime });
 export type CreatedPasswordReset = z.infer<typeof createdPasswordResetSchema>;
+
+// ---------- Data deletion ----------
+/** Self-service account deletion. */
+export const deleteAccountRequestSchema = z.object({ password: z.string().min(1).max(256) });
+export type DeleteAccountRequest = z.infer<typeof deleteAccountRequestSchema>;
+
+/** The exact workspace name, typed by the person. */
+export const requestWorkspaceDeletionSchema = z.object({ confirmName: z.string().max(200) });
+export type RequestWorkspaceDeletion = z.infer<typeof requestWorkspaceDeletionSchema>;
+export const confirmWorkspaceDeletionSchema = requestWorkspaceDeletionSchema;
+/** The exact email of the user, typed by the operator. */
+export const confirmUserDeletionSchema = z.object({ confirmEmail: emailSchema });
+export type ConfirmUserDeletion = z.infer<typeof confirmUserDeletionSchema>;
+
+export const workspaceDeletionDtoSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  workspaceName: z.string(),
+  status: z.enum(['REQUESTED', 'CANCELLED', 'COMPLETED']),
+  requestedByName: z.string().nullable(),
+  requestedAt: isoDateTime,
+  /** When it was withdrawn or carried out. */
+  closedAt: isoDateTime.nullable(),
+});
+export type WorkspaceDeletionDto = z.infer<typeof workspaceDeletionDtoSchema>;
+
+export const deletionRequestsQuerySchema = pageQuerySchema.extend({
+  status: z.enum(['REQUESTED', 'CANCELLED', 'COMPLETED']).optional(),
+});
+export type DeletionRequestsQuery = z.infer<typeof deletionRequestsQuerySchema>;
 
 // ---------- Access requests ----------
 /** "Request access" form of the landing page. Creates no account. */

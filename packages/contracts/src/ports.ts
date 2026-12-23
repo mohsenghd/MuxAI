@@ -82,8 +82,17 @@ export interface AuditEntry {
   /** Never put secrets, prompts or credentials here. */
   metadata?: Record<string, unknown>;
 }
+export interface AuditWriteOptions {
+  /**
+   * The caller's open database transaction (the Prisma transaction client), passed through
+   * opaquely. When given, the entry is written inside it, so the action and its audit trail
+   * commit or roll back together. Without it the entry is written on its own connection: call
+   * it only after the business transaction has committed.
+   */
+  transaction?: unknown;
+}
 export interface AuditPort {
-  record(entry: AuditEntry): Promise<void>;
+  record(entry: AuditEntry, options?: AuditWriteOptions): Promise<void>;
 }
 
 // ---------- Notifications (identity domain, ORION) ----------

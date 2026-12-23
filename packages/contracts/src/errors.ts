@@ -13,6 +13,7 @@ export const GATEWAY_ERROR_HTTP_STATUS = {
   upstream_error: 502,
   upstream_timeout: 504,
   provider_not_configured: 503,
+  service_unavailable: 503,
   internal_error: 500,
 } as const;
 
