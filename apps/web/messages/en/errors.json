@@ -87,6 +87,7 @@
   "CONCURRENT_CHANGE": "The data changed meanwhile; try again.",
   "CONFIRMATION_MISMATCH": "The confirmation text does not match.",
   "CREDIT_CHANGED": "The credit changed since it was shown. Check the new amounts and confirm again.",
+  "SUPPLY_EXPENSES_BUSY": "This account's month is being closed. Nothing was recorded. Try again in about a minute.",
   "SUPPLY_ACTION_REFUSED": "The server refused this action in the current state. Reload and try again.",
   "UNKNOWN_REFERENCE": "A selected item no longer exists.",
   "INVALID_PERIOD": "The period is not valid.",

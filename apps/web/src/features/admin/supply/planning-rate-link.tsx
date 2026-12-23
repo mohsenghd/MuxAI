@@ -2,7 +2,7 @@
 
 // The router refuses an account without a planning rate (`cost_unknown`). Wherever that shows, say
 // what to do: the rate is set on the account's page under Supply economics.
-import { supplyCostRateSchema, type SupplyAccountDto } from '@muxai/contracts';
+import { SUPPLY_NO_RATE_MODEL_ID, supplyCostRateSchema, type SupplyAccountDto } from '@muxai/contracts';
 import { buttonVariants } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
@@ -27,11 +27,12 @@ export function PlanningRateNotice({ account: a }: { account: SupplyAccountDto }
   const t = useTranslations('supply.planningRate');
   const rates = useQuery({
     queryKey: ['admin', 'supply', 'planning-rate-in-force', a.id],
-    queryFn: () => apiPage(`${BASE}/cost-rates`, supplyCostRateSchema, { accountId: a.id, current: 'true', limit: 1 }),
+    queryFn: () => apiPage(`${BASE}/cost-rates`, supplyCostRateSchema, { accountId: a.id, current: 'true', limit: 100 }),
     enabled: a.archivedAt === null,
     retry: false,
   });
-  if (a.archivedAt !== null || !rates.data || rates.data.data.length > 0) return null;
+  // A version that prices nothing is one marker row: it is not a rate.
+  if (a.archivedAt !== null || !rates.data || rates.data.data.some((r) => r.modelId !== SUPPLY_NO_RATE_MODEL_ID)) return null;
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-md border border-warning px-3 py-2 text-sm" role="status" data-testid="planning-rate-missing">
       <p className="text-warning">{t('missing')}</p>

@@ -15,6 +15,9 @@ import { useErrorMessage } from '@/lib/errors';
 import { useUiLocale } from '@/lib/locale';
 import { useNotificationText } from './notification-text.ts';
 
+/** What a new term did to an account's planning rates; the rate form is on the economics page. */
+const RATE_KINDS = new Set(['supply.rates_republished', 'supply.stated_rate_kept', 'supply.no_rate_after_term']);
+
 function List({ workspaceId, operator }: { workspaceId: string; operator: boolean }) {
   const t = useTranslations('notifications');
   const common = useTranslations('common');
@@ -95,6 +98,11 @@ function List({ workspaceId, operator }: { workspaceId: string; operator: boolea
                         {operator && n.kind.startsWith('provider.') && (
                           <Link href="/admin/providers" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
                             {t('openProviders')}
+                          </Link>
+                        )}
+                        {operator && RATE_KINDS.has(n.kind) && (
+                          <Link href="/admin/supply/economics" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
+                            {t('openEconomics')}
                           </Link>
                         )}
                         {operator && n.kind.startsWith('supply.expir') && (

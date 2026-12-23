@@ -41,6 +41,9 @@
     "supply": {
       "expiring": "Supplier subscription {accountName} ends in {daysLeft} days ({expiresAt}).",
       "expired": "Supplier subscription {accountName} ended on {expiredAt}.",
+      "rates_republished": "A renewal changed the price: the planning rates of {accountName} were recomputed from the previous allowance. Review them if the plan or the term length changed.",
+      "stated_rate_kept": "A renewal changed the price: the rate an operator stated for {accountName} was left as it is. Review it.",
+      "no_rate_after_term": "After the new term, no planning rate follows for {accountName}: models without a stated rate cannot be routed until a rate is published.",
       "margin_breach": "Margin breach: {accountName} costs too much for model {modelId}; it is not used on the affected price lists.",
       "margin_warning": "Margin warning: {accountName} is close to the target margin for model {modelId}."
     },

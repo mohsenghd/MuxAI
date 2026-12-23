@@ -6,6 +6,7 @@ import {
   createSupplyCostRateSchema,
   priceListDtoSchema,
   QUOTA_UNITS,
+  SUPPLY_NO_RATE_MODEL_ID,
   supplyCostRateSchema,
   supplyTermSchema,
   type CreateSupplyCostRate,
@@ -35,6 +36,9 @@ type PriceKey = (typeof PRICE_KEYS)[number];
 const REQUIRED_PRICES: readonly PriceKey[] = ['input', 'cachedInput', 'cacheWrite', 'output'];
 /** Units that say nothing about usage: no rate follows from them. */
 const UNITS_WITHOUT_RATE: readonly QuotaUnit[] = ['CREDITS', 'INFERENCE_UNITS', 'CUSTOM'];
+
+/** The marker row is the only row of a version that prices no model; its zeros are not prices. */
+const rated = (row: SupplyCostRateDto) => row.modelId !== SUPPLY_NO_RATE_MODEL_ID;
 
 type PriceDraft = Partial<Record<PriceKey, string>>;
 interface ModelDraft {
@@ -110,6 +114,10 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
   // The route returns terms newest first.
   const running = terms.find((term) => Date.parse(term.startsAt) <= now && now < Date.parse(term.endsAt));
   const [termId, setTermId] = useState(running?.id ?? terms[0]!.id);
+  // Newest first, so the last one that has not begun is the next.
+  const next = terms.findLast((term) => Date.parse(term.startsAt) > now);
+  /** A refusal about when the rate would start, shown at the field it names. */
+  const [refused, setRefused] = useState<{ at: 'validFrom' | 'termId'; text: string; covering?: string } | null>(null);
   const [allowance, setAllowance] = useState('');
   const [unit, setUnit] = useState<QuotaUnit>('TOKENS_TOTAL');
   const [target, setTarget] = useState('');
@@ -149,8 +157,7 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
   /** Refusals of this route that the shared error list has no words for. */
   const refusal = (error: unknown) => {
     if (error instanceof ApiError) {
-      if (error.code === 'TERM_HAS_NO_COST' || error.code === 'ALLOWANCE_UNIT_NEEDS_RATES') return t(`errors.${error.code}`);
-      if (error.code === 'VALIDATION_ERROR' && error.details?.field === 'validFrom') return t('errors.pastStart');
+      if (error.code === 'TERM_HAS_NO_COST' || error.code === 'ALLOWANCE_UNIT_NEEDS_RATES' || error.code === 'SUPPLY_EXPENSES_BUSY') return t(`errors.${error.code}`);
       if (error.code === 'VALIDATION_ERROR' && error.details?.field === 'allowance') return t('errors.allowanceTooSmall');
     }
     return message(error);
@@ -160,6 +167,7 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
     event.preventDefault();
     setFailure(null);
     setInvalid([]);
+    setRefused(null);
     const parsed = createSupplyCostRateSchema.safeParse(body());
     if (!parsed.success) {
       setInvalid(parsed.error.issues.map((issue) => issue.path.join('.')));
@@ -174,15 +182,46 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
       toast.success(t('saved'));
       close();
     } catch (error) {
-      setFailure(refusal(error));
-      setInvalid(invalidPaths(error));
+      const { field, termId: covering, termStartsAt } = (error instanceof ApiError && error.code === 'VALIDATION_ERROR' && error.details) || {};
+      const date = typeof termStartsAt === 'string' ? formatCalendarDate(termStartsAt, locale) : null;
+      // With a term ID another term covers that moment; with only a start the rate was before its own.
+      if (typeof covering === 'string' && date && (field === 'validFrom' || field === 'termId')) {
+        setRefused({ at: field, text: t('errors.otherTerm', { date }), covering });
+        setFailure(t('checkFields'));
+      } else if (field === 'validFrom') {
+        setRefused({ at: field, text: date ? t('errors.beforeTerm', { date }) : t('errors.pastStart') });
+        setFailure(t('checkFields'));
+      } else {
+        setFailure(refusal(error));
+        setInvalid(invalidPaths(error));
+      }
       setBusy(false);
     }
   };
 
+  const refusedAt = (at: 'validFrom' | 'termId') =>
+    refused?.at === at ? (
+      <>
+        {refused.text}{' '}
+        {terms.some((term) => term.id === refused.covering) && (
+          <button
+            type="button"
+            className="underline"
+            onClick={() => {
+              setTermId(refused.covering!);
+              setRefused(null);
+              setFailure(null);
+            }}
+          >
+            {t('selectTerm')}
+          </button>
+        )}
+      </>
+    ) : undefined;
+
   return (
     <form className="grid grid-cols-1 gap-4" noValidate onSubmit={submit} data-testid="rate-form">
-      <Field id="rate-term" label={t('term')} error={has('termId') ? t('badTerm') : undefined}>
+      <Field id="rate-term" label={t('term')} hint={t('termHint')} error={refusedAt('termId') ?? (has('termId') ? t('badTerm') : undefined)}>
         <Select id="rate-term" value={termId} onChange={(e) => setTermId(e.target.value)}>
           {terms.map((term) => (
             <option key={term.id} value={term.id}>
@@ -195,6 +234,11 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
           ))}
         </Select>
       </Field>
+      {next && (
+        <p className="text-sm font-medium" data-testid="next-term">
+          {t('nextTerm', { date: formatCalendarDate(next.startsAt, locale) })}
+        </p>
+      )}
       <Field id="rate-allowance" label={t('allowance')} hint={t('allowanceHint')} error={has('allowance') ? t('badAllowance') : undefined}>
         <Input id="rate-allowance" dir="ltr" inputMode="numeric" autoComplete="off" value={allowance} onChange={(e) => setAllowance(e.target.value)} />
       </Field>
@@ -266,7 +310,7 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
           {t('badModels')}
         </p>
       )}
-      <Field id="rate-from" label={t('validFrom')} hint={t('validFromHint')} error={has('validFrom') ? t('errors.pastStart') : undefined}>
+      <Field id="rate-from" label={t('validFrom')} hint={t('validFromHint')} error={refusedAt('validFrom') ?? (has('validFrom') ? t('errors.pastStart') : undefined)}>
         <Input id="rate-from" type="datetime-local" dir="ltr" value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
       </Field>
       <Field id="rate-note" label={t('note')}>
@@ -311,11 +355,11 @@ function SetRate({ accountId }: { accountId: string }) {
   );
 }
 
-/** Shown near the top of an account's economics only when nothing is in force. */
+/** Shown near the top of an account's economics only when nothing in force is a rate. */
 export function MissingRate({ accountId }: { accountId: string }) {
   const t = useTranslations('supply-analytics.rate');
   const current = useRates(accountId, true);
-  if (current.data?.data.length !== 0) return null;
+  if (!current.data || current.data.data.some(rated)) return null;
   return (
     <section id="planning-rate" className="grid grid-cols-1 gap-2 rounded-md border border-warning px-3 py-2" data-testid="missing-rate">
       <p className="text-sm font-medium">{t('missing')}</p>
@@ -348,6 +392,12 @@ export function PlanningRates({ accountId }: { accountId: string }) {
   const models = useAdminModels();
   const all = useRates(accountId, false);
   const current = useRates(accountId, true);
+  /** Beside stated rates the marker speaks only for the models without one of their own. */
+  const marker = (row: SupplyCostRateDto, rows: SupplyCostRateDto[]) => {
+    const others = rows.some((other) => other.versionId === row.versionId && rated(other));
+    if (row.current) return tr(others ? 'noRateOthers' : 'noRateRow');
+    return tr(others ? 'noRatePastOthers' : 'noRatePast');
+  };
   return (
     <div className="grid grid-cols-1 gap-2">
       <QueryState query={all}>
@@ -363,13 +413,17 @@ export function PlanningRates({ accountId }: { accountId: string }) {
                   header: t('model'),
                   cell: (r) => (
                     <span className="grid justify-items-start gap-1">
-                      <bdi>{r.modelId === null ? t('otherModels') : (models.data?.find((m) => m.id === r.modelId)?.displayName ?? r.modelId)}</bdi>
+                      {rated(r) ? (
+                        <bdi>{r.modelId === null ? t('otherModels') : (models.data?.find((m) => m.id === r.modelId)?.displayName ?? r.modelId)}</bdi>
+                      ) : (
+                        <span>{marker(r, data)}</span>
+                      )}
                       <Badge tone={r.current ? 'success' : 'neutral'}>{r.current ? tr('inForce') : tr('notInForce')}</Badge>
                     </span>
                   ),
                 },
-                { header: t('planningRate'), cell: (r) => <PriceList prices={r.unitCosts} /> },
-                { header: t('rateBasis'), cell: (r) => (r.overridden ? t('stated') : t('computed')) },
+                { header: t('planningRate'), cell: (r) => (rated(r) ? <PriceList prices={r.unitCosts} /> : <span aria-hidden>—</span>) },
+                { header: t('rateBasis'), cell: (r) => (!rated(r) ? <span aria-hidden>—</span> : r.overridden ? t('stated') : t('computed')) },
                 { header: t('validFrom'), cell: (r) => formatDateTime(r.validFrom, locale) },
               ]}
             />

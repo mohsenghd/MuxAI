@@ -402,7 +402,7 @@
     "addModel": "Add a model",
     "removeModel": "Remove model",
     "validFrom": "Starts at",
-    "validFromHint": "Empty = now. It cannot be in the past.",
+    "validFromHint": "Empty = now, or the start of the chosen term if it has not begun. Not in the past and not before the term.",
     "note": "Note (optional)",
     "publish": "Publish rate",
     "saved": "Planning rate published",
@@ -418,10 +418,20 @@
       "TERM_HAS_NO_COST": "The chosen term has no recorded cost, so no rate can be computed from it. Nothing was published.",
       "ALLOWANCE_UNIT_NEEDS_RATES": "No rate follows from this unit: state the unit costs of every model. Nothing was published.",
       "pastStart": "A rate cannot start in the past.",
-      "allowanceTooSmall": "The allowance is too small for the cost of the term."
+      "allowanceTooSmall": "The allowance is too small for the cost of the term.",
+      "SUPPLY_EXPENSES_BUSY": "The book of this account is busy, usually because its month is being closed. Nothing was recorded. Try again in about a minute.",
+      "beforeTerm": "A rate cannot start before its term (starts {date})",
+      "otherTerm": "Another term covers this moment (it starts {date}). Publish the rate for that term."
     },
     "inForce": "In force",
     "notInForce": "Not in force",
-    "olderVersions": "Only the newest 100 rows are shown."
+    "olderVersions": "Only the newest 100 rows are shown.",
+    "noRateRow": "No rate — this subscription cannot be routed until a rate is published",
+    "noRatePast": "No rate in this version",
+    "noRateOthers": "No rate for the other models — they cannot be routed until a rate is published",
+    "noRatePastOthers": "No rate for the other models in this version",
+    "termHint": "A rate for the running term ends when the rate of the next term begins. To correct the next term, choose that term.",
+    "nextTerm": "Next term starts {date}",
+    "selectTerm": "Select that term"
   }
 }

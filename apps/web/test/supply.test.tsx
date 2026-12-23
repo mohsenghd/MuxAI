@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoutingPolicySchema, quotaWindowSchema, routingPlanSchema, supplyAccountSchema, supplyBulkSchema, supplyOverviewSchema, SUPPLY_NOT_IN_SERVICE_REASONS, type QuotaWindowDto,
+import { createRoutingPolicySchema, quotaWindowSchema, routingPlanSchema, supplyAccountSchema, supplyBulkSchema, supplyOverviewSchema, SUPPLY_NOT_IN_SERVICE_REASONS, SUPPLY_NO_RATE_MODEL_ID, type QuotaWindowDto,
   resolveCapacityReservationSchema,
 } from '@muxai/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -11,6 +11,7 @@ import common from '../messages/en/common.json';
 import errors from '../messages/en/errors.json';
 import supply from '../messages/en/supply.json';
 import notifications from '../messages/en/notifications.json';
+import notificationsFa from '../messages/fa/notifications.json';
 import { bulkBody } from '../src/features/admin/supply/bulk.tsx';
 import { NotInService, OverviewView } from '../src/features/admin/supply/overview-screen.tsx';
 import supplyFa from '../messages/fa/supply.json';
@@ -211,6 +212,21 @@ describe('wave 2', () => {
     expect(screen.getByText(supply.overview.paceInServiceOnly)).toBeTruthy();
   });
 
+  it.each(['supply.rates_republished', 'supply.stated_rate_kept', 'supply.no_rate_after_term'])('words %s in both languages', (kind) => {
+    function Text() {
+      const text = useNotificationText();
+      return <p>{text({ kind, params: { accountName: 'Plan 1' } })}</p>;
+    }
+    view(<Text />);
+    expect(screen.getByText(/Plan 1/).textContent).not.toContain(kind);
+    // Stated rates may stand beside the marker, so only models without one are said to be blocked.
+    if (kind === 'supply.no_rate_after_term') expect(screen.getByText(/models without a stated rate cannot be routed/)).toBeTruthy();
+    const name = kind.split('.')[1]!;
+    for (const messages of [notifications, notificationsFa]) {
+      expect((messages.kinds.supply as Record<string, string>)[name]).toContain('{accountName}');
+    }
+  });
+
   it('words the supplier expiry notification', () => {
     function Text() {
       const text = useNotificationText();
@@ -240,6 +256,16 @@ describe('capacity operations', () => {
     cleanup();
     view(<Text params={{ expiresAt: '2026-12-26T00:00:00.000Z' }} />);
     expect(screen.getByText(/The exchange rate expired on/)).toBeTruthy();
+  });
+});
+
+describe('a month that is being closed', () => {
+  it('is worded, not shown as a raw conflict', () => {
+    function Message() {
+      return <p>{useErrorMessage()(new ApiError(409, 'SUPPLY_EXPENSES_BUSY', 'x', { retryAfterSeconds: 60 }))}</p>;
+    }
+    view(<Message />);
+    expect(screen.getByText(/month is being closed/)).toBeTruthy();
   });
 });
 
@@ -347,6 +373,24 @@ describe('not-in-service reasons', () => {
     }
   });
 
+  it('words the pool, connection and rate reasons and links to where each is fixed', () => {
+    const rows = [
+      { accountId: 'a1', accountName: 'Plan 1', reasons: ['NO_PLANNING_RATE'] },
+      { accountId: 'a2', accountName: 'Plan 2', reasons: ['NO_ACTIVE_POOL'] },
+      { accountId: 'a3', accountName: 'Plan 3', reasons: ['CONNECTION_DISABLED'] },
+    ];
+    view(<NotInService rows={rows} list />);
+    const [rate, pool, connection] = screen.getByTestId('not-in-service').querySelectorAll('li');
+    const reasons = supply.overview.notInServiceReasons;
+    expect(rate!.textContent).toContain(reasons.NO_PLANNING_RATE);
+    expect(pool!.textContent).toContain(reasons.NO_ACTIVE_POOL);
+    expect(connection!.textContent).toContain(reasons.CONNECTION_DISABLED);
+    const links = (row: Element) => [...row.querySelectorAll('a')].slice(1).map((a) => a.getAttribute('href'));
+    expect(links(rate!)).toEqual(['/en/admin/supply/economics?account=a1']);
+    expect(links(pool!)).toEqual(['/en/admin/supply/pools']);
+    expect(links(connection!)).toEqual([]);
+  });
+
   it('words a reason it does not know yet instead of printing the code', () => {
     view(<NotInService rows={[{ accountId: 'a1', accountName: 'Plan 1', reasons: ['SOMETHING_NEW'] }]} list />);
     const text = screen.getByTestId('not-in-service').textContent;
@@ -381,6 +425,29 @@ describe('an account without a planning rate', () => {
     vi.stubGlobal('fetch', failing);
     view(<PlanningRateNotice account={account} />);
     await vi.waitFor(() => expect(failing).toHaveBeenCalled());
+    expect(screen.queryByTestId('planning-rate-missing')).toBeNull();
+  });
+
+  const zero = '0.000000000';
+  const price = { input: zero, cachedInput: zero, cacheWrite: zero, output: zero };
+  const row = (modelId: string) => ({
+    id: modelId, versionId: 'v1', accountId: 'acc_1', modelId, unitCosts: price, incrementalUnitCosts: price, overridden: false,
+    inputs: { termId: 't1', landedCost: zero, allowance: '0', allowanceUnit: 'REQUESTS', targetUtilizationBps: 8000 },
+    validFrom: '2026-12-01T00:00:00.000Z', current: true, note: null, createdByUserId: 'u1', createdAt: '2026-12-01T00:00:00.000Z',
+  });
+
+  it('shows for an account whose only current row is the no-rate marker', async () => {
+    rates([row(SUPPLY_NO_RATE_MODEL_ID)]);
+    view(<PlanningRateNotice account={account} />);
+    expect(await screen.findByTestId('planning-rate-missing')).toBeTruthy();
+  });
+
+  it('stays hidden when a model has a rate', async () => {
+    const answered = vi.fn(async () => new Response(JSON.stringify({ data: [row(SUPPLY_NO_RATE_MODEL_ID), row('model-1')], nextCursor: null })));
+    vi.stubGlobal('fetch', answered);
+    view(<PlanningRateNotice account={account} />);
+    await vi.waitFor(() => expect(answered).toHaveBeenCalled());
+    await new Promise((done) => setTimeout(done, 50));
     expect(screen.queryByTestId('planning-rate-missing')).toBeNull();
   });
 });

@@ -526,6 +526,7 @@
     "tabProcurement": "Procurement plan",
     "notInService": "Not in service: {count} ({reasons})",
     "reasonCount": "{reason}: {count}",
+    "toPools": "Open capacity pools",
     "notInServiceReasons": {
       "AGREEMENT_NOT_APPROVED": "Agreement not approved",
       "AGREEMENT_SUSPENDED": "Agreement suspended",
@@ -534,6 +535,9 @@
       "NO_CURRENT_TERM": "No running term",
       "ROUTING_OFF": "Routing off",
       "ENFORCEMENT_HOLD": "Enforcement hold",
+      "NO_ACTIVE_POOL": "In no active pool",
+      "CONNECTION_DISABLED": "Provider connection disabled",
+      "NO_PLANNING_RATE": "No planning rate",
       "other": "Another reason"
     },
     "capacityExcludes": "Their quota is not counted in the figures below.",

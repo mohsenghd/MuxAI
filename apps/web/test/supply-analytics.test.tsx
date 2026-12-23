@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // All API answers here are stubs; nothing in this file talks to the real API.
-import { quotaWindowSchema, routingDistributionSchema, supplyAccountEconomicsSchema, supplyUsageSchema, type QuotaWindowDto, type SupplyAccountDto, type SupplyAccountEconomicsDto, SUPPLY_NOT_IN_SERVICE_REASONS } from '@muxai/contracts';
+import { quotaWindowSchema, routingDistributionSchema, supplyAccountEconomicsSchema, supplyUsageSchema, type QuotaWindowDto, type SupplyAccountDto, type SupplyAccountEconomicsDto, SUPPLY_NOT_IN_SERVICE_REASONS, SUPPLY_NO_RATE_MODEL_ID } from '@muxai/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within, fireEvent } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { formatCalendarDate } from '@muxai/ui';
 import common from '../messages/en/common.json';
 import errors from '../messages/en/errors.json';
 import supply from '../messages/en/supply.json';
@@ -17,10 +18,18 @@ import { HistoryTab } from '../src/features/admin/supply-analytics/account-tabs.
 import { ProfitBasis } from '../src/features/admin/supply-analytics/marks.tsx';
 import { UsageFigures } from '../src/features/admin/supply-analytics/usage-report.tsx';
 import { QuotaTable } from '../src/features/admin/supply-analytics/quota-table.tsx';
-import { Capacity, MarginFindings, Totals } from '../src/features/admin/supply-analytics/economics-screen.tsx';
+import { Capacity, MarginFindings, PerAccount, Totals } from '../src/features/admin/supply-analytics/economics-screen.tsx';
 import { StepUpDialog } from '../src/components/step-up-dialog.tsx';
-import { MissingRate } from '../src/features/admin/supply-analytics/planning-rate.tsx';
+import { MissingRate, PlanningRates } from '../src/features/admin/supply-analytics/planning-rate.tsx';
 import { intervalOf } from '../src/features/admin/supply-analytics/ranges.ts';
+import { KEY } from '../src/features/admin/supply-analytics/data.ts';
+
+// The address bar as the economics page sees it; a test changes it the way a link on the page does.
+const address = vi.hoisted(() => ({ query: '' }));
+vi.mock('next/navigation', async (original) => ({
+  ...(await original<typeof import('next/navigation')>()),
+  useSearchParams: () => new URLSearchParams(address.query),
+}));
 
 afterEach(() => {
   cleanup();
@@ -600,6 +609,118 @@ describe('planning rate form', () => {
     expect(screen.getByTestId('rate-form')).toBeTruthy();
   });
 
+  it('says that the month is being closed and nothing was recorded, not the code', async () => {
+    const busy = () => new Response(JSON.stringify({ error: { code: 'SUPPLY_EXPENSES_BUSY', message: 'x', details: { retryAfterSeconds: 60 } } }), { status: 409 });
+    view(<MissingRate accountId="a1" />, server(busy, []));
+    await open();
+    type(rate.allowance, '100');
+    type(rate.target, '80');
+    publish();
+    expect(await screen.findByText(rate.errors.SUPPLY_EXPENSES_BUSY)).toBeTruthy();
+    expect(screen.getByTestId('rate-form').textContent).not.toContain('SUPPLY_EXPENSES_BUSY');
+  });
+
+  const zeros = { input: '0.000000000', cachedInput: '0.000000000', cacheWrite: '0.000000000', output: '0.000000000' };
+  const marker = (current: boolean) => ({
+    id: 'r1', versionId: 'v1', accountId: 'a1', modelId: SUPPLY_NO_RATE_MODEL_ID, unitCosts: zeros, incrementalUnitCosts: zeros, overridden: false,
+    inputs: { termId: 't1', landedCost: '20.000000000', allowance: '1000', allowanceUnit: 'TOKENS_TOTAL', targetUtilizationBps: 8000 },
+    validFrom: '2026-01-01T00:00:00.000Z', current, note: 'x', createdByUserId: 'u', createdAt: '2026-01-01T00:00:00.000Z',
+  });
+  const marked = (current: boolean) => async (url: string, init?: RequestInit) =>
+    url.includes('supply/cost-rates') ? new Response(JSON.stringify({ data: [marker(current)], nextCursor: null })) : server(created, [])(url, init);
+
+  it('treats the (no rate) row in force as no rate: warning, sentence and action, never a price', async () => {
+    view(<><MissingRate accountId="a1" /><PlanningRates accountId="a1" /></>, marked(true));
+    expect(await screen.findByTestId('missing-rate')).toBeTruthy();
+    expect(await screen.findAllByText(rate.noRateRow)).toBeTruthy();
+    expect(screen.getAllByTestId('set-rate').length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain(SUPPLY_NO_RATE_MODEL_ID);
+    expect(document.body.textContent).not.toContain('$0.00');
+  });
+
+  it('does not say of an older (no rate) row that the account cannot be routed now', async () => {
+    view(<PlanningRates accountId="a1" />, marked(false));
+    expect(await screen.findAllByText(rate.noRatePast)).toBeTruthy();
+    expect(screen.queryByText(rate.noRateRow)).toBeNull();
+  });
+
+  it('keeps the stated rates and speaks only of the other models when the marker stands beside them', async () => {
+    const price = { input: '1.000000000', cachedInput: '1.000000000', cacheWrite: '1.000000000', output: '2.000000000' };
+    const stated = { ...marker(true), id: 'r2', modelId: 'm1', unitCosts: price, overridden: true };
+    view(<><MissingRate accountId="a1" /><PlanningRates accountId="a1" /></>, async (url: string, init?: RequestInit) =>
+      url.includes('supply/cost-rates')
+        ? new Response(JSON.stringify({ data: [marker(true), stated], nextCursor: null }))
+        : server(created, [])(url, init),
+    );
+    expect(await screen.findAllByText(rate.noRateOthers)).toBeTruthy();
+    expect(screen.queryByText(rate.noRateRow)).toBeNull();
+    expect(screen.queryByTestId('missing-rate')).toBeNull();
+    expect(await screen.findByTestId('set-rate')).toBeTruthy();
+    expect(document.body.textContent).toContain('$2.00');
+  });
+
+  const later = { ...term, id: 't-next', sequence: 2, startsAt: '2098-03-05T12:00:00.000Z', endsAt: '2098-04-05T12:00:00.000Z' };
+  const after = { ...term, id: 't-after', sequence: 3, startsAt: '2098-05-05T12:00:00.000Z', endsAt: '2098-06-05T12:00:00.000Z' };
+
+  it('explains the term rule, keeps the running term selected and names the next one', async () => {
+    view(<MissingRate accountId="a1" />, server(created, [], [after, later, term]));
+    await open();
+    expect((screen.getByLabelText(rate.term) as HTMLSelectElement).value).toBe('t1');
+    expect(screen.getByText(rate.termHint)).toBeTruthy();
+    expect(screen.getByText(rate.validFromHint)).toBeTruthy();
+    expect(screen.getByTestId('next-term').textContent).toBe(rate.nextTerm.replace('{date}', formatCalendarDate(later.startsAt, 'en')));
+  });
+
+  it('names no next term when none is waiting', async () => {
+    view(<MissingRate accountId="a1" />, server(created, []));
+    await open();
+    expect(screen.queryByTestId('next-term')).toBeNull();
+  });
+
+  it.each([
+    ['the start of the term when the server gives it', { field: 'validFrom', termStartsAt: later.startsAt }, rate.errors.beforeTerm.replace('{date}', formatCalendarDate(later.startsAt, 'en'))],
+    ['the past otherwise', { field: 'validFrom' }, rate.errors.pastStart],
+  ])('says at the start field that a rate cannot begin before %s', async (_, details, sentence) => {
+    const refuse = () => new Response(JSON.stringify({ error: { code: 'VALIDATION_ERROR', message: 'x', details } }), { status: 400 });
+    view(<MissingRate accountId="a1" />, server(refuse, []));
+    await open();
+    type(rate.allowance, '100');
+    type(rate.target, '80');
+    publish();
+    expect((await screen.findByText(sentence)).id).toBe('rate-from-error');
+  });
+
+  const covered = (field: string, termId: string) => () =>
+    new Response(JSON.stringify({ error: { code: 'VALIDATION_ERROR', message: 'x', details: { field, termId, termStartsAt: later.startsAt } } }), { status: 400 });
+  const otherTerm = rate.errors.otherTerm.replace('{date}', formatCalendarDate(later.startsAt, 'en'));
+
+  it.each([
+    ['validFrom', 'rate-from-error'],
+    ['termId', 'rate-term-error'],
+  ])('says at the %s field that another term covers the moment, and selects it on request', async (field, id) => {
+    view(<MissingRate accountId="a1" />, server(covered(field, 't-next'), [], [later, term]));
+    await open();
+    type(rate.allowance, '100');
+    type(rate.target, '80');
+    publish();
+    expect((await screen.findByText(otherTerm)).id).toBe(id);
+    expect(screen.queryByText(rate.badTerm)).toBeNull();
+    expect(screen.queryByText(rate.errors.pastStart)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: rate.selectTerm }));
+    expect((screen.getByLabelText(rate.term) as HTMLSelectElement).value).toBe('t-next');
+    expect(screen.queryByText(otherTerm)).toBeNull();
+  });
+
+  it('offers no selection for a covering term that is not in the list', async () => {
+    view(<MissingRate accountId="a1" />, server(covered('termId', 't-unknown'), []));
+    await open();
+    type(rate.allowance, '100');
+    type(rate.target, '80');
+    publish();
+    expect(await screen.findByText(otherTerm)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: rate.selectTerm })).toBeNull();
+  });
+
   it('changes nothing when the second-factor step is cancelled', async () => {
     const posted: unknown[] = [];
     const stepUp = () => new Response(JSON.stringify({ error: { code: 'SECOND_FACTOR_STEP_UP', message: 'x' } }), { status: 403 });
@@ -620,5 +741,46 @@ describe('planning rate form', () => {
     expect(await screen.findByText(errors.SECOND_FACTOR_STEP_UP)).toBeTruthy();
     expect(posted).toHaveLength(1);
     expect((screen.getByLabelText(rate.allowance) as HTMLInputElement).value).toBe('100');
+  });
+});
+
+describe('a link to an account on the economics page itself', () => {
+  it('selects the linked account while mounted, after the operator picked another one', async () => {
+    vi.stubGlobal('fetch', vi.fn(emptyList));
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const rows = ['a1', 'a2'].map((id) => ({ id, displayName: `Account ${id}`, providerId: 'p1' }));
+    client.setQueryData([...KEY, 'accounts', {}], { rows, more: false });
+    const tree = () => (
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider locale="en" messages={{ common, errors, supply, 'supply-analytics': analytics }} timeZone="UTC">
+          <PerAccount />
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+    const picker = () => screen.getByLabelText(analytics.economics.account) as HTMLSelectElement;
+    address.query = '';
+    const page = render(tree());
+    expect(picker().value).toBe('a1');
+    expect(scrolled).not.toHaveBeenCalled();
+    const follow = (query: string) => {
+      address.query = query;
+      page.rerender(tree());
+    };
+
+    follow('account=a2');
+    await vi.waitFor(() => expect(picker().value).toBe('a2'));
+    expect(scrolled).toHaveBeenCalledTimes(1);
+
+    // The parameter is consumed; the operator's later choice stands.
+    follow('');
+    fireEvent.change(picker(), { target: { value: 'a1' } });
+    follow('');
+    expect(picker().value).toBe('a1');
+
+    follow('account=a2');
+    await vi.waitFor(() => expect(picker().value).toBe('a2'));
+    expect(scrolled).toHaveBeenCalledTimes(2);
   });
 });

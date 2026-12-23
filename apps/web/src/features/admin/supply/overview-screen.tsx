@@ -14,6 +14,7 @@ import { Link } from '@/i18n/navigation';
 import { ApiError, apiData } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { MarginBreaches, ProcurementPlan } from './margin-procurement.tsx';
+import { PlanningRateLink } from './planning-rate-link.tsx';
 import { BASE, seg, useValueLabel } from './shared.tsx';
 import { UnavailableNote } from './unavailable.tsx';
 
@@ -58,6 +59,17 @@ export function NotInService({ rows, list = true }: { rows: Overview['accounts']
               <bdi>{row.accountName}</bdi>
             </Link>
             <span className="text-fg-muted">: {formatList([...new Set(row.reasons.map(reasonText))], locale)}</span>
+            {/* Inline, so they wrap under the row on a narrow screen. */}
+            {row.reasons.includes('NO_PLANNING_RATE') && (
+              <span className="ms-3 inline-block">
+                <PlanningRateLink accountId={row.accountId} />
+              </span>
+            )}
+            {row.reasons.includes('NO_ACTIVE_POOL') && (
+              <Link className="ms-3 inline-block underline" href="/admin/supply/pools">
+                {t('toPools')}
+              </Link>
+            )}
           </li>
         ))}
       </ul>

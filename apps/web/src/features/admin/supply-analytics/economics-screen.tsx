@@ -203,18 +203,25 @@ export function Capacity() {
   );
 }
 
-function PerAccount() {
+export function PerAccount() {
   const t = useTranslations('supply-analytics.economics');
   const tc = useTranslations('supply-analytics.common');
   const accounts = useAccounts();
   const synthetic = useSyntheticAccounts();
-  // `?account=<id>` opens that account here, so other screens can link to its planning rate.
+  // `?account=<id>` opens that account here, so links (also ones on this page) can point at its planning rate.
   const linked = useSearchParams()?.get('account') ?? '';
   const [picked, setPicked] = useState(linked);
   const card = useRef<HTMLDivElement>(null);
   const found = accounts.data !== undefined;
   useEffect(() => {
-    if (linked && found) card.current?.scrollIntoView?.();
+    if (!linked) return;
+    setPicked(linked);
+    if (!found) return;
+    card.current?.scrollIntoView?.();
+    // Used up, so that the next click on a link is a change again, even for the same account.
+    const url = new URL(window.location.href);
+    url.searchParams.delete('account');
+    window.history.replaceState(null, '', url);
   }, [linked, found]);
   return (
     <div ref={card}>

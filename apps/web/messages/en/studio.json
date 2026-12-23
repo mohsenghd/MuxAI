@@ -109,6 +109,7 @@
     "JOB_FAILED": "The generation failed.",
     "OWNER_NOT_ACTIVE": "Your membership is not active.",
     "ASSISTANT_COST_LIMIT": "This answer could cost more than the assistant's limit, so it was not run.",
+    "NOT_QUEUED": "The job could not be queued. Nothing was charged. You can delete it and try again.",
     "WORKER_LOST": "The worker stopped before finishing this job. You can delete it and try again.",
     "TOOL_NOT_IN_PLAN": "Your plan does not include this feature."
   },

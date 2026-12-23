@@ -560,7 +560,7 @@
       "unavailable": "This API does not report supply figures, or they could not be read.",
       "unreadable": "Unreadable",
       "reconciled": "Reconciled {time}",
-      "admitting": "Subscriptions admitting requests",
+      "admitting": "Subscriptions with quota and concurrency room",
       "of": "{part} of {total}",
       "utilization": "Fullest quota window",
       "inFlight": "Requests in flight",
@@ -574,7 +574,9 @@
       "procurementDiff": "Procurement differences",
       "capacityDiff": "Capacity differences",
       "inventoryDiff": "Duplicate keys or references",
-      "couldNotRun": "Could not run"
+      "couldNotRun": "Could not run",
+      "admittingHint": "Counts quota, concurrency and holds only. It does not say a subscription is in service.",
+      "toOverview": "In service: see Supply overview"
     }
   },
   "platform": {

@@ -11,6 +11,7 @@ import { RequireOperator } from '@/components/require';
 import { Stats } from '@/components/stat';
 import { Status } from '@/components/status';
 import { apiData } from '@/lib/api/client';
+import { Link } from '@/i18n/navigation';
 import { useUiLocale } from '@/lib/locale';
 
 export function useSystemHealth() {
@@ -51,7 +52,7 @@ function Counters({ title, rows }: { title: string; rows: LatencyCounter[] }) {
 }
 
 /** Totals of supplier capacity. `null` anywhere means "could not be read", never zero. */
-function SupplyCard({ supply }: { supply: SupplyMetrics | null | undefined }) {
+export function SupplyCard({ supply }: { supply: SupplyMetrics | null | undefined }) {
   const t = useTranslations('admin.health.supply');
   const locale = useUiLocale();
   const n = (value: number | null) => (value === null ? t('unreadable') : formatInteger(value, locale));
@@ -90,6 +91,13 @@ function SupplyCard({ supply }: { supply: SupplyMetrics | null | undefined }) {
             [t('inventoryDiff'), reconciliation.inventory === null || reconciliation.inventory === undefined ? t('couldNotRun') : differences(reconciliation.inventory)],
           ]}
         />
+        {/* "Room" is a capacity figure only: an account can have it and still be unable to serve. */}
+        <p className="mt-3 text-xs text-fg-muted">
+          {t('admittingHint')}{' '}
+          <Link className="underline" href="/admin/supply">
+            {t('toOverview')}
+          </Link>
+        </p>
       </CardBody>
     </Card>
   );

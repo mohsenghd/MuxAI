@@ -526,6 +526,7 @@
     "tabProcurement": "برنامه خرید",
     "notInService": "خارج از سرویس: {count} ({reasons})",
     "reasonCount": "{reason}: {count}",
+    "toPools": "مشاهدهٔ مخزن‌های ظرفیت",
     "notInServiceReasons": {
       "AGREEMENT_NOT_APPROVED": "توافق‌نامه تأیید نشده",
       "AGREEMENT_SUSPENDED": "توافق‌نامه معلق است",
@@ -534,6 +535,9 @@
       "NO_CURRENT_TERM": "دورهٔ جاری ندارد",
       "ROUTING_OFF": "مسیریابی خاموش است",
       "ENFORCEMENT_HOLD": "توقف اعمالی",
+      "NO_ACTIVE_POOL": "در هیچ مخزن فعالی نیست",
+      "CONNECTION_DISABLED": "اتصال ارائه‌دهنده غیرفعال است",
+      "NO_PLANNING_RATE": "نرخ برنامه‌ریزی ندارد",
       "other": "دلیلی دیگر"
     },
     "capacityExcludes": "سهمیهٔ آن‌ها در ارقام زیر حساب نشده است.",
