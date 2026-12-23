@@ -2,6 +2,7 @@ import { Body, Controller, Get, Inject, Param, Post, Query } from '@nestjs/commo
 import {
   CLOCK,
   createSupplyCostRateSchema,
+  formatNanoUsd,
   recordSupplyExpenseSchema,
   reverseSupplyExpenseSchema,
   supplyAccountEconomicsQuerySchema,
@@ -25,7 +26,12 @@ import {
   type SupplyProcurementPlanQuery,
   type SupplyReconciliationDto,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import {
+  asSession,
+  CurrentPrincipal,
+  RequireOperator,
+  RequireSecondFactor,
+} from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { AccountEconomicsService } from './account-economics.service.ts';
 import { AllocationsService } from './allocations.service.ts';
@@ -58,6 +64,7 @@ export class SupplyEconomicsController {
     return this.expenses.list(query);
   }
 
+  @RequireSecondFactor()
   @Post('expenses')
   async recordExpense(
     @CurrentPrincipal() principal: Principal,
@@ -66,6 +73,7 @@ export class SupplyEconomicsController {
     return { data: await this.expenses.record(asSession(principal), body) };
   }
 
+  @RequireSecondFactor()
   @Post('expenses/:id/reverse')
   async reverseExpense(
     @CurrentPrincipal() principal: Principal,
@@ -80,6 +88,7 @@ export class SupplyEconomicsController {
     return this.rates.list(query);
   }
 
+  @RequireSecondFactor()
   @Post('cost-rates')
   async createRate(
     @CurrentPrincipal() principal: Principal,
@@ -132,12 +141,13 @@ export class SupplyEconomicsController {
 
   @Get('economics/reconciliation')
   async reconcile(): Promise<{ data: SupplyReconciliationDto }> {
-    const differences = await this.reconciliation.findDifferences();
+    const { differences, lateCosts } = await this.reconciliation.inspect();
     return {
       data: {
         ok: differences.length === 0,
         checkedAt: this.clock.now().toISOString(),
         differences,
+        lateCosts: lateCosts.map((late) => ({ ...late, amount: formatNanoUsd(late.amount) })),
       },
     };
   }

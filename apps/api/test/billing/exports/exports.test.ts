@@ -160,8 +160,11 @@ describe('exports', () => {
     // Written past the triggers: these requests never moved money.
     await h.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
-      await tx.reservation.createMany({ data: reservations });
-      await tx.usageRecord.createMany({ data: bulk });
+      // In parts: Prisma sends the statements of a large createMany at once on the one connection.
+      for (let from = 0; from < bulk.length; from += 200) {
+        await tx.reservation.createMany({ data: reservations.slice(from, from + 200) });
+        await tx.usageRecord.createMany({ data: bulk.slice(from, from + 200) });
+      }
     });
     try {
       const all = await download(session(ws), '/api/billing/exports/usage');

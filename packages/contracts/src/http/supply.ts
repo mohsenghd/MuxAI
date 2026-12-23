@@ -876,6 +876,8 @@ export type SupplyWorkspaceProfileDto = z.infer<typeof supplyWorkspaceProfileSch
 // ---------- VEGA: capacity ----------
 //
 // Paths are relative to /api/admin/supply. Pages take ?cursor&limit. Bodies are strict.
+// Text of an operator (reason, detail, label) that looks like a key or a login is refused with
+// 400 SECRET_NOT_ALLOWED { field }: it would be stored in the clear.
 //
 //   GET    quota-definitions?scope&scopeId&includeArchived   page of QuotaDefinitionDto
 //   POST   quota-definitions                createQuotaDefinitionSchema -> QuotaDefinitionDto
@@ -1360,10 +1362,20 @@ export type SupplyUsageDto = z.infer<typeof supplyUsageSchema>;
 //
 // Refusals: 409 SUPPLY_ACTION_REFUSED with details { action, reason: ReasonCode }:
 //   POLICY_STATUS {status}, STRATEGY_NOT_PERMITTED {strategy, agreements}, POOL_NOT_AVAILABLE
-//   (gone or archived), INCIDENT_STATUS {status}. 404 for an unknown model or pool.
+//   (gone or archived), INCIDENT_STATUS {status}. 404 for an unknown model or pool. The codes are
+//   listed in ROUTING_REFUSAL_CODES.
 
 import { AGREEMENT_CLAUSES, HYBRID_POLICIES, SUPPLY_FAILURE_CLASSES } from '../supply.ts';
 import { SUPPLY_REJECTION_REASONS, SUPPLY_SURFACES, SUPPLY_TYPES } from '../supply.ts';
+
+/** Every `reason.code` of the refusals of routing policies and incidents. */
+export const ROUTING_REFUSAL_CODES = [
+  'POLICY_STATUS',
+  'STRATEGY_NOT_PERMITTED',
+  'POOL_NOT_AVAILABLE',
+  'INCIDENT_STATUS',
+] as const;
+export type RoutingRefusalCode = (typeof ROUTING_REFUSAL_CODES)[number];
 
 /** Why a source was not used. `SupplyRejectionReason` plus the reasons of every route. */
 export const ROUTE_REFUSAL_REASONS = [

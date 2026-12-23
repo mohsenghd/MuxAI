@@ -228,7 +228,7 @@ model BillingAlert {
   id               String           @id @default(cuid())
   workspaceId      String           @map("workspace_id")
   kind             BillingAlertKind
-  /// 70, 90 or 100 percent used.
+  /// Percent used: a threshold of BillingSettings when the alert was written.
   thresholdPercent Int              @map("threshold_percent")
   /// BUDGET only.
   budgetScope      BudgetScope?     @map("budget_scope")
@@ -466,6 +466,17 @@ model VolumeDiscountVersion {
 model BillingSettings {
   id                     String   @id @default("default")
   tomanPerUsd            BigInt   @default(300000) @map("toman_per_usd")
+  /// When an operator last set or confirmed the rate. Null = never: the default was never confirmed.
+  exchangeSetAt          DateTime? @map("toman_rate_set_at") @db.Timestamptz(3)
+  /// The rate is stale this many hours after it was set.
+  exchangeValidHours     Int      @default(24) @map("toman_rate_valid_hours")
+  /// Operators are told this many hours before the rate expires. 0 = only when it has.
+  exchangeNoticeHours    Int      @default(4) @map("toman_rate_notice_hours")
+  /// Percent of the funded credit / of a budget that is used when an alert is sent.
+  walletAlertPercents    Int[]    @default([70, 90, 100]) @map("wallet_alert_percents")
+  budgetAlertPercents    Int[]    @default([70, 90, 100]) @map("budget_alert_percents")
+  /// A supply source is announced when its margin is less than this above the target. 0 = at the breach.
+  marginWarningBps       Int      @default(0) @map("margin_warning_bps")
   /// Tax presentation on invoices. Never part of the credit.
   taxBps                 Int      @default(0) @map("tax_bps")
   defaultTargetMarginBps Int      @default(4000) @map("default_target_margin_bps")

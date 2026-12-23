@@ -132,11 +132,7 @@ export class AlertsService {
         params: { ...amounts, remainingUsd: formatNanoUsd(total > used ? total - used : 0n) },
         dedupeKey,
       });
-      this.events.publish({
-        type: 'wallet.low_balance',
-        workspaceId,
-        thresholdPercent: thresholdPercent as 70 | 90 | 100, // CHECK constraint
-      });
+      this.events.publish({ type: 'wallet.low_balance', workspaceId, thresholdPercent });
       return;
     }
     if (!alert.budgetScope || !alert.budgetScopeId) throw new Error('budget alert without scope');

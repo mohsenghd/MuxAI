@@ -9,12 +9,15 @@ import { AdminBillingService } from './admin/admin-billing.service.ts';
 import { AdminPlansController } from './admin/admin-plans.controller.ts';
 import { AdminPricingController } from './admin/admin-pricing.controller.ts';
 import { AlertsService } from './alerts/alerts.service.ts';
+import { ExchangeRateAlertService } from './alerts/exchange-rate-alert.service.ts';
 import { BillingController } from './billing.controller.ts';
 import { BudgetsController } from './budgets/budgets.controller.ts';
 import { BudgetsService } from './budgets/budgets.service.ts';
 import { BillingService } from './charging/billing.service.ts';
 import { QuoteService } from './charging/quote.service.ts';
+import { RequestChargeService } from './charging/request-charge.service.ts';
 import { ReservationsService } from './charging/reservations.service.ts';
+import { REQUEST_CHARGE_PORT } from './gateway-ports.ts';
 import { CorrectionsService } from './corrections/corrections.service.ts';
 import { ExportsController } from './exports/exports.controller.ts';
 import { ExportsService } from './exports/exports.service.ts';
@@ -56,6 +59,7 @@ const services = [
   BudgetsService,
   QuoteService,
   ReservationsService,
+  RequestChargeService,
   EntitlementService,
   BillingService,
   PlansService,
@@ -71,6 +75,7 @@ const services = [
   FinancialReportService,
   ExportsService,
   AlertsService,
+  ExchangeRateAlertService,
   AdminBillingService,
   BillingJobs,
 ];
@@ -96,7 +101,15 @@ const services = [
     { provide: PRICING_PORT, useExisting: PricingService },
     { provide: ENTITLEMENT_PORT, useExisting: EntitlementService },
     { provide: PRICE_LIMITS_PORT, useExisting: PriceLimitsService },
+    { provide: REQUEST_CHARGE_PORT, useExisting: RequestChargeService },
   ],
-  exports: [...services, BILLING_PORT, PRICING_PORT, ENTITLEMENT_PORT, PRICE_LIMITS_PORT],
+  exports: [
+    ...services,
+    BILLING_PORT,
+    PRICING_PORT,
+    ENTITLEMENT_PORT,
+    PRICE_LIMITS_PORT,
+    REQUEST_CHARGE_PORT,
+  ],
 })
 export class BillingDomainModule {}

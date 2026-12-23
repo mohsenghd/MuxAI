@@ -32,8 +32,9 @@ import { groupBy } from './group-by.ts';
 import { SupplyDirectoryLookup } from './supply-directory.ts';
 import { effectiveCostsOf } from './unit-costs.ts';
 
-/** `providerId` is requested as an addition to the contract; without it routes cannot be named. */
-type ProviderRoute = RouteCost & { providerId?: string };
+/** WARNING = still used by the router, but inside the warning margin of the settings. */
+type Severity = 'BREACH' | 'WARNING';
+type Finding = SupplyMarginBreachDto & { severity: Severity };
 
 @Injectable()
 export class MarginBreachesService {
@@ -50,15 +51,16 @@ export class MarginBreachesService {
   async list(query: SupplyMarginBreachQuery): Promise<SupplyMarginBreachesDto> {
     const now = this.clock.now();
     const rates = await this.ratesAt(now, query.accountId ? [query.accountId] : null);
-    return {
-      checkedAt: now.toISOString(),
-      breaches: await this.breachesOf(rates, query.modelId ? [query.modelId] : undefined),
-    };
+    const found = await this.findingsOf(rates, query.modelId ? [query.modelId] : undefined);
+    const of = (wanted: Severity): SupplyMarginBreachDto[] =>
+      found.flatMap(({ severity, ...breach }) => (severity === wanted ? [breach] : []));
+    return { checkedAt: now.toISOString(), breaches: of('BREACH'), warnings: of('WARNING') };
   }
 
   /**
-   * After a rate version was published: announces the models it puts above their price. The version
-   * is stored already, so a failure here never fails the publication; `list` shows the breach.
+   * After a rate version was published: announces the models it puts above their price, or into the
+   * warning margin, when they were better before. The version is stored already, so a failure here
+   * never fails the publication; `list` shows the finding.
    */
   async announce(accountId: string, versionId: string, replacedVersionId: string | null) {
     try {
@@ -69,17 +71,18 @@ export class MarginBreachesService {
       });
       const [before, after] = await Promise.all(
         [replacedVersionId, versionId].map((id) =>
-          this.breachesOf(versions.filter((row) => row.versionId === id)),
+          this.findingsOf(versions.filter((row) => row.versionId === id)),
         ),
       );
-      const known = new Set(before?.map((breach) => breach.modelId));
-      for (const { modelId, costRateId } of after ?? []) {
-        if (known.has(modelId)) continue;
+      const known = new Set(before?.map((finding) => `${finding.severity}:${finding.modelId}`));
+      for (const { modelId, costRateId, severity } of after ?? []) {
+        if (known.has(`BREACH:${modelId}`) || known.has(`${severity}:${modelId}`)) continue;
         this.events.publish({
           type: 'supply.margin_breach',
           accountId,
           modelId,
           costRateId,
+          ...(severity === 'WARNING' ? { severity } : {}), // absent = BREACH
           occurredAt: this.clock.now().toISOString(),
         });
       }
@@ -102,17 +105,18 @@ export class MarginBreachesService {
     );
   }
 
-  private async breachesOf(
+  /** At most one finding per account and model: a breach hides the warnings of other lists. */
+  private async findingsOf(
     rates: readonly SupplyCostRate[],
     modelIds?: string[],
-  ): Promise<SupplyMarginBreachDto[]> {
+  ): Promise<Finding[]> {
     if (rates.length === 0) return [];
-    const prices = optionalPort<PriceLimitsPort>(this.moduleRef, PRICE_LIMITS_PORT);
-    if (!prices) return [];
-    const limits = groupBy(await prices.limits(modelIds), (limit) => limit.modelId);
+    const priceLimits = optionalPort<PriceLimitsPort>(this.moduleRef, PRICE_LIMITS_PORT);
+    if (!priceLimits) return [];
+    const limits = groupBy(await priceLimits.limits(modelIds), (limit) => limit.modelId);
     const routes = await this.routesOf([...limits.keys()]);
     const accounts = new Map((await this.directory.accounts()).map((a) => [a.id, a]));
-    const breaches: SupplyMarginBreachDto[] = [];
+    const findings: Finding[] = [];
     for (const [accountId, card] of groupBy(rates, (rate) => rate.accountId)) {
       const account = accounts.get(accountId);
       if (!account || account.archivedAt !== null || !isCapacitySupplyType(account.supplyType))
@@ -124,11 +128,22 @@ export class MarginBreachesService {
         // A model the account's provider has no route for is not sold from this account.
         if (!rate || serving === 'none') continue;
         const costs = effectiveCostsOf(rate);
-        const broken = ofModel.filter(
-          (limit) => !withinMarginGuard(costs, limit.maxLandedUnitCosts),
-        );
-        if (broken.length === 0) continue;
-        breaches.push({
+        const above = (bound: (limit: PriceLimit) => UnitPrices | undefined) =>
+          ofModel.flatMap((limit) => {
+            const maximum = bound(limit);
+            return maximum && !withinMarginGuard(costs, maximum)
+              ? [brokenPrice(limit, costs, maximum)]
+              : [];
+          });
+        let severity: Severity = 'BREACH';
+        let prices = above((limit) => limit.maxLandedUnitCosts);
+        if (prices.length === 0) {
+          severity = 'WARNING';
+          prices = above((limit) => limit.warningUnitCosts);
+        }
+        if (prices.length === 0) continue;
+        findings.push({
+          severity,
           accountId,
           accountName: account.displayName,
           modelId,
@@ -136,15 +151,15 @@ export class MarginBreachesService {
           supplierId: account.supplierId,
           costRateId: rate.id,
           routeIds: serving,
-          prices: broken.map((limit) => brokenPrice(limit, costs)),
+          prices,
         });
       }
     }
-    return breaches;
+    return findings;
   }
 
   /** `null` = the gateway is not there. */
-  private async routesOf(modelIds: string[]): Promise<Map<string, ProviderRoute[]> | null> {
+  private async routesOf(modelIds: string[]): Promise<Map<string, RouteCost[]> | null> {
     const port = optionalPort<RouteCostPort>(this.moduleRef, ROUTE_COST_PORT);
     if (!port) return null;
     return groupBy(await port.activeRouteCosts(modelIds), (route) => route.modelId);
@@ -153,7 +168,7 @@ export class MarginBreachesService {
 
 function routesThrough(
   account: SupplyAccountSummary,
-  routes: readonly ProviderRoute[] | undefined,
+  routes: readonly RouteCost[] | undefined,
   unknown: boolean,
 ): string[] | null | 'none' {
   if (unknown) return null;
@@ -168,8 +183,9 @@ function routesThrough(
 function brokenPrice(
   limit: PriceLimit,
   costs: UnitPrices,
+  maxUnitCosts: UnitPrices,
 ): SupplyMarginBreachDto['prices'][number] {
-  const { scope, workspaceId, targetMarginBps, discountBps, maxLandedUnitCosts } = limit;
+  const { scope, workspaceId, targetMarginBps, discountBps } = limit;
   return {
     scope,
     workspaceId,
@@ -177,7 +193,7 @@ function brokenPrice(
     discountBps,
     dimensions: (Object.keys(costs) as (keyof UnitPrices)[]).flatMap((dimension) => {
       const unitCost = costs[dimension] ?? 0n;
-      const maximum = maxLandedUnitCosts[dimension] ?? 0n;
+      const maximum = maxUnitCosts[dimension] ?? 0n;
       if (unitCost <= maximum) return [];
       return [
         {

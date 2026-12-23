@@ -11,7 +11,12 @@ import {
   type RefundRequest,
   type RejectPaymentRequest,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireOperator } from '../../common/auth/decorators.ts';
+import {
+  asSession,
+  CurrentPrincipal,
+  RequireOperator,
+  RequireSecondFactor,
+} from '../../common/auth/decorators.ts';
 import { sendFile } from '../../common/downloads/send-file.ts';
 import { ZodPipe } from '../../common/http/zod.pipe.ts';
 import { AdminBillingService } from './admin/admin-billing.service.ts';
@@ -56,6 +61,7 @@ export class AdminPaymentsController {
     return { data: await this.admin.transaction(transactionId) };
   }
 
+  @RequireSecondFactor()
   @HttpCode(200)
   @Post(':id/approve')
   async approve(@CurrentPrincipal() principal: Principal, @Param('id') id: string) {

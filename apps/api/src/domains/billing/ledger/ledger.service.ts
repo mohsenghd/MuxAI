@@ -13,7 +13,7 @@ import type {
   Prisma,
 } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
-import { thresholdReached } from '../alerts/thresholds.ts';
+import { configuredThresholds, thresholdReached } from '../alerts/thresholds.ts';
 import type { Tx } from '../database.ts';
 import { accountId, type AccountRef } from './accounts.ts';
 
@@ -236,7 +236,7 @@ export class LedgerService {
     }
     const total = wallet.alertBaseline ?? before;
     const used = total - after;
-    const level = thresholdReached(used, total);
+    const level = thresholdReached(used, total, (await configuredThresholds(tx)).wallet);
     if (level <= wallet.alertLevel) return { alertBaseline: total };
     await tx.billingAlert.create({
       data: {

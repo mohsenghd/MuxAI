@@ -1,7 +1,11 @@
 // Months are closed once; their lines and the unused capacity add up to the recognized cost, over
 // generated terms, fees, credits, rates and usage, and with costs that arrive after a close.
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { supplyPeriodAllocationSchema, type SupplyPeriodAllocationDto } from '@muxai/contracts';
+import {
+  supplyPeriodAllocationSchema,
+  supplyReconciliationSchema,
+  type SupplyPeriodAllocationDto,
+} from '@muxai/contracts';
 import { AllocationsService } from '../../../src/domains/supply/economics/allocations.service.ts';
 import { CLOSE_PERIODS_JOB } from '../../../src/domains/supply/jobs/economics/economics-jobs.ts';
 import {
@@ -176,6 +180,15 @@ it('puts a cost that arrives after the close into the next open month', async ()
   };
   expect((await call(h, operator, 'POST', `${BASE}/expenses`, body)).status).toBe(201);
   expect(await allocation(account.id, '2027-05')).toEqual(may);
+  // Until June is closed, the figures by date carry this much more than the stored months.
+  const late = async () => {
+    const check = supplyReconciliationSchema.parse(await read(h, '/economics/reconciliation'));
+    expect(check).toMatchObject({ ok: true, differences: [] });
+    return check.lateCosts?.filter((cost) => cost.accountId === account.id);
+  };
+  expect(await late()).toEqual([
+    { accountId: account.id, closedUntil: '2027-06-01T00:00:00.000Z', amount: '3.100000000' },
+  ]);
   h.fakes.now = new Date('2027-07-05T00:00:00Z');
   await h.runJob(CLOSE_PERIODS_JOB);
   expect(await allocation(account.id, '2027-06')).toMatchObject({
@@ -183,6 +196,7 @@ it('puts a cost that arrives after the close into the next open month', async ()
     recognizedExpense: '36.100000000', // 30 days of $68.20 / 62, plus the $3.10 of May
   });
   expect((await allocation(account.id, '2027-07')).recognizedExpense).toBe('1.100000000');
+  expect(await late()).toEqual([]);
 });
 
 it('closes a month once when two workers do it at the same time', async () => {

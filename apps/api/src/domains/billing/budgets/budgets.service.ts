@@ -19,7 +19,7 @@ import {
 import { addMonths, startOfUtcMonth } from '@muxai/billing';
 import { Prisma, type Budget, type BudgetPeriod } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
-import { thresholdReached } from '../alerts/thresholds.ts';
+import { configuredThresholds, thresholdReached } from '../alerts/thresholds.ts';
 import { inTransaction, type Tx } from '../database.ts';
 import { LedgerService } from '../ledger/ledger.service.ts';
 
@@ -126,11 +126,14 @@ export class BudgetsService {
     keyLimit: NanoUsd | null,
     now: Date,
   ): Promise<void> {
-    for (const budget of await this.applicable(tx, spender, now)) {
+    const budgets = await this.applicable(tx, spender, now);
+    const thresholds =
+      charged > 0n && budgets.length > 0 ? (await configuredThresholds(tx)).budget : [];
+    for (const budget of budgets) {
       const counted = held.budgetIds.includes(budget.id) ? held.amount : 0n;
       const consumed = budget.consumed + charged;
       const total = (budget.scope === 'API_KEY' ? keyLimit : budget.limitAmount) ?? 0n;
-      const level = charged > 0n ? thresholdReached(consumed, total) : 0;
+      const level = thresholdReached(consumed, total, thresholds);
       const crossed = level > budget.alertLevel;
       await tx.budget.update({
         where: { id: budget.id },

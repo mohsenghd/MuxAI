@@ -138,6 +138,67 @@ describe('breaches', () => {
     expect(await breaches(query)).toEqual([]);
   });
 
+  it('warns inside the configured margin before the router refuses, and only then', async () => {
+    const { account, termId } = await term120(h);
+    const modelId = await pricedModel(h, uniform(2n * USD));
+    await h.pricing.setModelMargin(operator, modelId, 4_000); // capacity may cost $1.20
+    h.fakes.routeCosts.push({ routeId: `cap_${modelId}`, modelId, landedUnitCosts: null });
+    const publish = async (targetUtilizationBps: number) => {
+      const response = await call(h, operator, 'POST', `${BASE}/cost-rates`, {
+        accountId: account.id,
+        termId,
+        allowance: '200000000',
+        allowanceUnit: 'TOKENS_TOTAL',
+        targetUtilizationBps,
+      });
+      expect(response.status, response.body).toBe(201);
+    };
+    const events = () =>
+      announced().flatMap((e) =>
+        e.type === 'supply.margin_breach' && e.modelId === modelId ? [e.severity ?? 'BREACH'] : [],
+      );
+    const list = async () =>
+      supplyMarginBreachesSchema.parse(
+        await read<SupplyMarginBreachesDto>(
+          h,
+          `/margin/breaches?accountId=${account.id}&modelId=${modelId}`,
+        ),
+      );
+    const settings = (marginWarningBps: number) =>
+      call(h, operator, 'PATCH', '/api/admin/billing/settings', { alerts: { marginWarningBps } });
+
+    await publish(6_000); // $1.00, a margin of 50 %
+    expect(events()).toEqual([]);
+    expect(await list()).toMatchObject({ breaches: [], warnings: [] });
+
+    await settings(1_500); // warn below 55 %: above $0.90
+    try {
+      const { breaches: none, warnings } = await list();
+      expect(none).toEqual([]);
+      expect(warnings?.[0]?.prices[0]).toMatchObject({
+        targetMarginBps: 4_000,
+        dimensions: [
+          { unitCost: '1.000000000', maximumUnitCost: '0.900000000' },
+          ...Array.from({ length: 3 }, () => expect.anything()),
+        ],
+      });
+      await publish(7_500); // $0.80: a margin of 60 %
+      expect(await list()).toMatchObject({ breaches: [], warnings: [] });
+      await publish(6_000);
+      expect(events()).toEqual(['WARNING']);
+      await publish(5_900); // still inside
+      expect(events()).toEqual(['WARNING']);
+      await publish(4_000); // $1.50
+      expect(events()).toEqual(['WARNING', 'BREACH']);
+      expect(await list()).toMatchObject({ breaches: [{ modelId }], warnings: [] });
+      await publish(6_000); // better than before: nothing to announce
+      expect(events()).toEqual(['WARNING', 'BREACH']);
+    } finally {
+      await settings(0);
+    }
+    expect(await list()).toMatchObject({ breaches: [], warnings: [] });
+  });
+
   it('does not claim to know the routes when the gateway does not say', async () => {
     const { account, termId } = await term120(h);
     const modelId = await pricedModel(h);

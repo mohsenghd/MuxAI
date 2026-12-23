@@ -20,7 +20,7 @@ export class PriceLimitsService implements PriceLimitsPort {
   /** The limits the router gets with an authorization, at the largest discount a list can give. */
   async limits(modelIds?: string[]): Promise<PriceLimit[]> {
     const rows = await this.pricing.everyCurrentPrice(modelIds);
-    const fallback = await this.defaultTargetMarginBps();
+    const { defaultTargetMarginBps: fallback, marginWarningBps } = await this.settings.get();
     const publicTarget = new Map(
       rows
         .filter((row) => row.priceVersion.scope === 'PUBLIC')
@@ -35,16 +35,21 @@ export class PriceLimitsService implements PriceLimitsPort {
         discounts.get(discounted) ?? (await this.discounts.largestFor(discounted));
       discounts.set(discounted, discountBps);
       const targetMarginBps = row.targetMarginBps ?? publicTarget.get(row.modelId) ?? fallback;
+      const prices = discountedPrices(toUnitPrices(row), discountBps);
+      const raised = targetMarginBps + marginWarningBps;
+      const warningBps = raised > 9_999 ? 9_999 : raised;
       limits.push({
         modelId: row.modelId,
         scope,
         workspaceId,
         targetMarginBps,
         discountBps,
-        maxLandedUnitCosts: maxLandedUnitCosts(
-          discountedPrices(toUnitPrices(row), discountBps),
-          targetMarginBps,
-        ),
+        maxLandedUnitCosts: maxLandedUnitCosts(prices, targetMarginBps),
+        ...(marginWarningBps > 0
+          ? {
+              warningUnitCosts: maxLandedUnitCosts(prices, warningBps),
+            }
+          : {}),
       });
     }
     return limits;

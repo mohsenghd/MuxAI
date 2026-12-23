@@ -4,6 +4,7 @@ import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { JOB_REGISTRY, type JobRegistry } from '@muxai/contracts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../common/tokens.ts';
 import { AlertsService } from '../alerts/alerts.service.ts';
+import { ExchangeRateAlertService } from '../alerts/exchange-rate-alert.service.ts';
 import { ReservationsService } from '../charging/reservations.service.ts';
 import { CreditService } from '../ledger/credit.service.ts';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.ts';
@@ -24,6 +25,7 @@ export class BillingJobs implements OnModuleInit {
     private readonly credits: CreditService,
     private readonly subscriptions: SubscriptionsService,
     private readonly alerts: AlertsService,
+    private readonly exchangeRate: ExchangeRateAlertService,
     @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
     @Inject(PROCESS_ROLE) private readonly role: ProcessRole,
   ) {}
@@ -39,6 +41,7 @@ export class BillingJobs implements OnModuleInit {
   async deliverAlerts(): Promise<void> {
     await this.alerts.deliver();
     await this.alerts.announceAllowances();
+    await this.exchangeRate.announce();
   }
 
   async sweepReservations(): Promise<void> {

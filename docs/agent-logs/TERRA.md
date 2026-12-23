@@ -288,3 +288,30 @@ Decisions:
 
 Open: provider of a capacity route (`RouteCost.providerId`), reliability (no read method on the health
 port), requests that were refused are not part of the demand. H5 and the billing side of H1 are Wave 3.
+
+## TERRA report — Phase 2 Wave 3: H5, billing side of H1, second factor on money decisions
+
+Work completed:
+- H5: `billing_settings` holds the wallet and budget alert percents, the margin warning and the validity of the
+  Toman rate; edited and audited through `PATCH /api/admin/billing/settings`. `exchangeRate.stale` in the DTO,
+  event `billing.exchange_rate_expiring` from `billing.deliver-alerts`.
+- H1: `REQUEST_CHARGE_PORT` (`domains/billing/gateway-ports.ts`): how the original request ended.
+- `@RequireSecondFactor()` on payment approval, supplier expenses, their reversal and cost rates.
+- `economics/reconciliation` lists `lateCosts`: cost that reached the book after its month was closed.
+
+Decisions:
+- A rate nobody ever set or confirmed is stale. A stale rate warns and blocks nothing. Saving the settings form
+  with the same rate does not renew it; `confirmExchangeRate: true` does.
+- Allowance alerts stay at 70, 90, 100 (the gateway shows the same fixed levels to customers).
+- Provider low balance keeps its own threshold per provider (NOVA); no second one here.
+- `margin/breaches`: `warnings` are still routed; `breaches` stay exactly what the router refuses.
+- A margin finding is announced when a cost rate is published, not when a price or the warning margin changes.
+
+pg warning (overlapping queries, an error in pg 9): Prisma loads two or more included relations in parallel on the
+one connection of an interactive transaction. Source: `supply/inventory/accounts.service.ts`, `find(work.tx, id)`.
+
+Tests (fresh `--push` database per group): `test/billing` 240 passed; `test/supply/economics` 53; scaffold + route
+authorization 14; `packages/billing` 78. Both reconciliations zero. Typecheck, lint, prisma validate clean.
+
+Open: NOVA has to use `REQUEST_CHARGE_PORT`; nobody turns `supply.margin_breach` into a notification;
+reliability in the procurement plan waits for a read method on the health port.

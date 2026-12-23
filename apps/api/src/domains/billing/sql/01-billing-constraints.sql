@@ -129,7 +129,7 @@ ALTER TABLE usage_records ADD CONSTRAINT usage_records_discount_check
 
 ALTER TABLE billing_alerts DROP CONSTRAINT IF EXISTS billing_alerts_values_check;
 ALTER TABLE billing_alerts ADD CONSTRAINT billing_alerts_values_check
-  CHECK (threshold_percent IN (70, 90, 100) AND total > 0 AND used >= 0
+  CHECK (threshold_percent BETWEEN 1 AND 100 AND total > 0 AND used >= 0
          AND (kind::text = 'BUDGET') = (budget_scope IS NOT NULL)
          AND (kind::text = 'BUDGET') = (budget_scope_id IS NOT NULL));
 
@@ -148,6 +148,16 @@ ALTER TABLE billing_settings DROP CONSTRAINT IF EXISTS billing_settings_values_c
 ALTER TABLE billing_settings ADD CONSTRAINT billing_settings_values_check
   CHECK (id = 'default' AND toman_per_usd > 0 AND tax_bps BETWEEN 0 AND 10000
          AND default_target_margin_bps BETWEEN 0 AND 9999 AND reservation_ttl_seconds > 0);
+ALTER TABLE billing_settings DROP CONSTRAINT IF EXISTS billing_settings_alerts_check;
+ALTER TABLE billing_settings ADD CONSTRAINT billing_settings_alerts_check
+  CHECK (toman_rate_valid_hours BETWEEN 1 AND 8760
+         AND toman_rate_notice_hours BETWEEN 0 AND toman_rate_valid_hours - 1
+         AND margin_warning_bps BETWEEN 0 AND 9999
+         AND wallet_alert_percents IS NOT NULL AND budget_alert_percents IS NOT NULL
+         AND cardinality(wallet_alert_percents) BETWEEN 1 AND 10
+         AND cardinality(budget_alert_percents) BETWEEN 1 AND 10
+         AND 1 <= ALL (wallet_alert_percents) AND 100 >= ALL (wallet_alert_percents)
+         AND 1 <= ALL (budget_alert_percents) AND 100 >= ALL (budget_alert_percents));
 ALTER TABLE billing_settings DROP CONSTRAINT IF EXISTS billing_settings_payee_check;
 ALTER TABLE billing_settings ADD CONSTRAINT billing_settings_payee_check
   CHECK (payee_iban IS NULL OR payee_iban ~ '^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$');

@@ -90,7 +90,7 @@
 //   POST   /api/admin/pricing/volume-discounts         publishVolumeDiscountRequestSchema -> VolumeDiscountDto
 //   GET    /api/admin/billing/settings                 -> BillingSettingsDto
 //   PATCH  /api/admin/billing/settings                 updateBillingSettingsRequestSchema -> BillingSettingsDto
-//          Includes seller and payee (bank) details. Unset fields are null: show "not configured".
+//          Includes seller and payee (bank) details, the validity of the exchange rate and alerts. Unset fields are null: show "not configured".
 //
 // Operator: credit and corrections (each is a new ledger transaction; nothing is edited)
 //   GET    /api/admin/billing/wallets/:workspaceId     -> AdminWalletDto
@@ -965,6 +965,31 @@ export const billingSettingsDtoSchema = z.object({
   reservationTtlSeconds: z.number().int().min(30).max(86_400),
   seller: sellerDtoSchema,
   payee: payeeDtoSchema,
+  /**
+   * Validity of `tomanPerUsd`. Never set or confirmed: `setAt` and `expiresAt` are null and the rate
+   * is stale. A stale rate stays in use; warn the operator. The API always sends this and `alerts`.
+   */
+  exchangeRate: z
+    .object({
+      setAt: isoDateTime.nullable(),
+      validHours: z.number().int(),
+      /** Operators are told this long before the rate expires. */
+      noticeHours: z.number().int(),
+      expiresAt: isoDateTime.nullable(),
+      expiresSoon: z.boolean(),
+      stale: z.boolean(),
+    })
+    .optional(),
+  /** When alerts are sent. The low-balance threshold of a provider is on the provider. */
+  alerts: z
+    .object({
+      /** Percent of the funded credit that is used, ascending. */
+      walletUsedPercents: z.array(z.number().int()),
+      budgetUsedPercents: z.array(z.number().int()),
+      /** Warn about a supply source whose margin is less than this above the target. 0 = off. */
+      marginWarningBps: z.number().int(),
+    })
+    .optional(),
   updatedAt: isoDateTime,
 });
 export type BillingSettingsDto = z.infer<typeof billingSettingsDtoSchema>;
@@ -987,6 +1012,7 @@ export function isValidIban(iban: string): boolean {
   return BigInt(digits) % 97n === 1n;
 }
 
+const alertPercentsSchema = z.array(z.number().int().min(1).max(100)).min(1).max(10);
 const settingText = (max: number) => z.string().trim().min(1).max(max).nullable();
 
 /** Omitted fields stay as they are; null clears a field. */
@@ -996,6 +1022,22 @@ export const updateBillingSettingsRequestSchema = z
     taxBps: z.number().int().min(0).max(10_000),
     defaultTargetMarginBps: marginBpsSchema,
     reservationTtlSeconds: z.number().int().min(30).max(86_400),
+    /** Renews the validity of an unchanged rate. A changed `tomanPerUsd` does it by itself. */
+    confirmExchangeRate: z.literal(true),
+    /** `noticeHours` must be below `validHours`. */
+    exchangeRate: z
+      .object({
+        validHours: z.number().int().min(1).max(8_760),
+        noticeHours: z.number().int().min(0).max(8_759),
+      })
+      .partial(),
+    alerts: z
+      .object({
+        walletUsedPercents: alertPercentsSchema,
+        budgetUsedPercents: alertPercentsSchema,
+        marginWarningBps: marginBpsSchema,
+      })
+      .partial(),
     seller: z
       .object({ legalName: settingText(200), address: settingText(500), taxId: settingText(50) })
       .partial(),

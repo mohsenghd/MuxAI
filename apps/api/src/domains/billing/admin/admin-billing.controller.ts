@@ -1,6 +1,18 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
 import {
   adminTransactionsQuerySchema,
+  CLOCK,
   createAdjustmentRequestSchema,
   createGrantRequestSchema,
   createReversalRequestSchema,
@@ -15,6 +27,7 @@ import {
   updateBillingSettingsRequestSchema,
   type AdminTransactionsQuery,
   type BillingSettingsDto,
+  type Clock,
   type CreateAdjustmentRequest,
   type CreateGrantRequest,
   type CreateReversalRequest,
@@ -43,6 +56,7 @@ import { FINANCIAL_COLUMNS, FinancialReportService } from '../reports/financial-
 import { FinancialSummaryService } from '../reports/financial-summary.service.ts';
 import {
   BillingSettingsService,
+  exchangeRateState,
   invoiceParties,
   type BillingSettingsPatch,
 } from '../settings.service.ts';
@@ -61,11 +75,12 @@ export class AdminBillingController {
     private readonly exports: ExportsService,
     private readonly closing: WalletClosingService,
     private readonly settings: BillingSettingsService,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   @Get('settings')
   async getSettings() {
-    return { data: toSettingsDto(await this.settings.get()) };
+    return { data: toSettingsDto(await this.settings.get(), this.clock.now()) };
   }
 
   @Patch('settings')
@@ -73,14 +88,25 @@ export class AdminBillingController {
     @CurrentPrincipal() principal: Principal,
     @Body(new ZodPipe(updateBillingSettingsRequestSchema)) body: UpdateBillingSettingsRequest,
   ) {
-    const { tomanPerUsd, seller, payee, ...patch } = body;
-    const updated = await this.settings.update(asSession(principal), {
+    const { tomanPerUsd, confirmExchangeRate, exchangeRate, alerts, seller, payee, ...patch } =
+      body;
+    const changes: BillingSettingsPatch = {
       ...patch,
+      ...defined({
+        exchangeValidHours: exchangeRate?.validHours,
+        exchangeNoticeHours: exchangeRate?.noticeHours,
+        walletAlertPercents: alerts?.walletUsedPercents,
+        budgetAlertPercents: alerts?.budgetUsedPercents,
+        marginWarningBps: alerts?.marginWarningBps,
+      }),
       ...(tomanPerUsd === undefined ? {} : { tomanPerUsd: BigInt(tomanPerUsd) }),
       ...prefixed('seller', seller),
       ...prefixed('payee', payee),
+    };
+    const updated = await this.settings.update(asSession(principal), changes, {
+      confirmRate: confirmExchangeRate === true,
     });
-    return { data: toSettingsDto(updated) };
+    return { data: toSettingsDto(updated, this.clock.now()) };
   }
 
   @Get('wallets/:workspaceId')
@@ -256,12 +282,31 @@ function prefixed(
   );
 }
 
-function toSettingsDto(settings: BillingSettings): BillingSettingsDto {
+const defined = <T extends object>(fields: { [K in keyof T]: T[K] | undefined }) =>
+  Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== undefined),
+  ) as Partial<T>;
+
+function toSettingsDto(settings: BillingSettings, now: Date): BillingSettingsDto {
+  const rate = exchangeRateState(settings, now);
   return {
     tomanPerUsd: settings.tomanPerUsd.toString(),
     taxBps: settings.taxBps,
     defaultTargetMarginBps: settings.defaultTargetMarginBps,
     reservationTtlSeconds: settings.reservationTtlSeconds,
+    exchangeRate: {
+      setAt: settings.exchangeSetAt?.toISOString() ?? null,
+      validHours: settings.exchangeValidHours,
+      noticeHours: settings.exchangeNoticeHours,
+      expiresAt: rate.expiresAt?.toISOString() ?? null,
+      expiresSoon: rate.expiresSoon,
+      stale: rate.stale,
+    },
+    alerts: {
+      walletUsedPercents: settings.walletAlertPercents,
+      budgetUsedPercents: settings.budgetAlertPercents,
+      marginWarningBps: settings.marginWarningBps,
+    },
     ...invoiceParties(settings),
     updatedAt: settings.updatedAt.toISOString(),
   };

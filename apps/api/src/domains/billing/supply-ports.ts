@@ -16,6 +16,8 @@ export interface PriceLimit {
   /** Largest volume discount that can apply; already taken off `maxLandedUnitCosts`. */
   discountBps: number;
   maxLandedUnitCosts: UnitPrices;
+  /** The same at the target plus the warning margin of the settings. Absent = no warnings. */
+  warningUnitCosts?: UnitPrices;
 }
 
 export interface PriceLimitsPort {

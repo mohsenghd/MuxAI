@@ -4,8 +4,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   AppError,
   AUDIT_PORT,
+  CLOCK,
   isValidIban,
   type AuditPort,
+  type Clock,
   type PayeeDto,
   type Principal,
   type SellerDto,
@@ -19,6 +21,11 @@ export interface BillingSettingsPatch {
   taxBps?: number;
   defaultTargetMarginBps?: number;
   reservationTtlSeconds?: number;
+  exchangeValidHours?: number;
+  exchangeNoticeHours?: number;
+  walletAlertPercents?: number[];
+  budgetAlertPercents?: number[];
+  marginWarningBps?: number;
   sellerLegalName?: string | null;
   sellerAddress?: string | null;
   sellerTaxId?: string | null;
@@ -26,6 +33,27 @@ export interface BillingSettingsPatch {
   payeeAccountHolder?: string | null;
   payeeAccountNumber?: string | null;
   payeeIban?: string | null;
+}
+
+/**
+ * Validity of the Toman rate. A rate no operator ever set or confirmed is stale. Warning only:
+ * a stale rate still prices payment requests, which keep the rate they were made with.
+ */
+export function exchangeRateState(
+  settings: Pick<BillingSettings, 'exchangeSetAt' | 'exchangeValidHours' | 'exchangeNoticeHours'>,
+  now: Date,
+) {
+  const expires = settings.exchangeSetAt
+    ? settings.exchangeSetAt.getTime() + settings.exchangeValidHours * HOUR_MS
+    : null;
+  const notice = expires === null ? null : expires - settings.exchangeNoticeHours * HOUR_MS;
+  const stale = expires === null || expires <= now.getTime();
+  return {
+    expiresAt: expires === null ? null : new Date(expires),
+    noticeAt: notice === null ? null : new Date(notice),
+    stale,
+    expiresSoon: !stale && notice !== null && notice <= now.getTime(),
+  };
 }
 
 /** Who issues an invoice and where it is paid. */
@@ -50,6 +78,13 @@ export function invoiceParties(settings: BillingSettings): InvoiceParties {
   };
 }
 
+const HOUR_MS = 3_600_000;
+
+const validPercents = (values: number[] | undefined) =>
+  values === undefined ||
+  (values.length >= 1 && values.length <= 10 && values.every((value) => inRange(value, 1, 100)));
+const ascending = (values: number[]) => [...new Set(values)].sort((a, b) => a - b);
+
 const inRange = (value: number | undefined, min: number, max: number) =>
   value === undefined || (Number.isInteger(value) && value >= min && value <= max);
 
@@ -58,6 +93,7 @@ export class BillingSettingsService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   async get(): Promise<BillingSettings> {
@@ -68,24 +104,44 @@ export class BillingSettingsService {
     return client.billingSettings.findUniqueOrThrow({ where: { id: 'default' } });
   }
 
-  async update(principal: Principal | null, patch: BillingSettingsPatch): Promise<BillingSettings> {
+  /** `confirmRate` renews the validity of an exchange rate that did not change. */
+  async update(
+    principal: Principal | null,
+    patch: BillingSettingsPatch,
+    { confirmRate = false }: { confirmRate?: boolean } = {},
+  ): Promise<BillingSettings> {
     if (
       (patch.tomanPerUsd !== undefined && patch.tomanPerUsd <= 0n) ||
       !inRange(patch.taxBps, 0, 10_000) ||
       !inRange(patch.defaultTargetMarginBps, 0, 9_999) ||
       !inRange(patch.reservationTtlSeconds, 30, 86_400) ||
+      !inRange(patch.exchangeValidHours, 1, 8_760) ||
+      !inRange(patch.exchangeNoticeHours, 0, 8_759) ||
+      !inRange(patch.marginWarningBps, 0, 9_999) ||
+      !validPercents(patch.walletAlertPercents) ||
+      !validPercents(patch.budgetAlertPercents) ||
       (typeof patch.payeeIban === 'string' && !isValidIban(patch.payeeIban))
     ) {
-      throw AppError.badRequest('INVALID_BILLING_SETTINGS', 'Billing settings are out of range');
+      throw outOfRange();
     }
     await this.get();
     return inTransaction(this.prisma.client, async (tx) => {
       await tx.$queryRaw`SELECT id FROM billing_settings WHERE id = 'default' FOR UPDATE`;
       const before = await tx.billingSettings.findUniqueOrThrow({ where: { id: 'default' } });
+      const { walletAlertPercents: wallet, budgetAlertPercents: budget } = patch;
+      const validHours = patch.exchangeValidHours ?? before.exchangeValidHours;
+      if ((patch.exchangeNoticeHours ?? before.exchangeNoticeHours) >= validHours) {
+        throw outOfRange();
+      }
+      const newRate = patch.tomanPerUsd !== undefined && patch.tomanPerUsd !== before.tomanPerUsd;
       const updated = await tx.billingSettings.update({
         where: { id: 'default' },
         data: {
           ...patch,
+          ...(wallet ? { walletAlertPercents: ascending(wallet) } : {}),
+          ...(budget ? { budgetAlertPercents: ascending(budget) } : {}),
+          // Saving a form with the old rate in it is not a confirmation.
+          ...(newRate || confirmRate ? { exchangeSetAt: this.clock.now() } : {}),
           updatedByUserId: principal?.kind === 'session' ? principal.userId : null,
         },
       });
@@ -97,7 +153,7 @@ export class BillingSettingsService {
           targetType: 'billing_settings',
           targetId: 'default',
           // Old and new values: a changed bank account must be traceable.
-          metadata: { changes: changesBetween(before, patch) },
+          metadata: { changes: changesBetween(before, updated) },
         },
         { transaction: tx },
       );
@@ -106,13 +162,21 @@ export class BillingSettingsService {
   }
 }
 
-function changesBetween(before: BillingSettings, patch: BillingSettingsPatch) {
-  const text = (value: bigint | number | string | null | undefined) =>
-    typeof value === 'bigint' ? value.toString() : (value ?? null);
-  const keys = Object.keys(patch) as (keyof BillingSettingsPatch)[];
+function outOfRange(): AppError {
+  return AppError.badRequest('INVALID_BILLING_SETTINGS', 'Billing settings are out of range');
+}
+
+function changesBetween(before: BillingSettings, after: BillingSettings) {
+  const text = (value: BillingSettings[keyof BillingSettings]) => {
+    if (value instanceof Date) return value.toISOString();
+    if (Array.isArray(value)) return value.join(', ');
+    return typeof value === 'bigint' ? value.toString() : value;
+  };
+  const keys = Object.keys(after) as (keyof BillingSettings)[];
   return Object.fromEntries(
     keys
-      .filter((key) => patch[key] !== undefined && patch[key] !== before[key])
-      .map((key) => [key, { from: text(before[key]), to: text(patch[key]) }]),
+      .filter((key) => key !== 'updatedAt' && key !== 'updatedByUserId')
+      .map((key) => [key, { from: text(before[key]), to: text(after[key]) }] as const)
+      .filter(([, change]) => change.from !== change.to),
   );
 }

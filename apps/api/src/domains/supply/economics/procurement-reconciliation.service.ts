@@ -1,13 +1,26 @@
 // Proves that the procurement book is consistent and separate from request-level figures. Zero
 // differences is the invariant. The customer ledger has its own check.
 import { Injectable } from '@nestjs/common';
-import type { SupplyReconciliationDto } from '@muxai/contracts';
+import type { NanoUsd, SupplyReconciliationDto } from '@muxai/contracts';
+import { fixedExpenseBefore } from '@muxai/billing';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { closedMonthsTotal } from './allocations.service.ts';
 import type { Tx } from './database.ts';
 import { ExpenseBook } from './expense-book.ts';
 
 export type ProcurementDifference = SupplyReconciliationDto['differences'][number];
+
+/**
+ * Cost of already closed months that was recorded after their close, so no closed month carries it
+ * yet: the next close will. Until then reports by date show this much more (or less, if negative)
+ * than the stored months. Expected, not a difference.
+ */
+export interface LateCost {
+  accountId: string;
+  /** End of the last closed month. */
+  closedUntil: string;
+  amount: NanoUsd;
+}
 
 @Injectable()
 export class ProcurementReconciliationService {
@@ -16,8 +29,12 @@ export class ProcurementReconciliationService {
     private readonly book: ExpenseBook,
   ) {}
 
+  async findDifferences(): Promise<ProcurementDifference[]> {
+    return (await this.inspect()).differences;
+  }
+
   /** Every figure comes from one snapshot, so it is safe under load. */
-  findDifferences(): Promise<ProcurementDifference[]> {
+  inspect(): Promise<{ differences: ProcurementDifference[]; lateCosts: LateCost[] }> {
     return this.prisma.client.$transaction(
       async (tx) => {
         // Amounts are recomputed from what was paid, not read back from the column under test.
@@ -83,8 +100,11 @@ export class ProcurementReconciliationService {
             });
           }
         }
-        differences.push(...(await closedMonthDifferences(tx)));
-        return differences;
+        const months = await checkClosedMonths(tx);
+        return {
+          differences: [...differences, ...months.differences],
+          lateCosts: months.lateCosts,
+        };
       },
       { isolationLevel: 'RepeatableRead', timeout: 60_000 },
     );
@@ -92,7 +112,7 @@ export class ProcurementReconciliationService {
 }
 
 /** Closed months of an account add up to the cost recognized by the end of the last one. */
-async function closedMonthDifferences(tx: Tx): Promise<ProcurementDifference[]> {
+async function checkClosedMonths(tx: Tx) {
   const closed = await tx.supplyRevenueAllocation.groupBy({
     by: ['accountId'],
     _sum: { allocatedCost: true },
@@ -101,22 +121,24 @@ async function closedMonthDifferences(tx: Tx): Promise<ProcurementDifference[]> 
   const entries = await tx.supplyExpense.findMany({
     where: { accountId: { in: closed.map((row) => row.accountId) } },
   });
-  return closed.flatMap(({ accountId, _sum, _max }) => {
+  const differences: ProcurementDifference[] = [];
+  const lateCosts: LateCost[] = [];
+  for (const { accountId, _sum, _max } of closed) {
     const { periodEnd, createdAt } = _max;
-    if (!periodEnd || !createdAt) return [];
-    const expected = closedMonthsTotal(
-      entries.filter((entry) => entry.accountId === accountId),
-      { periodEnd, createdAt },
-    );
+    if (!periodEnd || !createdAt) continue;
+    const own = entries.filter((entry) => entry.accountId === accountId);
+    const expected = closedMonthsTotal(own, { periodEnd, createdAt });
     const actual = _sum.allocatedCost ?? 0n;
-    if (actual === expected) return [];
-    return [
-      {
-        check: 'period_allocation' as const,
+    if (actual !== expected) {
+      differences.push({
+        check: 'period_allocation',
         subject: accountId,
         expected: expected.toString(),
         actual: actual.toString(),
-      },
-    ];
-  });
+      });
+    }
+    const amount = fixedExpenseBefore(own, periodEnd) - expected;
+    if (amount !== 0n) lateCosts.push({ accountId, closedUntil: periodEnd.toISOString(), amount });
+  }
+  return { differences, lateCosts };
 }
