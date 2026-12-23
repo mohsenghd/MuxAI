@@ -109,3 +109,100 @@ Schema: studio.prisma settled (adds studio_assistants.max_cost_nano_usd; CHECK i
 Work completed: media timestamps follow the injected clock and progress never goes backwards; heartbeat test; silent-provider cancel (stall, timeout) and route-timeout tests (hold stays RECONCILE); Cancelled and timed-out jobs explain the held amount (en, fa, browser-checked for cancel); chat.test.ts runs on the real gateway, demo provider and billing (fakes removed from harness.ts); knowledge hint says indexing cost is in usage records, not per document (no schema change).
 
 Tests: test/studio 59 passed, 1 skipped (see the final run in the handback).
+
+## SOL report — SPEC §17 feature inventory (read-only)
+
+State: T = implemented+tested, NT = implemented, no test, P = partial. Browser (my own stack, real API, demo provider, at the time of my runs): Y = operated and result seen; R = control rendered, never operated; I = seen only with intercepted API responses; N = not seen.
+Code: W = apps/web/src/features/studio/, A = apps/api/src/domains/studio/. Tests are in apps/api/test/studio/ unless a path is given. "T" proves the API behaviour, not the UI control.
+
+| Item | State | Entry point | Proof (file: test) | Browser |
+|---|---|---|---|---|
+| **Chat** | | | | |
+| Multi-turn | T | A chat.service.ts | chat: sends system instructions and the earlier turns | Y |
+| Streaming | T | A stream-run.ts | chat: streams the answer, stores usage and the charge | Y |
+| Model selection | T | W model-select.tsx | chat: does not offer a model the member cannot use | Y |
+| Conversation history | T (list API) | W sidebar.tsx | chat: creates, lists, renames and deletes | R (list seen; reopening never clicked) |
+| Temporary (not stored) | T | W chat.tsx | chat: writes no conversation, message or attachment rows | I |
+| Rename | T | W sidebar.tsx | chat: creates, lists, renames and deletes | R |
+| Delete | T | A conversations.service.ts | same; removes stored files with the conversation | R |
+| Regenerate | T | A chat.service.ts | chat: replaces the last answer and keeps the question | R |
+| Stop (partial answer is charged once for what was produced) | T | A stream-run.ts | chat: keeps a partial answer when the client stops, and charges it once | Y |
+| Markdown, sanitised (no raw HTML, rehype-sanitize, remote images not loaded) | NT | W markdown.tsx | none | I |
+| Code highlighting (rehype-highlight) | NT | W markdown.tsx | none | I |
+| Copy buttons (message, code, examples) | NT | W markdown.tsx CopyButton | none | R |
+| File attachment (TXT, MD, PDF; extracted text sent with the message; scanned PDF refused) | T | A attachments.service.ts | chat: extracts text from Markdown and PDF | Y (MD only) |
+| Image attachment (PNG/JPG/WEBP as base64 to vision models only) | P: no demo model has vision and the demo provider ignores images, so it cannot be shown in demo | A attachments.service.ts | chat: sends images only to vision models (vision switched on in test DB) | N |
+| System instructions | T | W chat.tsx | chat: sends system instructions and the earlier turns | R |
+| Usage and cost | T | W meta.tsx UsageLine | chat: streams the answer... moves the allowance | Y |
+| **Playground** | | | | |
+| Model selector | T | W playground.tsx | chat: passes the settings through | R (default model used) |
+| System prompt | NT (in request schema; not asserted) | W playground.tsx | none | R |
+| Temperature | T | W playground.tsx | chat: passes the settings through | R |
+| Max output tokens | T | W playground.tsx | chat: passes the settings through | R (default used) |
+| Structured output (text, JSON object, JSON schema) | T (schema passed through; output not validated against it) | W playground.tsx | chat: passes the settings through | R |
+| Tool configuration (calls shown, never executed) | T | W playground.tsx | chat: passes the settings through | Y |
+| Streaming | T | A stream-run.ts | chat: passes the settings through | Y |
+| Token usage | NT (in playground) | W meta.tsx | none specific | Y |
+| Cost estimation | T | A studio.controller.ts | chat: passes the settings through | R |
+| API examples (cURL, PowerShell, Python, JS) | P: shape unit-tested, never executed against /v1 | W examples.ts | apps/web/test/studio/studio-lib: API examples | R |
+| **Comparison (up to 3)** | | | | |
+| Responses | T | W compare.tsx | billing: estimates each model... reserves and charges each column | Y |
+| Response time (measured in the browser) | NT | W compare.tsx | none | Y |
+| Token consumption | NT (display) | W compare.tsx | none specific | Y |
+| Actual cost | T | A studio.controller.ts compare/run | billing: same test | Y |
+| Individual failures | P: per-model refusal at estimate tested; a column failing mid-run is not | W compare.tsx | billing: ...reports a refusal per model | N |
+| **Assistants** | | | | |
+| Name | T | W assistants.tsx | knowledge: assistant tests (create) | Y |
+| Description | NT | A assistants.service.ts | none | R |
+| Instructions | NT (no test that they reach the model) | A chat.service.ts instructionsFor | none | R |
+| Model | T | A assistants.service.ts | knowledge: assistant tests | R |
+| Edit / delete | P: only the 403 for a non-owner is tested | A assistants.service.ts | knowledge: answers a shared assistant only from... | R |
+| Knowledge documents | T | A assistant-run.ts | knowledge: keeps two workspaces... apart | Y |
+| Tools: knowledge_search, calculator (nothing else) | T | A assistant-run.ts, calculator.ts | knowledge: stops at the step limit; tools: calculator | Y search, R calculator |
+| Usage limits | P: max steps and max cost per answer only; no per-day or per-user limit of its own (plan rate limits and allowance apply) | A assistant-run.ts | assistant-cost; knowledge: refuses an answer that could cost more | Y cost, R steps |
+| Bounded steps (1-8) | T | A assistant-run.ts | knowledge: stops at the step limit and charges every model call | R |
+| **Knowledge base** | | | | |
+| PDF | T | A text-extract.ts, pdf-rtl.ts | knowledge: keeps the reading order of a mixed... PDF | N (only a scanned PDF) |
+| TXT | NT (no knowledge test with .txt) | A file-type.ts | none | N |
+| Markdown | T | A documents.service.ts | knowledge: indexes a Persian Markdown file | Y |
+| Upload | T | A documents.service.ts | knowledge: reports scanned and unsupported files | Y |
+| Text extraction | T (no OCR; scanned reported) | A text-extract.ts | knowledge: reports scanned and unsupported files | Y |
+| Chunking | T | A chunking.ts | tools: chunking | Y (passage count) |
+| Indexing (worker job) | T (job run directly, not through the queue) | A jobs/ingest.job.ts | knowledge: all indexing tests | Y |
+| Retrieval | T (quality with demo vectors is weak) | A knowledge.service.ts | knowledge: keeps two workspaces... apart | Y |
+| Source references | T | A knowledge.service.ts | knowledge: ...forgets deleted sources | Y |
+| Document deletion | T | A documents.service.ts | knowledge: ...forgets deleted sources | R |
+| Privacy (owner only unless shared to the workspace) | T | A access.ts | knowledge: keeps two workspaces... private documents private | R |
+| Share toggle, retry, successful download | NT | A documents.service.ts | none (only refused downloads are tested) | R |
+| Live embedding route (first embedding model of the gateway) | P: never run against a real provider; demo uses hashing vectors, not semantic | A knowledge.service.ts embed | none for live | N |
+| **Image** | | | | |
+| Prompt | T | A media.service.ts | media: generates a labelled demo image | Y |
+| Model | T | W media.tsx | media: lists the capable demo models | R |
+| Supported dimensions | T | W media.tsx | media: refuses bad parameters | R |
+| Preview | T (file served) | W media.tsx Preview | media: generates a labelled demo image | Y |
+| Download | T (endpoint) | A media.service.ts fileLink | media: generates a labelled demo image | R |
+| Usage cost | T | A jobs/media.job.ts | media: generates a labelled demo image | Y |
+| Demo labelling (UI, record, file name) | T | A media.service.ts | media: generates a labelled demo image | Y |
+| Edit an uploaded picture | T | A media.service.ts editImage | media: edits an uploaded picture | Y |
+| **Audio** | | | | |
+| Speech-to-text (WAV only; demo returns fixed text) | T | A media.service.ts transcribe | media: runs speech, video and transcription | Y |
+| Text-to-speech | T | A jobs/media.job.ts | same | Y |
+| Playback | NT | W media.tsx Preview | none | R (player shown, not played) |
+| Download | NT (audio) | A media.service.ts fileLink | none for audio | R |
+| Usage cost | T | A jobs/media.job.ts | media: runs speech, video and transcription (usage records) | Y |
+| Demo labelling | T | A media.service.ts | same | Y |
+| **Video** | | | | |
+| Generation request | T | A media.service.ts | media: runs speech, video and transcription | Y |
+| Background job (worker) | P: no test goes through the queue; I ran handlers in my API test server with role worker, never the separate worker.ts | A jobs/media.job.ts | media tests call the runner directly; heartbeat test | Y (that server) |
+| Progress | P: coarse demo steps; only final 100 is asserted | A jobs/media.job.ts | none for intermediate values | Y (bar) |
+| Cancellation | T | A media.service.ts cancel | media: charges nothing for a cancelled...; keeps the hold for review | Y |
+| Result preview | NT (video) | W media.tsx Preview | none | Y (loaded, not played) |
+| Private download | T for images only (same endpoint) | A media.service.ts fileLink | media: generates a labelled demo image | R |
+| Usage cost | T | A jobs/media.job.ts | media: runs speech, video and transcription | Y |
+| Live mode: no provider offers video; by code the tab says "Video generation is unavailable. No connected provider offers this to your workspace or plan." | P: never run in LIVE | W media.tsx | none | N |
+| **Refusals** | | | | |
+| No seat: banner says requests will be refused (never wallet); API 402; media tabs say a seat is needed | T | W meta.tsx Allowance | chat: maps NO_ACTIVE_SUBSCRIPTION; media: refuses... without a subscription | I |
+| Allowance exhausted: 402 with reason and reset date, nothing stored | T | A stream-run.ts, W errors.ts | chat: maps ALLOWANCE_EXHAUSTED; billing: spends the seat allowance... | I |
+| LIVE with no provider: by code, demo models are hidden, so "No model is available"; media unavailable; indexing fails with "No embedding model is available to you" | P: never run or tested in LIVE | W chat.tsx, knowledge.tsx | none | N |
+
+Also: apps/web/src and messages were edited by others after my browser runs, so Y/R describe the build I ran. tests/e2e/specs/workflows/studio.spec.ts (ATLAS, Test K) exists; I did not run it.

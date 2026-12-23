@@ -233,3 +233,7 @@ Implemented with a test (active, revoked, expired to the millisecond, other work
 - With smtp `inviteUrl` and `resetUrl` are null; `InvitationDto.mail`, `AdminUserDto.resetMail` and `ResellerCustomerDto.adminMail` show QUEUED, SENT or FAILED. With none the links are returned as before and these fields are null.
 - Remote smtp:// requires STARTTLS; loopback uses none; URL parameters are refused. Invitation mails: 5 per hour per workspace and address, 200 per hour per sender.
 - `test/scaffold.test.ts test/identity test/isolation` on a migrations-built database: 22 files, 237 passed, 0 failed.
+
+## ORION report — Feature inventory (read-only)
+
+Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test names; the table went to ASTRA in the report. No code changed, no test run. Gaps named: no re-encryption command for provider credentials, no pepper rotation, profile edits and workspace switches not audited, no direct test for a job envelope with a foreign workspace, mail verified against a local sink only.
