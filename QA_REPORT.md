@@ -89,3 +89,9 @@ Spikes:
 
 - Garnet 2.2.14: PING ok; atomic Lua fixed-window counter allowed exactly 5 of 20 parallel calls at limit 5; sorted-set Lua ok.
 - BullMQ 6.9.0 on Garnet: FAILED — `ERR unknown command 'XREAD'` and `ERR Unknown Redis command called from script` (streams are not implemented). Decision: JobRegistry port with a pg-boss driver.
+
+### ORION Wave 1 review (H0:42)
+
+- Command (ASTRA, fresh database `muxai_test_astra` built with `test-db.mjs astra --push`): `DATABASE_URL=… REDIS_KEY_PREFIX=astra: pnpm --filter @muxai/api exec vitest run test/scaffold.test.ts test/identity test/isolation` → 6 files, 50 passed, 0 failed.
+- Read line by line: `common/auth/principal.guard.ts`, `domains/identity/auth/identity-principal-resolver.ts`, `api-keys/api-key-verifier.ts`, `auth/session.service.ts`, `auth/auth.service.ts`, `auth/login-limiter.ts`, `common/security/{csrf,crypto}.ts`, `common/http/configure-app.ts`, `domains/identity/sql/01-core-constraints.sql`.
+- Findings: no defect requiring a fix. Noted risks: per-email login lockout can be triggered by a third party; CSRF secret stored unhashed; state-changing requests without an Origin header are accepted when the CSRF token is valid (non-browser clients).

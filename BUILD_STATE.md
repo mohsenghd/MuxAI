@@ -7,7 +7,7 @@ Concise and current. Update after every integration milestone and before context
 - Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
 - Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
 - Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
-- Elapsed at last update: H0:22 (G1 passed, Wave 1 launching)
+- Elapsed at last update: H0:45 (ORION Wave 1 accepted; TERRA, NOVA, LUNA, ATLAS running)
 
 ## Runtime verification
 
@@ -46,7 +46,7 @@ Wave 1 — vertical slice. Five engineers running (ORION, TERRA, NOVA, LUNA, ATL
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
-| ORION (opus) | acafe2ea1f59e82f5 | Wave 1: core.prisma, auth, sessions, PrincipalResolver, API keys, ports, main.ts hardening | H0:24 | running |
+| ORION (opus) | acafe2ea1f59e82f5 | Wave 2: invitations + dev mailbox, members, sessions/password, reseller + operator admin, audit, access requests, JobRegistry swap, Test B suite; cuts first migration on ASTRA's message | H0:45 | running (Wave 1 accepted H0:42) |
 | TERRA (opus) | a2f8fd7a51f0e5163 | Wave 1: packages/billing math, billing.prisma, ledger, wallet, BillingPort, pricing v1, manual payments, Tests C D E J | H0:24 | running |
 | NOVA (opus) | a110756eda10c8b1a | Wave 1: packages/gateway, demo provider, OpenAI-compatible transport, /v1/models, /v1/chat/completions, GatewayClient | H0:24 | running |
 | ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Wave 1 phase 1: JobRegistry pg-boss driver, worker entrypoint, start/stop/verify.ps1, ops health, e2e harness, CI, compose | H0:27 | running |
@@ -67,6 +67,7 @@ Wave 1 — vertical slice. Five engineers running (ORION, TERRA, NOVA, LUNA, ATL
 
 - Planning pack prepared before build start (docs/planning, .claude/agents).
 - Wave 0: preflight, model probes, repository scaffold, contracts v0.1.0, data services, G1.
+- ORION Wave 1 (commit f0e67ae): core.prisma, argon2id login with Lua attempt limiter, hashed sessions with idle/absolute expiry, CSRF + Origin check, API keys (HMAC verifier, show-once), Directory/Access/Audit/Notification ports, event bus, local storage, HTTP hardening. ASTRA re-ran 50/50 tests and read the critical code.
 
 ## Remaining tasks
 
@@ -76,7 +77,9 @@ Wave 1 — vertical slice. Five engineers running (ORION, TERRA, NOVA, LUNA, ATL
 
 - BullMQ cannot be verified on this machine (no real Redis). Needs Docker Desktop or an owner-approved Redis for Windows.
 - compose.yaml cannot be verified on this machine (no Docker).
-- Low free RAM (~2.5 GB): keep at most four engineers building at once until measured.
+- Low free RAM (~2.5–5 GB): watch memory with five engineers running.
+- Login: 10 failed attempts lock an email for up to 15 minutes (anyone can trigger it) — accepted for the MVP, listed as a risk.
+- Session CSRF secret is stored in clear in the sessions table (token itself is hashed) — acceptable for MVP; note in security review.
 
 ## Test results (latest run only; history lives in QA_REPORT.md)
 
