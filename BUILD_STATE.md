@@ -46,7 +46,7 @@ Wave 3 (P1 breadth) for ORION, TERRA, NOVA, SOL; LUNA on Wave 2 items 4–6; ATL
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
-| ORION (opus) | acafe2ea1f59e82f5 | Wave 3: purge job, data deletion controls, download authorization helper, hardening pass; cuts migration 2 on ASTRA's message | H1:12 | running (Wave 2 accepted H1:10, commit fc4cbe9) |
+| ORION (opus) | acafe2ea1f59e82f5 | Idle until ASTRA calls for migration 3 (dry run is additive); then support and hardening from G3 findings | — | Wave 3 accepted ≈H1:20 (see git log) |
 | TERRA (opus) | a2f8fd7a51f0e5163 | Wave 3: atomic audit via { transaction }, budget/refund rule, low-balance alerts, CSV export, financial reports, minimum price guard, volume discounts, dispatch-aware sweeper | H1:12 | running (Wave 2 accepted, commit 6383cb7) |
 | NOVA (opus) | a110756eda10c8b1a | Wave 3: provider adapters (Anthropic, Gemini), /v1/responses, media capabilities (contract 0.1.4), batch, ops data for LUNA; fixes 1–7 reported done | H1:14 | running (Wave 2 accepted, commit 17a318b) |
 | ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Next: README/docs/api-examples, Test K browser suite, Test L perf harness | H1:20 | phase 2 accepted (commit 5c59bcc); next brief being sent |

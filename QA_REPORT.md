@@ -168,3 +168,10 @@ Manual checks:
 
 Not covered at G2: streaming in a browser (Studio needs a seat; checked at G3), typecheck was red at that moment from in-progress Wave 3 edits (billing pricing/budgets), screens beyond the five opened.
 Layout defects seen at ~1200 px width (sent to LUNA): API keys table header misaligned with columns and name wrapping; billing transactions table needs horizontal scroll.
+
+### ORION Wave 3 review (≈H1:20)
+
+- Re-run by ASTRA on a fresh `muxai_test_astra --push`: `vitest run test/scaffold.test.ts test/identity test/isolation` → 14 files, 122 passed.
+- Read directly: `common/downloads/download-links.service.ts` (HMAC with an HKDF-derived key, bound to user + object, live session required on redeem, 5–15 min), `send-file.ts` (attachment by default, inline only for raster images/audio/video, nosniff, no-store), head of `identity/deletion/deletion.service.ts`.
+- Accepted decisions: deletion state in a separate `data_deletions` table; deleted users anonymised, ledger/usage/audit rows kept; sole admin cannot delete their account; API keys cannot use download links.
+- Known gaps: workspace deletion does not check or refund remaining credit; audit entries written before a deletion keep the e-mail/IP they contain; no range requests on downloads; not exercised in a browser.
