@@ -5,6 +5,7 @@
 // meter. All closing postings of a reservation share one idempotency key, so the database itself
 // rejects a second close even if the status check were wrong.
 import { Inject, Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   AppError,
   AUDIT_PORT,
@@ -12,7 +13,9 @@ import {
   CLOCK,
   emptyUsage,
   type AuditPort,
+  GATEWAY_DISPATCH,
   type Clock,
+  type GatewayDispatchPort,
   type NanoUsd,
   type NormalizedUsage,
   type Principal,
@@ -31,17 +34,20 @@ import type {
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { BudgetsService } from '../budgets/budgets.service.ts';
 import { inTransaction, type Tx } from '../database.ts';
+import { optionalPort } from '../gateway-ports.ts';
 import { available, platform, reserved } from '../ledger/accounts.ts';
 import { CreditService } from '../ledger/credit.service.ts';
 import { LedgerService, type Leg, type LockedWallets } from '../ledger/ledger.service.ts';
 import { PricingService } from '../pricing/pricing.service.ts';
 import { assess, type AttemptCost } from './assessment.ts';
 
+type Target = Reservation & { keyLimit: NanoUsd | null };
 type ReservationWithUsage = Reservation & { usageRecord: UsageRecord | null };
 
 /** The locked row that funds a reservation. */
 type FundingSource =
-  { kind: 'wallet'; wallets: LockedWallets } | { kind: 'meter'; meter: AllowanceMeter };
+  | { kind: 'wallet'; wallets: LockedWallets; keyLimit: NanoUsd | null }
+  | { kind: 'meter'; meter: AllowanceMeter };
 
 interface Locked {
   source: FundingSource;
@@ -97,6 +103,7 @@ export class ReservationsService {
     private readonly credits: CreditService,
     private readonly budgets: BudgetsService,
     private readonly pricing: PricingService,
+    private readonly moduleRef: ModuleRef,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -105,7 +112,7 @@ export class ReservationsService {
 
   async settle(input: SettleInput): Promise<Settlement> {
     const target = await this.find(input.reservationId);
-    const prices = await this.pricing.getVersionPrices(target.priceVersionId, target.modelId);
+    const prices = await this.pricing.pricesOf(target);
     const { action, ...assessment } = assess(input, prices);
     const finding: Finding = {
       ...assessment,
@@ -159,9 +166,13 @@ export class ReservationsService {
 
   // ------------------------------------------------------------------ reconciliation
 
-  /** Job: park holds whose request never finished. The money stays held until it is resolved. */
-  async sweepExpired(): Promise<number> {
-    let swept = 0;
+  /**
+   * Job: give back holds whose request was never sent to a supplier, and park the others. Parked
+   * money stays held until the settlement arrives or an operator decides.
+   */
+  async sweepExpired(): Promise<{ unsent: number; parked: number }> {
+    const result = { unsent: 0, parked: 0 };
+    const dispatches = optionalPort<GatewayDispatchPort>(this.moduleRef, GATEWAY_DISPATCH);
     for (;;) {
       const now = this.clock.now();
       const expired = await this.prisma.client.reservation.findMany({
@@ -169,18 +180,24 @@ export class ReservationsService {
         orderBy: { expiresAt: 'asc' },
         take: SWEEP_BATCH,
       });
+      const undispatched = await dispatches?.claimUndispatched(expired.map((r) => r.requestId));
       for (const target of expired) {
+        if (undispatched?.has(target.requestId)) {
+          await this.release(target.id, 'UNDISPATCHED');
+          result.unsent += 1;
+          continue;
+        }
         await inTransaction(this.prisma.client, async (tx) => {
-          const { reservation } = await this.lock(tx, target);
+          const { reservation } = await this.lock(tx, { ...target, keyLimit: null });
           if (reservation.status !== 'HELD') return;
           await tx.reservation.update({
             where: { id: reservation.id },
             data: { status: 'RECONCILE', statusReason: 'EXPIRED_HOLD' },
           });
-          swept += 1;
+          result.parked += 1;
         });
       }
-      if (expired.length < SWEEP_BATCH) return swept;
+      if (expired.length < SWEEP_BATCH) return result;
     }
   }
 
@@ -191,7 +208,7 @@ export class ReservationsService {
     decision: HoldResolution,
   ): Promise<Resolved> {
     const target = await this.find(reservationId);
-    const prices = await this.pricing.getVersionPrices(target.priceVersionId, target.modelId);
+    const prices = await this.pricing.pricesOf(target);
     const charge = decision.action === 'settle' ? customerCharge(decision.usage, prices) : 0n;
 
     return inTransaction(this.prisma.client, async (tx) => {
@@ -229,7 +246,7 @@ export class ReservationsService {
           previous,
         );
       }
-      await this.auditResolution(operator, closed, 'reconciliation.hold_resolved', {
+      await this.auditResolution(tx, operator, closed, 'reconciliation.hold_resolved', {
         action: decision.action,
         charged: collected.charged.toString(),
         writtenOff: collected.writtenOff.toString(),
@@ -256,9 +273,10 @@ export class ReservationsService {
       include: { reservation: true },
     });
     if (!found) throw AppError.notFound('Usage record not found');
+    const target = await this.withKeyLimit(found.reservation);
 
     return inTransaction(this.prisma.client, async (tx) => {
-      const { source, reservation } = await this.lock(tx, found.reservation);
+      const { source, reservation } = await this.lock(tx, target);
       const record = reservation.usageRecord;
       if (!record || record.reconciliation !== 'PENDING' || reservation.status === 'RECONCILE') {
         throw alreadyResolved();
@@ -282,7 +300,14 @@ export class ReservationsService {
           now,
           `usage:${record.id}:collect`,
         );
-        await this.budgets.close(tx, reservation, NOT_HELD, collected.charged, now);
+        await this.budgets.close(
+          tx,
+          reservation,
+          NOT_HELD,
+          collected.charged,
+          source.keyLimit,
+          now,
+        );
         await tx.reservation.update({
           where: { id: reservation.id },
           data: { charged: (reservation.charged ?? 0n) + collected.charged },
@@ -301,7 +326,7 @@ export class ReservationsService {
           reconciliation: 'RESOLVED',
         },
       });
-      await this.auditResolution(operator, reservation, 'reconciliation.usage_resolved', {
+      await this.auditResolution(tx, operator, reservation, 'reconciliation.usage_resolved', {
         collected: collected.charged.toString(),
         writtenOff: collected.writtenOff.toString(),
         supplierCost: decision.supplierCost.toString(),
@@ -317,19 +342,23 @@ export class ReservationsService {
   }
 
   private auditResolution(
+    tx: Tx,
     principal: Principal,
     reservation: Reservation,
     action: string,
     metadata: Record<string, unknown>,
   ): Promise<void> {
-    return this.audit.record({
-      principal,
-      workspaceId: reservation.workspaceId,
-      action,
-      targetType: 'reservation',
-      targetId: reservation.id,
-      metadata: { requestId: reservation.requestId, ...metadata },
-    });
+    return this.audit.record(
+      {
+        principal,
+        workspaceId: reservation.workspaceId,
+        action,
+        targetType: 'reservation',
+        targetId: reservation.id,
+        metadata: { requestId: reservation.requestId, ...metadata },
+      },
+      { transaction: tx },
+    );
   }
 
   // ------------------------------------------------------------------ closing
@@ -348,7 +377,14 @@ export class ReservationsService {
       const key = `reservation:${reservation.id}:close`;
       const type = release ? 'RELEASE' : 'SETTLE';
       collected = await this.collect(tx, source.wallets, reservation, held, charge, now, key, type);
-      await this.budgets.close(tx, reservation, reservation, collected.charged, now);
+      await this.budgets.close(
+        tx,
+        reservation,
+        reservation,
+        collected.charged,
+        source.keyLimit,
+        now,
+      );
     } else {
       // The included allowance is the only funding here. What exceeds it is absorbed, never
       // taken from the wallet.
@@ -457,6 +493,7 @@ export class ReservationsService {
         funding: reservation.funding,
         surface: reservation.surface,
         priceVersionId: reservation.priceVersionId,
+        discountBps: reservation.discountBps,
         reconciliation: reasons.length > 0 ? 'PENDING' : 'NONE',
         createdAt: now,
         attempts: {
@@ -481,21 +518,31 @@ export class ReservationsService {
 
   // ------------------------------------------------------------------ locking
 
-  private async find(reservationId: string): Promise<Reservation> {
+  private async find(reservationId: string): Promise<Target> {
     const reservation = await this.prisma.client.reservation.findUnique({
       where: { id: reservationId },
     });
     if (!reservation) throw new BillingError('RESERVATION_NOT_FOUND', 'Reservation not found');
-    return reservation;
+    return this.withKeyLimit(reservation);
   }
 
-  private async lock(tx: Tx, target: Reservation): Promise<Locked> {
+  /** Read before the transaction: the limit lives in another domain. Only alerts depend on it. */
+  private async withKeyLimit(reservation: Reservation): Promise<Target> {
+    const wallet = reservation.funding === 'WALLET';
+    return {
+      ...reservation,
+      keyLimit: wallet ? await this.budgets.keyLimitForAlerts(reservation) : null,
+    };
+  }
+
+  private async lock(tx: Tx, target: Target): Promise<Locked> {
     let source: FundingSource;
     if (target.allowanceMeterId) {
       source = { kind: 'meter', meter: await lockMeter(tx, target.allowanceMeterId) };
     } else {
       source = {
         kind: 'wallet',
+        keyLimit: target.keyLimit,
         wallets: (await this.ledger.lockWallet(tx, target.workspaceId)).wallets,
       };
     }

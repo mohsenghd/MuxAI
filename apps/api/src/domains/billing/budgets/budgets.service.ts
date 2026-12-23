@@ -19,6 +19,7 @@ import {
 import { addMonths, startOfUtcMonth } from '@muxai/billing';
 import { Prisma, type Budget, type BudgetPeriod } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
+import { thresholdReached } from '../alerts/thresholds.ts';
 import { inTransaction, type Tx } from '../database.ts';
 import { LedgerService } from '../ledger/ledger.service.ts';
 
@@ -39,6 +40,15 @@ export class BudgetsService {
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
+
+  /** For closing a request: a key deleted meanwhile must not stop the settlement. */
+  async keyLimitForAlerts(spender: Spender): Promise<NanoUsd | null> {
+    try {
+      return await this.keyLimit(spender);
+    } catch {
+      return null;
+    }
+  }
 
   /** The cap configured on the key; `null` = none. */
   async keyLimit(spender: Spender): Promise<NanoUsd | null> {
@@ -108,17 +118,54 @@ export class BudgetsService {
     spender: Spender,
     held: { budgetIds: string[]; amount: NanoUsd },
     charged: NanoUsd,
+    keyLimit: NanoUsd | null,
     now: Date,
   ): Promise<void> {
     for (const budget of await this.applicable(tx, spender, now)) {
       const counted = held.budgetIds.includes(budget.id) ? held.amount : 0n;
+      const consumed = budget.consumed + charged;
+      const total = (budget.scope === 'API_KEY' ? keyLimit : budget.limitAmount) ?? 0n;
+      const level = charged > 0n ? thresholdReached(consumed, total) : 0;
+      const crossed = level > budget.alertLevel;
       await tx.budget.update({
         where: { id: budget.id },
         data: {
           ...rolled(budget),
           reserved: budget.reserved - counted,
-          consumed: budget.consumed + charged,
+          consumed,
+          ...(crossed ? { alertLevel: level } : {}),
         },
+      });
+      if (crossed) {
+        await tx.billingAlert.create({
+          data: {
+            workspaceId: budget.workspaceId,
+            kind: 'BUDGET',
+            thresholdPercent: level,
+            budgetScope: budget.scope,
+            budgetScopeId: budget.scopeId,
+            total,
+            used: consumed,
+            createdAt: now,
+          },
+        });
+      }
+    }
+  }
+
+  /** A usage refund gives the budget back while the period of the usage is still running. */
+  async refund(
+    tx: Tx,
+    usage: Spender & { createdAt: Date },
+    amount: NanoUsd,
+    now: Date,
+  ): Promise<void> {
+    for (const budget of await this.applicable(tx, usage, now)) {
+      if (usage.createdAt < budget.periodStart) continue;
+      const consumed = budget.consumed > amount ? budget.consumed - amount : 0n;
+      await tx.budget.update({
+        where: { id: budget.id },
+        data: { ...rolled(budget), consumed },
       });
     }
   }
@@ -166,13 +213,14 @@ export class BudgetsService {
       const now = this.clock.now();
       const current = await tx.budget.findUnique({ where: key });
       if (current?.period === input.period) {
-        await tx.budget.update({ where: key, data: { limitAmount: input.limit } });
+        await tx.budget.update({ where: key, data: { limitAmount: input.limit, alertLevel: 0 } });
       } else {
         const periodStart = input.period === 'MONTHLY' ? startOfUtcMonth(now) : now;
         const counters = {
           limitAmount: input.limit,
           period: input.period,
           periodStart,
+          alertLevel: 0,
           // A monthly cap set mid-month includes what was already spent this month.
           consumed:
             input.period === 'MONTHLY'
@@ -185,18 +233,21 @@ export class BudgetsService {
           update: counters,
         });
       }
-      await this.audit.record({
-        principal,
-        workspaceId,
-        action: 'budget.set',
-        targetType: 'budget',
-        targetId: scopeId,
-        metadata: {
-          scope: SCOPE[target.scope],
-          limit: formatNanoUsd(input.limit),
-          period: input.period,
+      await this.audit.record(
+        {
+          principal,
+          workspaceId,
+          action: 'budget.set',
+          targetType: 'budget',
+          targetId: scopeId,
+          metadata: {
+            scope: SCOPE[target.scope],
+            limit: formatNanoUsd(input.limit),
+            period: input.period,
+          },
         },
-      });
+        { transaction: tx },
+      );
     });
     return this.list(principal);
   }
@@ -213,14 +264,17 @@ export class BudgetsService {
         where: { workspaceId, scope: target.scope, scopeId },
       });
       if (count === 0) return;
-      await this.audit.record({
-        principal,
-        workspaceId,
-        action: 'budget.removed',
-        targetType: 'budget',
-        targetId: scopeId,
-        metadata: { scope: SCOPE[target.scope] },
-      });
+      await this.audit.record(
+        {
+          principal,
+          workspaceId,
+          action: 'budget.removed',
+          targetType: 'budget',
+          targetId: scopeId,
+          metadata: { scope: SCOPE[target.scope] },
+        },
+        { transaction: tx },
+      );
     });
     return this.list(principal);
   }
@@ -280,10 +334,16 @@ export class BudgetsService {
 function inCurrentPeriod(budget: Budget, now: Date): Budget {
   if (budget.period !== 'MONTHLY') return budget;
   const periodStart = startOfUtcMonth(now);
-  return budget.periodStart < periodStart ? { ...budget, periodStart, consumed: 0n } : budget;
+  return budget.periodStart < periodStart
+    ? { ...budget, periodStart, consumed: 0n, alertLevel: 0 }
+    : budget;
 }
 
-const rolled = (budget: Budget) => ({ periodStart: budget.periodStart, consumed: budget.consumed });
+const rolled = (budget: Budget) => ({
+  periodStart: budget.periodStart,
+  consumed: budget.consumed,
+  alertLevel: budget.alertLevel,
+});
 
 function resetOf(budget: Budget): Date | null {
   return budget.period === 'MONTHLY' ? addMonths(budget.periodStart, 1) : null;
@@ -303,6 +363,7 @@ function toBudgetDto(budget: Budget, limit: NanoUsd, name: string | null): Budge
     consumed: formatNanoUsd(budget.consumed),
     reserved: formatNanoUsd(budget.reserved),
     remaining: formatNanoUsd(remainingOf(limit, budget)),
+    overLimit: formatNanoUsd(budget.consumed > limit ? budget.consumed - limit : 0n),
     period: budget.period,
     resetAt: resetOf(budget)?.toISOString() ?? null,
   };
@@ -317,7 +378,7 @@ async function spentSince(
 ): Promise<NanoUsd> {
   const member = scope === 'MEMBER' ? Prisma.sql`AND user_id = ${scopeId}` : Prisma.empty;
   const [row] = await tx.$queryRaw<{ total: string }[]>`
-    SELECT COALESCE(SUM(charged), 0)::text AS total FROM usage_records
+    SELECT COALESCE(SUM(charged - refunded), 0)::text AS total FROM usage_records
     WHERE workspace_id = ${workspaceId} AND funding::text = 'WALLET' AND created_at >= ${since} ${member}`;
   return BigInt(row?.total ?? '0');
 }

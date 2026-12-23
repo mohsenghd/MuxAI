@@ -94,7 +94,7 @@ export class CreditService {
       throw AppError.badRequest('VALIDATION_ERROR', 'The expiry must be in the future');
     }
     return inTransaction(this.prisma.client, async (tx) => {
-      const { wallets } = await this.ledger.lockWallet(tx, input.workspaceId);
+      const { wallets } = await this.ledger.lockOpenWallet(tx, input.workspaceId);
       const { transaction, created } = await this.credit(tx, wallets, {
         workspaceId: input.workspaceId,
         amount: input.amount,
@@ -106,14 +106,17 @@ export class CreditService {
         note: input.note ?? null,
       });
       if (created) {
-        await this.audit.record({
-          principal,
-          workspaceId: input.workspaceId,
-          action: 'credit.granted',
-          targetType: 'ledger_transaction',
-          targetId: transaction.id,
-          metadata: { kind: input.kind, amountNanoUsd: input.amount.toString() },
-        });
+        await this.audit.record(
+          {
+            principal,
+            workspaceId: input.workspaceId,
+            action: 'credit.granted',
+            targetType: 'ledger_transaction',
+            targetId: transaction.id,
+            metadata: { kind: input.kind, amountNanoUsd: input.amount.toString() },
+          },
+          { transaction: tx },
+        );
       }
       return transaction;
     });

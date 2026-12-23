@@ -16,7 +16,7 @@ import {
 } from '@muxai/contracts';
 import type { Plan, PlanVersion, Prisma } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
-import { inTransaction } from '../database.ts';
+import { inTransaction, type Tx } from '../database.ts';
 
 @Injectable()
 export class PlansService {
@@ -33,7 +33,7 @@ export class PlansService {
       const version = await tx.planVersion.create({
         data: { planId: plan.id, version: 1, ...this.columns(operator, input, now) },
       });
-      await this.record(operator, plan.id, 'plan.created', { version: 1, name: input.name });
+      await this.record(tx, operator, plan.id, 'plan.created', { version: 1, name: input.name });
       return toAdminPlanDto(plan, version);
     });
   }
@@ -54,7 +54,7 @@ export class PlansService {
           ...this.columns(operator, input, this.clock.now()),
         },
       });
-      await this.record(operator, planId, 'plan.updated', {
+      await this.record(tx, operator, planId, 'plan.updated', {
         version: version.version,
         name: input.name,
       });
@@ -70,7 +70,7 @@ export class PlansService {
       const version = await tx.planVersion.findUniqueOrThrow({
         where: { planId_version: { planId, version: plan.currentVersion } },
       });
-      await this.record(operator, planId, active ? 'plan.activated' : 'plan.archived', {});
+      await this.record(tx, operator, planId, active ? 'plan.activated' : 'plan.archived', {});
       return toAdminPlanDto(plan, version);
     });
   }
@@ -126,19 +126,23 @@ export class PlansService {
   }
 
   private record(
+    tx: Tx,
     principal: SessionPrincipal | null,
     planId: string,
     action: string,
     metadata: Record<string, unknown>,
   ): Promise<void> {
-    return this.audit.record({
-      principal,
-      workspaceId: null,
-      action,
-      targetType: 'plan',
-      targetId: planId,
-      metadata,
-    });
+    return this.audit.record(
+      {
+        principal,
+        workspaceId: null,
+        action,
+        targetType: 'plan',
+        targetId: planId,
+        metadata,
+      },
+      { transaction: tx },
+    );
   }
 }
 

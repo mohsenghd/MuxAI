@@ -89,15 +89,18 @@ export class BillingSettingsService {
           updatedByUserId: principal?.kind === 'session' ? principal.userId : null,
         },
       });
-      await this.audit.record({
-        principal,
-        workspaceId: null,
-        action: 'billing.settings_updated',
-        targetType: 'billing_settings',
-        targetId: 'default',
-        // Old and new values: a changed bank account must be traceable.
-        metadata: { changes: changesBetween(before, patch) },
-      });
+      await this.audit.record(
+        {
+          principal,
+          workspaceId: null,
+          action: 'billing.settings_updated',
+          targetType: 'billing_settings',
+          targetId: 'default',
+          // Old and new values: a changed bank account must be traceable.
+          metadata: { changes: changesBetween(before, patch) },
+        },
+        { transaction: tx },
+      );
       return updated;
     });
   }

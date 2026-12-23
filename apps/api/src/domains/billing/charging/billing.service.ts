@@ -11,13 +11,14 @@ import {
   type NanoUsd,
   type SettleInput,
   type Settlement,
+  type WorkspaceCredit,
 } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { BudgetsService } from '../budgets/budgets.service.ts';
 import { inTransaction, isUniqueViolation } from '../database.ts';
 import { available, reserved } from '../ledger/accounts.ts';
 import { CreditService } from '../ledger/credit.service.ts';
-import { LedgerService } from '../ledger/ledger.service.ts';
+import { assertOpen, LedgerService } from '../ledger/ledger.service.ts';
 import { QuoteService, requestIdConflict, toAuthorization } from './quote.service.ts';
 import { ReservationsService } from './reservations.service.ts';
 
@@ -46,6 +47,7 @@ export class BillingService implements BillingPort {
         const existing = await tx.reservation.findUnique({ where: { requestId: input.requestId } });
         if (existing) return this.quotes.repeated(existing, prepared, 'WALLET');
 
+        assertOpen(wallets);
         await this.credits.expireLots(tx, wallets, workspaceId, now);
         const budgetIds = await this.budgets.hold(tx, spender, maximum, keyLimit, now);
         if (wallet.available < maximum) {
@@ -86,6 +88,17 @@ export class BillingService implements BillingPort {
 
   release(reservationId: string, reason: string): Promise<void> {
     return this.reservations.release(reservationId, reason);
+  }
+
+  async getWorkspaceCredit(workspaceIds: string[]): Promise<Map<string, WorkspaceCredit>> {
+    const rows = await this.prisma.client.walletBalance.findMany({
+      where: { workspaceId: { in: workspaceIds } },
+    });
+    const credit = new Map(workspaceIds.map((id) => [id, { available: 0n, reserved: 0n }]));
+    for (const row of rows) {
+      credit.set(row.workspaceId, { available: row.available, reserved: row.reserved });
+    }
+    return credit;
   }
 
   estimateCost(input: Omit<AuthorizeInput, 'requestId'>): Promise<NanoUsd> {

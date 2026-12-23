@@ -8,6 +8,7 @@ import { AdminBillingController } from './admin/admin-billing.controller.ts';
 import { AdminBillingService } from './admin/admin-billing.service.ts';
 import { AdminPlansController } from './admin/admin-plans.controller.ts';
 import { AdminPricingController } from './admin/admin-pricing.controller.ts';
+import { AlertsService } from './alerts/alerts.service.ts';
 import { BillingController } from './billing.controller.ts';
 import { BudgetsController } from './budgets/budgets.controller.ts';
 import { BudgetsService } from './budgets/budgets.service.ts';
@@ -15,13 +16,19 @@ import { BillingService } from './charging/billing.service.ts';
 import { QuoteService } from './charging/quote.service.ts';
 import { ReservationsService } from './charging/reservations.service.ts';
 import { CorrectionsService } from './corrections/corrections.service.ts';
+import { ExportsController } from './exports/exports.controller.ts';
+import { ExportsService } from './exports/exports.service.ts';
 import { BillingJobs } from './jobs/billing-jobs.ts';
 import { CreditService } from './ledger/credit.service.ts';
 import { LedgerService } from './ledger/ledger.service.ts';
+import { WalletClosingService } from './ledger/wallet-closing.service.ts';
 import { ReconciliationService } from './ledger/reconciliation.service.ts';
 import { ManualBankTransfer, PAYMENT_PROVIDER } from './payments/payment-provider.ts';
 import { PaymentsService } from './payments/payments.service.ts';
+import { MinimumPriceGuard } from './pricing/minimum-price.guard.ts';
+import { VolumeDiscountsService } from './pricing/volume-discounts.service.ts';
 import { PricingService } from './pricing/pricing.service.ts';
+import { FinancialReportService } from './reports/financial-report.service.ts';
 import { FinancialSummaryService } from './reports/financial-summary.service.ts';
 import { WalletReportsService } from './reports/wallet-reports.service.ts';
 import { ResellerCreditController } from './reseller/reseller-credit.controller.ts';
@@ -37,6 +44,8 @@ const services = [
   LedgerService,
   CreditService,
   ReconciliationService,
+  VolumeDiscountsService,
+  MinimumPriceGuard,
   PricingService,
   BudgetsService,
   QuoteService,
@@ -45,11 +54,15 @@ const services = [
   BillingService,
   PlansService,
   SubscriptionsService,
+  WalletClosingService,
   PaymentsService,
   CorrectionsService,
   ResellerCreditService,
   WalletReportsService,
   FinancialSummaryService,
+  FinancialReportService,
+  ExportsService,
+  AlertsService,
   AdminBillingService,
   BillingJobs,
 ];
@@ -65,6 +78,7 @@ const services = [
     AdminPlansController,
     AdminPricingController,
     AdminBillingController,
+    ExportsController,
   ],
   providers: [
     ...services,

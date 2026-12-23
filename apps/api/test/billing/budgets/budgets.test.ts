@@ -1,7 +1,8 @@
 // Hard caps at workspace, member and API key scope, enforced inside the reservation.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { BudgetDto, BudgetsDto } from '@muxai/contracts';
+import { formatNanoUsd, type BudgetDto, type BudgetsDto } from '@muxai/contracts';
 import {
+  attempt,
   authorizeInput,
   balance,
   call,
@@ -9,7 +10,9 @@ import {
   expectReconciled,
   fund,
   id,
+  operator,
   pricedModel,
+  providerUsage,
   session,
   spend,
   startHarness,
@@ -137,6 +140,59 @@ describe('budgets', () => {
       { scopeId: `key_${ws}`, consumed: '1.000000000', reserved: '0.500000000' },
     ]);
     await authorize(400, asMember('ann'));
+  });
+
+  it('gets refunded usage back in the same period only', async () => {
+    await setBudget('members/ann', '1', 'MONTHLY');
+    await setBudget('workspace', '2');
+    h.fakes.keyLimits.set(`key_${ws}`, USD);
+    const refund = (usageRecordId: string, amount: string) =>
+      call(h, operator, 'POST', `/api/admin/billing/usage/${usageRecordId}/refund`, {
+        amount: usd(amount),
+        reason: 'bad answer',
+        idempotencyKey: id('refund'),
+      });
+    const ann = async () =>
+      (await call<BudgetDto>(h, member('ann'), 'GET', '/api/billing/budgets/me')).data;
+    const all = async () =>
+      (await call<BudgetsDto>(h, session(ws), 'GET', '/api/billing/budgets')).data;
+
+    const usage = await spend(h, ws, modelId, 100, asMember('ann'));
+    await expect(authorize(1, asMember('ann'))).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' });
+    const done = await refund(usage.usageRecordId, '0.4');
+    expect(done.status, done.body).toBe(201);
+    expect(await ann()).toMatchObject({ consumed: '0.600000000', remaining: '0.400000000' });
+    expect((await all()).workspace).toMatchObject({ consumed: '0.600000000' });
+    const byKey = await spend(h, ws, modelId, 40);
+    await refund(byKey.usageRecordId, '0.1');
+    expect((await all()).apiKeys).toMatchObject([{ consumed: '0.300000000' }]);
+
+    // June: the refund of May's usage does not touch June's budget; the lifetime one it does.
+    h.fakes.now = new Date('2027-06-02T00:00:00.000Z');
+    await spend(h, ws, modelId, 10, asMember('ann'));
+    await refund(usage.usageRecordId, '0.6');
+    expect(await ann()).toMatchObject({ consumed: '0.100000000' });
+    expect((await all()).workspace).toMatchObject({ consumed: '0.400000000' });
+  });
+
+  it('is exceeded only by requests already running, shows it, and then refuses', async () => {
+    await setBudget('members/ann', '1');
+    const { reservationId } = await authorize(60, asMember('ann'));
+    const usage = providerUsage({ outputTokens: cents(130) });
+    const settled = await h.billing.settle({
+      reservationId,
+      usage,
+      outcome: 'completed',
+      attempts: [attempt({ usage })],
+    });
+    const own = await call<BudgetDto>(h, member('ann'), 'GET', '/api/billing/budgets/me');
+    const over = settled.charged > USD ? settled.charged - USD : 0n;
+    expect(own.data).toMatchObject({
+      consumed: formatNanoUsd(settled.charged),
+      overLimit: formatNanoUsd(over),
+    });
+    expect(over).toBe((30n * USD) / 100n);
+    await expect(authorize(1, asMember('ann'))).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' });
   });
 
   it('is managed by admins for active members only', async () => {

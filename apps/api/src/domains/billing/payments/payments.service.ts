@@ -31,6 +31,7 @@ import {
   type StoragePort,
 } from '@muxai/contracts';
 import type { LedgerTransaction, Payment } from '@muxai/database';
+import type { FileResponse } from '../../../common/downloads/send-file.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import {
   afterCursor,
@@ -79,6 +80,7 @@ export class PaymentsService {
   ): Promise<PaymentDetailsDto> {
     const settings = await this.settings.get();
     const payment = await inTransaction(this.prisma.client, async (tx) => {
+      await this.ledger.lockOpenWallet(tx, principal.workspaceId);
       const created = await issuePayment(tx, settings, {
         purpose: 'TOPUP',
         amountToman: BigInt(input.amountToman),
@@ -86,7 +88,7 @@ export class PaymentsService {
         requestedByUserId: principal.userId,
         at: this.clock.now(),
       });
-      await this.recordAudit(principal, created, 'payment.requested');
+      await this.recordAudit(tx, principal, created, 'payment.requested');
       return created;
     });
     return this.withParties(payment);
@@ -115,7 +117,7 @@ export class PaymentsService {
         if (count === 1) {
           if (current.subscriptionId)
             await this.subscriptions.assertPayable(tx, current.subscriptionId);
-          await this.recordAudit(principal, current, 'payment.submitted');
+          await this.recordAudit(tx, principal, current, 'payment.submitted');
         } else if (current.bankReference !== bankReference) {
           throw AppError.conflict(
             'PAYMENT_ALREADY_SUBMITTED',
@@ -219,7 +221,7 @@ export class PaymentsService {
         });
         if (count === 0) throw notEditable();
         const current = await tx.payment.findUniqueOrThrow({ where: { id }, include: WITH_PLAN });
-        await this.recordAudit(principal, current, 'payment.proof_attached');
+        await this.recordAudit(tx, principal, current, 'payment.proof_attached');
         return current;
       });
       if (previous.proofObjectId) await discard(previous.proofObjectId);
@@ -230,10 +232,7 @@ export class PaymentsService {
     }
   }
 
-  async readProof(
-    workspaceId: string | null,
-    id: string,
-  ): Promise<{ stream: NodeJS.ReadableStream; contentType: string; fileName: string }> {
+  async readProof(workspaceId: string | null, id: string): Promise<FileResponse> {
     const payment = await this.find(workspaceId, id);
     const { proofObjectId, proofContentType, proofFileName } = payment;
     if (!proofObjectId || !proofContentType) throw AppError.notFound('No proof of payment');
@@ -243,7 +242,7 @@ export class PaymentsService {
       objectId: proofObjectId,
     };
     return {
-      stream: await this.storage.getForWorkspace(ref, payment.workspaceId),
+      body: await this.storage.getForWorkspace(ref, payment.workspaceId),
       contentType: proofContentType,
       fileName: proofFileName ?? 'proof',
     };
@@ -301,7 +300,7 @@ export class PaymentsService {
         data: { ledgerTransactionId: transaction.id },
         include: WITH_PLAN,
       });
-      await this.recordAudit(operator, approved, 'payment.approved');
+      await this.recordAudit(tx, operator, approved, 'payment.approved');
       return { payment: approved, changed: true };
     });
     if (changed) {
@@ -326,7 +325,7 @@ export class PaymentsService {
     operator: SessionPrincipal,
     now: Date,
   ): Promise<LedgerTransaction> {
-    const { wallets } = await this.ledger.lockWallet(tx, payment.workspaceId);
+    const { wallets } = await this.ledger.lockOpenWallet(tx, payment.workspaceId);
     const { transaction } = await this.credits.credit(tx, wallets, {
       workspaceId: payment.workspaceId,
       amount: payment.creditAmount,
@@ -363,7 +362,7 @@ export class PaymentsService {
         if (current.subscriptionId) {
           await this.subscriptions.paymentRejected(tx, current.subscriptionId, this.clock.now());
         }
-        await this.recordAudit(operator, current, 'payment.rejected');
+        await this.recordAudit(tx, operator, current, 'payment.rejected');
       } else if (current.status !== 'REJECTED') throw this.notDecidable(current);
       return { payment: current, changed: count === 1 };
     });
@@ -394,25 +393,29 @@ export class PaymentsService {
    * written, the change rolls back. An unaudited credit is worse than a failed approval.
    */
   private recordAudit(
+    tx: Tx,
     principal: SessionPrincipal,
     payment: PaymentRow,
     action: string,
   ): Promise<void> {
-    return this.audit.record({
-      principal,
-      workspaceId: payment.workspaceId,
-      action,
-      targetType: 'payment',
-      targetId: payment.id,
-      metadata: {
-        invoiceNumber: invoiceNumber(payment),
-        amountToman: payment.amountToman.toString(),
-        purpose: payment.purpose,
-        valueUsd: formatNanoUsd(payment.creditAmount),
-        bankReference: payment.bankReference,
-        ledgerTransactionId: payment.ledgerTransactionId,
+    return this.audit.record(
+      {
+        principal,
+        workspaceId: payment.workspaceId,
+        action,
+        targetType: 'payment',
+        targetId: payment.id,
+        metadata: {
+          invoiceNumber: invoiceNumber(payment),
+          amountToman: payment.amountToman.toString(),
+          purpose: payment.purpose,
+          valueUsd: formatNanoUsd(payment.creditAmount),
+          bankReference: payment.bankReference,
+          ledgerTransactionId: payment.ledgerTransactionId,
+        },
       },
-    });
+      { transaction: tx },
+    );
   }
 
   /** After commit. No financial state depends on delivery, so failures are logged, not thrown. */

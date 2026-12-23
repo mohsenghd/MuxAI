@@ -12,10 +12,10 @@ import {
   type RejectPaymentRequest,
 } from '@muxai/contracts';
 import { asSession, CurrentPrincipal, RequireOperator } from '../../common/auth/decorators.ts';
+import { sendFile } from '../../common/downloads/send-file.ts';
 import { ZodPipe } from '../../common/http/zod.pipe.ts';
 import { AdminBillingService } from './admin/admin-billing.service.ts';
 import { CorrectionsService } from './corrections/corrections.service.ts';
-import { sendProof } from './payments/proof-file.ts';
 import { PaymentsService } from './payments/payments.service.ts';
 
 @RequireOperator()
@@ -39,7 +39,7 @@ export class AdminPaymentsController {
 
   @Get(':id/proof')
   async downloadProof(@Param('id') id: string, @Res() reply: FastifyReply) {
-    sendProof(reply, await this.payments.readProof(null, id));
+    await sendFile(reply, await this.payments.readProof(null, id));
   }
 
   @HttpCode(200)

@@ -13,6 +13,7 @@ import type {
   Prisma,
 } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
+import { thresholdReached } from '../alerts/thresholds.ts';
 import type { Tx } from '../database.ts';
 import { accountId, type AccountRef } from './accounts.ts';
 
@@ -21,6 +22,11 @@ export interface LockedWallet {
   workspaceId: string;
   available: NanoUsd;
   reserved: NanoUsd;
+  /** Credit right after the last funding; `null` = no funding since alerts exist. */
+  alertBaseline: NanoUsd | null;
+  alertLevel: number;
+  /** Set when the workspace was deleted. */
+  closedAt: Date | null;
 }
 export type LockedWallets = Map<string, LockedWallet>;
 
@@ -65,6 +71,21 @@ function idempotencyConflict(): AppError {
   );
 }
 
+/**
+ * For everything that brings new money or new commitments. Settling, releasing and operator
+ * corrections stay possible on a closed wallet.
+ */
+export function assertOpen(wallets: LockedWallets): void {
+  for (const wallet of wallets.values()) {
+    if (wallet.closedAt) {
+      throw new BillingError('WORKSPACE_SUSPENDED', 'The workspace was deleted', {
+        workspaceId: wallet.workspaceId,
+        deleted: true,
+      });
+    }
+  }
+}
+
 @Injectable()
 export class LedgerService {
   constructor(private readonly prisma: PrismaService) {}
@@ -73,7 +94,9 @@ export class LedgerService {
   async lockWallets(tx: Tx, workspaceIds: string[]): Promise<LockedWallets> {
     const ids = [...new Set(workspaceIds)].sort();
     const select = () => tx.$queryRaw<LockedWallet[]>`
-      SELECT workspace_id AS "workspaceId", available, reserved
+      SELECT workspace_id AS "workspaceId", available, reserved,
+             alert_baseline AS "alertBaseline", alert_level AS "alertLevel",
+             closed_at AS "closedAt"
       FROM wallet_balances
       WHERE workspace_id = ANY(${ids})
       ORDER BY workspace_id
@@ -112,6 +135,13 @@ export class LedgerService {
     const wallet = wallets.get(workspaceId);
     if (!wallet) throw new Error('wallet row missing after creation');
     return { wallets, wallet };
+  }
+
+  /** Like `lockWallet`, for operations that a closed wallet refuses. */
+  async lockOpenWallet(tx: Tx, workspaceId: string) {
+    const locked = await this.lockWallet(tx, workspaceId);
+    assertOpen(locked.wallets);
+    return locked;
   }
 
   async post(tx: Tx, wallets: LockedWallets, posting: Posting): Promise<PostResult> {
@@ -170,8 +200,9 @@ export class LedgerService {
         );
       }
       if (next.reserved < 0n) throw new Error('reserved balance would become negative');
-      await tx.walletBalance.update({ where: { workspaceId }, data: next });
-      Object.assign(wallet, next);
+      const alert = await this.watchBalance(tx, wallet, next, posting);
+      await tx.walletBalance.update({ where: { workspaceId }, data: { ...next, ...alert } });
+      Object.assign(wallet, next, alert);
     }
     await tx.ledgerLeg.createMany({
       data: posting.legs.map((leg, position) => ({
@@ -183,6 +214,41 @@ export class LedgerService {
       })),
     });
     return { transaction, created: true };
+  }
+
+  /**
+   * Low-balance alerts. New funding starts a cycle; spending that crosses a threshold for the
+   * first time in the cycle writes one alert, for the highest threshold it crossed. A hold moves
+   * credit inside the wallet and counts only when it is charged.
+   */
+  private async watchBalance(
+    tx: Tx,
+    wallet: LockedWallet,
+    next: { available: NanoUsd; reserved: NanoUsd },
+    posting: Posting,
+  ): Promise<{ alertBaseline?: NanoUsd; alertLevel?: number }> {
+    const before = wallet.available + wallet.reserved;
+    const after = next.available + next.reserved;
+    if (after === before || wallet.closedAt) return {};
+    if (after > before) {
+      // Usage given back is not new funding.
+      return posting.type === 'REFUND' ? {} : { alertBaseline: after, alertLevel: 0 };
+    }
+    const total = wallet.alertBaseline ?? before;
+    const used = total - after;
+    const level = thresholdReached(used, total);
+    if (level <= wallet.alertLevel) return { alertBaseline: total };
+    await tx.billingAlert.create({
+      data: {
+        workspaceId: wallet.workspaceId,
+        kind: 'WALLET_BALANCE',
+        thresholdPercent: level,
+        total,
+        used,
+        createdAt: posting.at,
+      },
+    });
+    return { alertBaseline: total, alertLevel: level };
   }
 
   /**

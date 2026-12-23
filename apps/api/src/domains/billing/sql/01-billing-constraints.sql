@@ -15,7 +15,7 @@ DECLARE
 BEGIN
   FOREACH t IN ARRAY ARRAY[
     'ledger_accounts', 'ledger_transactions', 'ledger_legs', 'price_versions', 'price_entries',
-    'plan_versions'
+    'plan_versions', 'volume_discount_versions'
   ] LOOP
     EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t || '_append_only', t);
     EXECUTE format(
@@ -119,6 +119,19 @@ ALTER TABLE usage_records ADD CONSTRAINT usage_records_amounts_check
          AND known_supplier_cost >= 0 AND (supplier_cost IS NULL OR supplier_cost >= 0)
          AND charged_paid >= 0 AND charged_promo >= 0
          AND (funding::text <> 'WALLET' OR charged_paid + charged_promo = charged));
+
+ALTER TABLE reservations DROP CONSTRAINT IF EXISTS reservations_discount_check;
+ALTER TABLE reservations ADD CONSTRAINT reservations_discount_check
+  CHECK (discount_bps BETWEEN 0 AND 9999);
+ALTER TABLE usage_records DROP CONSTRAINT IF EXISTS usage_records_discount_check;
+ALTER TABLE usage_records ADD CONSTRAINT usage_records_discount_check
+  CHECK (discount_bps BETWEEN 0 AND 9999);
+
+ALTER TABLE billing_alerts DROP CONSTRAINT IF EXISTS billing_alerts_values_check;
+ALTER TABLE billing_alerts ADD CONSTRAINT billing_alerts_values_check
+  CHECK (threshold_percent IN (70, 90, 100) AND total > 0 AND used >= 0
+         AND (kind::text = 'BUDGET') = (budget_scope IS NOT NULL)
+         AND (kind::text = 'BUDGET') = (budget_scope_id IS NOT NULL));
 
 ALTER TABLE price_versions DROP CONSTRAINT IF EXISTS price_versions_scope_check;
 ALTER TABLE price_versions ADD CONSTRAINT price_versions_scope_check

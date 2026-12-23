@@ -15,12 +15,21 @@ import {
   type PricingPort,
   type Principal,
   type UnitPrices,
+  type VolumeDiscountDto,
   type WorkspaceSummary,
 } from '@muxai/contracts';
-import { assertPrices, MAX_TARGET_MARGIN_BPS } from '@muxai/billing';
+import { assertPrices, discountedPrices, MAX_TARGET_MARGIN_BPS } from '@muxai/billing';
 import type { PriceEntry, PriceScope, PriceVersion } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { afterCursor, inTransaction, NEWEST_FIRST } from '../database.ts';
+
+import { MinimumPriceGuard, type PriceViolation } from './minimum-price.guard.ts';
+import {
+  formatTier,
+  toVolumeDiscountDto,
+  VolumeDiscountsService,
+  type DiscountTier,
+} from './volume-discounts.service.ts';
 
 /** PUBLIC, or a list that belongs to one reseller or customer workspace. */
 export type PriceList =
@@ -33,6 +42,8 @@ export interface PublishPriceInput {
   targetMarginBps?: number | null;
   /** Default: now. */
   effectiveAt?: Date;
+  /** Publish below the minimum price. Audited with what was violated. */
+  overrideMinimumPrice?: boolean;
   note?: string;
 }
 
@@ -67,6 +78,8 @@ export function toUnitPrices(entry: PriceEntry): UnitPrices {
 export class PricingService implements PricingPort {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly discounts: VolumeDiscountsService,
+    private readonly guard: MinimumPriceGuard,
     @Inject(DIRECTORY_PORT) private readonly directory: DirectoryPort,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
@@ -118,6 +131,7 @@ export class PricingService implements PricingPort {
     principal: Principal,
     modelId: string,
     targetMarginBps: number | null,
+    options: { note?: string; overrideMinimumPrice?: boolean } = {},
   ): Promise<PriceRow> {
     const current = (await this.current({ scope: 'PUBLIC' }, [modelId])).find(
       (row) => !row.withdrawn,
@@ -127,7 +141,8 @@ export class PricingService implements PricingPort {
       modelId,
       prices: toUnitPrices(current),
       targetMarginBps,
-      note: 'margin target changed',
+      note: options.note ?? 'margin target changed',
+      ...(options.overrideMinimumPrice ? { overrideMinimumPrice: true } : {}),
     };
     return this.write(principal, { scope: 'PUBLIC' }, input, false);
   }
@@ -153,6 +168,7 @@ export class PricingService implements PricingPort {
     } catch {
       throw AppError.badRequest('INVALID_AMOUNT', 'Unit prices must not be negative');
     }
+    const overridden = withdrawn ? [] : await this.enforceMinimum(list, input, target);
     const now = this.clock.now();
     return inTransaction(this.prisma.client, async (tx) => {
       const { entries, ...priceVersion } = await tx.priceVersion.create({
@@ -173,24 +189,123 @@ export class PricingService implements PricingPort {
       });
       const entry = entries[0];
       if (!entry) throw new Error('price entry was not created');
-      await this.audit.record({
-        principal,
-        workspaceId: ownerOf(list),
-        action: withdrawn ? 'pricing.withdrawn' : 'pricing.published',
-        targetType: 'price_version',
-        targetId: priceVersion.id,
-        metadata: {
-          scope: list.scope,
-          modelId: input.modelId,
-          targetMarginBps: target,
-          effectiveAt: priceVersion.effectiveAt.toISOString(),
-          prices: Object.fromEntries(
-            Object.entries(input.prices).map(([dimension, price]) => [dimension, String(price)]),
-          ),
+      await this.audit.record(
+        {
+          principal,
+          workspaceId: ownerOf(list),
+          action: withdrawn ? 'pricing.withdrawn' : 'pricing.published',
+          targetType: 'price_version',
+          targetId: priceVersion.id,
+          metadata: {
+            scope: list.scope,
+            modelId: input.modelId,
+            targetMarginBps: target,
+            effectiveAt: priceVersion.effectiveAt.toISOString(),
+            ...(overridden.length > 0 ? { minimumPriceOverridden: overridden } : {}),
+            prices: Object.fromEntries(
+              Object.entries(input.prices).map(([dimension, price]) => [dimension, String(price)]),
+            ),
+          },
         },
-      });
+        { transaction: tx },
+      );
       return { ...entry, priceVersion };
     });
+  }
+
+  private async enforceMinimum(
+    list: PriceList,
+    { modelId, prices, overrideMinimumPrice }: PublishPriceInput,
+    ownTarget: number | null,
+  ): Promise<PriceViolation[]> {
+    let targetMarginBps = ownTarget;
+    if (targetMarginBps === null && list.scope !== 'PUBLIC') {
+      const [row] = await this.current({ scope: 'PUBLIC' }, [modelId]);
+      if (row && !row.withdrawn) targetMarginBps = row.targetMarginBps;
+    }
+    const discountBps = await this.discounts.largestFor(
+      list.scope === 'WORKSPACE' ? list.workspaceId : null,
+    );
+    const check = { modelId, prices, targetMarginBps, discountBps };
+    return this.guard.enforce([check], overrideMinimumPrice ?? false);
+  }
+
+  // ------------------------------------------------------------------ volume discounts
+
+  /** Replace the schedule of one workspace, or the general one (`workspaceId` null). */
+  async publishDiscounts(
+    principal: Principal,
+    input: {
+      workspaceId: string | null;
+      tiers: DiscountTier[];
+      note?: string;
+      overrideMinimumPrice?: boolean;
+    },
+  ): Promise<VolumeDiscountDto> {
+    const { workspaceId, tiers } = input;
+    const workspace = workspaceId ? await this.directory.getWorkspace(workspaceId) : null;
+    if (workspaceId && !workspace) throw AppError.notFound('Workspace not found');
+    const discountBps = tiers.at(-1)?.discountBps ?? 0;
+    const rows = workspace ? await this.listsOf(workspace) : await this.everyCurrentPrice();
+    const publicMargin = new Map(
+      (await this.current({ scope: 'PUBLIC' })).map((row) => [row.modelId, row.targetMarginBps]),
+    );
+    const overridden = await this.guard.enforce(
+      discountBps === 0
+        ? []
+        : rows.map((row) => ({
+            modelId: row.modelId,
+            prices: toUnitPrices(row),
+            targetMarginBps: row.targetMarginBps ?? publicMargin.get(row.modelId) ?? null,
+            discountBps,
+          })),
+      input.overrideMinimumPrice ?? false,
+    );
+    const now = this.clock.now();
+    return inTransaction(this.prisma.client, async (tx) => {
+      const version = await tx.volumeDiscountVersion.create({
+        data: {
+          scopeWorkspaceId: workspaceId,
+          tiers: tiers.map(formatTier),
+          note: input.note ?? null,
+          createdAt: now,
+          createdByUserId: principal.kind === 'session' ? principal.userId : null,
+        },
+      });
+      await this.audit.record(
+        {
+          principal,
+          workspaceId,
+          action: 'pricing.volume_discount_published',
+          targetType: 'volume_discount_version',
+          targetId: version.id,
+          metadata: {
+            tiers: tiers.map(formatTier),
+            ...(overridden.length > 0 ? { minimumPriceOverridden: overridden } : {}),
+          },
+        },
+        { transaction: tx },
+      );
+      return toVolumeDiscountDto(version);
+    });
+  }
+
+  /** Prices one workspace may pay, from every list that applies to it. */
+  private async listsOf(workspace: WorkspaceSummary): Promise<PriceRow[]> {
+    return (await this.latest(listsFor(workspace))).filter((row) => !row.withdrawn);
+  }
+
+  private async everyCurrentPrice(): Promise<PriceRow[]> {
+    const owners = await this.prisma.client.priceVersion.findMany({
+      distinct: ['scope', 'scopeWorkspaceId'],
+      select: { scope: true, scopeWorkspaceId: true },
+    });
+    const lists = owners.map(({ scope, scopeWorkspaceId }): PriceList =>
+      scope === 'PUBLIC' || !scopeWorkspaceId
+        ? { scope: 'PUBLIC' }
+        : { scope, workspaceId: scopeWorkspaceId },
+    );
+    return (await this.latest(lists)).filter((row) => !row.withdrawn);
   }
 
   private async assertListOwner(list: PriceList): Promise<void> {
@@ -262,12 +377,7 @@ export class PricingService implements PricingPort {
     if (modelIds.length === 0) return new Map();
     const summary =
       typeof workspace === 'string' ? await this.directory.getWorkspace(workspace) : workspace;
-    const lists: PriceList[] = [{ scope: 'PUBLIC' }];
-    if (summary) {
-      lists.push({ scope: 'WORKSPACE', workspaceId: summary.id });
-      const reseller = summary.isReseller ? summary.id : summary.resellerWorkspaceId;
-      if (reseller) lists.push({ scope: 'RESELLER', workspaceId: reseller });
-    }
+    const lists: PriceList[] = summary ? listsFor(summary) : [{ scope: 'PUBLIC' }];
     const chosen = new Map<string, PriceRow>();
     const publicMargin = new Map<string, number | null>();
     for (const row of await this.latest(lists, modelIds)) {
@@ -301,13 +411,40 @@ export class PricingService implements PricingPort {
     return toUnitPrices(await this.getVersion(priceVersionId, modelId));
   }
 
+  /** What a reserved request costs: its price version less the discount it was authorized with. */
+  async pricesOf(request: {
+    priceVersionId: string;
+    modelId: string;
+    discountBps: number;
+  }): Promise<UnitPrices> {
+    const prices = await this.getVersionPrices(request.priceVersionId, request.modelId);
+    return discountedPrices(prices, request.discountBps);
+  }
+
+  /** List prices less the volume discount that applies now: what a request would pay. */
   async getCustomerPrices(
     principal: Principal,
     modelIds: string[],
   ): Promise<Map<string, UnitPrices>> {
     const resolved = await this.resolve(principal.workspaceId, modelIds);
-    return new Map([...resolved].map(([modelId, price]) => [modelId, price.unitPrices]));
+    const discountBps = resolved.size > 0 ? await this.discounts.rateFor(principal.workspaceId) : 0;
+    return new Map(
+      [...resolved].map(([modelId, price]) => [
+        modelId,
+        discountedPrices(price.unitPrices, discountBps),
+      ]),
+    );
   }
+}
+
+function listsFor(workspace: WorkspaceSummary): PriceList[] {
+  const lists: PriceList[] = [
+    { scope: 'PUBLIC' },
+    { scope: 'WORKSPACE', workspaceId: workspace.id },
+  ];
+  const reseller = workspace.isReseller ? workspace.id : workspace.resellerWorkspaceId;
+  if (reseller) lists.push({ scope: 'RESELLER', workspaceId: reseller });
+  return lists;
 }
 
 function ownerOf(list: PriceList): string | null {

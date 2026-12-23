@@ -4,6 +4,7 @@ import type { NormalizedUsage, UnitPrices } from '@muxai/contracts';
 import {
   billableQuantities,
   customerCharge,
+  discountedPrices,
   grossMarginBps,
   grossProfit,
   isZeroUsage,
@@ -167,5 +168,18 @@ describe('margin', () => {
       output: 360_000_000n,
       perImage: 300_000_000n,
     });
+  });
+});
+
+describe('discountedPrices', () => {
+  it('takes basis points off every price, rounding each up', () => {
+    expect(discountedPrices({ ...prices, input: 3n, perImage: 101n }, 5_000)).toEqual({
+      input: 2n,
+      cachedInput: 37_500_000n,
+      cacheWrite: 93_750_000n,
+      output: 300_000_000n,
+      perImage: 51n,
+    });
+    expect(discountedPrices(prices, 0)).toEqual(prices);
   });
 });

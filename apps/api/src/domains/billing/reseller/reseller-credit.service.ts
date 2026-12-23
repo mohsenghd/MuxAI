@@ -25,7 +25,12 @@ import { PrismaService } from '../../../common/prisma.service.ts';
 import { afterCursor, inTransaction, NEWEST_FIRST, toPage } from '../database.ts';
 import { accountId, available } from '../ledger/accounts.ts';
 import { CreditService } from '../ledger/credit.service.ts';
-import { LedgerService, totalOf, type PostedTransaction } from '../ledger/ledger.service.ts';
+import {
+  assertOpen,
+  LedgerService,
+  totalOf,
+  type PostedTransaction,
+} from '../ledger/ledger.service.ts';
 import { WalletReportsService } from '../reports/wallet-reports.service.ts';
 
 @Injectable()
@@ -56,6 +61,7 @@ export class ResellerCreditService {
         matches: (row) => row.counterpartyWorkspaceId === customer.id && totalOf(row) === amount,
       });
       if (repeated) return repeated;
+      assertOpen(wallets);
 
       const now = this.clock.now();
       await this.credits.expireLots(tx, wallets, reseller, now);
@@ -91,14 +97,17 @@ export class ResellerCreditService {
           at: now,
         });
       }
-      await this.audit.record({
-        principal,
-        workspaceId: reseller,
-        action: 'credit.transferred',
-        targetType: 'ledger_transaction',
-        targetId: transaction.id,
-        metadata: { customerWorkspaceId: customer.id, amount: input.amount },
-      });
+      await this.audit.record(
+        {
+          principal,
+          workspaceId: reseller,
+          action: 'credit.transferred',
+          targetType: 'ledger_transaction',
+          targetId: transaction.id,
+          metadata: { customerWorkspaceId: customer.id, amount: input.amount },
+        },
+        { transaction: tx },
+      );
       return transaction;
     });
     const row = await this.prisma.client.ledgerTransaction.findUniqueOrThrow({

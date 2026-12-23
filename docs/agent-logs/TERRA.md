@@ -126,3 +126,28 @@ Decisions:
 
 Not implemented: low-balance and threshold alerts, CSV export, volume discount tiers. Upgrading a
 populated database from `init` is untested.
+
+## TERRA report — Wave 3 (alerts, exports, reports, discounts, closed wallets)
+
+Work completed:
+- Every audit entry inside a billing transaction is written in it. Exports audit before streaming.
+- Usage refunds give budget back while the period of the usage runs; `overLimit` on the budget DTO.
+- Alerts at 70/90/100 % for wallets and budgets: outbox `billing_alerts`, job `billing.deliver-alerts` (60 s).
+- Streamed CSV exports for workspace admins, resellers (linked customers, fewer columns) and operators.
+- Financial report by day, model, provider and workspace; summary splits wallet and deferred liability.
+- Minimum price check for prices, margins and discounts, with an audited override that needs a note.
+- Volume discounts by monthly wallet spend, fixed on the reservation.
+- Sweeper asks `GATEWAY_DISPATCH`: unsent requests are released (`UNDISPATCHED`), the rest parked.
+- `getWorkspaceCredit`; `workspace.deleted` closes the wallet and ends subscriptions without moving money.
+
+Tests: `test/billing` + scaffold 164 passed, three runs on fresh `--push` databases, and again on a
+database built from the three migrations. `packages/billing` 47 passed. Reconciliation zero per file.
+
+Decisions:
+- One alert for the highest threshold crossed at once. A usage refund does not re-arm; other new credit does.
+- Discounts apply to wallet funding only, by calendar month (UTC), net of refunds.
+- A closed wallet refuses holds, top-ups, grants, transfers, approvals and purchases with
+  `WORKSPACE_SUSPENDED` and `details.deleted`; settlement and operator corrections still work.
+
+Open: no provider for `ROUTE_COST_PORT` yet, so publication only logs that the minimum price was not
+checked (the router still enforces it per request). No customer report by member or API key.

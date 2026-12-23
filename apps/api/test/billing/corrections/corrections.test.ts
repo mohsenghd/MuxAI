@@ -1,6 +1,14 @@
 // Grants, credit expiry, adjustments, refunds, reversals and the reconciliation queues.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { AdminTransactionDto, FinancialSummaryDto, ResolvedDto } from '@muxai/contracts';
+import type {
+  AdminTransactionDto,
+  AuditEntry,
+  AuditWriteOptions,
+  FinancialSummaryDto,
+  ResolvedDto,
+} from '@muxai/contracts';
+import { PrismaService } from '../../../src/common/prisma.service.ts';
+import { AuditService } from '../../../src/domains/identity/audit/audit.service.ts';
 import { BILLING_JOBS } from '../../../src/domains/billing/jobs/billing-jobs.ts';
 import {
   attempt,
@@ -223,6 +231,40 @@ describe('adjustments, refunds and reversals', () => {
   });
 });
 
+describe('audit trail', () => {
+  it('commits with the change it describes and disappears when that is rolled back', async () => {
+    const audit = new AuditService(h.app.get(PrismaService), h.fakes.clock);
+    const fake = h.fakes.audit.record;
+    let recorded = 0;
+    h.fakes.audit.record = async (entry: AuditEntry, options?: AuditWriteOptions) => {
+      await audit.record(entry, options);
+      recorded += 1;
+    };
+    const entries = () => h.prisma.auditLogEntry.count({ where: { workspaceId: ws } });
+    try {
+      // Fails at COMMIT, which is after everything the service does.
+      await h.observer.$executeRawUnsafe(`
+        CREATE FUNCTION test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN RAISE EXCEPTION 'forced rollback'; END $$`);
+      await h.observer.$executeRawUnsafe(`
+        CREATE CONSTRAINT TRIGGER test_fail_commit AFTER INSERT ON ledger_transactions
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+        WHEN (NEW.workspace_id = '${ws}') EXECUTE FUNCTION test_fail_commit()`);
+      expect((await grant('5')).status).toBe(500);
+      expect(recorded).toBe(1);
+      expect(await entries()).toBe(0);
+      expect(await available()).toBe(0n);
+      await h.observer.$executeRaw`DROP FUNCTION test_fail_commit CASCADE`;
+      expect((await grant('5')).status).toBe(201);
+      expect(await entries()).toBe(1);
+      expect(await available()).toBe(5n * USD);
+    } finally {
+      h.fakes.audit.record = fake;
+      await h.observer.$executeRaw`DROP FUNCTION IF EXISTS test_fail_commit CASCADE`;
+    }
+  });
+});
+
 describe('sweeper and reconciliation', () => {
   const hold = async (usdCents: number) => {
     const auth = await h.billing.authorize(authorizeInput(ws, modelId, cents(usdCents)));
@@ -238,6 +280,7 @@ describe('sweeper and reconciliation', () => {
     expect(Object.fromEntries(h.fakes.schedules)).toEqual({
       'billing.sweep-reservations': 60,
       'billing.expire-credit': 300,
+      'billing.deliver-alerts': 60,
       'billing.subscription-lifecycle': 300,
     });
   });
@@ -268,6 +311,25 @@ describe('sweeper and reconciliation', () => {
     });
     expect((await resolve(reservationId, decision)).code).toBe('ALREADY_RESOLVED');
     expect(await balance(h, ws)).toEqual({ available: 8n * USD, reserved: 0n });
+  });
+
+  it('gives expired holds of requests that were never sent back, once', async () => {
+    await fund(h, ws, 1_000);
+    const requestId = id('req');
+    h.fakes.undispatched.add(requestId);
+    const input = authorizeInput(ws, modelId, cents(300), { requestId });
+    const unsent = await h.billing.authorize(input);
+    const reservationId = await hold(500);
+    expect(await balance(h, ws)).toEqual({ available: 5n * USD, reserved: 5n * USD });
+    const rows = await h.prisma.reservation.findMany({ where: { workspaceId: ws } });
+    expect(rows.find((r) => r.id === unsent.reservationId)).toMatchObject({
+      status: 'RELEASED',
+      statusReason: 'UNDISPATCHED',
+    });
+    expect(rows.find((r) => r.id === reservationId)).toMatchObject({
+      status: 'RECONCILE',
+      statusReason: 'EXPIRED_HOLD',
+    });
   });
 
   it('releases a parked hold, and accepts the real settlement if it arrives first', async () => {

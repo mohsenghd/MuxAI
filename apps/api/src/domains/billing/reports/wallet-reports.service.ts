@@ -168,7 +168,7 @@ export class WalletReportsService {
   }
 }
 
-function toTransactionDto(
+export function toTransactionDto(
   row: LedgerTransaction & { legs: LedgerLeg[] },
   workspaceId: string,
 ): LedgerTransactionDto {
@@ -214,7 +214,7 @@ const FUNDING = { WALLET: 'wallet', SUBSCRIPTION: 'subscription' } as const;
 const OUTCOME = { COMPLETED: 'completed', PARTIAL: 'partial', FAILED: 'failed' } as const;
 const SOURCE = { PROVIDER: 'provider', ESTIMATED: 'estimated', UNKNOWN: 'unknown' } as const;
 
-function toUsageDto(row: UsageRecord): UsageRecordDto {
+export function toUsageDto(row: UsageRecord): UsageRecordDto {
   return {
     id: row.id,
     createdAt: row.createdAt.toISOString(),
@@ -231,6 +231,7 @@ function toUsageDto(row: UsageRecord): UsageRecordDto {
     reasoningTokens: Number(row.reasoningTokens), // non-money: token count
     charged: formatNanoUsd(row.charged),
     priceVersionId: row.priceVersionId,
+    discountBps: row.discountBps,
     usageSource: SOURCE[row.usageSource],
   };
 }

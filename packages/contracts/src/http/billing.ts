@@ -94,6 +94,7 @@
 //          Reverses the unspent part of a PAYMENT, GRANT or TRANSFER.
 //   POST   /api/admin/billing/usage/:id/refund         refundRequestSchema -> AdminTransactionDto
 //   GET    /api/admin/billing/summary?from&to&workspaceId -> FinancialSummaryDto
+//   GET    /api/admin/billing/closed-wallets            -> ClosedWalletDto[] (credit of deleted workspaces)
 //   GET    /api/admin/billing/report?groupBy&from&to&workspaceId -> FinancialReportDto (up to 366 days)
 //   GET    /api/admin/billing/exports/:kind?workspaceId&from&to  CSV download
 //
@@ -990,6 +991,18 @@ export const adminExportQuerySchema = exportQuerySchema.extend({
   workspaceId: z.string().min(1).optional(),
 });
 export type AdminExportQuery = z.infer<typeof adminExportQuerySchema>;
+
+// ====================================================================== deleted workspaces
+/** Credit left in the wallet of a deleted workspace. Returned with a refund or adjustment. */
+export const closedWalletDtoSchema = z.object({
+  workspaceId: z.string(),
+  workspaceName: z.string(),
+  closedAt: isoDateTime,
+  available: nonNegativeMoneyStringSchema,
+  /** Held by requests that were running when the workspace was deleted. */
+  reserved: nonNegativeMoneyStringSchema,
+});
+export type ClosedWalletDto = z.infer<typeof closedWalletDtoSchema>;
 
 // ====================================================================== reconciliation
 export const ledgerCheckDtoSchema = z.object({

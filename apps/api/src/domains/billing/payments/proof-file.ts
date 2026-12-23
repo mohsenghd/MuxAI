@@ -1,5 +1,5 @@
 // Proof-of-payment files: the type comes from the content, never from the client's claim.
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyRequest } from 'fastify';
 import type {} from '@fastify/multipart';
 import { AppError } from '@muxai/contracts';
 
@@ -37,23 +37,4 @@ export async function readProofUpload(
   const body = await file.toBuffer();
   if (file.file.truncated) throw new AppError(413, 'FILE_TOO_LARGE', 'The file exceeds 5 MB');
   return { name: file.filename, body };
-}
-
-/** Always a download: customer files are never rendered on the application's origin. */
-export function sendProof(
-  reply: FastifyReply,
-  proof: { stream: NodeJS.ReadableStream; contentType: string; fileName: string },
-): FastifyReply {
-  return reply
-    .header('content-type', proof.contentType)
-    .header('content-disposition', `attachment; filename*=UTF-8''${encodeFileName(proof.fileName)}`)
-    .header('x-content-type-options', 'nosniff')
-    .send(proof.stream);
-}
-
-function encodeFileName(name: string): string {
-  return encodeURIComponent(Buffer.from(name).toString()).replace(
-    /['()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
 }

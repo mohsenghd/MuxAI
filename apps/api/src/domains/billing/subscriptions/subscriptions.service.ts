@@ -107,6 +107,7 @@ export class SubscriptionsService implements OnModuleInit {
     const settings = await this.settings.get();
     const { workspaceId, userId } = principal;
     return inTransaction(this.prisma.client, async (tx) => {
+      await this.ledger.lockOpenWallet(tx, workspaceId);
       const now = this.clock.now();
       const subscription = await tx.subscription.create({
         data: { workspaceId, planVersionId: plan.id, interval: input.interval, createdAt: now },
@@ -121,7 +122,7 @@ export class SubscriptionsService implements OnModuleInit {
         requestedByUserId: userId,
         at: now,
       });
-      await this.record(principal, subscription, 'subscription.requested', {
+      await this.record(tx, principal, subscription, 'subscription.requested', {
         plan: plan.name,
         interval: input.interval,
         paymentId: payment.id,
@@ -152,6 +153,7 @@ export class SubscriptionsService implements OnModuleInit {
           'Only an active or expired subscription can be renewed',
         );
       }
+      await this.ledger.lockOpenWallet(tx, workspaceId);
       const now = this.clock.now();
       const ahead = await tx.subscriptionTerm.count({
         where: { subscriptionId: id, startsAt: { gt: now }, cancelledAt: null },
@@ -173,7 +175,7 @@ export class SubscriptionsService implements OnModuleInit {
         requestedByUserId: principal?.userId ?? null,
         at: now,
       });
-      await this.record(principal, subscription, 'subscription.renewal_requested', {
+      await this.record(tx, principal, subscription, 'subscription.renewal_requested', {
         paymentId: payment.id,
       });
       return { subscriptionId: id, payment };
@@ -202,6 +204,7 @@ export class SubscriptionsService implements OnModuleInit {
     const { subscriptionId, planVersion: plan, interval, workspaceId } = payment;
     if (!subscriptionId || !plan || !interval) throw new Error('not a subscription payment');
     const subscription = await this.assertPayable(tx, subscriptionId);
+    const { wallets } = await this.ledger.lockOpenWallet(tx, workspaceId);
 
     const { transaction } = await this.ledger.post(tx, new Map(), {
       type: 'SUBSCRIPTION_PAYMENT',
@@ -271,7 +274,6 @@ export class SubscriptionsService implements OnModuleInit {
       },
     });
     if (plan.apiCreditGrant > 0n) {
-      const { wallets } = await this.ledger.lockWallet(tx, workspaceId);
       await this.credits.credit(tx, wallets, {
         workspaceId,
         amount: plan.apiCreditGrant,
@@ -315,7 +317,9 @@ export class SubscriptionsService implements OnModuleInit {
       } else {
         throw notActive();
       }
-      await this.record(principal, subscription, 'subscription.cancelled', { immediately: false });
+      await this.record(tx, principal, subscription, 'subscription.cancelled', {
+        immediately: false,
+      });
     });
     return this.get(principal, id);
   }
@@ -330,25 +334,55 @@ export class SubscriptionsService implements OnModuleInit {
       const subscription = await this.lock(tx, id);
       if (subscription.status === 'CANCELLED' || subscription.status === 'EXPIRED')
         throw notActive();
-      const now = this.clock.now();
-      await tx.subscriptionTerm.updateMany({
-        where: { subscriptionId: id, endsAt: { gt: now }, cancelledAt: null },
-        data: { cancelledAt: now },
-      });
-      await tx.subscription.update({
-        where: { id },
-        data: { status: 'CANCELLED', cancelledAt: now },
-      });
-      await this.record(operator, subscription, 'subscription.cancelled', {
-        immediately: true,
-        reason,
-      });
+      await this.endNow(tx, operator, subscription, reason);
     });
     const [dto] = await this.toAdminDtos(
       await this.prisma.client.subscription.findMany({ where: { id }, include: DETAILS }),
     );
     if (!dto) throw AppError.notFound('Subscription not found');
     return dto;
+  }
+
+  /** Service ends now; revenue follows the ordinary rule for a cancelled term. */
+  private async endNow(
+    tx: Tx,
+    principal: SessionPrincipal | null,
+    subscription: Subscription,
+    reason: string,
+  ): Promise<void> {
+    const { id } = subscription;
+    const now = this.clock.now();
+    await tx.subscriptionTerm.updateMany({
+      where: { subscriptionId: id, endsAt: { gt: now }, cancelledAt: null },
+      data: { cancelledAt: now },
+    });
+    await tx.subscription.update({
+      where: { id },
+      data: { status: 'CANCELLED', cancelledAt: now },
+    });
+    await this.record(tx, principal, subscription, 'subscription.cancelled', {
+      immediately: true,
+      reason,
+    });
+  }
+
+  /** For a deleted workspace: end every subscription and free the seats. Idempotent. */
+  async endAll(workspaceId: string, reason: string): Promise<void> {
+    const open = await this.prisma.client.subscription.findMany({
+      where: { workspaceId, status: { in: ['PENDING_PAYMENT', 'ACTIVE'] } },
+      select: { id: true },
+    });
+    for (const { id } of open) {
+      await inTransaction(this.prisma.client, async (tx) => {
+        const subscription = await this.lock(tx, id);
+        if (subscription.status !== 'PENDING_PAYMENT' && subscription.status !== 'ACTIVE') return;
+        await this.endNow(tx, null, subscription, reason);
+      });
+    }
+    await this.prisma.client.subscriptionSeat.updateMany({
+      where: { workspaceId, userId: { not: null } },
+      data: { userId: null, assignedAt: null },
+    });
   }
 
   /** Job: end subscriptions whose last paid term is over and issue due renewal invoices. */
@@ -370,7 +404,7 @@ export class SubscriptionsService implements OnModuleInit {
             ? { status: 'CANCELLED', cancelledAt: current.endsAt }
             : { status: 'EXPIRED' },
         });
-        await this.record(null, updated, 'subscription.expired', { cancelled });
+        await this.record(tx, null, updated, 'subscription.expired', { cancelled });
         return updated;
       });
       if (!subscription) continue;
@@ -481,7 +515,7 @@ export class SubscriptionsService implements OnModuleInit {
           where: { id: seatId },
           data: { userId, assignedAt: this.clock.now() },
         });
-        await this.record(principal, subscription, 'subscription.seat_assigned', {
+        await this.record(tx, principal, subscription, 'subscription.seat_assigned', {
           seatId,
           userId,
         });
@@ -514,7 +548,7 @@ export class SubscriptionsService implements OnModuleInit {
         where: { id: seatId },
         data: { userId: null, assignedAt: null },
       });
-      await this.record(principal, subscription, 'subscription.seat_unassigned', {
+      await this.record(tx, principal, subscription, 'subscription.seat_unassigned', {
         seatId,
         userId: seat.userId,
       });
@@ -629,19 +663,23 @@ export class SubscriptionsService implements OnModuleInit {
   }
 
   private record(
+    tx: Tx,
     principal: SessionPrincipal | null,
     subscription: Subscription,
     action: string,
     metadata: Record<string, unknown>,
   ): Promise<void> {
-    return this.audit.record({
-      principal,
-      workspaceId: subscription.workspaceId,
-      action,
-      targetType: 'subscription',
-      targetId: subscription.id,
-      metadata,
-    });
+    return this.audit.record(
+      {
+        principal,
+        workspaceId: subscription.workspaceId,
+        action,
+        targetType: 'subscription',
+        targetId: subscription.id,
+        metadata,
+      },
+      { transaction: tx },
+    );
   }
 }
 

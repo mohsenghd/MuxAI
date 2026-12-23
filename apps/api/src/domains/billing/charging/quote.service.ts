@@ -14,6 +14,7 @@ import {
   type UnitPrices,
 } from '@muxai/contracts';
 import {
+  discountedPrices,
   maximumAuthorizedCost,
   maxLandedUnitCosts,
   unpricedEstimateDimensions,
@@ -22,6 +23,7 @@ import type { BillingFunding, Prisma, Reservation } from '@muxai/database';
 import type { Tx } from '../database.ts';
 import type { Spender } from '../budgets/budgets.service.ts';
 import { PricingService, type ResolvedPrice } from '../pricing/pricing.service.ts';
+import { VolumeDiscountsService } from '../pricing/volume-discounts.service.ts';
 import { BillingSettingsService } from '../settings.service.ts';
 
 export interface PreparedRequest {
@@ -29,6 +31,7 @@ export interface PreparedRequest {
   spender: Spender;
   price: ResolvedPrice;
   maximum: NanoUsd;
+  discountBps: number;
   targetMarginBps: number;
   now: Date;
   expiresAt: Date;
@@ -38,6 +41,7 @@ export interface PreparedRequest {
 export class QuoteService {
   constructor(
     private readonly pricing: PricingService,
+    private readonly discounts: VolumeDiscountsService,
     private readonly settings: BillingSettingsService,
     @Inject(DIRECTORY_PORT) private readonly directory: DirectoryPort,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -55,7 +59,7 @@ export class QuoteService {
     if (workspace.status !== 'ACTIVE') {
       throw new BillingError('WORKSPACE_SUSPENDED', 'The workspace is suspended');
     }
-    const [{ price, maximum }, settings] = await Promise.all([
+    const [{ price, maximum, discountBps }, settings] = await Promise.all([
       this.quote(input, workspace),
       this.settings.get(),
     ]);
@@ -65,6 +69,7 @@ export class QuoteService {
       spender: { workspaceId, ...principalActor(input.principal) },
       price,
       maximum,
+      discountBps,
       targetMarginBps: price.targetMarginBps ?? settings.defaultTargetMarginBps,
       now,
       expiresAt: new Date(now.getTime() + settings.reservationTtlSeconds * 1000),
@@ -74,10 +79,13 @@ export class QuoteService {
   private async quote(
     input: Omit<AuthorizeInput, 'requestId'>,
     workspace: Parameters<PricingService['resolve']>[0],
-  ): Promise<{ price: ResolvedPrice; maximum: NanoUsd }> {
+  ): Promise<{ price: ResolvedPrice; maximum: NanoUsd; discountBps: number }> {
     const { modelId, estimate } = input;
-    const price = (await this.pricing.resolve(workspace, [modelId])).get(modelId);
-    if (!price) throw new BillingError('MODEL_NOT_PRICED', 'This model has no price', { modelId });
+    const listed = (await this.pricing.resolve(workspace, [modelId])).get(modelId);
+    if (!listed) throw new BillingError('MODEL_NOT_PRICED', 'This model has no price', { modelId });
+    const discountBps =
+      input.funding === 'wallet' ? await this.discounts.rateFor(input.principal.workspaceId) : 0;
+    const price = { ...listed, unitPrices: discountedPrices(listed.unitPrices, discountBps) };
     const unpriced = unpricedEstimateDimensions(estimate, price.unitPrices);
     if (unpriced.length > 0) {
       throw new BillingError(
@@ -89,7 +97,7 @@ export class QuoteService {
         },
       );
     }
-    return { price, maximum: maximumAuthorizedCost(estimate, price.unitPrices) };
+    return { price, discountBps, maximum: maximumAuthorizedCost(estimate, price.unitPrices) };
   }
 
   /** Insert the hold. The caller has already checked and will move the money or allowance. */
@@ -111,6 +119,7 @@ export class QuoteService {
         amount: prepared.maximum,
         priceVersionId: price.priceVersionId,
         targetMarginBps: prepared.targetMarginBps,
+        discountBps: prepared.discountBps,
         estimate: { ...input.estimate } satisfies Prisma.InputJsonObject,
         expiresAt: prepared.expiresAt,
         createdAt: prepared.now,
@@ -139,10 +148,7 @@ export class QuoteService {
     ) {
       throw requestIdConflict();
     }
-    return toAuthorization(
-      existing,
-      await this.pricing.getVersionPrices(existing.priceVersionId, existing.modelId),
-    );
+    return toAuthorization(existing, await this.pricing.pricesOf(existing));
   }
 }
 

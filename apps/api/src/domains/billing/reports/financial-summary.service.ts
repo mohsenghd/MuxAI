@@ -15,6 +15,12 @@ export interface SummaryFilter {
   workspaceIds?: string[] | undefined;
 }
 
+export interface Recognizer {
+  workspaceIds: string[];
+  /** Revenue earned from `start` until `end`; negative when a refund outweighs it. */
+  between(start: Date, end: Date, workspaceId?: string): bigint;
+}
+
 @Injectable()
 export class FinancialSummaryService {
   constructor(
@@ -30,13 +36,15 @@ export class FinancialSummaryService {
     const only = (column: string) =>
       workspaceIds ? Prisma.sql`AND ${Prisma.raw(column)} = ANY(${workspaceIds})` : Prisma.empty;
 
-    const [flow, usage, liability, recognized] = await Promise.all([
+    const [flow, usage, liability, recognizer] = await Promise.all([
       this.flow(from, to, only('t.workspace_id')),
       this.usage(from, to, only('workspace_id')),
       this.liability(to, only('a.workspace_id'), only('t.workspace_id')),
-      this.recognized(from, to, workspaceIds),
+      this.recognizer(to, workspaceIds),
     ]);
-    const netRevenue = usage.paid - flow.paidUsageRefunds + recognized.inRange;
+    const subscriptionRevenue = recognizer.between(from, to);
+    const deferred = liability.deferred - recognizer.between(new Date(0), to);
+    const netRevenue = usage.paid - flow.paidUsageRefunds + subscriptionRevenue;
     const margin = grossMarginBps(netRevenue, usage.cost);
     return {
       deposits: formatNanoUsd(flow.deposits),
@@ -51,13 +59,15 @@ export class FinancialSummaryService {
       promoUsage: formatNanoUsd(usage.promo),
       writtenOff: formatNanoUsd(usage.writtenOff),
       usageRefunds: formatNanoUsd(flow.usageRefunds),
-      subscriptionRevenue: formatNanoUsd(recognized.inRange),
+      subscriptionRevenue: formatNanoUsd(subscriptionRevenue),
       netServiceRevenue: formatNanoUsd(netRevenue),
       supplierCost: formatNanoUsd(usage.cost),
       pendingCostRecords: usage.pending,
       grossProfit: formatNanoUsd(grossProfit(netRevenue, usage.cost)),
       grossMarginBps: margin === null ? null : Number(margin), // non-money: basis points
-      creditLiability: formatNanoUsd(liability.wallets + liability.deferred - recognized.untilTo),
+      walletLiability: formatNanoUsd(liability.wallets),
+      deferredRevenue: formatNanoUsd(deferred),
+      creditLiability: formatNanoUsd(liability.wallets + deferred),
     };
   }
 
@@ -132,30 +142,35 @@ export class FinancialSummaryService {
     return { wallets: BigInt(row?.wallets ?? '0'), deferred: BigInt(row?.deferred ?? '0') };
   }
 
-  /** Straight-line from the paid terms, net of subscription refunds. */
-  private async recognized(from: Date, to: Date, workspaceIds: string[] | undefined) {
-    const terms = await this.prisma.client.subscriptionTerm.findMany({
+  /** Straight-line revenue of the terms paid before `to`, net of subscription refunds. */
+  async recognizer(to: Date, workspaceIds: string[] | undefined): Promise<Recognizer> {
+    const rows = await this.prisma.client.subscriptionTerm.findMany({
       where: {
         createdAt: { lt: to },
         ...(workspaceIds ? { workspaceId: { in: workspaceIds } } : {}),
       },
       include: { payment: { select: { ledgerTransactionId: true } } },
     });
-    const originals = terms.flatMap((term) => term.payment.ledgerTransactionId ?? []);
+    const originals = rows.flatMap((term) => term.payment.ledgerTransactionId ?? []);
     const refunds = await this.prisma.client.ledgerTransaction.findMany({
       where: { type: 'REFUND', relatedTransactionId: { in: originals } },
       include: { legs: true },
     });
-    let inRange = 0n;
-    let untilTo = 0n;
-    for (const { payment, ...term } of terms) {
-      const own = refunds
+    const terms = rows.map(({ payment, ...term }) => ({
+      ...term,
+      refunds: refunds
         .filter((r) => r.relatedTransactionId === payment.ledgerTransactionId)
-        .map((r) => ({ amount: totalOf(r), at: r.createdAt }));
-      const until = recognizedRevenue({ ...term, refunds: own }, to);
-      untilTo += until;
-      inRange += until - recognizedRevenue({ ...term, refunds: own }, from);
-    }
-    return { inRange, untilTo };
+        .map((r) => ({ amount: totalOf(r), at: r.createdAt })),
+    }));
+    return {
+      workspaceIds: [...new Set(terms.map((term) => term.workspaceId))],
+      between: (start, end, workspaceId) =>
+        terms
+          .filter((term) => workspaceId === undefined || term.workspaceId === workspaceId)
+          .reduce(
+            (sum, term) => sum + recognizedRevenue(term, end) - recognizedRevenue(term, start),
+            0n,
+          ),
+    };
   }
 }

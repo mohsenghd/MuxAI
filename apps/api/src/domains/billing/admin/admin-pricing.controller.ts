@@ -6,6 +6,8 @@ import {
   parseNanoUsd,
   priceHistoryQuerySchema,
   publishPriceRequestSchema,
+  publishVolumeDiscountRequestSchema,
+  volumeDiscountQuerySchema,
   setModelMarginRequestSchema,
   withdrawPriceRequestSchema,
   type AdminPriceDto,
@@ -14,6 +16,8 @@ import {
   type PriceListDto,
   type Principal,
   type PublishPriceRequest,
+  type PublishVolumeDiscountRequest,
+  type VolumeDiscountQuery,
   type SetModelMarginRequest,
   type UnitPrices,
   type WithdrawPriceRequest,
@@ -27,6 +31,7 @@ import {
   type PriceList,
   type PriceRow,
 } from '../pricing/pricing.service.ts';
+import { VolumeDiscountsService } from '../pricing/volume-discounts.service.ts';
 import { BillingSettingsService } from '../settings.service.ts';
 
 @RequireOperator()
@@ -34,6 +39,7 @@ import { BillingSettingsService } from '../settings.service.ts';
 export class AdminPricingController {
   constructor(
     private readonly pricing: PricingService,
+    private readonly discounts: VolumeDiscountsService,
     private readonly settings: BillingSettingsService,
   ) {}
 
@@ -69,6 +75,7 @@ export class AdminPricingController {
       targetMarginBps: body.targetMarginBps ?? null,
       ...(body.effectiveAt ? { effectiveAt: new Date(body.effectiveAt) } : {}),
       ...(body.note ? { note: body.note } : {}),
+      ...(body.overrideMinimumPrice ? { overrideMinimumPrice: true } : {}),
     });
     return { data: await this.toDto(await this.pricing.getVersion(priceVersionId, body.modelId)) };
   }
@@ -98,8 +105,35 @@ export class AdminPricingController {
       asSession(principal),
       modelId,
       body.targetMarginBps,
+      {
+        ...(body.note ? { note: body.note } : {}),
+        ...(body.overrideMinimumPrice ? { overrideMinimumPrice: true } : {}),
+      },
     );
     return { data: await this.toDto(row) };
+  }
+
+  @Get('volume-discounts')
+  async volumeDiscounts(@Query(new ZodPipe(volumeDiscountQuerySchema)) query: VolumeDiscountQuery) {
+    return { data: await this.discounts.get(query.workspaceId ?? null) };
+  }
+
+  @Post('volume-discounts')
+  async publishVolumeDiscounts(
+    @CurrentPrincipal() principal: Principal,
+    @Body(new ZodPipe(publishVolumeDiscountRequestSchema)) body: PublishVolumeDiscountRequest,
+  ) {
+    return {
+      data: await this.pricing.publishDiscounts(asSession(principal), {
+        workspaceId: body.workspaceId,
+        tiers: body.tiers.map((tier) => ({
+          minMonthlySpend: parseNanoUsd(tier.minMonthlySpend),
+          discountBps: tier.discountBps,
+        })),
+        ...(body.note ? { note: body.note } : {}),
+        ...(body.overrideMinimumPrice ? { overrideMinimumPrice: true } : {}),
+      }),
+    };
   }
 
   private async toDto(row: PriceRow): Promise<AdminPriceDto> {

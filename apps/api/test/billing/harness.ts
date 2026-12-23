@@ -16,6 +16,7 @@ import {
   emptyUsage,
   ENTITLEMENT_PORT,
   EVENT_BUS,
+  GATEWAY_DISPATCH,
   JOB_REGISTRY,
   NOTIFICATION_PORT,
   PRICING_PORT,
@@ -45,6 +46,7 @@ import { PROCESS_ROLE } from '../../src/common/tokens.ts';
 import { PrismaService } from '../../src/common/prisma.service.ts';
 import { BillingDomainModule } from '../../src/domains/billing/billing.module.ts';
 import { CorrectionsService } from '../../src/domains/billing/corrections/corrections.service.ts';
+import { ROUTE_COST_PORT, type RouteCost } from '../../src/domains/billing/gateway-ports.ts';
 import { CreditService } from '../../src/domains/billing/ledger/credit.service.ts';
 import { LedgerService } from '../../src/domains/billing/ledger/ledger.service.ts';
 import { ReconciliationService } from '../../src/domains/billing/ledger/reconciliation.service.ts';
@@ -82,6 +84,9 @@ export class Fakes {
   readonly jobs = new Map<string, (job: JobEnvelope<unknown>) => Promise<void>>();
   readonly schedules = new Map<string, number>();
   readonly suspended = new Set<string>();
+  /** Requests the gateway gives up as never sent to a supplier. */
+  readonly undispatched = new Set<string>();
+  readonly routeCosts: RouteCost[] = [];
   readonly audits: AuditEntry[] = [];
   readonly notifications: NotificationInput[] = [];
   readonly events: DomainEvent[] = [];
@@ -102,6 +107,14 @@ export class Fakes {
       if (this.notificationFails) throw new Error('notification store is down');
       this.notifications.push(input);
     },
+  };
+  readonly dispatch = {
+    claimUndispatched: async (ids: string[]) =>
+      new Set(ids.filter((requestId) => this.undispatched.has(requestId))),
+  };
+  readonly routeCostPort = {
+    activeRouteCosts: async (modelIds: string[]) =>
+      this.routeCosts.filter((route) => modelIds.includes(route.modelId)),
   };
   readonly bus = {
     publish: (event: DomainEvent) => void this.events.push(event),
@@ -179,6 +192,8 @@ export async function startHarness(): Promise<Harness> {
     { provide: DIRECTORY_PORT, useValue: fakes.directory },
     { provide: AUDIT_PORT, useValue: fakes.audit },
     { provide: NOTIFICATION_PORT, useValue: fakes.notifier },
+    { provide: GATEWAY_DISPATCH, useValue: fakes.dispatch },
+    { provide: ROUTE_COST_PORT, useValue: fakes.routeCostPort },
   ];
   @Global()
   @Module({ providers: fakePorts, exports: fakePorts.map((p) => p.provide) })

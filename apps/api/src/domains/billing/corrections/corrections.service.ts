@@ -16,6 +16,7 @@ import type { LedgerTransaction, Payment } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { inTransaction, type Tx } from '../database.ts';
 import { available, platform } from '../ledger/accounts.ts';
+import { BudgetsService } from '../budgets/budgets.service.ts';
 import { CreditService } from '../ledger/credit.service.ts';
 import { LedgerService, totalOf } from '../ledger/ledger.service.ts';
 
@@ -41,6 +42,7 @@ export class CorrectionsService {
     private readonly prisma: PrismaService,
     private readonly ledger: LedgerService,
     private readonly credits: CreditService,
+    private readonly budgets: BudgetsService,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -80,7 +82,7 @@ export class CorrectionsService {
       } else {
         await this.credits.consumeLots(tx, workspaceId, amount);
       }
-      await this.record(operator, transaction, 'credit.adjusted', input, {
+      await this.record(tx, operator, transaction, 'credit.adjusted', input, {
         direction: input.direction,
       });
       return transaction;
@@ -158,7 +160,7 @@ export class CorrectionsService {
           });
         }
       }
-      await this.record(operator, transaction, 'credit.reversed', { ...input, amount }, {});
+      await this.record(tx, operator, transaction, 'credit.reversed', { ...input, amount }, {});
       return transaction;
     });
   }
@@ -208,7 +210,9 @@ export class CorrectionsService {
       metadata: { reason: input.reason, paymentId: payment.id },
     });
     await this.credits.takeFrom(tx, lots, input.amount);
-    await this.record(operator, transaction, 'payment.refunded', input, { paymentId: payment.id });
+    await this.record(tx, operator, transaction, 'payment.refunded', input, {
+      paymentId: payment.id,
+    });
     return transaction;
   }
 
@@ -253,7 +257,9 @@ export class CorrectionsService {
         subscriptionId: term.subscriptionId,
       },
     });
-    await this.record(operator, transaction, 'payment.refunded', input, { paymentId: payment.id });
+    await this.record(tx, operator, transaction, 'payment.refunded', input, {
+      paymentId: payment.id,
+    });
     return transaction;
   }
 
@@ -303,6 +309,7 @@ export class CorrectionsService {
         const expiresAt = new Date(now.getTime() + RETURNED_PROMO_DAYS * 86_400_000);
         await this.credits.openLot(tx, { ...lot, kind: 'PROMO', amount: promo, expiresAt });
       }
+      await this.budgets.refund(tx, record, input.amount, now);
       await tx.usageRecord.update({
         where: { id: usageRecordId },
         data: {
@@ -310,7 +317,7 @@ export class CorrectionsService {
           refundedPaid: record.refundedPaid + paid,
         },
       });
-      await this.record(operator, transaction, 'usage.refunded', input, { usageRecordId });
+      await this.record(tx, operator, transaction, 'usage.refunded', input, { usageRecordId });
       return transaction;
     });
   }
@@ -352,25 +359,29 @@ export class CorrectionsService {
   }
 
   private record(
+    tx: Tx,
     principal: SessionPrincipal,
     transaction: LedgerTransaction,
     action: string,
     input: Correction,
     metadata: Record<string, unknown>,
   ): Promise<void> {
-    return this.audit.record({
-      principal,
-      workspaceId: transaction.workspaceId,
-      action,
-      targetType: 'ledger_transaction',
-      targetId: transaction.id,
-      metadata: {
-        amount: formatNanoUsd(input.amount),
-        reason: input.reason,
-        relatedTransactionId: transaction.relatedTransactionId,
-        ...metadata,
+    return this.audit.record(
+      {
+        principal,
+        workspaceId: transaction.workspaceId,
+        action,
+        targetType: 'ledger_transaction',
+        targetId: transaction.id,
+        metadata: {
+          amount: formatNanoUsd(input.amount),
+          reason: input.reason,
+          relatedTransactionId: transaction.relatedTransactionId,
+          ...metadata,
+        },
       },
-    });
+      { transaction: tx },
+    );
   }
 }
 

@@ -1,8 +1,8 @@
 // Request cost from usage and unit prices. Numerators are summed over every billing dimension
 // and divided exactly once.
-import { TOKENS_PER_PRICE_UNIT } from '@muxai/contracts';
+import { BPS_DENOMINATOR, TOKENS_PER_PRICE_UNIT } from '@muxai/contracts';
 import type { NanoUsd, NormalizedUsage, UnitPrices, UsageEstimate } from '@muxai/contracts';
-import { countToBigInt, divCeil, divHalfUp, secondsToMillis } from './integer.ts';
+import { assertBps, countToBigInt, divCeil, divHalfUp, secondsToMillis } from './integer.ts';
 
 export type OptionalPriceDimension =
   'perImage' | 'perAudioSecond' | 'perVideoSecond' | 'perRequest';
@@ -120,4 +120,15 @@ export function maximumAuthorizedCost(estimate: UsageEstimate, prices: UnitPrice
     costNumerator(estimateQuantities(estimate), { ...prices, input }),
     TOKENS_PER_PRICE_UNIT,
   );
+}
+
+/** Unit prices after a volume discount. Each unit price is rounded up once. */
+export function discountedPrices(prices: UnitPrices, discountBps: number): UnitPrices {
+  const rest = BPS_DENOMINATOR - assertBps(discountBps, 9_999, 'discount');
+  const result = { ...prices };
+  for (const dimension of Object.keys(prices) as (keyof UnitPrices)[]) {
+    const price = prices[dimension];
+    if (price !== undefined) result[dimension] = divCeil(price * rest, BPS_DENOMINATOR);
+  }
+  return result;
 }

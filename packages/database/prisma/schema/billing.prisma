@@ -92,6 +92,11 @@ enum BudgetPeriod {
   MONTHLY
 }
 
+enum BillingAlertKind {
+  WALLET_BALANCE
+  BUDGET
+}
+
 enum BillingInterval {
   MONTHLY
   ANNUAL
@@ -198,10 +203,38 @@ model WalletBalance {
   workspaceId String   @id @map("workspace_id")
   available   BigInt   @default(0)
   reserved    BigInt   @default(0)
+  /// Credit in the wallet right after the last funding; low-balance percentages refer to it.
+  alertBaseline BigInt? @map("alert_baseline")
+  /// Highest threshold (percent used) announced since then.
+  alertLevel  Int      @default(0) @map("alert_level")
+  /// The workspace was deleted: no new holds, funding or transfers. What is left stays owed.
+  closedAt    DateTime? @map("closed_at") @db.Timestamptz(3)
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("wallet_balances")
+}
+
+/// Outbox of threshold alerts, written in the transaction that crossed the threshold and
+/// delivered by a job. One row per threshold and funding cycle or budget period.
+model BillingAlert {
+  id               String           @id @default(cuid())
+  workspaceId      String           @map("workspace_id")
+  kind             BillingAlertKind
+  /// 70, 90 or 100 percent used.
+  thresholdPercent Int              @map("threshold_percent")
+  /// BUDGET only.
+  budgetScope      BudgetScope?     @map("budget_scope")
+  budgetScopeId    String?          @map("budget_scope_id")
+  /// Funded credit or budget limit the percentage refers to.
+  total            BigInt
+  used             BigInt
+  createdAt        DateTime         @map("created_at") @db.Timestamptz(3)
+  deliveredAt      DateTime?        @map("delivered_at") @db.Timestamptz(3)
+
+  @@index([deliveredAt, createdAt])
+  @@index([workspaceId, createdAt])
+  @@map("billing_alerts")
 }
 
 /// Bookkeeping on top of the ledger: which kind of credit is left in a wallet.
@@ -238,6 +271,8 @@ model Reservation {
   priceVersionId   String            @map("price_version_id")
   /// Margin target in force at authorization.
   targetMarginBps  Int               @map("target_margin_bps")
+  /// Volume discount in force at authorization, applied to the unit prices of the version.
+  discountBps      Int               @default(0) @map("discount_bps")
   /// UsageEstimate the hold was computed from.
   estimate         Json
   /// Budgets whose `reserved` counter includes this hold.
@@ -286,6 +321,8 @@ model UsageRecord {
   videoMs               BigInt               @map("video_ms")
   requests              BigInt
   priceVersionId        String               @map("price_version_id")
+  /// Volume discount on the unit prices of that version.
+  discountBps           Int                  @default(0) @map("discount_bps")
   /// Customer price of the usage at the recorded price version.
   computedCharge        BigInt               @map("computed_charge")
   /// Collected from the customer. computedCharge = charged + writtenOff once resolved.
@@ -393,6 +430,23 @@ model PriceEntry {
   @@map("price_entries")
 }
 
+/// Volume discounts by wallet spend in the calendar month. Append-only (trigger); the newest
+/// version of a scope applies.
+model VolumeDiscountVersion {
+  id               String   @id @default(cuid())
+  sequence         Int      @unique @default(autoincrement())
+  /// Null = every workspace without a schedule of its own.
+  scopeWorkspaceId String?  @map("scope_workspace_id")
+  /// [{ minMonthlySpend: decimal nUSD string, discountBps }], ascending. Empty = no discount.
+  tiers            Json
+  note             String?
+  createdAt        DateTime @map("created_at") @db.Timestamptz(3)
+  createdByUserId  String?  @map("created_by_user_id")
+
+  @@index([scopeWorkspaceId, sequence(sort: Desc)])
+  @@map("volume_discount_versions")
+}
+
 /// Single row, id = "default" (CHECK).
 model BillingSettings {
   id                     String   @id @default("default")
@@ -477,6 +531,8 @@ model Budget {
   periodStart DateTime     @map("period_start") @db.Timestamptz(3)
   consumed    BigInt       @default(0)
   reserved    BigInt       @default(0)
+  /// Highest alert threshold (percent) announced in this period.
+  alertLevel  Int          @default(0) @map("alert_level")
   createdAt   DateTime     @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 

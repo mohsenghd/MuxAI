@@ -4,6 +4,7 @@ import {
   createAdjustmentRequestSchema,
   createGrantRequestSchema,
   createReversalRequestSchema,
+  financialReportQuerySchema,
   financialSummaryQuerySchema,
   formatNanoUsd,
   pageQuerySchema,
@@ -17,6 +18,7 @@ import {
   type CreateAdjustmentRequest,
   type CreateGrantRequest,
   type CreateReversalRequest,
+  type FinancialReportQuery,
   type FinancialSummaryQuery,
   type PageQuery,
   type Principal,
@@ -32,6 +34,8 @@ import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { ReservationsService, type Resolved } from '../charging/reservations.service.ts';
 import { CorrectionsService } from '../corrections/corrections.service.ts';
 import { CreditService } from '../ledger/credit.service.ts';
+import { WalletClosingService } from '../ledger/wallet-closing.service.ts';
+import { FinancialReportService } from '../reports/financial-report.service.ts';
 import { FinancialSummaryService } from '../reports/financial-summary.service.ts';
 import {
   BillingSettingsService,
@@ -49,6 +53,8 @@ export class AdminBillingController {
     private readonly corrections: CorrectionsService,
     private readonly reservations: ReservationsService,
     private readonly summary: FinancialSummaryService,
+    private readonly report: FinancialReportService,
+    private readonly closing: WalletClosingService,
     private readonly settings: BillingSettingsService,
   ) {}
 
@@ -75,6 +81,11 @@ export class AdminBillingController {
   @Get('wallets/:workspaceId')
   async wallet(@Param('workspaceId') workspaceId: string) {
     return { data: await this.admin.wallet(workspaceId) };
+  }
+
+  @Get('closed-wallets')
+  async closedWallets() {
+    return { data: await this.closing.withCredit() };
   }
 
   @Get('transactions')
@@ -145,6 +156,18 @@ export class AdminBillingController {
         from: query.from ? new Date(query.from) : undefined,
         to: query.to ? new Date(query.to) : undefined,
         workspaceIds: query.workspaceId ? [query.workspaceId] : undefined,
+      }),
+    };
+  }
+
+  @Get('report')
+  async getReport(@Query(new ZodPipe(financialReportQuerySchema)) query: FinancialReportQuery) {
+    return {
+      data: await this.report.report({
+        groupBy: query.groupBy,
+        from: query.from ? new Date(query.from) : undefined,
+        to: query.to ? new Date(query.to) : undefined,
+        workspaceId: query.workspaceId,
       }),
     };
   }

@@ -11,9 +11,11 @@ import {
   type SubmitPaymentRequest,
 } from '@muxai/contracts';
 import { asSession, CurrentPrincipal, RequireAdmin } from '../../common/auth/decorators.ts';
+import { sendFile } from '../../common/downloads/send-file.ts';
 import { ZodPipe } from '../../common/http/zod.pipe.ts';
 import { PaymentsService } from './payments/payments.service.ts';
-import { readProofUpload, sendProof } from './payments/proof-file.ts';
+import { readProofUpload } from './payments/proof-file.ts';
+import { VolumeDiscountsService } from './pricing/volume-discounts.service.ts';
 import { WalletReportsService } from './reports/wallet-reports.service.ts';
 
 @Controller('api/billing')
@@ -21,6 +23,7 @@ export class BillingController {
   constructor(
     private readonly reports: WalletReportsService,
     private readonly payments: PaymentsService,
+    private readonly discounts: VolumeDiscountsService,
   ) {}
 
   @Get('wallet')
@@ -99,7 +102,13 @@ export class BillingController {
     @Param('id') id: string,
     @Res() reply: FastifyReply,
   ) {
-    sendProof(reply, await this.payments.readProof(asSession(principal).workspaceId, id));
+    await sendFile(reply, await this.payments.readProof(asSession(principal).workspaceId, id));
+  }
+
+  @RequireAdmin()
+  @Get('volume-discount')
+  async volumeDiscount(@CurrentPrincipal() principal: Principal) {
+    return { data: await this.discounts.own(asSession(principal).workspaceId) };
   }
 
   @RequireAdmin()
