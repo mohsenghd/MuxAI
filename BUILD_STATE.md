@@ -7,7 +7,7 @@ Concise and current. Update after every integration milestone and before context
 - Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
 - Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
 - Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
-- Elapsed at last update: ≈H3:44 (03:30Z). Hardening round running on all six engineers (from the feature inventories); integration stack STOPPED; final acceptance starts when the round is committed.
+- Elapsed at last update: ≈H3:57 (03:43Z). Hardening round: TERRA, NOVA, ATLAS, SOL, LUNA committed (HEAD 9ca1070); ORION building operator notifications with migration 5; SOL checking image attachment; ATLAS documenting the round. Integration stack STOPPED.
 
 ## Runtime verification
 
@@ -46,12 +46,12 @@ Gate G4 passed at ≈H2:30. `muxai_dev` was reset by ASTRA at ≈02:06Z and rebu
 
 | Name | Agent ID | Current task | Started | Status |
 |------|----------|--------------|---------|--------|
-| ORION (opus) | acafe2ea1f59e82f5 | Hardening: TRUSTED_PROXY_HOPS wiring + tests; operator notifications for provider.low_balance / provider.health_changed | ≈H3:40 | running |
-| TERRA (opus) | a2f8fd7a51f0e5163 | Hardening: plan tools restricted to PLAN_TOOLS (input validation, versions); optional allowance alerts 70/90/100 | ≈H3:40 | running |
-| NOVA (opus) | a110756eda10c8b1a | Hardening: demo vision path + HTTP image tests; tests for day/month windows, renewal date, route off, requested model never changed; x-ratelimit headers on 429 | ≈H3:40 | running |
-| SOL (sonnet) | af0582638dc4316ae | Hardening: enforce plan tools in Studio (server + honest unavailable tab); tests for instructions/system prompt, Markdown sanitising, TXT, download, share, compare failure, assistant edit/delete | ≈H3:40 | running |
-| LUNA (sonnet) | a7d13c003291184d0 | Hardening: web security headers + CSP; plan tools checkboxes; (queued) hide demo provider kind in live mode | ≈H3:40 | running |
-| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Hardening: seed plan tools + demo-large vision; docs links, TRUSTED_PROXY_HOPS docs, compose; full Playwright on own stack, theme and held-credit specs | ≈H3:40 | running |
+| ORION (opus) | acafe2ea1f59e82f5 | Operator (platform) notifications: migration 5 (notifications.workspace_id nullable + partial unique index), subscriber for provider.low_balance / health_changed idempotent on (providerId, occurredAt), /api/notifications for operators without a workspace; trusted proxy committed a863863 | ≈H3:50 | running |
+| TERRA (opus) | a2f8fd7a51f0e5163 | none | — | idle; plan tools + allowance alerts committed (3d10718) |
+| NOVA (opus) | a110756eda10c8b1a | none | — | idle; demo vision, x-ratelimit headers, tests (f1e78ce); event fields + repeat (353a110) |
+| SOL (sonnet) | af0582638dc4316ae | Image attachment end to end in a browser with the demo vision model; composer state without the assistants tool | ≈H4:00 | running; plan tools enforcement committed 9cf6428 |
+| LUNA (sonnet) | a7d13c003291184d0 | none | — | idle; security headers, plan checkboxes, live-mode provider kinds, notification kinds committed (9ca1070) |
+| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Documentation pass for the hardening round (plan tools, alerts, headers/CSP, events, live-mode HTTPS rule, known limitations) | ≈H4:00 | running; seed + e2e specs committed 63d1022 |
 
 ## Architecture decisions (deviations from docs/planning only)
 
@@ -103,6 +103,9 @@ Gate G4 passed at ≈H2:30. `muxai_dev` was reset by ASTRA at ≈02:06Z and rebu
 
 ## Decisions after planning (ASTRA)
 
+- ≈H3:50 EXCEPTION to the schema freeze: migration 5 (`platform_notifications`) approved for ORION — `notifications.workspace_id` nullable (NULL = platform notification for an operator) plus a partial unique index. Reason: an operator without a workspace (the normal case in live mode) could receive no notification at all, so SPEC §10 low-balance warnings could not be delivered. Not applied to muxai_dev until final acceptance.
+- ≈H3:55 Studio rule: resource lookup (404) precedes seat and plan-tool checks; listing, reading, downloading, sharing and deleting one's own data never needs a seat (SPEC §19 deletion controls).
+- ≈H3:55 contracts 0.1.12: provider events carry providerName and occurredAt; low balance is re-published per watch run, subscribers dedupe on occurredAt.
 - ≈H3:40 Feature inventories from ORION, TERRA, NOVA, SOL (saved in `.local/inventory/*.md` and the agent logs) showed gaps; hardening round started instead of only reporting them.
 - ≈H3:40 Plan `tools` gets real meaning: vocabulary `PLAN_TOOLS` (assistants, knowledge, image, audio, video; contracts 0.1.11); chat, playground and comparison belong to every plan; enforced on the server by Studio. Reason: the field was stored and shown but enforced nowhere (no-fake-functionality rule).
 - ≈H3:40 `TRUSTED_PROXY_HOPS` (config, default 0) because with `trustProxy: false` every client behind a reverse proxy shares one address in sign-in limits and audit.
