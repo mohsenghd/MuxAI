@@ -15,7 +15,10 @@ test-results/
 .env.*
 !.env.example
 .local/
-storage/
+# Runtime upload folders only (STORAGE_DIR). An unanchored `storage/` also ignored the source
+# folder apps/api/src/common/storage, which kept local-storage.ts out of git in Phase 1.
+/storage/
+/apps/api/storage/
 .locks/
 
 # editor / OS
