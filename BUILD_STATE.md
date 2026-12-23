@@ -29,7 +29,7 @@ Concise and current. Update after every integration milestone and before context
 
 ## Current phase
 
-Wave 1 — vertical slice. Four engineers running (ORION, TERRA, NOVA, LUNA). See `docs/planning/03-agent-plan.md` §4.
+Wave 1 — vertical slice. Five engineers running (ORION, TERRA, NOVA, LUNA, ATLAS phase 1). SOL not started yet (waits for chat streaming). See `docs/planning/03-agent-plan.md` §4.
 
 ## Gates
 
@@ -49,6 +49,7 @@ Wave 1 — vertical slice. Four engineers running (ORION, TERRA, NOVA, LUNA). Se
 | ORION (opus) | acafe2ea1f59e82f5 | Wave 1: core.prisma, auth, sessions, PrincipalResolver, API keys, ports, main.ts hardening | H0:24 | running |
 | TERRA (opus) | a2f8fd7a51f0e5163 | Wave 1: packages/billing math, billing.prisma, ledger, wallet, BillingPort, pricing v1, manual payments, Tests C D E J | H0:24 | running |
 | NOVA (opus) | a110756eda10c8b1a | Wave 1: packages/gateway, demo provider, OpenAI-compatible transport, /v1/models, /v1/chat/completions, GatewayClient | H0:24 | running |
+| ATLAS (sonnet) | aa9c39e6c26a4b5a6 | Wave 1 phase 1: JobRegistry pg-boss driver, worker entrypoint, start/stop/verify.ps1, ops health, e2e harness, CI, compose | H0:27 | running |
 | LUNA (sonnet) | a7d13c003291184d0 | Wave 1: brand, tokens, components, fa/en shell, sign-in, Overview, API Access, Usage & Billing, Admin Payments | H0:24 | running |
 
 ## Architecture decisions (deviations from docs/planning only)
@@ -85,5 +86,5 @@ Wave 1 — vertical slice. Four engineers running (ORION, TERRA, NOVA, LUNA). Se
 
 1. If engineers are not running (session resumed): `pnpm services:start`, then re-brief ORION, TERRA, NOVA, LUNA from their logs in `docs/agent-logs/`.
 2. Review each Wave 1 report per 03-agent-plan §9; ORION cuts the first migration once billing.prisma and gateway.prisma land.
-3. Launch ATLAS (scripts, seed, JobRegistry pg driver, worker) and SOL (chat) when the first reports are in and memory allows.
+3. When ATLAS phase 1 reports: swap the JOB_REGISTRY stub in common.module.ts for its provider. When ORION, TERRA and NOVA report: message ORION to cut the consolidated first migration (all schema files + every domains/*/sql/*.sql), then message ATLAS for phase 2 (seed through services, Test A). Launch SOL (chat) once /v1/chat/completions streams.
 4. Run the slice script by hand; Tests C, D, E, J; gate G2.
