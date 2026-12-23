@@ -68,6 +68,16 @@ try {
     $webRoot = Get-HttpStatus "http://127.0.0.1:$WebPort/"
     Add-Check ($webRoot.Status -ge 200 -and $webRoot.Status -lt 400) 'web root' "HTTP $($webRoot.Status)"
 
+    # Demo mode only; live mode has no synthetic supplier and no check for one.
+    $mode = $env:MUXAI_MODE
+    if ($state -and $state.PSObject.Properties['muxaiMode']) { $mode = $state.muxaiMode }
+    if ($mode -ne 'live') {
+        $synthetic = 0
+        if ($state -and $state.PSObject.Properties['syntheticPort']) { $synthetic = [int]$state.syntheticPort }
+        if ($synthetic -eq 0) { $synthetic = Get-SyntheticPort }
+        Add-Check (Test-SyntheticSupplier $synthetic) 'synthetic supplier' "port $synthetic, expects the x-muxai-synthetic header (test fixture, not a real provider)"
+    }
+
     Write-Step 'Data services (direct connection)'
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'

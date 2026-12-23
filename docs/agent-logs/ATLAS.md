@@ -131,3 +131,25 @@ Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 5
   results and untested limits; new "Logs" section naming `.data\logs\seed.log`.
 - `README.md`: documentation table row now says "Backup and restore". `README.fa.md` does not mention backup; unchanged.
 - No code, tests or servers.
+
+## Phase 2, Wave 1 — synthetic supplier (Part A) and script wiring (Part B item 5)
+
+Model: Sonnet 5.6 (claude-sonnet-5-6).
+
+Work completed: `tests/fixtures/synthetic-supplier/` (in-process `startSyntheticSupplier`,
+`syntheticControl`, CLI, protocol README; in memory, loopback only, no runtime dependency);
+`start.ps1` / `stop.ps1` / `verify.ps1` run and check it in demo mode only.
+
+Tests: package tsc and eslint clean, vitest 22/22; `apps/api` `test/ops` 27/27
+(`muxai_test_atlas`); scripts in Windows PowerShell 5.1 on a `git archive` copy with spaces in
+the path (`.local/atlas p2 copy`, own PostgreSQL 4146, Garnet 4147, API 4142, web 3120,
+supplier 4141): verify 12/0/0 in demo, 11/0/0 in live, 11/1 with the supplier killed, restart
+recovers, occupied port moves to 4143, all ports free after `stop.ps1 -Services`.
+PowerShell 7 is not installed: not tested.
+
+Found: `.gitignore` `storage/` kept `apps/api/src/common/storage/local-storage.ts` out of git
+(fresh clone fails in the seed). Reported to ASTRA.
+
+Open: supply seed (Part B item 6) waits for the inventory services, quota definitions and term
+expenses. `tests/fixtures/*` is not in `pnpm-workspace.yaml`. The supplier's accounts and
+counters are in memory, so the seed must register accounts on every demo start.

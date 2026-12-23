@@ -18,6 +18,8 @@ try {
     }
     Write-Step 'Stopping MuxAI processes'
     foreach ($name in @('web', 'api', 'worker')) { Stop-MuxaiService $name }
+    # Recorded only by a demo-mode start.
+    if (Test-Path -LiteralPath (Join-Path $Script:PidDir "$($Script:SyntheticService).pid")) { Stop-MuxaiService $Script:SyntheticService }
     Remove-Item -LiteralPath $Script:StateFile -Force -ErrorAction SilentlyContinue
 
     # The data services are shared by every instance (see MUXAI_AGENT in lib\common.ps1).

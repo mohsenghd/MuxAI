@@ -14,6 +14,8 @@ $Script:PidDir = Join-Path $Script:DataDir "pids$($Script:Instance)"
 $Script:LogDir = Join-Path $Script:DataDir "logs$($Script:Instance)"
 $Script:StateFile = Join-Path $Script:PidDir 'state.json'
 $Script:ServiceNames = @('api', 'worker', 'web')
+# The SYNTHETIC supplier (a test fixture, not a real provider) runs beside them in demo mode only.
+$Script:SyntheticService = 'synthetic'
 
 function Write-Step([string]$Message) { Write-Host "==> $Message" }
 
@@ -133,6 +135,37 @@ function Get-HttpStatus([string]$Url) {
         }
         return @{ Status = $status; Body = '' }
     }
+}
+
+# The port of SYNTHETIC_SUPPLIER_URL. Only a loopback address is accepted.
+function Get-SyntheticPort {
+    $url = 'http://127.0.0.1:4500'
+    if ($env:SYNTHETIC_SUPPLIER_URL) { $url = $env:SYNTHETIC_SUPPLIER_URL }
+    $uri = [System.Uri]$url
+    if ($uri.Scheme -ne 'http' -or @('127.0.0.1', 'localhost') -notcontains $uri.Host) {
+        throw 'SYNTHETIC_SUPPLIER_URL must be an http address on 127.0.0.1: the synthetic supplier binds to loopback only.'
+    }
+    return $uri.Port
+}
+
+# True when the listener on this port answers as the synthetic supplier (its response header).
+# The probe carries no key, so the expected answer is 401.
+function Test-SyntheticSupplier([int]$Port) {
+    $value = $null
+    try {
+        $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/v1/account" -UseBasicParsing -TimeoutSec 5
+        $value = $response.Headers['x-muxai-synthetic']
+    } catch {
+        if (-not $_.Exception.PSObject.Properties['Response'] -or -not $_.Exception.Response) { return $false }
+        $headers = $_.Exception.Response.Headers
+        if ($headers -is [System.Net.WebHeaderCollection]) {
+            $value = $headers['x-muxai-synthetic']          # Windows PowerShell 5.1
+        } else {
+            $values = $null
+            if ($headers.TryGetValues('x-muxai-synthetic', [ref]$values)) { $value = $values }  # PowerShell 7
+        }
+    }
+    return ("$value" -eq 'true')
 }
 
 function Get-MigrationCount {

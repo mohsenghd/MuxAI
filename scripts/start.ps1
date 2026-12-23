@@ -28,6 +28,9 @@ function Show-Urls($State) {
     Write-Host "  API:        http://localhost:$($State.apiPort)"
     Write-Host "  Readiness:  http://localhost:$($State.apiPort)/health/ready"
     Write-Host "  Logs:       $($Script:LogDir)"
+    if ($State.PSObject.Properties['syntheticPort'] -and $State.syntheticPort) {
+        Write-Host "  Synthetic supplier (test fixture, not a real provider): http://127.0.0.1:$($State.syntheticPort)"
+    }
     if ($State.muxaiMode -eq 'live') {
         $createOperator = 'pnpm operator:create'
         if ($State.apiDist -ne 'dist') { $createOperator = "node apps/api/$($State.apiDist)/create-operator.js" }
@@ -136,8 +139,10 @@ try {
     # Already running: report and leave everything alone.
     if (Test-Path -LiteralPath $Script:StateFile) {
         $state = Get-Content -LiteralPath $Script:StateFile -Raw | ConvertFrom-Json
-        $alive = @($Script:ServiceNames | Where-Object { Get-ServiceProcess $_ })
-        if ($alive.Count -eq $Script:ServiceNames.Count -and (Get-HttpStatus "http://127.0.0.1:$($state.apiPort)/health/ready").Status -eq 200) {
+        $expected = @($Script:ServiceNames)
+        if ($state.PSObject.Properties['syntheticPort'] -and $state.syntheticPort) { $expected += $Script:SyntheticService }
+        $alive = @($expected | Where-Object { Get-ServiceProcess $_ })
+        if ($alive.Count -eq $expected.Count -and (Get-HttpStatus "http://127.0.0.1:$($state.apiPort)/health/ready").Status -eq 200) {
             if (($ApiPort -ne 0 -and $ApiPort -ne $state.apiPort) -or ($WebPort -ne 0 -and $WebPort -ne $state.webPort)) {
                 throw "MuxAI already runs here on API port $($state.apiPort) and web port $($state.webPort), not on the ports you asked for. Run stop.ps1 first, or set MUXAI_AGENT to start a separate developer stack."
             }
@@ -147,7 +152,7 @@ try {
         }
         if ($alive.Count -gt 0) {
             Write-Step 'Restarting a partially running instance'
-            foreach ($name in $Script:ServiceNames) { Stop-MuxaiService $name }
+            foreach ($name in $expected) { Stop-MuxaiService $name }
         }
         Remove-Item -LiteralPath $Script:StateFile -Force
     }
@@ -172,6 +177,16 @@ try {
     $env:WEB_ORIGIN = "http://localhost:$web"
     $env:API_PUBLIC_URL = "http://localhost:$api"
     $env:NEXT_PUBLIC_API_URL = "http://localhost:$api"
+
+    # Demo mode only: the SYNTHETIC supplier. In live mode it is never started or addressed.
+    $synthetic = 0
+    if (Get-ServiceProcess $Script:SyntheticService) { Stop-MuxaiService $Script:SyntheticService }
+    if ($env:MUXAI_MODE -ne 'live') {
+        $preferredSynthetic = Get-SyntheticPort
+        $synthetic = Get-FreePort $preferredSynthetic @($api, $web)
+        if ($synthetic -ne $preferredSynthetic) { Write-Host "    port $preferredSynthetic is in use; synthetic supplier uses $synthetic" }
+        $env:SYNTHETIC_SUPPLIER_URL = "http://127.0.0.1:$synthetic"
+    }
 
     # MUXAI_AGENT keeps parallel developer builds apart (same convention as apps/api/scripts/dev.mjs).
     $apiDist = 'dist'
@@ -230,6 +245,15 @@ try {
         Set-Content -LiteralPath $webApiStamp -Value $env:NEXT_PUBLIC_API_URL -Encoding ASCII
     }
 
+    # Before the seed, which registers its synthetic accounts with the running supplier.
+    if ($synthetic -ne 0) {
+        Write-Step 'Starting the synthetic supplier (demo mode only; not a real provider)'
+        $cli = Join-Path $Script:Root 'tests\fixtures\synthetic-supplier\src\cli.ts'
+        $syntheticProcess = Start-Background $Script:SyntheticService $Script:Root @($cli, '--port', "$synthetic") $node
+        $startedByThisRun += $Script:SyntheticService
+        Wait-Until $Script:SyntheticService $syntheticProcess { Test-SyntheticSupplier $synthetic } 30
+    }
+
     Write-Step 'Seeding demo data'
     $seed = Join-Path $databaseDir 'seed\run.mjs'
     if ($migrations -eq 0) { Write-Warning 'Demo data was NOT seeded: the schema was not applied.' }
@@ -241,7 +265,7 @@ try {
     $database = Get-UrlTarget $env:DATABASE_URL
     $redis = Get-UrlTarget $env:REDIS_URL
     $state = [pscustomobject]@{
-        apiPort = $api; webPort = $web; dataServices = $mode; apiDist = $apiDist; muxaiMode = $env:MUXAI_MODE
+        apiPort = $api; webPort = $web; syntheticPort = $synthetic; dataServices = $mode; apiDist = $apiDist; muxaiMode = $env:MUXAI_MODE
         databaseServer = $database.Server; databasePath = $database.Path
         redisServer = $redis.Server; redisPath = $redis.Path; redisKeyPrefix = $env:REDIS_KEY_PREFIX
     }
