@@ -214,6 +214,9 @@ pgvector. Details in `CLAUDE.md` and `docs/history/phase1/BUILD_STATE.md`.
    `test/supply/adversarial`, assign defects it found to their owners.
 2. DONE 11:15Z: migration `20261223111423_phase2_supply` cut, proven on the Phase 1 clone, committed d9e717f.
    The gate script no longer needs `--push`.
+   11:39Z: second migration `20261223113825_phase2_supply_credential_identity` cut, proven the same way
+   (clone 3: 7 migrations, 36 new tables, Phase 1 data identical), committed 66b4d7f. Service code for it
+   is still in progress (ORION).
 3. Gate S-G2: quiet tree, `bash .local/p2-gate.sh s-g2`; reset `muxai_dev`; run start/verify/stop
    scripts on 3000/4000/4500 with the supply seed; S03 §4 slice by hand over HTTP; Tests 4, 5, 6;
    all reconciliations zero. Then LUNA and SOL real-API browser pass; ATLAS scenario (c), soak,
