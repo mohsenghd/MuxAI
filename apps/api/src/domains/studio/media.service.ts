@@ -2,6 +2,7 @@
 // private files, and demo results are marked in the record, the file name and the response.
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
+  CLOCK,
   AppError,
   formatNanoUsd,
   GATEWAY_CLIENT,
@@ -15,6 +16,7 @@ import type {
   DownloadLinkDto,
   GatewayClient,
   ImageEdit,
+  Clock,
   JobRegistry,
   MediaJobDto,
   MediaModelDto,
@@ -66,6 +68,7 @@ export class MediaService {
     @Inject(GATEWAY_CLIENT) private readonly gateway: GatewayClient,
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   /** Models with a media adapter that the member's plan allows. None means: not available. */
@@ -200,7 +203,7 @@ export class MediaService {
    * job record changes: any hold belongs to billing, whose sweeper releases or parks it.
    */
   private async expireLost(principal: SessionPrincipal): Promise<void> {
-    const before = (ms: number) => new Date(Date.now() - ms);
+    const before = (ms: number) => new Date(this.clock.now().getTime() - ms);
     await this.prisma.client.studioMediaJob.updateMany({
       where: {
         ...own(principal),
@@ -281,7 +284,9 @@ export class MediaService {
     principal: SessionPrincipal,
     data: Pick<Prisma.StudioMediaJobUncheckedCreateInput, 'operation' | 'model' | 'prompt' | 'params' | 'input'>,
   ): Promise<MediaJobDto> {
-    const row = await this.prisma.client.studioMediaJob.create({ data: { ...data, ...own(principal) } });
+    const row = await this.prisma.client.studioMediaJob.create({
+      data: { ...data, ...own(principal), updatedAt: this.clock.now() },
+    });
     // One attempt: an automatic retry could bill the same generation twice.
     await this.jobs.enqueue(MEDIA_JOB, { workspaceId: row.workspaceId, payload: { jobId: row.id } }, { attempts: 1 });
     return toJobDto(row);

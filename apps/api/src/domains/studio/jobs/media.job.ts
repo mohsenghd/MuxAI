@@ -1,8 +1,9 @@
 // Runs one media generation: progress, cancellation, one billed gateway call, private storage.
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { DIRECTORY_PORT, GATEWAY_CLIENT, JOB_REGISTRY, STORAGE_PORT } from '@muxai/contracts';
+import { CLOCK, DIRECTORY_PORT, GATEWAY_CLIENT, JOB_REGISTRY, STORAGE_PORT } from '@muxai/contracts';
 import type {
   CanonicalMediaRequest,
+  Clock,
   DirectoryPort,
   GatewayClient,
   JobEnvelope,
@@ -32,6 +33,7 @@ export class StudioMediaJobRunner implements OnModuleInit {
     @Inject(DIRECTORY_PORT) private readonly directory: DirectoryPort,
     @Inject(JOB_REGISTRY) private readonly jobs: JobRegistry,
     @Inject(PROCESS_ROLE) private readonly role: ProcessRole,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   onModuleInit(): void {
@@ -46,7 +48,7 @@ export class StudioMediaJobRunner implements OnModuleInit {
     const requestId = newRequestId();
     const claimed = await db.studioMediaJob.updateMany({
       where: { ...where, status: 'QUEUED' },
-      data: { status: 'RUNNING', requestId },
+      data: { status: 'RUNNING', requestId, updatedAt: this.clock.now() },
     });
     if (claimed.count === 0) return;
 
@@ -62,7 +64,7 @@ export class StudioMediaJobRunner implements OnModuleInit {
     // Tells readers this worker is alive, however long the provider takes.
     const heartbeat = setInterval(() => {
       db.studioMediaJob
-        .updateMany({ where: { ...where, status: 'RUNNING' }, data: { updatedAt: new Date() } })
+        .updateMany({ where: { ...where, status: 'RUNNING' }, data: { updatedAt: this.clock.now() } })
         .catch(() => undefined);
     }, HEARTBEAT_MS);
     const fail = (errorCode: string) =>
@@ -79,8 +81,10 @@ export class StudioMediaJobRunner implements OnModuleInit {
         surface: 'studio_media',
         signal: stop.signal,
         onProgress: (percent) => {
+          const progress = Math.min(99, Math.max(0, Math.round(percent)));
+          // Updates can finish out of order; progress never goes backwards.
           void db.studioMediaJob
-            .updateMany({ where: { ...where, status: 'RUNNING' }, data: { progress: Math.min(99, Math.max(0, Math.round(percent))) } })
+            .updateMany({ where: { ...where, status: 'RUNNING', progress: { lt: progress } }, data: { progress, updatedAt: this.clock.now() } })
             .catch(() => undefined);
         },
       });

@@ -2,9 +2,10 @@
 // (it only executes in the worker process).
 import { Test } from '@nestjs/testing';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadEnv, type Env } from '@muxai/config';
 import {
+  CLOCK,
   CSRF_HEADER,
   SESSION_COOKIE,
   type DownloadLinkDto,
@@ -19,7 +20,7 @@ import { ReconciliationService } from '../../src/domains/billing/ledger/reconcil
 import { IdentityProvisioningService } from '../../src/domains/identity/provisioning/identity-provisioning.service.ts';
 import { StudioMediaJobRunner } from '../../src/domains/studio/jobs/media.job.ts';
 import { wavSeconds } from '../../src/domains/studio/wav.ts';
-import { createUser, createWorkspaceWith, login, type TestApp } from '../identity/helpers.ts';
+import { createUser, createWorkspaceWith, login, TestClock, type TestApp } from '../identity/helpers.ts';
 import { waitFor } from './harness.ts';
 import { principalOf, setUpBilling, type Billing } from './subscription.ts';
 
@@ -29,7 +30,11 @@ let billing: Billing;
 beforeAll(async () => {
   const env: Env = { ...loadEnv(), LOG_LEVEL: 'error' };
   if (!/\/muxai_test_\w+/.test(env.DATABASE_URL)) throw new Error('needs a muxai_test_<name> database');
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const clock = new TestClock();
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(CLOCK)
+    .useValue(clock)
+    .compile();
   const { adapter, logger } = createHttpStack(env);
   const app = moduleRef.createNestApplication<NestFastifyApplication>(adapter);
   await configureApp(app, env, logger);
@@ -41,7 +46,7 @@ beforeAll(async () => {
     db: app.get(PrismaService).client,
     identity: app.get(IdentityProvisioningService),
     logs: () => '',
-    clock: undefined as never,
+    clock,
     routes: [],
   };
   billing = await setUpBilling(app);
@@ -229,6 +234,75 @@ describe('lost workers and image editing', () => {
     expect(await owner.job(queued.id)).toMatchObject({ status: 'FAILED', charged: null });
     expect((await owner.call('DELETE', `/media/jobs/${running.id}`)).statusCode).toBe(200);
     expect((await owner.call('DELETE', `/media/jobs/${queued.id}`)).statusCode).toBe(200);
+  });
+
+  it('keeps a job alive while its worker beats, and does not run or bill a lost one again', async () => {
+    const owner = await member();
+    const timers = vi.spyOn(globalThis, 'setInterval');
+    const slow = await owner.data<MediaJobDto>('POST', '/media/jobs', { ...video, prompt: '[[demo:latency=20000]] slow' });
+    const running = owner.run(slow.id);
+    await waitFor(async () => (await owner.job(slow.id)).status === 'RUNNING');
+    const beat = timers.mock.calls.find(([, ms]) => ms === 30_000)![0] as () => void;
+    timers.mockRestore();
+    const touched = async () => (await t.db.studioMediaJob.findFirstOrThrow({ where: { id: slow.id } })).updatedAt.getTime();
+
+    // Longer than the bound since the start, but the worker reported in between.
+    t.clock.advance(2 * 60_000);
+    beat();
+    await waitFor(async () => (await touched()) >= t.clock.now().getTime() - 5_000);
+    t.clock.advance(2 * 60_000);
+    expect(await owner.job(slow.id)).toMatchObject({ status: 'RUNNING' });
+
+    // The heartbeat stops.
+    t.clock.advance(4 * 60_000);
+    expect(await owner.job(slow.id)).toMatchObject({ status: 'FAILED', errorCode: 'WORKER_LOST' });
+    const usage = () => t.db.usageRecord.count({ where: { workspaceId: owner.workspaceId } });
+    const before = { usage: await usage(), allowance: await owner.remaining() };
+    await owner.run(slow.id); // the queue delivers it again
+    expect(await usage()).toBe(before.usage);
+    expect(await owner.remaining()).toMatchObject({ consumed: before.allowance.consumed, reserved: before.allowance.reserved });
+
+    // Removing it stops the abandoned call of this test.
+    expect((await owner.call('DELETE', `/media/jobs/${slow.id}`)).statusCode).toBe(200);
+    await running;
+    t.clock.reset();
+  });
+
+  it.each(['stall', 'timeout'])('keeps the hold for review when a silent provider (%s) is given up on', async (behavior) => {
+    const owner = await member();
+    const input = { ...video, prompt: `[[demo:${behavior}]] silent` };
+    const { maxCost } = await owner.data<{ maxCost: string }>('POST', '/media/estimate', input);
+    const queued = await owner.data<MediaJobDto>('POST', '/media/jobs', input);
+    const running = owner.run(queued.id);
+    await waitFor(async () => (await owner.job(queued.id)).status === 'RUNNING');
+    // The scripted delay is over by then: the provider has the request and says nothing.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await owner.data('POST', `/media/jobs/${queued.id}/cancel`);
+    await running;
+
+    expect(await owner.job(queued.id)).toMatchObject({ status: 'CANCELLED', charged: null });
+    const row = await t.db.studioMediaJob.findFirstOrThrow({ where: { id: queued.id } });
+    const hold = await t.db.reservation.findFirstOrThrow({ where: { requestId: row.requestId! } });
+    expect(hold.status).toBe('RECONCILE');
+    expect(await owner.remaining()).toMatchObject({ consumed: '0.000000000', reserved: maxCost });
+  });
+
+  it('keeps the hold for review when the route times out', async () => {
+    const owner = await member();
+    const input = { ...video, prompt: '[[demo:timeout]] silent' };
+    const routes = await t.db.providerRoute.findMany({ where: { modelId: 'muxai-demo-video' } });
+    await t.db.providerRoute.updateMany({ where: { modelId: 'muxai-demo-video' }, data: { totalTimeoutMs: 1_000 } });
+    try {
+      const failed = await owner.generate(input);
+      expect(failed).toMatchObject({ status: 'FAILED', errorCode: 'UPSTREAM_TIMEOUT', charged: null });
+      const row = await t.db.studioMediaJob.findFirstOrThrow({ where: { id: failed.id } });
+      const hold = await t.db.reservation.findFirstOrThrow({ where: { requestId: row.requestId! } });
+      expect(hold.status).toBe('RECONCILE');
+    } finally {
+      for (const route of routes) {
+        await t.db.providerRoute.update({ where: { id: route.id }, data: { totalTimeoutMs: route.totalTimeoutMs } });
+      }
+    }
   });
 
   it('edits an uploaded picture and keeps the result labelled as demo', async () => {

@@ -103,3 +103,9 @@ Tests: test/studio 56 passed, 1 skipped; web vitest 20 passed; test/isolation 47
 Known limitations: demo embeddings are weak on long passages (mitigated by word matching); Edge-printed PDFs carry no half-space; PDF reconstruction tested with one producer (Edge); heartbeat has no test of its own; documents indexed before this change should be re-indexed; chat.test.ts still uses fake gateway/entitlements.
 
 Schema: studio.prisma settled (adds studio_assistants.max_cost_nano_usd; CHECK in sql/01-constraints.sql).
+
+## SOL report — heartbeat, real-module chat tests, parked holds
+
+Work completed: media timestamps follow the injected clock and progress never goes backwards; heartbeat test; silent-provider cancel (stall, timeout) and route-timeout tests (hold stays RECONCILE); Cancelled and timed-out jobs explain the held amount (en, fa, browser-checked for cancel); chat.test.ts runs on the real gateway, demo provider and billing (fakes removed from harness.ts); knowledge hint says indexing cost is in usage records, not per document (no schema change).
+
+Tests: test/studio 59 passed, 1 skipped (see the final run in the handback).
