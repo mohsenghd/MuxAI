@@ -1,2 +1,109 @@
-// AI Studio models: conversations, messages, assistants, documents, chunks, media jobs.
-// Owner: SOL.
+// AI Studio models. Owner: SOL.
+// Cross-domain references (workspaceId, userId) are plain strings: no relations to other domains.
+// Temporary conversations are never written to any of these tables.
+// Next wave (assistants, documents + chunks, media jobs) adds its own models here; a
+// conversation can then gain a nullable assistantId without changing what exists.
+
+enum StudioMessageRole {
+  USER
+  ASSISTANT
+}
+
+enum StudioMessageStatus {
+  STREAMING
+  COMPLETE
+  PARTIAL
+  ERROR
+}
+
+enum StudioAttachmentStatus {
+  /// Text was extracted and is sent to the model.
+  EXTRACTED
+  /// A PDF without an extractable text layer (scanned). Never sent.
+  NEEDS_OCR
+  /// Images: sent as image parts to vision models.
+  IMAGE
+  /// The file could not be read.
+  FAILED
+}
+
+/// Deleting a conversation is a hard delete: the user controls their history.
+model StudioConversation {
+  id                 String   @id @default(cuid())
+  workspaceId        String   @map("workspace_id")
+  userId             String   @map("user_id")
+  /// Empty until the first message or a rename.
+  title              String   @default("")
+  model              String
+  systemInstructions String?  @map("system_instructions")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lastMessageAt      DateTime @default(now()) @map("last_message_at") @db.Timestamptz(3)
+
+  messages    StudioMessage[]
+  attachments StudioAttachment[]
+
+  @@index([workspaceId, userId, lastMessageAt])
+  @@map("studio_conversations")
+}
+
+model StudioMessage {
+  id             String              @id @default(cuid())
+  conversationId String              @map("conversation_id")
+  workspaceId    String              @map("workspace_id")
+  userId         String              @map("user_id")
+  /// Position inside the conversation.
+  seq            Int
+  role           StudioMessageRole
+  /// Array of content parts: [{ "type": "text", "text": "..." }]
+  content        Json
+  reasoning      String?
+  status         StudioMessageStatus
+  model          String?
+  demo           Boolean             @default(false)
+
+  inputTokens       Int?    @map("input_tokens")
+  cachedInputTokens Int?    @map("cached_input_tokens")
+  cacheWriteTokens  Int?    @map("cache_write_tokens")
+  outputTokens      Int?    @map("output_tokens")
+  reasoningTokens   Int?    @map("reasoning_tokens")
+  usageSource       String? @map("usage_source")
+  /// Amount billing charged, integer nano-USD. Null when the gateway did not report it.
+  chargedNanoUsd    BigInt? @map("charged_nano_usd")
+
+  requestId    String?  @map("request_id")
+  errorCode    String?  @map("error_code")
+  finishReason String?  @map("finish_reason")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  conversation StudioConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  attachments  StudioAttachment[]
+
+  @@unique([conversationId, seq])
+  @@index([workspaceId, userId])
+  @@map("studio_messages")
+}
+
+model StudioAttachment {
+  id             String                 @id @default(cuid())
+  workspaceId    String                 @map("workspace_id")
+  userId         String                 @map("user_id")
+  conversationId String                 @map("conversation_id")
+  /// Null until the attachment is sent with a message.
+  messageId      String?                @map("message_id")
+  /// StoragePort object in area "documents".
+  objectId       String                 @map("object_id")
+  name           String
+  mediaType      String                 @map("media_type")
+  size           Int
+  textStatus     StudioAttachmentStatus @map("text_status")
+  extractedText  String?                @map("extracted_text")
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  conversation StudioConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  message      StudioMessage?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, userId, conversationId])
+  @@map("studio_attachments")
+}

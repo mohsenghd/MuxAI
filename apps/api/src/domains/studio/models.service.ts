@@ -1,0 +1,73 @@
+// What the member may use and how much allowance is left.
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { Env } from '@muxai/config';
+import { AppError, ENTITLEMENT_PORT, formatNanoUsd, GATEWAY_CLIENT } from '@muxai/contracts';
+import type {
+  EntitlementPort,
+  GatewayClient,
+  ModelDescriptor,
+  SessionPrincipal,
+  StudioContextDto,
+  StudioModelDto,
+  UnitPrices,
+  UnitPricesDto,
+} from '@muxai/contracts';
+import { ENV } from '../../common/tokens.ts';
+
+@Injectable()
+export class StudioModelsService {
+  private readonly logger = new Logger('Studio');
+
+  constructor(
+    @Inject(ENV) private readonly env: Env,
+    @Inject(GATEWAY_CLIENT) private readonly gateway: GatewayClient,
+    @Inject(ENTITLEMENT_PORT) private readonly entitlements: EntitlementPort,
+  ) {}
+
+  /** Access and price rules are enforced again by the gateway and billing on every call. */
+  async require(principal: SessionPrincipal, modelId: string): Promise<ModelDescriptor> {
+    const model = (await this.gateway.listModels(principal)).find((m) => m.id === modelId);
+    if (!model) throw new AppError(404, 'MODEL_NOT_AVAILABLE', 'This model is not available to you');
+    return model;
+  }
+
+  async context(principal: SessionPrincipal): Promise<StudioContextDto> {
+    let allowance: StudioContextDto['allowance'] = null;
+    let allowanceUnavailable: StudioContextDto['allowanceUnavailable'] = null;
+    let planModels: string[] | null = null;
+    try {
+      const info = await this.entitlements.getAllowance(principal);
+      if (info) {
+        planModels = info.allowedModels;
+        allowance = {
+          planName: info.planName,
+          limit: formatNanoUsd(info.limit),
+          consumed: formatNanoUsd(info.consumed),
+          reserved: formatNanoUsd(info.reserved),
+          remaining: formatNanoUsd(info.remaining),
+          resetAt: info.resetAt,
+          expiresAt: info.expiresAt,
+        };
+      } else allowanceUnavailable = 'NO_ACTIVE_SUBSCRIPTION';
+    } catch (error) {
+      this.logger.error(`allowance unavailable: ${error instanceof Error ? error.message : 'error'}`);
+      allowanceUnavailable = 'ALLOWANCE_UNAVAILABLE';
+    }
+    const models = (await this.gateway.listModels(principal))
+      // Chat-capable models only (embedding models have no streaming chat).
+      .filter((m) => !m.capabilities.embeddings && m.capabilities.streaming)
+      .filter((m) => !planModels || planModels.includes(m.id))
+      .map(toModelDto);
+    return { mode: this.env.MUXAI_MODE, models, allowance, allowanceUnavailable };
+  }
+}
+
+function toModelDto(model: ModelDescriptor): StudioModelDto {
+  return { ...model, prices: model.prices ? toPricesDto(model.prices) : null };
+}
+
+function toPricesDto(prices: UnitPrices): UnitPricesDto {
+  return Object.fromEntries(
+    Object.entries(prices).map(([key, value]) => [key, formatNanoUsd(value as bigint)]),
+  ) as unknown as UnitPricesDto;
+}

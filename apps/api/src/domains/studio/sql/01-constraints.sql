@@ -1,0 +1,13 @@
+-- Studio rules Prisma cannot express. Idempotent. Owner: SOL.
+
+-- At most one answer is being generated per conversation (no two concurrent turns).
+CREATE UNIQUE INDEX IF NOT EXISTS studio_messages_one_streaming
+  ON studio_messages (conversation_id) WHERE status = 'STREAMING';
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'studio_messages_charged_not_negative') THEN
+    ALTER TABLE studio_messages
+      ADD CONSTRAINT studio_messages_charged_not_negative CHECK (charged_nano_usd IS NULL OR charged_nano_usd >= 0);
+  END IF;
+END $$;

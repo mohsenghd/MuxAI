@@ -1,0 +1,20 @@
+/* Markdown and code highlighting of model answers. Uses the design tokens of @muxai/ui. */
+.mx-markdown { overflow-wrap: anywhere; }
+.mx-markdown > * + * { margin-block-start: 0.6rem; }
+.mx-markdown h1, .mx-markdown h2, .mx-markdown h3, .mx-markdown h4 { font-weight: 600; }
+.mx-markdown h1 { font-size: 1.15rem; }
+.mx-markdown h2 { font-size: 1.05rem; }
+.mx-markdown ul { list-style: disc; padding-inline-start: 1.25rem; }
+.mx-markdown ol { list-style: decimal; padding-inline-start: 1.25rem; }
+.mx-markdown a { color: var(--mx-accent); text-decoration: underline; }
+.mx-markdown blockquote { border-inline-start: 3px solid var(--mx-border-strong); padding-inline-start: 0.75rem; color: var(--mx-fg-muted); }
+.mx-markdown :not(pre) > code { direction: ltr; unicode-bidi: isolate; font-family: var(--font-mono); font-size: 0.9em; background: var(--mx-surface-muted); border-radius: 0.25rem; padding: 0.05rem 0.3rem; }
+.mx-markdown table { display: block; overflow-x: auto; border-collapse: collapse; }
+.mx-markdown th, .mx-markdown td { border: 1px solid var(--mx-border); padding: 0.25rem 0.6rem; text-align: start; }
+.mx-code pre { overflow-x: auto; padding: 0.75rem; font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.55; text-align: left; }
+.hljs-comment, .hljs-quote { color: var(--mx-fg-muted); font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-built_in { color: #7a3aa8; }
+.hljs-string, .hljs-attr, .hljs-regexp, .hljs-addition { color: var(--mx-success); }
+.hljs-number, .hljs-symbol, .hljs-type { color: var(--mx-warning); }
+.hljs-title, .hljs-section, .hljs-name { color: #1d5fa8; }
+.hljs-deletion, .hljs-meta { color: var(--mx-danger); }
