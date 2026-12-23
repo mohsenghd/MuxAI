@@ -337,6 +337,8 @@ export const AGREEMENT_CLAUSES = [
   'customer_scope',
   'data_requirements',
   'capacity_sharing',
+  /** The agreement does not permit the routing strategy that would be applied to its sources. */
+  'routing_strategy',
 ] as const;
 export type AgreementClause = (typeof AGREEMENT_CLAUSES)[number];
 
@@ -345,7 +347,10 @@ export type AgreementVerdict =
   | { ok: true }
   | {
       ok: false;
-      reason: Extract<SupplyRejectionReason, 'agreement_inactive' | 'agreement_scope' | 'data_requirements'>;
+      reason: Extract<
+        SupplyRejectionReason,
+        'agreement_inactive' | 'agreement_scope' | 'data_requirements'
+      >;
       clause: AgreementClause;
     };
 
@@ -424,6 +429,15 @@ export interface CapacityScopes {
   termEndsAt: string | null;
 }
 
+export interface SupplyPoolSummary {
+  id: string;
+  name: string;
+  status: 'ACTIVE' | 'PAUSED' | 'ARCHIVED';
+  dedicatedWorkspaceId: string | null;
+  /** Members of any state, enabled or not. */
+  memberCount: number;
+}
+
 export interface SupplyAccountSummary {
   id: string;
   displayName: string;
@@ -472,6 +486,8 @@ export interface SupplyDirectoryPort {
     workspaceId: string;
     surface: SupplySurface;
     at: Date;
+    /** Restricts the answer to these accounts (re-reading one source right before an attempt). */
+    accountIds?: readonly string[];
   }): Promise<SupplySourcesResult>;
   /** Decrypted programmatic credentials. Server-side only; never logged, returned or exported. */
   credentialsOf(accountId: string): Promise<Record<string, string>>;
@@ -479,6 +495,8 @@ export interface SupplyDirectoryPort {
   workspaceProfile(workspaceId: string): Promise<SupplyWorkspaceProfile>;
   /** Scope chain and concurrency limits the capacity engine applies to an account. */
   capacityScopes(accountId: string): Promise<CapacityScopes | null>;
+  /** Pools by ID, members or not; `poolIds` omitted = every pool that is not archived. */
+  pools(poolIds?: readonly string[]): Promise<SupplyPoolSummary[]>;
   /** Lets a limit be defined on a quota group before any account belongs to it. */
   quotaGroupExists(quotaGroupId: string): Promise<boolean>;
   /** `accountIds` omitted = every account, archived ones included. */
@@ -524,7 +542,12 @@ export type QuotaRef =
       unit: QuotaUnit;
       windowKind: QuotaWindowKind;
     }
-  | { kind: 'concurrency'; scope: 'ACCOUNT' | 'QUOTA_GROUP' | 'POOL'; scopeId: string; limit: number }
+  | {
+      kind: 'concurrency';
+      scope: 'ACCOUNT' | 'QUOTA_GROUP' | 'POOL';
+      scopeId: string;
+      limit: number;
+    }
   | { kind: 'hold'; holdId: string; scope: QuotaScope; scopeId: string }
   | { kind: 'none' };
 
@@ -609,7 +632,11 @@ export interface QuotaWindowView {
   exhaustedUntil: string | null;
 }
 
-export const ENFORCEMENT_HOLD_CAUSES = ['AUTHENTICATION', 'POLICY_RESTRICTION', 'OPERATOR'] as const;
+export const ENFORCEMENT_HOLD_CAUSES = [
+  'AUTHENTICATION',
+  'POLICY_RESTRICTION',
+  'OPERATOR',
+] as const;
 export type EnforcementHoldCause = (typeof ENFORCEMENT_HOLD_CAUSES)[number];
 
 export interface EnforcementHoldView {
@@ -727,7 +754,11 @@ export interface RecordTermExpensesInput {
 
 export interface SupplyCostPort {
   /** `null` = no rate: the margin guard treats the source as cost-unknown, hence ineligible. */
-  effectiveUnitCosts(accountId: string, modelId: string, at: Date): Promise<EffectiveUnitCosts | null>;
+  effectiveUnitCosts(
+    accountId: string,
+    modelId: string,
+    at: Date,
+  ): Promise<EffectiveUnitCosts | null>;
   /**
    * Writes the fixed expenses of a purchased or renewed term, once, inside the caller's
    * transaction (the one that creates the term). Serving a request never calls this.
@@ -762,6 +793,8 @@ export interface IncidentInput {
   /** For the operator; never a credential, prompt or customer content. */
   detail: string;
   requestId?: string;
+  /** Set when the failure concerns one model of the account (UNSUPPORTED_MODEL). */
+  modelId?: string | null;
 }
 
 export interface SupplyHealthPort {
@@ -773,7 +806,9 @@ export interface SupplyHealthPort {
 /** Lets inventory verify an account and refresh its quota without knowing adapters. */
 export interface SupplyConnectionPort {
   /** Supplier-supported, non-billable check. A success proves connectivity, not authorization. */
-  validate(accountId: string): Promise<{ ok: boolean; detail?: string; failureClass?: SupplyFailureClass }>;
+  validate(
+    accountId: string,
+  ): Promise<{ ok: boolean; detail?: string; failureClass?: SupplyFailureClass }>;
   fetchQuota(accountId: string): Promise<Supported<SupplierQuotaReport>>;
 }
 

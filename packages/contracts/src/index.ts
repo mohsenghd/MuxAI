@@ -31,6 +31,8 @@
 // 0.2.1  CapacityScopes.poolMaxConcurrency (pool concurrency is enforced by the capacity engine),
 //        SupplyDirectoryPort.quotaGroupExists.
 // 0.2.2  RouteCost.providerId (optional; filled by the gateway).
+// 0.2.3  AGREEMENT_CLAUSES 'routing_strategy'; IncidentInput.modelId; sourcesFor({ accountIds });
+//        SupplyDirectoryPort.pools / SupplyPoolSummary.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
