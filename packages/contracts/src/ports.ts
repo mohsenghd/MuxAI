@@ -1,0 +1,153 @@
+// Cross-domain ports other than billing and gateway, plus the DI tokens for every port.
+// A domain reads only its own tables; anything else comes through one of these.
+import type { Principal, WorkspaceRole } from './principal.ts';
+
+// ---------- DI tokens (NestJS injection tokens) ----------
+export const BILLING_PORT = Symbol.for('muxai.BillingPort');
+export const ENTITLEMENT_PORT = Symbol.for('muxai.EntitlementPort');
+export const PRICING_PORT = Symbol.for('muxai.PricingPort');
+export const GATEWAY_CLIENT = Symbol.for('muxai.GatewayClient');
+export const RATE_LIMIT_PORT = Symbol.for('muxai.RateLimitPort');
+export const DIRECTORY_PORT = Symbol.for('muxai.DirectoryPort');
+export const ACCESS_PORT = Symbol.for('muxai.AccessPort');
+export const AUDIT_PORT = Symbol.for('muxai.AuditPort');
+export const NOTIFICATION_PORT = Symbol.for('muxai.NotificationPort');
+export const STORAGE_PORT = Symbol.for('muxai.StoragePort');
+export const EVENT_BUS = Symbol.for('muxai.EventBus');
+export const CLOCK = Symbol.for('muxai.Clock');
+
+// ---------- Clock ----------
+/** Inject instead of calling Date.now() so tests can move time (periods, windows, expiry). */
+export interface Clock {
+  now(): Date;
+}
+
+// ---------- Directory (identity domain, ORION) ----------
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  type: 'ORGANIZATION' | 'PERSONAL';
+  status: 'ACTIVE' | 'SUSPENDED';
+  isReseller: boolean;
+  /** Parent reseller workspace, if this is a reseller's customer. */
+  resellerWorkspaceId: string | null;
+  createdAt: string;
+}
+export interface UserSummary {
+  id: string;
+  email: string;
+  name: string;
+}
+export interface MemberSummary extends UserSummary {
+  role: WorkspaceRole;
+  status: 'ACTIVE' | 'SUSPENDED';
+}
+
+export interface DirectoryPort {
+  getWorkspace(workspaceId: string): Promise<WorkspaceSummary | null>;
+  getWorkspaces(workspaceIds: string[]): Promise<WorkspaceSummary[]>;
+  listAllWorkspaces(): Promise<WorkspaceSummary[]>; // operator reports only
+  listResellerCustomers(resellerWorkspaceId: string): Promise<WorkspaceSummary[]>;
+  getUsers(userIds: string[]): Promise<UserSummary[]>;
+  listMembers(workspaceId: string): Promise<MemberSummary[]>;
+  /** True when the user is an ACTIVE member of the workspace. */
+  isActiveMember(workspaceId: string, userId: string): Promise<boolean>;
+  getApiKeyNames(workspaceId: string, apiKeyIds: string[]): Promise<Map<string, string>>;
+}
+
+// ---------- Access policy (identity domain, ORION) ----------
+export interface ModelAccess {
+  /** `null` = no restriction from workspace, member or API key settings. */
+  allowedModels: string[] | null;
+}
+export interface AccessPort {
+  /** Combined workspace + member + API key model restrictions for this principal. */
+  getModelAccess(principal: Principal): Promise<ModelAccess>;
+}
+
+// ---------- Audit (identity domain, ORION) ----------
+export interface AuditEntry {
+  /** `null` for system actions (jobs). */
+  principal: Principal | null;
+  workspaceId: string | null;
+  action: string; // e.g. 'payment.approved', 'apikey.revoked', 'pricing.updated'
+  targetType: string;
+  targetId: string | null;
+  /** Never put secrets, prompts or credentials here. */
+  metadata?: Record<string, unknown>;
+}
+export interface AuditPort {
+  record(entry: AuditEntry): Promise<void>;
+}
+
+// ---------- Notifications (identity domain, ORION) ----------
+export interface NotificationInput {
+  workspaceId: string;
+  /** `null` = every admin of the workspace. */
+  userId: string | null;
+  kind: string; // e.g. 'payment.approved', 'wallet.low_balance', 'allowance.threshold'
+  /** Parameters for the localized message. No secrets. */
+  params?: Record<string, string | number>;
+  /** Same dedupeKey is delivered once. */
+  dedupeKey?: string;
+}
+export interface NotificationPort {
+  notify(input: NotificationInput): Promise<void>;
+}
+
+// ---------- Storage ----------
+export type StorageArea = 'documents' | 'media' | 'payments' | 'exports';
+export interface StorageKey {
+  workspaceId: string;
+  area: StorageArea;
+  /** Original file name; the stored name is random. */
+  name: string;
+}
+export interface StoredObjectRef {
+  workspaceId: string;
+  area: StorageArea;
+  objectId: string;
+}
+export interface StoredObject extends StoredObjectRef {
+  contentType: string;
+  size: number;
+  originalName: string;
+}
+export interface StoragePort {
+  put(
+    key: StorageKey,
+    body: Uint8Array | NodeJS.ReadableStream,
+    meta: { contentType: string },
+  ): Promise<StoredObject>;
+  /** Throws AppError.notFound when the principal's workspace does not own the object. */
+  get(ref: StoredObjectRef, principal: Principal): Promise<NodeJS.ReadableStream>;
+  delete(ref: StoredObjectRef, principal: Principal): Promise<void>;
+  /** For jobs acting on behalf of a workspace (ingestion, media). */
+  getForWorkspace(ref: StoredObjectRef, workspaceId: string): Promise<NodeJS.ReadableStream>;
+}
+
+// ---------- Domain events (in-process, after commit; notifications only) ----------
+export type DomainEvent =
+  | { type: 'payment.approved'; workspaceId: string; paymentId: string }
+  | { type: 'payment.rejected'; workspaceId: string; paymentId: string }
+  | { type: 'wallet.low_balance'; workspaceId: string; thresholdPercent: 70 | 90 | 100 }
+  | { type: 'subscription.activated'; workspaceId: string; subscriptionId: string }
+  | { type: 'subscription.expired'; workspaceId: string; subscriptionId: string }
+  | { type: 'apikey.revoked'; workspaceId: string; apiKeyId: string }
+  | { type: 'member.suspended'; workspaceId: string; userId: string }
+  | { type: 'member.removed'; workspaceId: string; userId: string }
+  | { type: 'workspace.created'; workspaceId: string }
+  | { type: 'workspace.suspended'; workspaceId: string }
+  | { type: 'provider.health_changed'; providerId: string; healthy: boolean }
+  | { type: 'provider.low_balance'; providerId: string };
+
+export type DomainEventType = DomainEvent['type'];
+
+/** Consumers must be idempotent. No financial state depends on delivery. */
+export interface EventBus {
+  publish(event: DomainEvent): void;
+  subscribe<T extends DomainEventType>(
+    type: T,
+    handler: (event: Extract<DomainEvent, { type: T }>) => void | Promise<void>,
+  ): void;
+}

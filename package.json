@@ -1,0 +1,36 @@
+{
+  "name": "muxai",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.25.1",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "typecheck": "pnpm -r --workspace-concurrency=2 run typecheck",
+    "lint": "eslint . --max-warnings=0",
+    "test": "pnpm -r --workspace-concurrency=1 run test",
+    "build": "pnpm -r --workspace-concurrency=1 run build",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "services:start": "node infra/local/services.mjs start",
+    "services:stop": "node infra/local/services.mjs stop",
+    "services:status": "node infra/local/services.mjs status",
+    "db:generate": "pnpm --filter @muxai/database run generate",
+    "db:migrate": "pnpm --filter @muxai/database run migrate:deploy",
+    "dev:api": "pnpm --filter @muxai/api run dev",
+    "dev:worker": "pnpm --filter @muxai/api run dev:worker",
+    "dev:web": "pnpm --filter @muxai/web run dev"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "catalog:",
+    "embedded-postgres": "18.7.0-beta.19",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "ioredis": "catalog:",
+    "pg": "catalog:",
+    "prettier": "3.10.3",
+    "typescript": "catalog:",
+    "typescript-eslint": "8.77.0",
+    "vitest": "catalog:"
+  }
+}

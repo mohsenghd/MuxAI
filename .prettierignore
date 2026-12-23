@@ -1,0 +1,12 @@
+node_modules
+dist
+.next
+.next-*
+coverage
+pnpm-lock.yaml
+packages/database/src/generated
+packages/database/prisma/migrations
+.tools
+.data
+storage
+docs/SPEC.md

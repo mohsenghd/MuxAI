@@ -1,0 +1,85 @@
+# BUILD_STATE
+
+Concise and current. Update after every integration milestone and before context compaction.
+
+## Clock
+
+- Actual start: 2026-12-23 03:16 Asia/Tehran (+03:30) = 2026-12-22T23:46:28Z
+- Hard deadline (start + 24h): 2026-12-24 03:16 Asia/Tehran = 2026-12-23T23:46Z
+- Feature freeze (start + 20h): 2026-12-23 23:16 Asia/Tehran = 2026-12-23T19:46Z
+- Elapsed at last update: H0:22 (G1 passed, Wave 1 launching)
+
+## Runtime verification
+
+- Main session model: Fable 5.2 (claude-fable-5-2), from the session runtime information
+- Opus subagent probe: orion with model=opus reported "Opus 5.6, claude-opus-5-6"
+- Sonnet subagent probe: luna with model=sonnet reported "Sonnet 5.6, claude-sonnet-5-6"
+- `CLAUDE_CODE_SUBAGENT_MODEL` unset: yes; `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` unset: yes; spawn depth = 1
+- Model fallbacks or substitutions observed: none recorded
+
+## Environment (from preflight)
+
+- OS / shell: Windows 11 Enterprise 10.0.26300; Git Bash for tooling, PowerShell 5 available (ExecutionPolicy RemoteSigned)
+- Node / pnpm / git: Node 24.16.0, pnpm 12.25.1, npm 11.13.0, git 2.55.0; .NET runtimes 8.0 and 10.0 (no SDK); Python 3.14
+- Docker: NOT installed. WSL not installed. No system PostgreSQL or Redis. Fallback in use: project-local PostgreSQL 18.7 (embedded-postgres npm binaries, 127.0.0.1:54320, .data/) and Microsoft Garnet 2.2.14 (NuGet package unpacked to .tools/garnet, MIT, SHA-512 b884cd56…dac24b2, run with .NET 10, 127.0.0.1:63790)
+- CPU / RAM: i7-13620H 10 cores / 16 threads; 15.6 GB RAM with only ~2.5 GB free at start (memory pressure is the main capacity risk); D: 153 GB free
+- Ports chosen: web 3000 / api 4000 (both free at preflight); PostgreSQL 54320; Redis-compatible 63790
+- Network notes: npm registry reachable but slow (single requests up to 10–15 s); GitHub reachable; Playwright chromium-1255 already in the user cache; Chrome and Edge installed
+- Pinned stack versions: TypeScript 6.0.3 (typescript-eslint supports <6.1; TS 7 not used), Next.js 16.5.3, React 19.3.1, Tailwind 4.3.5, NestJS 12.7.6 (ESM) on Fastify 5.12.10, Prisma 7.10.1 (multi-file schema verified, pg driver adapter), Zod 4.6.7, Vitest 5.1.2, SWC 1.16.32, ioredis 6.2.0, pg-boss 12.43.0, BullMQ 6.9.0 (unusable locally, see deviations), ESLint 10.17 + typescript-eslint 8.77
+
+## Current phase
+
+Wave 1 — vertical slice. Four engineers running (ORION, TERRA, NOVA, LUNA). See `docs/planning/03-agent-plan.md` §4.
+
+## Gates
+
+| Gate | Target | Status | Evidence |
+|------|--------|--------|----------|
+| G1 scaffold green | H1 | PASSED at H0:20 | typecheck 8/8 packages, lint clean, tests 9/9 (contracts 5, api 4 incl. real PostgreSQL + Redis), build api (SWC) + web (next build); API booted on :4000 and served /api/meta and /health/ready; worker entrypoint booted |
+| G2 vertical slice + tests C D E J | H5 | pending | |
+| G3 P0 complete + tests A B F G H I | H11 | pending | |
+| G4 P1 features | H17 | pending | |
+| G5 integrated, feature freeze | H20 | pending | |
+| G6 final acceptance | H24 | pending | |
+
+## Active agents
+
+| Name | Agent ID | Current task | Started | Status |
+|------|----------|--------------|---------|--------|
+
+## Architecture decisions (deviations from docs/planning only)
+
+- Data services are project-local (no Docker/WSL/PostgreSQL/Redis on the machine): embedded PostgreSQL 18 + Microsoft Garnet. `infra/local/services.mjs`. compose.yaml is kept but cannot be tested here.
+- Garnet has no Redis streams → BullMQ cannot run locally (verified: `ERR unknown command XREAD`). Jobs go through a `JobRegistry` port; default driver pg-boss on PostgreSQL. A BullMQ driver is P1 and would be "Implemented but unverified". Lua rate-limit scripts verified on Garnet (5 of 20 allowed at limit 5).
+- `apps/worker` folded into `apps/api` as a second entrypoint (`src/worker.ts`); job handlers live in `domains/<domain>/jobs/`. Reason: handlers need domain services; avoids cross-app imports and a second build.
+- Internal packages export TypeScript source and run through Node 24 type stripping; API compiled by SWC (NestJS 12 is ESM-only; decorators need a transform). Relative imports carry `.ts`. Verified at runtime in api, worker and web.
+- TypeScript 6.0.3 instead of 7.x: typescript-eslint peer range ends below 6.1.
+- Contracts extended beyond 04-contracts.md (see changelog in `packages/contracts/src/index.ts`): RouteAttempt carries landed unit costs, PricingPort, DirectoryPort, AccessPort, AuditPort, NotificationPort, Clock, JobRegistry, AppError. Per-domain HTTP DTO files are owned by the backend domain owner.
+- No pgvector available → plain array vectors scored in process (already allowed by 02-architecture).
+- pnpm 12 auto-added six very recent releases to `minimumReleaseAgeExclude` (NestJS 12.7.6 ×4, lucide-react, @hookform/resolvers).
+
+## Completed tasks
+
+- Planning pack prepared before build start (docs/planning, .claude/agents).
+- Wave 0: preflight, model probes, repository scaffold, contracts v0.1.0, data services, G1.
+
+## Remaining tasks
+
+- Everything in `docs/planning/03-agent-plan.md`, Wave 1 onward.
+
+## Known issues
+
+- BullMQ cannot be verified on this machine (no real Redis). Needs Docker Desktop or an owner-approved Redis for Windows.
+- compose.yaml cannot be verified on this machine (no Docker).
+- Low free RAM (~2.5 GB): keep at most four engineers building at once until measured.
+
+## Test results (latest run only; history lives in QA_REPORT.md)
+
+- H0:20 G1: `pnpm typecheck` 8/8 ok · `pnpm lint` clean · `pnpm test` 9 passed · `pnpm build` ok.
+
+## Next executable actions
+
+1. If engineers are not running (session resumed): `pnpm services:start`, then re-brief ORION, TERRA, NOVA, LUNA from their logs in `docs/agent-logs/`.
+2. Review each Wave 1 report per 03-agent-plan §9; ORION cuts the first migration once billing.prisma and gateway.prisma land.
+3. Launch ATLAS (scripts, seed, JobRegistry pg driver, worker) and SOL (chat) when the first reports are in and memory allows.
+4. Run the slice script by hand; Tests C, D, E, J; gate G2.

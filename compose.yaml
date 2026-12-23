@@ -1,0 +1,35 @@
+# Docker Compose for machines that have Docker. Owner: ATLAS (scaffolded by ASTRA).
+# NOT tested on the build machine (no Docker there): the verified local path is
+# `pnpm services:start` (see README). Everything binds to localhost only.
+name: muxai
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: muxai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: muxai_dev
+    ports:
+      - '127.0.0.1:${MUXAI_PG_PORT:-54320}:5432'
+    volumes:
+      - muxai_pg:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U muxai -d muxai_dev']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:8
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:${MUXAI_REDIS_PORT:-63790}:6379'
+    volumes:
+      - muxai_redis:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+volumes:
+  muxai_pg:
+  muxai_redis:

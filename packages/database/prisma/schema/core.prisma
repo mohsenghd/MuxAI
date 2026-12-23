@@ -1,0 +1,12 @@
+// Identity domain models: users, sessions, workspaces, memberships, invitations, API keys,
+// audit log, notifications. Owner: ORION.
+
+// Scaffold probe used by gate G1 only. ORION: replace with the real models.
+model ScaffoldProbe {
+  id        String   @id @default(cuid())
+  note      String
+  amount    BigInt
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("scaffold_probe")
+}

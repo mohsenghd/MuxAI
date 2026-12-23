@@ -1,0 +1,68 @@
+// @muxai/config — environment schema. Owner: ASTRA.
+// Server code reads configuration only through loadEnv(); nothing reads process.env directly.
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+
+const port = z.coerce.number().int().min(1).max(65535);
+
+export const envSchema = z.object({
+  MUXAI_MODE: z.enum(['demo', 'live']).default('demo'),
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  API_PORT: port.default(4000),
+  WEB_ORIGIN: z.string().url().default('http://localhost:3000'),
+  API_PUBLIC_URL: z.string().url().default('http://localhost:4000'),
+  DATABASE_URL: z.string().min(1),
+  REDIS_URL: z.string().min(1),
+  /** Prefix for every Redis key (engineers' test runs use "<name>:"). */
+  REDIS_KEY_PREFIX: z.string().default('muxai:'),
+  /** HMAC pepper for API key verifiers. */
+  API_KEY_PEPPER: z.string().min(32),
+  /** Base64 of 32 random bytes; AES-256-GCM key for provider credentials. */
+  CREDENTIALS_ENCRYPTION_KEY: z.string().min(40),
+  STORAGE_DIR: z.string().default('./storage'),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  SESSION_IDLE_MINUTES: z.coerce.number().int().positive().default(60 * 24),
+  SESSION_ABSOLUTE_HOURS: z.coerce.number().int().positive().default(24 * 14),
+  /** Queue driver. "pg" (pg-boss on PostgreSQL) is the local default; "bullmq" needs real Redis. */
+  QUEUE_DRIVER: z.enum(['pg', 'bullmq']).default('pg'),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Walk up from `start` to the repository root (the directory containing pnpm-workspace.yaml). */
+export function findRepoRoot(start: string = process.cwd()): string {
+  let dir = path.resolve(start);
+  for (;;) {
+    if (existsSync(path.join(dir, 'pnpm-workspace.yaml'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return path.resolve(start);
+    dir = parent;
+  }
+}
+
+/** Load `<repo root>/.env` into process.env without overriding variables that are already set. */
+export function loadDotEnv(root: string = findRepoRoot()): void {
+  const file = path.join(root, '.env');
+  if (existsSync(file)) process.loadEnvFile(file);
+}
+
+let cached: Env | undefined;
+
+/** Parse and cache the environment. Throws a readable error listing every invalid key. */
+export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
+  if (cached && source === process.env) return cached;
+  if (source === process.env) loadDotEnv();
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    const problems = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    throw new Error(`Invalid environment: ${problems}`);
+  }
+  if (source === process.env) cached = parsed.data;
+  return parsed.data;
+}
+
+/** Test helper: forget the cached environment. */
+export function resetEnvCache(): void {
+  cached = undefined;
+}

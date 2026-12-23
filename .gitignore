@@ -1,0 +1,38 @@
+node_modules/
+dist/
+build/
+.next/
+.next-*/
+.turbo/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+*.log
+
+# secrets and local-only data
+.env
+.env.*
+!.env.example
+.local/
+storage/
+.locks/
+
+# editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+Thumbs.db
+.DS_Store
+
+# Claude Code local overrides
+.claude/settings.local.json
+
+# project-local tools and data services (no system-wide installs)
+.tools/
+.data/
+.pnpm-store/
+packages/database/src/generated/
+
+# per-engineer build output
+dist-*/

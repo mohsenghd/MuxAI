@@ -1,0 +1,52 @@
+{
+  "name": "@muxai/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "swc src -d dist --strip-leading-paths --delete-dir-on-start",
+    "start": "node --enable-source-maps dist/main.js",
+    "start:worker": "node --enable-source-maps dist/worker.js",
+    "dev": "node scripts/dev.mjs main",
+    "dev:worker": "node scripts/dev.mjs worker",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.6",
+    "@fastify/helmet": "13.2.1",
+    "@fastify/multipart": "10.1.10",
+    "@muxai/billing": "workspace:*",
+    "@muxai/config": "workspace:*",
+    "@muxai/contracts": "workspace:*",
+    "@muxai/database": "workspace:*",
+    "@muxai/gateway": "workspace:*",
+    "@nestjs/common": "12.7.6",
+    "@nestjs/core": "12.7.6",
+    "@nestjs/platform-fastify": "12.7.6",
+    "@node-rs/argon2": "2.2.2",
+    "bullmq": "catalog:",
+    "fastify": "5.12.10",
+    "ioredis": "catalog:",
+    "nanoid": "6.0.2",
+    "pg": "catalog:",
+    "pg-boss": "12.43.0",
+    "pino": "10.4.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "unpdf": "3.1.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "12.7.6",
+    "@swc/cli": "catalog:",
+    "@swc/core": "catalog:",
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "pino-pretty": "13.2.0",
+    "typescript": "catalog:",
+    "unplugin-swc": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

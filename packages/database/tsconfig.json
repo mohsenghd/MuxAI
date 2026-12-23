@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "erasableSyntaxOnly": false },
+  "include": ["src", "test", "seed", "prisma.config.ts"]
+}

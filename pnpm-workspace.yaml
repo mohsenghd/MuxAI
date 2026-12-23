@@ -1,0 +1,52 @@
+packages:
+  - apps/*
+  - packages/*
+  - tests/*
+
+# One version per shared dependency. Use "catalog:" in package.json files.
+catalog:
+  typescript: 6.0.3
+  zod: 4.6.7
+  vitest: 5.1.2
+  vite: 8.4.5
+  '@types/node': ^24.0.0
+  '@swc/core': 1.16.32
+  '@swc/cli': 0.8.2
+  unplugin-swc: 2.0.0
+  react: 19.3.1
+  react-dom: 19.3.1
+  '@types/react': 19.3.4
+  '@types/react-dom': 19.3.0
+  pg: 8.23.1
+  '@types/pg': 8.23.1
+  ioredis: 6.2.0
+  bullmq: 6.9.0
+  prisma: 7.10.1
+  '@prisma/client': 7.10.1
+  '@prisma/adapter-pg': 7.10.1
+  clsx: 2.1.1
+  tailwind-merge: 3.7.3
+  class-variance-authority: 0.7.1
+  lucide-react: 1.95.0
+  radix-ui: 1.9.1
+  tailwindcss: 4.3.5
+
+minimumReleaseAgeExclude:
+  - '@hookform/resolvers@7.0.26'
+  - '@nestjs/common@12.7.6'
+  - '@nestjs/core@12.7.6'
+  - '@nestjs/platform-fastify@12.7.6'
+  - '@nestjs/testing@12.7.6'
+  - lucide-react@1.95.0
+
+allowBuilds:
+  '@embedded-postgres/windows-x64': true
+  '@swc/core': true
+  esbuild: true
+  prisma: true
+  '@prisma/engines': true
+  '@prisma/client': true
+  msgpackr-extract: true
+  sharp: true
+  unrs-resolver: true
+  '@parcel/watcher': false
