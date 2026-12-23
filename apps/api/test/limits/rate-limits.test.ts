@@ -14,6 +14,7 @@ import {
 const START = Date.parse('2026-06-01T00:00:00.000Z');
 const SECOND = 1_000;
 const DAY = 86_400_000;
+const MODEL = 'muxai-demo-large';
 let h: Harness;
 
 beforeAll(async () => {
@@ -178,8 +179,71 @@ describe('tokens', () => {
     const tooLarge = await chat('', { max_tokens: 6_000 });
     expect(tooLarge.statusCode).toBe(429);
     expect(tooLarge.json<{ error: { message: string } }>().error.message).toContain(
-      'Lower the maximum output',
+      'lower the maximum output',
     );
+  });
+
+  describe('a request larger than the whole limit', () => {
+    const post = (url: string, payload: object) =>
+      h.app.inject({ method: 'POST', url, headers: { 'x-api-key': API_KEY }, payload });
+    const user = [{ role: 'user', content: 'Hi' }];
+    const send = {
+      chat: (max: number) => chat('', { max_tokens: max }),
+      responses: (max: number) =>
+        post('/v1/responses', { model: MODEL, input: 'Hi', max_output_tokens: max }),
+      messages: (max: number) =>
+        post('/v1/messages', { model: MODEL, messages: user, max_tokens: max }),
+      gemini: (max: number) =>
+        post(`/v1beta/models/${MODEL}:generateContent`, {
+          contents: [{ parts: [{ text: 'Hi' }] }],
+          generationConfig: { maxOutputTokens: max },
+        }),
+    };
+
+    it.each([
+      ['chat', { error: { type: 'rate_limit_error', code: 'rate_limit_exceeded' } }],
+      ['responses', { error: { type: 'rate_limit_error', code: 'rate_limit_exceeded' } }],
+      ['messages', { type: 'error', error: { type: 'rate_limit_error' } }],
+      ['gemini', { error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }],
+    ] as const)('is refused for good, one that fits later is not: %s', async (dialect, shape) => {
+      await addRule({ scope: 'workspace', window: '1m', maxTokens: 1_000 });
+      const never = await send[dialect](2_000);
+      expect(never.statusCode).toBe(429);
+      expect(never.headers['x-should-retry']).toBe('false');
+      expect(never.headers).not.toHaveProperty('retry-after');
+      expect(never.json()).toMatchObject(shape);
+      const { message } = never.json<{ error: { message: string } }>().error;
+      expect(message).toMatch(/single request counts as up to 2\d{3} tokens.* 1000 tokens per 1m/);
+
+      await h.app.get(RateLimitService).check(keyPrincipal, MODEL, { requests: 1, tokens: 900 });
+      const later = await send[dialect](500);
+      expect(later.statusCode).toBe(429);
+      expect(later.headers['retry-after']).toBe('65');
+      expect(later.headers).not.toHaveProperty('x-should-retry');
+      expect(later.json()).toMatchObject(shape);
+      advance(65 * SECOND);
+      expect((await send[dialect](500)).statusCode).toBe(200);
+    });
+
+    it('is recognised when another limit is full for longer', async () => {
+      await addRule({ scope: 'workspace', window: '1m', maxTokens: 1_000 });
+      await addRule({ scope: 'workspace', window: '7d', maxRequests: 1 });
+      expect((await send.chat(500)).statusCode).toBe(200);
+      const res = await send.chat(2_000);
+      expect(res.headers['x-should-retry']).toBe('false');
+      expect(res.headers).not.toHaveProperty('retry-after');
+    });
+
+    it('covers embeddings', async () => {
+      await addRule({ scope: 'workspace', window: '1m', maxTokens: 10 });
+      const res = await post('/v1/embeddings', {
+        model: 'muxai-demo-embed',
+        input: 'word '.repeat(100),
+      });
+      expect(res.statusCode).toBe(429);
+      expect(res.headers['x-should-retry']).toBe('false');
+      expect(res.headers).not.toHaveProperty('retry-after');
+    });
   });
 });
 

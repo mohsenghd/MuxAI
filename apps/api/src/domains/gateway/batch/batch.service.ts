@@ -528,10 +528,6 @@ function isTemporary(error: unknown): boolean {
   if (!(error instanceof GatewayError)) return false;
   if (error.code === 'service_unavailable') return true;
   // Only request and token limits have a window; a request above the whole limit never fits.
-  const { window, metric, limit, current } = error.details as Record<string, unknown>;
-  return (
-    error.code === 'limit_exceeded' &&
-    window !== undefined &&
-    !(metric === 'tokens' && Number(current) === 0 && Number(limit) > 0)
-  );
+  const { window, retryable } = error.details;
+  return error.code === 'limit_exceeded' && window !== undefined && retryable !== false;
 }

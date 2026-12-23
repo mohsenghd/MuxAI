@@ -63,7 +63,8 @@ export function errorHeaders(error: GatewayError, now: Date): Record<string, str
   if (seconds !== undefined && Number.isFinite(seconds)) {
     headers['retry-after'] = String(Math.max(1, Math.ceil(seconds)));
   }
-  if (isSpendingLimit(error)) headers['x-should-retry'] = 'false';
+  if (isSpendingLimit(error) || error.details.retryable === false)
+    headers['x-should-retry'] = 'false';
   return headers;
 }
 

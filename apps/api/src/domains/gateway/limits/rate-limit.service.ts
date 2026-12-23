@@ -41,10 +41,11 @@ export type AcquireResult = { decision: RateLimitDecision; ticket: LimitTicket |
 
 // Every counter is one hash: bucket number -> amount. All counters are checked before any is
 // changed, so a refusal leaves nothing behind and parallel requests cannot pass the limit together.
+// Reported is a limit the request can never fit if there is one, else the one that frees up last.
 // ARGV: now, then for each key: limit, amount, bucket ms, window ms.
 const ACQUIRE = `
 local now = tonumber(ARGV[1])
-local denied = nil
+local denied, never = nil, nil
 local expired = {}
 for i = 1, #KEYS do
   local limit, amount = tonumber(ARGV[i * 4 - 2]), tonumber(ARGV[i * 4 - 1])
@@ -69,9 +70,14 @@ for i = 1, #KEYS do
       resetAt = entry[1]
       if left + amount <= limit then break end
     end
-    if not denied or resetAt > denied[3] then denied = { i, sum, resetAt } end
+    if amount > limit then
+      if not never or limit < never[4] then never = { i, sum, resetAt, limit } end
+    elseif not denied or resetAt > denied[3] then
+      denied = { i, sum, resetAt }
+    end
   end
 end
+denied = never or denied
 if denied then
   return { denied[1], string.format('%.0f', denied[2]), string.format('%.0f', denied[3]) }
 end

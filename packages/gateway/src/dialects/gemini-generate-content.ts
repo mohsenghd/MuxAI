@@ -435,13 +435,25 @@ export class GeminiStreamSerializer {
 
 const frame = (data: unknown): string => `data: ${JSON.stringify(data)}\n\n`;
 
+/** Google's resource has no fields for tools, vision or structured output: they are in the text. */
 export function toGeminiModel(model: ModelDescriptor): Record<string, unknown> {
+  const { streaming, tools, structuredOutput, vision } = model.capabilities;
+  const abilities = [
+    ...(streaming ? ['streaming'] : []),
+    ...(tools ? ['function calling'] : []),
+    ...(structuredOutput ? ['structured output'] : []),
+    ...(vision ? ['image input'] : []),
+  ];
   return {
     name: `models/${model.id}`,
     displayName: model.displayName,
+    description: `Supports: ${abilities.join(', ') || 'text only'}.`,
     ...(model.contextWindow === null ? {} : { inputTokenLimit: model.contextWindow }),
     ...(model.maxOutputTokens === null ? {} : { outputTokenLimit: model.maxOutputTokens }),
-    supportedGenerationMethods: ['generateContent', 'streamGenerateContent'],
+    supportedGenerationMethods: [
+      'generateContent',
+      ...(streaming ? ['streamGenerateContent'] : []),
+    ],
   };
 }
 

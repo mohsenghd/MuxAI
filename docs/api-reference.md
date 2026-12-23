@@ -88,14 +88,30 @@ images, speech, transcription and video are not listed, because no endpoint here
 pagination. `/v1/models/{id}` returns one entry, or 404 `model_not_found`.
 
 ```
-$ curl $MUXAI_API_URL/v1/models -H "Authorization: Bearer $MUXAI_API_KEY"
-{"object":"list","data":[
-  {"id":"muxai-demo-embed","object":"model","created":1797993086,"owned_by":"muxai"},
-  {"id":"muxai-demo-large","object":"model","created":1797993086,"owned_by":"muxai"},
-  {"id":"muxai-demo-small","object":"model","created":1797993086,"owned_by":"muxai"}]}
+$ curl $MUXAI_API_URL/v1/models/muxai-demo-small -H "Authorization: Bearer $MUXAI_API_KEY"
+{"id":"muxai-demo-small","object":"model","created":1797994088,"owned_by":"muxai",
+ "muxai":{"display_name":"MuxAI Demo Small (local demo fixture)","kind":"chat","demo":true,
+  "capabilities":{"streaming":true,"tools":true,"structured_output":true,"vision":false,"embeddings":false},
+  "context_window":32000,"max_output_tokens":4096,
+  "prices":{"currency":"USD",
+   "per_million_tokens":{"input":"0.200000000","cached_input":"0.020000000","cache_write":"0.250000000","output":"0.800000000"},
+   "per_unit":{}}}}
 ```
 
-`owned_by` is always `muxai`.
+The list is `{"object":"list","data":[...]}` with the same objects. `owned_by` is always `muxai`. The key
+`muxai` is an extension of the OpenAI format:
+
+| Field | Meaning |
+|---|---|
+| `kind` | `chat` or `embedding` |
+| `demo` | `true` for the local demo models, which answer without any AI model |
+| `capabilities` | what a request may ask of the model; anything `false` is refused |
+| `context_window`, `max_output_tokens` | in tokens; `null` when not known or not applicable |
+| `prices` | what **your workspace** pays, after a negotiated price and volume discount, as decimal strings; the same numbers as on the models page of the web app |
+| `prices.per_unit` | prices per `image`, `audio_second`, `video_second` or `request`; empty when there are none |
+
+Whether a model takes a reasoning setting is not recorded, so it is not shown. A model that a restricted key
+may not use is missing from the list, and asking for it by ID gives 404.
 
 ### 2.2 POST /v1/chat/completions
 
@@ -241,12 +257,14 @@ $ curl $MUXAI_API_URL/v1/embeddings -H "Authorization: Bearer $MUXAI_API_KEY" -H
 
 ### 2.6 Gemini: /v1beta/models
 
-`GET /v1beta/models` and `GET /v1beta/models/{id}` list chat models with their token limits. No
-pagination, no embedding models.
+`GET /v1beta/models` and `GET /v1beta/models/{id}` list chat models with their token limits. Gemini's format
+has no fields for tools, structured output or image input, so `description` names them. Prices are on
+`/v1/models`. No pagination, no embedding models.
 
 ```
 $ curl $MUXAI_API_URL/v1beta/models/muxai-demo-small -H "x-goog-api-key: $MUXAI_API_KEY"
 {"name":"models/muxai-demo-small","displayName":"MuxAI Demo Small (local demo fixture)",
+ "description":"Supports: streaming, function calling, structured output.",
  "inputTokenLimit":32000,"outputTokenLimit":4096,
  "supportedGenerationMethods":["generateContent","streamGenerateContent"]}
 ```
@@ -304,7 +322,7 @@ price is the normal price; there is no batch discount.
 | Results | kept for 72 hours after completion, then 404. Requests and results are encrypted while stored |
 | Visibility | only the API key that created it; every other key gets 404 |
 | One request | ordinary price, limits and credit check; at most 8 minutes; started at most once |
-| Rate-limited request | waits instead of failing |
+| Rate-limited request | waits; fails with 429 only if it is larger than the whole token limit |
 | Revoked key, suspended or removed owner, suspended workspace | requests that have not started are cancelled |
 
 ```
@@ -333,8 +351,9 @@ $ curl $MUXAI_API_URL/v1/batches/batch_p3Yc_4W4WeztroY_Q73lonJ5DVs3NESJ/results 
   while the batch runs; before the first request finishes the body is empty. `body` is what the endpoint
   itself would have answered, errors included.
 - A request that never got an answer has `"response": null` and an `error` with code `cancelled` (not
-  started, not charged) or `interrupted` (cut off while running; it is not repeated, because it may already
-  have been charged).
+  started, not charged) or `interrupted` (cut off while running). An interrupted request is not repeated,
+  because the model may have done the work; its credit stays held until resolved (section 3.1).
+- A request that runs into the 8-minute limit without an answer also keeps its credit held.
 - `POST .../cancel` drops requests that have not started. Running ones finish and are charged.
 - List: `GET /v1/batches?limit=1..100&after={id}`, newest first, 20 by default, with `has_more`.
 - Ignored parameters are not reported for batch requests.
@@ -358,19 +377,46 @@ request runs and charges it again.
 
 ### 3.1 Charging and streaming
 
-Credit for the maximum possible cost is held before the request starts, and the real cost is charged once
-at the end. The maximum follows from the prompt and the output limit, so a request without
-`max_tokens` holds credit for the model's full output limit and may be refused with 402 although the answer
-would be cheap. Set an output limit.
+Credit for the maximum possible cost is **held** before the request starts. At the end the real cost is
+charged once and the rest of the hold is returned, or the hold stays until someone has found out what
+happened. The maximum follows from the prompt and the output limit, so a request without `max_tokens` holds
+credit for the model's full output limit and may be refused with 402 although the answer would be cheap. Set an
+output limit.
 
-| What happened | HTTP | Charged |
-|---|---|---|
-| Refused before it started (400, 401, 402, 403, 404, 429, 503) | the error | nothing |
-| Failed before the first content | the error | nothing |
-| Not streaming, failed half-way | 502 or 504 | nothing |
-| Streaming, failed after content | 200, error inside the stream | prompt and the output already sent |
-| Streaming, you closed the connection after content | - | prompt and the output produced |
-| Not streaming, you closed the connection before the answer | - | nothing in the case that was run; if the model had already begun to answer, prompt and output so far |
+| What happened | HTTP | Charged | The hold |
+|---|---|---|---|
+| Refused before it started | 400, 401, 402, 403, 404, 413, 429, 503 | nothing | none, or returned at once |
+| The model could not be reached, was at capacity, or answered with an error; no content sent to you | 502 | nothing | returned at once |
+| Not streaming, the model failed with an error half-way | 502 | nothing | returned at once |
+| **No answer in time**, no content sent to you (not streaming: also when it fell silent half-way) | 504 | nothing yet | **stays** until resolved |
+| **You closed the connection** before any content, after the request had been passed on | - | nothing yet | **stays** until resolved |
+| Streaming, failed or fell silent after content | 200, error inside the stream | prompt and the output already sent | rest returned |
+| You closed the connection after the model had begun to answer (run for a stream; without streaming from the code) | - | prompt and the output so far | rest returned |
+| Complete answer, but the reported token count is unusable (from the code, not run) | 200 | nothing yet | **stays** until resolved |
+
+Why a hold stays: the request was passed on and nobody reported what it used. The model may have done the
+work, so it is not assumed to be free. The operator then either charges the usage that turns out to have
+happened or returns the hold. There is no time limit for that decision.
+
+What you see meanwhile: the available balance is lower by the held amount. Workspace admins see it as
+**Reserved** on the Billing and Overview pages; it also counts against budgets and spending caps. The usage
+list shows the request as failed with a charge of 0 and does **not** say that a hold is open. Members do not
+see the balance. No API-key endpoint shows balance or holds. Run on the demo stack with `max_tokens: 1000`:
+
+```
+                                               available         reserved
+before                                         14.970052100      0.000000000
+502, the model answered with an error          14.970052100      0.000000000
+connection closed before any content           14.969242350      0.000809750
+504, no answer in time                         14.968398650      0.001618250
+```
+
+(Between the last two lines two other requests were charged 0.000035200.) A client that repeats a 504
+automatically sends a new request with its own hold and its own charge. The OpenAI Node SDK does so unless
+`maxRetries` is 0 (from its source, not run).
+
+A 502 can also leave a hold: when MuxAI tried twice internally and the first try got no answer in time (from
+the code, not run).
 
 If the final token count is not reported, usage is estimated from the text. The response does not say so.
 
@@ -456,9 +502,10 @@ limit is not valid JSON. Models without the capability refuse with `capability_u
 
 ### 3.5 Finding out what a model can do
 
-No endpoint for API keys lists capabilities or prices. `/v1/models` returns IDs only; `/v1beta/models` adds
-the token limits of chat models. Capabilities and your prices are shown on the models page of the web app.
-A request that needs something the model lacks is refused before any charge, with `capability_unsupported`.
+`GET /v1/models` and `GET /v1/models/{id}` give capabilities, token limits and your prices in the `muxai`
+object (section 2.1); `GET /v1beta/models` gives the token limits and names the capabilities in
+`description`. The web app shows the same on its models page. A request that needs something the model lacks
+is refused before any charge, with `capability_unsupported`.
 
 ### 3.6 Errors
 
@@ -487,7 +534,7 @@ The path decides the shape, also for errors such as 401 and 404. Branch on `code
 | 502 | `upstream_error` | `server_error` | `api_error` | `INTERNAL` | the model failed |
 | 503 | `no_eligible_route`, `provider_not_configured` | `service_unavailable_error` | `overloaded_error`, `api_error` | `UNAVAILABLE` | nobody can serve this model now |
 | 503 | `service_unavailable` | `service_unavailable_error` | `overloaded_error` | `UNAVAILABLE` | limits cannot be checked right now |
-| 504 | `upstream_timeout` | `server_error` | `timeout_error` | `DEADLINE_EXCEEDED` | the model did not answer in time |
+| 504 | `upstream_timeout` | `server_error` | `timeout_error` | `DEADLINE_EXCEEDED` | the model did not answer in time; credit may stay held (section 3.1) |
 
 - In Gemini's shape both 429 cases have the reason `LIMIT_EXCEEDED`; only the message differs.
 - Missing credit is a 402. A client that waits for a 429 with the type `insufficient_quota` sees that only for
@@ -509,12 +556,21 @@ retry-after: 61
 
 | Header | When |
 |---|---|
-| `retry-after` (seconds) | rate limits; `service_unavailable`; `upstream_error` when the model asked for a pause |
-| `x-should-retry: false` | budgets and spending caps: waiting a moment does not help |
+| `retry-after` (seconds) | rate limits that free up with time; `service_unavailable`; `upstream_error` when the model asked for a pause |
+| `x-should-retry: false` | budgets and spending caps; a single request larger than a whole token limit |
 
 There are **no** `x-ratelimit-*` or `anthropic-ratelimit-*` headers: the remaining quota is not reported.
-A single request larger than the token limit gets the same 429 and a `retry-after`, although waiting cannot
-help; the message says so and names both numbers.
+
+A single request that counts for more tokens than the whole limit can never pass. It is refused without
+`retry-after`, in every shape, and in a batch it fails instead of waiting:
+
+```
+HTTP/1.1 429 Too Many Requests
+x-should-retry: false
+{"error":{"message":"This single request counts as up to 2025 tokens, more than the whole limit of 1000 tokens per 1m for this workspace. Waiting does not help: lower the maximum output tokens or shorten the prompt.","type":"rate_limit_error","param":null,"code":"rate_limit_exceeded"}}
+```
+
+The OpenAI Node SDK sends such a request once and raises `RateLimitError` (checked).
 
 ### 3.8 Request IDs, sizes and timeouts
 
@@ -583,6 +639,17 @@ endpoint (404) or field. `-` = that API has no such feature here.
 | OpenAI's file-based batches | `/v1/batches` exists with a **different** request and result format |
 | Anthropic's model list format | `/v1/models` always answers in the OpenAI format |
 
+### Discovery and limits
+
+| Feature | OpenAI and Anthropic paths | Gemini paths |
+|---|---|---|
+| Capabilities, token limits | Supported, in MuxAI's own `muxai` object on `/v1/models` | Token limits in Gemini's fields; capabilities as text in `description` |
+| Prices | Supported, `muxai.prices` | Missing, use `/v1/models` |
+| Whether a model takes a reasoning setting | Missing | Missing |
+| Remaining quota headers (`x-ratelimit-*`, `anthropic-ratelimit-*`) | Missing | - |
+| `retry-after` on 429 | Supported; left out when waiting cannot help | same |
+| Balance or open holds with an API key | Missing | Missing |
+
 ### Differences in what works
 
 - Model IDs are MuxAI's. Vendor model names work only if the operator created a model with that ID.
@@ -614,7 +681,7 @@ What was actually run:
 | cURL: every endpoint in this document | run |
 | PowerShell, Python (standard library), JavaScript `fetch` | run, see [api-examples](api-examples/README.md) |
 | OpenAI Node SDK: chat, streaming, embeddings, errors ([script](../tests/examples/openai-sdk.mjs)) | run |
-| OpenAI Node SDK configured by `OPENAI_BASE_URL` and `OPENAI_API_KEY`: responses, streamed responses, model list, failure inside a stream | run |
+| OpenAI Node SDK configured by `OPENAI_BASE_URL` and `OPENAI_API_KEY`: responses, streamed responses, model list and extension, failure inside a stream, no retry of a request that is too large | run |
 | OpenAI Python SDK, Anthropic SDKs, Google SDKs | **not run** |
 | AI coding tools (editor extensions, terminal agents) | **not run.** None was tried against this build |
 

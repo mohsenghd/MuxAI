@@ -300,6 +300,28 @@ describe('execution', () => {
     expect(results(attempts)).toEqual([['a', 'aborted', true]]);
   });
 
+  it('records no attempt when the caller left before anything was sent', async () => {
+    const controller = new AbortController();
+    const released: unknown[] = [];
+    class LateStore extends MemoryRouteStateStore {
+      override async acquire(...args: Parameters<MemoryRouteStateStore['acquire']>) {
+        const answer = await super.acquire(...args);
+        controller.abort();
+        return answer;
+      }
+      override async release(...args: Parameters<MemoryRouteStateStore['release']>) {
+        released.push(args[1]);
+        await super.release(...args);
+      }
+    }
+    const { events, attempts } = await execute([route('a')], 'x', controller.signal, {
+      state: new LateStore(),
+    });
+    expect(events).toEqual([]);
+    expect(attempts).toEqual([]);
+    expect(released).toEqual([{ kind: 'neutral' }]);
+  });
+
   it('marks the attempt aborted when the consumer walks away', async () => {
     const run = executeChat({ routes: [route('a')], adapters, request: request(), requestId: 'r' });
     for await (const event of run.events) if (event.type === 'text_delta') break;

@@ -288,6 +288,11 @@ async function* run(
         ttlMs: route.totalTimeoutMs + 10_000,
       };
       if ((await state.acquire(lease)) !== 'admitted') continue;
+      if (signal?.aborted) {
+        // Nothing was sent, so no attempt is recorded: it would keep the customer's hold.
+        await state.release(lease, { kind: 'neutral' });
+        return;
+      }
 
       const startedAt = performance.now();
       const elapsed = (): number => Math.round(performance.now() - startedAt);

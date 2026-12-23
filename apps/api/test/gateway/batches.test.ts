@@ -212,6 +212,27 @@ describe('stopping', () => {
     });
   });
 
+  it('fails an item larger than the whole token limit at once, although tokens are in use', async () => {
+    await h.prisma.gatewayRateLimitRule.create({
+      data: { scope: 'WORKSPACE', window: '1m', maxTokens: 1_000n, platform: true },
+    });
+    const body = {
+      model: 'muxai-demo-large',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: 'Hi' }],
+    };
+    const { id } = await create([
+      { custom_id: 'fits', body },
+      { custom_id: 'never', body: { ...body, max_tokens: 2_000 } },
+    ]);
+    await batches.runWaiting();
+    expect(await get(id)).toMatchObject({
+      status: 'completed',
+      request_counts: { completed: 1, failed: 1 },
+    });
+    expect((await results(id))[1]?.response).toMatchObject({ status_code: 429 });
+  });
+
   it('never repeats an interrupted item and deletes results after three days', async () => {
     const { id } = await create([item('a')]);
     await h.prisma.gatewayBatchItem.updateMany({

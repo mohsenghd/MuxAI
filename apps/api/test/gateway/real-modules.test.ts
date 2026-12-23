@@ -155,6 +155,28 @@ describe('gateway with real billing and identity', () => {
     await expectBalanced();
   });
 
+  it('shows each workspace its own price in the model list', async () => {
+    const [special, other] = [await tenant(0), await tenant(0)];
+    const prices = { ...LARGE.suggestedPrices, input: 1_900_000_000n };
+    await app
+      .get(PricingService)
+      .publish(
+        { ...special.admin, isPlatformOperator: true },
+        { scope: 'WORKSPACE', workspaceId: special.workspaceId },
+        { modelId: LARGE.id, prices },
+      );
+    const input = async (t: Tenant) => {
+      const res = await app.inject({
+        url: `/v1/models/${LARGE.id}`,
+        headers: { authorization: `Bearer ${t.key.secret}` },
+      });
+      return res.json<{ muxai: { prices: { per_million_tokens: { input: string } } } }>().muxai
+        .prices.per_million_tokens.input;
+    };
+    expect(await input(special)).toBe('1.900000000');
+    expect(await input(other)).toBe('2.000000000');
+  });
+
   it('settles streams, Anthropic messages and embeddings', async () => {
     const t = await tenant(100);
     expect(sseFrames((await chat(t, 'x', { stream: true })).payload).at(-1)).toBe('[DONE]');

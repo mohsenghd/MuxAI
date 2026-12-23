@@ -640,12 +640,18 @@ type Refusal = Extract<RateLimitDecision, { allowed: false }>;
 
 function limitError({ allowed: _allowed, ...details }: Refusal, tokens: number): GatewayError {
   const subject = details.scope.replace('_', ' ');
-  const tooLarge = details.metric === 'tokens' && tokens > details.limit;
+  if (details.metric === 'tokens' && tokens > details.limit) {
+    // No window will ever have room for it, so nothing says when to come back.
+    const { resetAt: _resetAt, retryAfterSeconds: _retryAfter, ...rest } = details;
+    return new GatewayError(
+      'limit_exceeded',
+      `This single request counts as up to ${tokens} tokens, more than the whole limit of ${details.limit} tokens per ${details.window} for this ${subject}. Waiting does not help: lower the maximum output tokens or shorten the prompt.`,
+      { ...rest, retryable: false },
+    );
+  }
   return new GatewayError(
     'limit_exceeded',
-    tooLarge
-      ? `This request may use up to ${tokens} tokens, but the limit is ${details.limit} tokens per ${details.window} for this ${subject}. Lower the maximum output tokens or shorten the prompt.`
-      : `Rate limit reached: ${details.limit} ${details.metric} per ${details.window} for this ${subject}.`,
+    `Rate limit reached: ${details.limit} ${details.metric} per ${details.window} for this ${subject}.`,
     details,
   );
 }

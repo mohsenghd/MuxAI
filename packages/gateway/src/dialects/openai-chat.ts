@@ -6,7 +6,7 @@
 //   https://developers.openai.com/api/docs/guides/prompt-caching/ (cached and cache-write tokens
 //   are both subsets of the prompt total)
 import { z } from 'zod';
-import { emptyUsage, GatewayError } from '@muxai/contracts';
+import { emptyUsage, formatNanoUsd, GatewayError } from '@muxai/contracts';
 import type {
   CanonicalChatRequest,
   CanonicalContentPart,
@@ -16,6 +16,7 @@ import type {
   CanonicalTool,
   CanonicalToolChoice,
   FinishReason,
+  ModelDescriptor,
   NormalizedUsage,
 } from '@muxai/contracts';
 import type { CollectedResponse } from '../collector.ts';
@@ -468,11 +469,49 @@ function frame(data: unknown): string {
   return `data: ${JSON.stringify(data)}\n\n`;
 }
 
-export function toOpenAiModel(model: { id: string; createdAt: Date }): Record<string, unknown> {
+/** `muxai` is an extension: capabilities, limits and the caller's own prices. Never supplier data. */
+export function toOpenAiModel(
+  model: ModelDescriptor & { kind: string; createdAt: Date },
+): Record<string, unknown> {
+  const { capabilities, prices } = model;
+  const perUnit = prices && {
+    image: prices.perImage,
+    audio_second: prices.perAudioSecond,
+    video_second: prices.perVideoSecond,
+    request: prices.perRequest,
+  };
   return {
     id: model.id,
     object: 'model',
     created: Math.floor(model.createdAt.getTime() / 1000),
     owned_by: 'muxai',
+    muxai: {
+      display_name: model.displayName,
+      kind: model.kind.toLowerCase(),
+      demo: model.demo,
+      capabilities: {
+        streaming: capabilities.streaming,
+        tools: capabilities.tools,
+        structured_output: capabilities.structuredOutput,
+        vision: capabilities.vision,
+        embeddings: capabilities.embeddings,
+      },
+      context_window: model.contextWindow,
+      max_output_tokens: model.maxOutputTokens,
+      prices: prices && {
+        currency: 'USD',
+        per_million_tokens: {
+          input: formatNanoUsd(prices.input),
+          cached_input: formatNanoUsd(prices.cachedInput),
+          cache_write: formatNanoUsd(prices.cacheWrite),
+          output: formatNanoUsd(prices.output),
+        },
+        per_unit: Object.fromEntries(
+          Object.entries(perUnit ?? {}).flatMap(([unit, price]) =>
+            price === undefined ? [] : [[unit, formatNanoUsd(price)]],
+          ),
+        ),
+      },
+    },
   };
 }

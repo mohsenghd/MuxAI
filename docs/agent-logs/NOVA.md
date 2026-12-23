@@ -140,3 +140,20 @@ Known limitations (documented, not changed):
 - A single request larger than a token limit still gets `retry-after`, so SDKs retry it for nothing.
 - Vision forms were run with the capability switched on for a demo model in the private database only.
 - Anthropic SDKs, Google SDKs, the OpenAI Python SDK and AI coding tools were not run.
+
+## NOVA report — Limits that can never fit, model discovery, holds in the API reference
+
+Work completed:
+- A single request above a whole token limit: 429, `x-should-retry: false`, no `retry-after`, clear message, in all
+  dialects; found also when another limit is full for longer. Batch items like that now fail at once even while
+  other tokens are in use (they waited before).
+- `muxai` object on `/v1/models` (kind, capabilities, limits, the workspace's prices); capabilities in
+  `description` and a truthful `supportedGenerationMethods` on `/v1beta/models`.
+- API reference: §3.1 rewritten after `assessment.ts` (a timeout or an early disconnect keeps the credit held),
+  §2.1, §2.6, §2.7, §3.5-3.7 and the gaps tables updated with real output.
+- Router: a caller who leaves before anything was sent no longer leaves an attempt that says "may have reached the
+  provider", which would have kept the hold.
+
+Tests: gateway 214 passed; API `test/gateway test/limits` 131 passed; typecheck, ESLint, Prettier clean.
+
+Known limitations: no reasoning capability in the model record; the usage list does not show that a hold is open.

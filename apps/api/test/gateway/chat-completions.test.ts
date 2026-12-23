@@ -543,6 +543,7 @@ describe('model listings', () => {
         object: 'model',
         created: expect.any(Number) as number,
         owned_by: 'muxai',
+        muxai: expect.any(Object) as object,
       })),
     });
   });

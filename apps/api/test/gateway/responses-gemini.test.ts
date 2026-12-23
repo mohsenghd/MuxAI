@@ -146,4 +146,70 @@ describe('models', () => {
     });
     expect((await get('/v1beta/models/none', google)).statusCode).toBe(404);
   });
+
+  it('describes capabilities, limits and prices, and nothing about suppliers', async () => {
+    const single = await get(`/v1/models/${MODEL}`, bearer);
+    expect(single.json()).toMatchObject({
+      object: 'model',
+      muxai: {
+        kind: 'chat',
+        demo: true,
+        capabilities: {
+          streaming: true,
+          tools: true,
+          structured_output: true,
+          vision: false,
+          embeddings: false,
+        },
+        context_window: 128_000,
+        max_output_tokens: 8_192,
+        prices: {
+          currency: 'USD',
+          per_million_tokens: {
+            input: '2.000000000',
+            cached_input: '0.200000000',
+            cache_write: '2.500000000',
+            output: '8.000000000',
+          },
+        },
+      },
+    });
+    const list = await get('/v1/models', bearer);
+    expect(list.json<{ data: { id: string }[] }>().data).toContainEqual(single.json());
+    const gemini = await get('/v1beta/models', google);
+    expect(gemini.json()).toMatchObject({
+      models: expect.arrayContaining([
+        expect.objectContaining({
+          name: `models/${MODEL}`,
+          description: 'Supports: streaming, function calling, structured output.',
+          inputTokenLimit: 128_000,
+          outputTokenLimit: 8_192,
+        }),
+      ]) as unknown,
+    });
+    for (const { payload } of [single, list, gemini]) {
+      expect(payload).not.toMatch(
+        /route|provider|supplier|cost|margin|upstream|demo:\/\/|baseUrl/i,
+      );
+      for (const route of await h.prisma.providerRoute.findMany()) {
+        expect(payload).not.toContain(route.id);
+        expect(payload).not.toContain(`"${route.upstreamModel}"`);
+      }
+    }
+  });
+
+  it('tells a restricted key nothing about other models', async () => {
+    h.access.allowedModels = ['muxai-demo-small'];
+    try {
+      for (const res of [await get('/v1/models', bearer), await get('/v1beta/models', google)]) {
+        expect(res.payload).toContain('muxai-demo-small');
+        expect(res.payload).not.toContain(MODEL);
+        expect(res.payload).not.toContain('muxai-demo-embed');
+      }
+      expect((await get(`/v1/models/${MODEL}`, bearer)).statusCode).toBe(404);
+      expect((await get(`/v1beta/models/${MODEL}`, google)).statusCode).toBe(404);
+    } finally {
+      h.access.allowedModels = null;
+    }
+  });
 });
