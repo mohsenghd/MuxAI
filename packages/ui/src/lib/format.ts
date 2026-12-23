@@ -136,3 +136,8 @@ export function normalizeDigits(input: string): string {
     .replace(/[\s,٬،_]/g, '')
     .replace(/٫/g, '.');
 }
+
+/** Items of a list shown in running text, with the separator of the language. */
+export function formatList(items: readonly string[], locale: UiLocale): string {
+  return items.join(locale === 'fa' ? '، ' : ', ');
+}

@@ -180,3 +180,20 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - `labels.test.ts` walks `INVENTORY_REFUSAL_CODES` and `SUPPLY_IDENTITY_ERROR_CODES`.
 - Import and bulk result rows link the account they name.
 - Checks: web 98 tests, typecheck, eslint, build.
+
+## LUNA report — real-API browser pass, not-in-service wiring (claude-sonnet-5-6)
+- Walked every supply screen and the admin health/settings/reports changes in fa and en, 1440 and 375
+  (subscriptions also 1280) against the integration stack (old build); fixes checked on an own build
+  served behind the same origin, against the real API.
+- Step-up proven on the real API (cancel then code): agreement approve, credential set, link with
+  take-over, term, renewal, real import, enable routing, transition to ACTIVE (single, bulk), quota
+  create/edit/archive, manual reading, hold lift, API key create and rotate. Reservation resolve: none
+  could be produced. 409 LIMIT_EXHAUSTED shown with its reset time in fa and en.
+- Fixed: quota Edit button never appeared (web asked for `edit`, API sends `update`); subscriptions
+  table did not fit (7 columns into 4 data columns); Persian list separator (`formatList`); raw history
+  and reconciliation codes; price key in margin breaches; quota form gave an unexplained refusal when
+  reporting was ticked without a stale time (the field is now marked); "Recalculate" did
+  nothing with unchanged figures.
+- Not-in-service: `supply.overview.notInServiceReasons.<CODE>` plus `.other`; shown with the account
+  figures, the capacity figures and days of cover.
+- Checks: web 108 tests, typecheck, eslint.

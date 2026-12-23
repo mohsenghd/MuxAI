@@ -40,15 +40,17 @@ export function QuotaBar({ window, compact = false }: { window: QuotaWindowDto; 
           style={{ width: `${bps / 100}%` }}
         />
       </div>
-      <span className="font-medium whitespace-nowrap">
-        {estimate && '≈ '}
-        {formatPercent(bps, locale)}
+      <span className={compact ? 'flex flex-wrap items-baseline gap-x-2' : 'contents'}>
+        <span className="font-medium whitespace-nowrap">
+          {estimate && '≈ '}
+          {formatPercent(bps, locale)}
+        </span>
+        {!compact && <span>{amounts}</span>}
+        {!compact && held && <span className="text-fg-muted">{held}</span>}
+        {/* Whose limit this is: a shared one does not say what this subscription used itself. */}
+        <span className={window.scope === 'ACCOUNT' ? 'text-fg-muted' : 'font-medium text-warning'}>{t(`quota.scopes.${window.scope}`)}</span>
+        <span className="text-fg-muted">{compact ? source : `${source} · ${confidence}`}</span>
       </span>
-      {!compact && <span>{amounts}</span>}
-      {!compact && held && <span className="text-fg-muted">{held}</span>}
-      {/* Whose limit this is: a shared one does not say what this subscription used itself. */}
-      <span className={window.scope === 'ACCOUNT' ? 'text-fg-muted' : 'font-medium text-warning'}>{t(`quota.scopes.${window.scope}`)}</span>
-      <span className="text-fg-muted">{compact ? source : `${source} · ${confidence}`}</span>
       {window.stale && <Badge tone="warning">{t('quota.stale')}</Badge>}
       {window.exhaustedUntil && (
         <Badge tone="danger">{t('quota.exhaustedUntil', { time: formatDateTime(window.exhaustedUntil, locale) })}</Badge>

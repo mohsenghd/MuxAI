@@ -6,11 +6,11 @@ import {
   supplyAccountSchema,
   type SupplyAccountDto,
 } from '@muxai/contracts';
-import { Button, Card, CardBody, Checkbox, formatDate, formatInteger, formatUsd, Input, LoadMore, Ltr, Select } from '@muxai/ui';
+import { Button, Card, CardBody, Checkbox, formatDate, formatInteger, formatList, formatUsd, Input, LoadMore, Ltr, Select } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { DataTable } from '@/components/data-table';
 import { PageHeader, QueryState } from '@/components/page';
 import { RequireOperator } from '@/components/require';
@@ -169,30 +169,40 @@ function Accounts() {
                 </span>
               ),
             },
+            // Nine columns did not fit and the last ones scrolled away, so related facts share one.
             {
               header: t('supplierPlan'),
               cell: (a) => (
-                <span className="grid">
-                  <bdi>{a.supplierName}</bdi>
-                  {a.planName && <bdi className="text-xs text-fg-muted">{a.planName}</bdi>}
+                <span className="grid max-w-56 min-w-36 gap-0.5">
+                  <span dir="auto">{a.supplierName}</span>
+                  {a.planName && <span dir="auto" className="text-xs text-fg-muted">{a.planName}</span>}
+                  <span className="text-xs text-fg-muted">
+                    {t('models')}:{' '}
+                    {a.supportedModelIds === null ? (
+                      t('allModels')
+                    ) : (
+                      <span dir="auto">{formatList(a.supportedModelIds.map((id) => models.data?.find((m) => m.id === id)?.displayName ?? id), locale)}</span>
+                    )}
+                  </span>
+                  <span className="text-xs text-fg-muted">
+                    {t('cost')}: <CostCell account={a} />
+                  </span>
                 </span>
               ),
             },
             {
-              header: t('models'),
-              cell: (a) =>
-                a.supportedModelIds === null ? (
-                  t('allModels')
-                ) : (
-                  <bdi>{a.supportedModelIds.map((id) => models.data?.find((m) => m.id === id)?.displayName ?? id).join(', ')}</bdi>
-                ),
+              header: t('usage'),
+              cell: (a) => (
+                <span className="grid grid-cols-[max-content_minmax(0,1fr)] items-start gap-x-3 gap-y-2 lg:w-56">
+                  {(['short', 'weekly', 'monthly'] as const).map((bucket) => (
+                    <Fragment key={bucket}>
+                      <span className="text-xs whitespace-nowrap text-fg-muted">{t(`window.${bucket}`)}</span>
+                      <QuotaCell account={a} bucket={bucket} />
+                    </Fragment>
+                  ))}
+                </span>
+              ),
             },
-            { header: t('cost'), cell: (a) => <CostCell account={a} /> },
-            { header: t('shortUsage'), cell: (a) => <QuotaCell account={a} bucket="short" /> },
-            { header: t('weeklyUsage'), cell: (a) => <QuotaCell account={a} bucket="weekly" /> },
-            { header: t('monthlyUsage'), cell: (a) => <QuotaCell account={a} bucket="monthly" /> },
-            { header: t('inFlight'), cell: (a) => <InFlightCell account={a} /> },
-            { header: t('expiration'), cell: (a) => (a.currentTerm ? formatDate(a.currentTerm.endsAt, locale) : t('noTerm')) },
             {
               header: t('statusHealth'),
               cell: (a) => (
@@ -201,6 +211,12 @@ function Accounts() {
                   <span className="text-xs text-fg-muted">{a.routingEnabled ? t('routingOn') : t('routingOff')}</span>
                   <span className="text-xs text-fg-muted">
                     {a.lastVerificationOk === null ? t('notChecked') : a.lastVerificationOk ? t('checkOk') : t('checkFailed')}
+                  </span>
+                  <span className="text-xs text-fg-muted">
+                    {t('expiration')}: {a.currentTerm ? formatDate(a.currentTerm.endsAt, locale) : t('noTerm')}
+                  </span>
+                  <span className="text-xs text-fg-muted">
+                    {t('inFlight')}: <InFlightCell account={a} />
                   </span>
                 </span>
               ),

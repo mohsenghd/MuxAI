@@ -27,6 +27,8 @@ export function MarginBreaches() {
   const locale = useUiLocale();
   const models = useAdminModels();
   const workspaces = useWorkspaces();
+  // The same names as the economics lists use.
+  const priceName = useTranslations('supply-analytics.prices');
   const query = useQuery({ queryKey: ['admin', 'supply', 'margin-breaches'], queryFn: () => apiData(`${BASE}/margin/breaches`, supplyMarginBreachesSchema), retry: false });
   const usd = (value: string) => <Ltr>{formatUsd(value, locale, { precision: 'cost' })}</Ltr>;
   const table = (title: string, hint: string, rows: SupplyMarginBreachDto[], empty: string) => (
@@ -53,7 +55,7 @@ export function MarginBreaches() {
                         <span className="block text-xs text-fg-muted">{t('target', { margin: formatPercent(p.targetMarginBps, locale) })}</span>
                         {p.dimensions.map((d) => (
                           <span key={d.dimension} className="block text-xs">
-                            <Ltr>{d.dimension}</Ltr>: {usd(d.unitCost)} {t('above')} {usd(d.maximumUnitCost)}
+                            {priceName.has(d.dimension) ? priceName(d.dimension) : <Ltr>{d.dimension}</Ltr>}: {usd(d.unitCost)} {t('above')} {usd(d.maximumUnitCost)}
                           </span>
                         ))}
                       </li>
@@ -216,7 +218,9 @@ export function ProcurementPlan() {
       reserveBps: /^\d{1,3}$/.test(reserve) ? Number(reserve) * 100 : Number.NaN,
     });
     setInvalid(!parsed.success);
-    if (parsed.success) setApplied(parsed.data);
+    if (!parsed.success) return;
+    if (parsed.data.horizonDays === applied.horizonDays && parsed.data.reserveBps === applied.reserveBps) void query.refetch();
+    else setApplied(parsed.data);
   };
   return (
     <div className="grid gap-4">
@@ -228,7 +232,7 @@ export function ProcurementPlan() {
         <Field id="plan-reserve" label={t('reserve')}>
           <Input id="plan-reserve" dir="ltr" inputMode="numeric" className="w-32" value={typed.reserve} onChange={(e) => setTyped((v) => ({ ...v, reserve: e.target.value }))} />
         </Field>
-        <Button type="submit" variant="secondary">
+        <Button type="submit" variant="secondary" loading={query.isFetching}>
           {t('recalculate')}
         </Button>
         {invalid && (

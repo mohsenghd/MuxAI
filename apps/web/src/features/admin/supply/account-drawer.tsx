@@ -11,7 +11,7 @@ import {
   type SupplyAccountEventDto,
   type SupplyTermDto,
 } from '@muxai/contracts';
-import { Dialog, DialogContent, formatCalendarDate, formatDateTime, formatUsd, formatInteger, Ltr, Tabs, TabsContent, TabsList, TabsTrigger } from '@muxai/ui';
+import { Dialog, DialogContent, formatCalendarDate, formatDateTime, formatUsd, formatInteger, formatList, Ltr, Tabs, TabsContent, TabsList, TabsTrigger } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
@@ -48,11 +48,11 @@ function Overview({ account: a }: { account: SupplyAccountDto }) {
           [t('supplyType'), label(a.supplyType)],
           [t('supplierReference'), a.supplierAccountReference && <Ltr>{a.supplierAccountReference}</Ltr>],
           [t('email'), a.maskedEmail && <Ltr>{a.maskedEmail}</Ltr>],
-          [t('models'), names ? <bdi>{names.join(', ')}</bdi> : t('allModels')],
+          [t('models'), names ? <bdi>{formatList(names, locale)}</bdi> : t('allModels')],
           [t('maxConcurrency'), a.maxConcurrency === null ? tc('unlimited') : formatInteger(a.maxConcurrency, locale)],
           [t('autoRenewal'), a.autoRenewal ? tc('yes') : tc('no')],
           [t('renewalDate'), a.renewalDate && formatCalendarDate(a.renewalDate, locale)],
-          [t('warningDays'), a.warningDays === null ? t('generalSetting') : a.warningDays.map((d) => formatInteger(d, locale)).join(', ') || tc('none')],
+          [t('warningDays'), a.warningDays === null ? t('generalSetting') : formatList(a.warningDays.map((d) => formatInteger(d, locale)), locale) || tc('none')],
           [tc('notes'), a.notes],
         ]}
       />
@@ -179,6 +179,7 @@ function Terms({ account: a }: { account: SupplyAccountDto }) {
 
 function Workspaces({ account: a }: { account: SupplyAccountDto }) {
   const t = useTranslations('supply.assigned');
+  const locale = useUiLocale();
   const workspaces = useWorkspaces();
   const pools = useQuery({ queryKey: ['admin', 'supply', 'pool-options'], queryFn: async () => (await apiPage(`${BASE}/pools`, supplyPoolSchema, { limit: 100 })).data });
   const name = (id: string) => workspaces.data?.find((w) => w.id === id)?.name ?? id;
@@ -197,7 +198,7 @@ function Workspaces({ account: a }: { account: SupplyAccountDto }) {
                 <li key={p.id}>
                   <bdi className="font-medium">{p.name}</bdi>
                   <p className="text-sm text-fg-muted">
-                    {p.authorizedWorkspaceIds === null ? t('anyWorkspace') : <bdi>{p.authorizedWorkspaceIds.map(name).join(', ') || t('noWorkspace')}</bdi>}
+                    {p.authorizedWorkspaceIds === null ? t('anyWorkspace') : <bdi>{formatList(p.authorizedWorkspaceIds.map(name), locale) || t('noWorkspace')}</bdi>}
                   </p>
                 </li>
               ))}
@@ -223,8 +224,9 @@ function Events({ account: a }: { account: SupplyAccountDto }) {
       columns={[
         { header: t('when'), cell: (e) => formatDateTime(e.occurredAt, locale) },
         { header: t('change'), cell: (e) => (e.fromState ? `${label(e.fromState)} → ${label(e.toState)}` : t('created', { state: label(e.toState) })) },
-        { header: t('cause'), cell: (e) => label(e.causeKind) },
-        { header: t('reason'), cell: (e) => <bdi>{e.reason}</bdi> },
+        { header: t('cause'), cell: (e) => (t.has(`causes.${e.causeKind}`) ? t(`causes.${e.causeKind}`) : <Ltr>{e.causeKind}</Ltr>) },
+        // What the system wrote is a code with a sentence; what an operator typed stays as typed.
+        { header: t('reason'), cell: (e) => (/^[a-z_]+$/.test(e.reason) && t.has(`reasons.${e.reason}`) ? t(`reasons.${e.reason}`) : <bdi>{e.reason}</bdi>) },
       ]}
     />
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import { supplyMarginBreachesSchema, supplyOverviewSchema, type SupplyEconomicsRowDto, type SupplyMarginBreachDto } from '@muxai/contracts';
+import { supplyMarginBreachesSchema, type SupplyEconomicsRowDto, type SupplyMarginBreachDto } from '@muxai/contracts';
 import { Badge, Card, CardBody, CardHeader, formatDateTime, formatInteger, Ltr, Select } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
@@ -10,10 +10,11 @@ import { PageHeader, QueryState } from '@/components/page';
 import { RequireOperator } from '@/components/require';
 import { apiData } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
+import { NotInService, overviewSchema } from '../supply/overview-screen.tsx';
 import { BASE, useAdminModels, useValueLabel } from '../supply/shared.tsx';
 import { AccountEconomics } from './account-economics.tsx';
 import { KEY, SUMMARY_GROUPS, useAccounts, useSummary, useSyntheticAccounts, type SummaryGroup } from './data.ts';
-import { Amount, CapacityDifferences, EstimateBox, Percent, ProfitBasis, RangePicker, SourceMark, Stat, Stats, SyntheticBadge, SyntheticNotice, Unknown, UnknownAttempts, useRange } from './marks.tsx';
+import { Amount, CapacityDifferences, EstimateBox, NotYetRecognized, Percent, ProfitBasis, RangePicker, SourceMark, Stat, Stats, SyntheticBadge, SyntheticNotice, Unknown, UnknownAttempts, useRange } from './marks.tsx';
 
 export function Totals() {
   const t = useTranslations('supply-analytics.economics');
@@ -48,7 +49,10 @@ export function Totals() {
                     <Stat label={t('procurementPaid')}><Amount value={totals.procurementPaid} /></Stat>
                     <Stat label={t('purchaseCost')}><Amount value={totals.purchaseCost} /></Stat>
                     <Stat label={t('landedCost')}><Amount value={totals.landedCost} /></Stat>
-                    <Stat label={t('recognized')}><Amount value={totals.recognizedExpense} /></Stat>
+                    <Stat label={t('recognized')}>
+                      <Amount value={totals.recognizedExpense} />
+                      <NotYetRecognized recognized={totals.recognizedExpense} paid={totals.purchaseCost} />
+                    </Stat>
                     <Stat label={t('incremental')}><Amount value={totals.incrementalExpense} /></Stat>
                     <Stat label={t('revenue')}><Amount value={totals.attributedNetRevenue} /></Stat>
                     <Stat label={t('grossProfit')}>
@@ -62,7 +66,7 @@ export function Totals() {
                       {formatInteger(totals.consumedTokens, locale)}
                       <span className="block font-normal">
                         <SourceMark source={totals.usageSource} confidence={totals.confidence} />
-                        <UnknownAttempts billing count={totals.unknownUsageAttempts} />
+                        <UnknownAttempts count={totals.unknownUsageAttempts} />
                       </span>
                     </Stat>
                     <Stat label={t('pending')}>{formatInteger(totals.pendingCostRecords, locale)}</Stat>
@@ -92,6 +96,7 @@ export function Totals() {
                         cell: (r) => (
                           <span className="grid">
                             <span>{t('recognized')}: <Amount value={r.recognizedExpense} /></span>
+                            <NotYetRecognized recognized={r.recognizedExpense} paid={r.procurementPaid} />
                             <span>{t('incremental')}: <Amount value={r.incrementalExpense} /></span>
                           </span>
                         ),
@@ -116,7 +121,7 @@ export function Totals() {
                           <span className="grid justify-items-start gap-1">
                             <Ltr>{formatInteger(r.consumedTokens, locale)}</Ltr>
                             <SourceMark source={r.usageSource} confidence={r.confidence} />
-                            <UnknownAttempts billing count={r.unknownUsageAttempts} />
+                            <UnknownAttempts count={r.unknownUsageAttempts} />
                           </span>
                         ),
                       },
@@ -141,18 +146,19 @@ export function Totals() {
   );
 }
 
-function Capacity() {
+export function Capacity() {
   const t = useTranslations('supply-analytics.economics');
   const label = useValueLabel();
   const locale = useUiLocale();
-  const query = useQuery({ queryKey: [...KEY, 'overview'], queryFn: () => apiData(`${BASE}/overview`, supplyOverviewSchema), retry: false });
+  const query = useQuery({ queryKey: [...KEY, 'overview'], queryFn: () => apiData(`${BASE}/overview`, overviewSchema), retry: false });
   return (
     <Card>
       <CardHeader title={t('capacityTitle')} description={t('capacityHint')} />
       <CardBody>
         <QueryState query={query}>
-          {({ capacity, forecast }) => (
+          {({ accounts, capacity, forecast }) => (
             <div className="grid grid-cols-1 gap-4">
+              <NotInService rows={accounts.notInService} list />
               {capacity === null ? (
                 <Unknown reason={t('noCapacityAnswer')} />
               ) : (
@@ -237,6 +243,7 @@ function PerAccount() {
 function MarginTable({ kind, rows }: { kind: 'breach' | 'warning'; rows: SupplyMarginBreachDto[] }) {
   const t = useTranslations('supply-analytics.breaches');
   const models = useAdminModels();
+  const tp = useTranslations('supply-analytics.prices');
   return (
     <DataTable<SupplyMarginBreachDto>
       label={t(`${kind}.title`)}
@@ -262,7 +269,7 @@ function MarginTable({ kind, rows }: { kind: 'breach' | 'warning'; rows: SupplyM
                 p.dimensions.map((d) => (
                   <li key={`${p.scope}:${p.workspaceId}:${d.dimension}`}>
                     {`${t(`scopes.${p.scope}`)} · `}
-                    <Ltr>{d.dimension}</Ltr>
+                    {tp.has(d.dimension) ? tp(d.dimension) : <Ltr>{d.dimension}</Ltr>}
                     {` · ${t('cost')} `}
                     <Amount value={d.unitCost} />
                     {` · ${t(`${kind}.limit`)} `}

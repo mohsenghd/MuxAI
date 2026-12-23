@@ -240,9 +240,6 @@
     "models": "مدل‌ها",
     "allModels": "همه مدل‌ها",
     "cost": "هزینه خرید",
-    "shortUsage": "مصرف بازه کوتاه",
-    "weeklyUsage": "مصرف هفتگی",
-    "monthlyUsage": "مصرف ماهانه",
     "inFlight": "درخواست‌های فعال",
     "expiration": "انقضا",
     "noTerm": "بدون دوره جاری",
@@ -292,7 +289,16 @@
     "warningDaysHint": "با ویرگول جدا کنید. خالی یعنی تنظیم عمومی.",
     "generalSetting": "تنظیم عمومی",
     "supplierPlan": "تأمین‌کننده و طرح",
-    "statusHealth": "وضعیت و سلامت"
+    "statusHealth": "وضعیت و سلامت",
+    "usage": "مصرف به تفکیک بازه",
+    "window": {
+      "short": "کوتاه",
+      "weekly": "هفتگی",
+      "monthly": "ماهانه"
+    },
+    "shortUsage": "مصرف بازه کوتاه",
+    "weeklyUsage": "مصرف هفتگی",
+    "monthlyUsage": "مصرف ماهانه"
   },
   "credential": {
     "set": "ثبت اعتبارنامه",
@@ -395,7 +401,28 @@
     "change": "تغییر",
     "created": "ساخته شد با وضعیت {state}",
     "cause": "منشأ",
-    "reason": "دلیل"
+    "reason": "دلیل",
+    "causes": {
+      "operator": "اپراتور",
+      "verification": "بررسی اتصال",
+      "quota": "سهمیه",
+      "expiry": "تاریخ دوره",
+      "health": "بررسی سلامت",
+      "enforcement": "محدودیت اعمال‌شده توسط تأمین‌کننده",
+      "system": "سامانه"
+    },
+    "reasons": {
+      "account_created": "اشتراک ثبت شد",
+      "credential_set": "کلید ثبت شد",
+      "connection_verified": "بررسی اتصال موفق بود",
+      "term_ended": "دوره پایان یافت",
+      "term_ending": "دوره رو به پایان است",
+      "term_extended": "دوره تمدید شد",
+      "supplier_quota_exhausted": "سقف تأمین‌کننده تمام شد",
+      "quota_available_again": "ظرفیت دوباره در دسترس است",
+      "health_check_passed": "بررسی سلامت موفق بود",
+      "health_check_failed": "بررسی سلامت چند بار ناموفق بود"
+    }
   },
   "pools": {
     "title": "مخزن‌های ظرفیت",
@@ -464,7 +491,7 @@
     "title": "نمای کلی تأمین",
     "subtitle": "ظرفیت تأمین‌کنندگان و نتایج ماه جاری",
     "asOf": "تا {time}",
-    "active": "اشتراک‌های فعال تأمین‌کننده",
+    "active": "اشتراک‌های تأمین‌کنندهٔ در سرویس",
     "expiring": "اشتراک‌های رو به انقضا",
     "degraded": "منابع با مشکل",
     "procurement": "پرداخت خرید این ماه",
@@ -499,7 +526,21 @@
     "unknownUsage": "درخواست‌های بدون رقم مصرف قابل‌استفاده که در هیچ جمع مصرفی نیامده‌اند: {count}.",
     "tabSummary": "خلاصه",
     "tabMargin": "نقض حاشیه سود",
-    "tabProcurement": "برنامه خرید"
+    "tabProcurement": "برنامه خرید",
+    "notInService": "خارج از سرویس: {count} ({reasons})",
+    "reasonCount": "{reason}: {count}",
+    "notInServiceReasons": {
+      "AGREEMENT_NOT_APPROVED": "توافق‌نامه تأیید نشده",
+      "AGREEMENT_SUSPENDED": "توافق‌نامه معلق است",
+      "AGREEMENT_NOT_VALID_NOW": "توافق‌نامه امروز معتبر نیست",
+      "ACCOUNT_STATE": "وضعیت اجازهٔ سرویس نمی‌دهد",
+      "NO_CURRENT_TERM": "دورهٔ جاری ندارد",
+      "ROUTING_OFF": "مسیریابی خاموش است",
+      "ENFORCEMENT_HOLD": "توقف اعمالی",
+      "other": "دلیلی دیگر"
+    },
+    "capacityExcludes": "سهمیهٔ آن‌ها در ارقام زیر حساب نشده است.",
+    "paceInServiceOnly": "میانگین روزانه فقط مصرف اشتراک‌هایی را می‌شمارد که اکنون در سرویس‌اند؛ پس مصرف اشتراک‌های دیگر کامل در آن نیست و تعداد روزها ممکن است بیش از واقع باشد."
   },
   "renewals": {
     "title": "تمدیدها",

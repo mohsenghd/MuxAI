@@ -49,7 +49,8 @@ export function QuotaWindows({ accounts, cards }: { accounts: SupplyAccountDto[]
           : groups.data?.find((g) => g.id === w.scopeId)?.name;
     return (
       <span>
-        <bdi>{name ?? w.scopeId}</bdi>
+        {/* The table keeps isolated text on one line; a long name has to wrap here. */}
+        <bdi className="break-words whitespace-normal!">{name ?? w.scopeId}</bdi>
         <span className="block text-xs text-fg-muted">{t(`scopes.${w.scope}`)}</span>
         {w.scope === 'ACCOUNT' && synthetic.has(w.scopeId) && <SyntheticBadge />}
       </span>

@@ -272,3 +272,19 @@ Also: apps/web/src and messages were edited by others after my browser runs, so 
 - Economics unknown-usage labels now include attempts missing from billing; the usage screen keeps its own label.
 - web vitest 102 passed (includes others' tests in the shared tree); typecheck and eslint on own paths clean. No
   browser run (not requested).
+
+## SOL report — Phase 2: browser pass on the integration stack (2026-12-23)
+- Walked overview (three tabs), usage, economics and the drawer on port 3000, fa/en, 1440/375: clean. Month figures,
+  usage by pool, economics by supplier and one account checked against API and database rows: they agree.
+- Fixed: economics capacity names active accounts that cannot serve (routing off, agreement not approved) and says
+  it is counted by state; a zero recognized expense on a paid term is explained (whole days); margin dimension keys
+  translated; quota table no longer scrolls on long names.
+- Estimated, upper-bound and unrecorded attempts produced on own stack (port 3000 build predates the fixes).
+- web vitest 104 passed; typecheck and eslint on own paths clean.
+- Open: TERRA overview counts accounts that cannot route; LUNA overview shows the same counts and raw `cachedInput`.
+
+## SOL report — Phase 2: server's not-in-service list, one unknown-usage rule (2026-12-23)
+- Economics capacity renders the overview's `accounts.notInService` through LUNA's `NotInService` (labels and
+  lenient schema reused); the browser-side serviceability derivation and its strings are removed.
+- Unknown-usage label is the same on economics and usage. The differences-from-capacity-record block stays.
+- web vitest 107 passed; typecheck and eslint on own paths clean. No browser run (port 3000 is the old build).

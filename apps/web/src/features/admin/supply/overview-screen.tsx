@@ -1,9 +1,10 @@
 'use client';
 
-import { supplyOverviewSchema, type SupplyOverviewDto } from '@muxai/contracts';
-import { Badge, buttonVariants, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatPercent, formatUsd, Ltr } from '@muxai/ui';
+import { SUPPLY_NOT_IN_SERVICE_REASONS, supplyOverviewSchema } from '@muxai/contracts';
+import { Badge, buttonVariants, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatList, formatPercent, formatUsd, Ltr } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
+import { z } from 'zod';
 import { DataTable } from '@/components/data-table';
 import { PageHeader, QueryState } from '@/components/page';
 import { RequireOperator } from '@/components/require';
@@ -13,10 +14,58 @@ import { Link } from '@/i18n/navigation';
 import { ApiError, apiData } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { MarginBreaches, ProcurementPlan } from './margin-procurement.tsx';
-import { BASE, useValueLabel } from './shared.tsx';
+import { BASE, seg, useValueLabel } from './shared.tsx';
 import { UnavailableNote } from './unavailable.tsx';
 
-export function OverviewView({ data: d }: { data: SupplyOverviewDto }) {
+/** As the contract, except that a reason this build does not know yet must not blank the screen. */
+export const overviewSchema = supplyOverviewSchema.extend({
+  accounts: supplyOverviewSchema.shape.accounts.extend({
+    notInService: z.array(z.object({ accountId: z.string(), accountName: z.string(), reasons: z.array(z.string()) })),
+  }),
+});
+type Overview = z.infer<typeof overviewSchema>;
+
+/**
+ * What the figures leave out because the router cannot use it, with the server's reasons. An account
+ * with two reasons is counted once in the total and under each reason. `list` adds the accounts.
+ */
+export function NotInService({ rows, list = true }: { rows: Overview['accounts']['notInService']; list?: boolean }) {
+  const t = useTranslations('supply.overview');
+  const locale = useUiLocale();
+  const n = (value: number) => formatInteger(value, locale);
+  if (rows.length === 0) return null;
+  const known = (reason: string) => (SUPPLY_NOT_IN_SERVICE_REASONS as readonly string[]).includes(reason);
+  const reasonText = (reason: string) => t(`notInServiceReasons.${known(reason) ? reason : 'other'}`);
+  const codes = [...SUPPLY_NOT_IN_SERVICE_REASONS, ...rows.flatMap((row) => row.reasons).filter((r) => !known(r))];
+  const summary = [...new Set(codes.map(reasonText))].flatMap((text) => {
+    const count = rows.filter((row) => row.reasons.some((r) => reasonText(r) === text)).length;
+    return count ? [t('reasonCount', { reason: text, count: n(count) })] : [];
+  });
+  const line = t('notInService', { count: n(rows.length), reasons: formatList(summary, locale) });
+  if (!list)
+    return (
+      <p className="text-sm text-warning" data-testid="not-in-service-summary">
+        {line}
+      </p>
+    );
+  return (
+    <details className="text-sm" data-testid="not-in-service">
+      <summary className="cursor-pointer text-warning">{line}</summary>
+      <ul className="mt-2 grid gap-1">
+        {rows.map((row) => (
+          <li key={row.accountId}>
+            <Link className="underline" href={`/admin/supply/subscriptions?account=${seg(row.accountId)}`}>
+              <bdi>{row.accountName}</bdi>
+            </Link>
+            <span className="text-fg-muted">: {formatList([...new Set(row.reasons.map(reasonText))], locale)}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+export function OverviewView({ data: d }: { data: Overview }) {
   const t = useTranslations('supply.overview');
   const label = useValueLabel();
   const locale = useUiLocale();
@@ -38,6 +87,7 @@ export function OverviewView({ data: d }: { data: SupplyOverviewDto }) {
           [t('margin'), month.grossMarginBps === null ? <span className="text-sm font-normal text-fg-muted">{t('noMargin')}</span> : formatPercent(month.grossMarginBps, locale)],
         ]}
       />
+      <NotInService rows={d.accounts.notInService} />
       <p className="text-xs text-fg-muted">
         {t('monthSince', { time: formatDateTime(month.from, locale) })}
         {month.pendingCostRecords > 0 && <> {t('pendingCost', { count: n(month.pendingCostRecords) })}</>}
@@ -60,6 +110,12 @@ export function OverviewView({ data: d }: { data: SupplyOverviewDto }) {
       </div>
       <Card>
         <CardHeader title={t('capacity')} description={t('capacityHint')} />
+        {d.accounts.notInService.length > 0 && (
+          <CardBody className="grid gap-1">
+            <NotInService rows={d.accounts.notInService} list={false} />
+            <p className="text-sm text-fg-muted">{t('capacityExcludes')}</p>
+          </CardBody>
+        )}
         {d.capacity === null ? (
           <CardBody>
             <p className="text-fg-muted">{t('capacityUnknown')}</p>
@@ -99,6 +155,11 @@ export function OverviewView({ data: d }: { data: SupplyOverviewDto }) {
       </Card>
       <Card>
         <CardHeader title={t('reserve')} description={t('reserveHint')} />
+        <CardBody className="grid gap-1">
+          {/* Both sides of "days of cover" are of the accounts in service. */}
+          <p className="text-sm text-fg-muted">{t('paceInServiceOnly')}</p>
+          <NotInService rows={d.accounts.notInService} list={false} />
+        </CardBody>
         <DataTable
           label={t('reserve')}
           rows={d.forecast.capacityReserve}
@@ -119,7 +180,7 @@ export function OverviewView({ data: d }: { data: SupplyOverviewDto }) {
 function Overview() {
   const query = useQuery({
     queryKey: ['admin', 'supply', 'overview'],
-    queryFn: () => apiData(`${BASE}/overview`, supplyOverviewSchema),
+    queryFn: () => apiData(`${BASE}/overview`, overviewSchema),
     retry: false,
   });
   return query.error instanceof ApiError && query.error.status === 404 ? (

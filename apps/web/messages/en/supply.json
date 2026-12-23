@@ -240,9 +240,6 @@
     "models": "Models",
     "allModels": "All models",
     "cost": "Purchase cost",
-    "shortUsage": "Short-window usage",
-    "weeklyUsage": "Weekly usage",
-    "monthlyUsage": "Monthly usage",
     "inFlight": "Active requests",
     "expiration": "Expiration",
     "noTerm": "No current term",
@@ -292,7 +289,16 @@
     "warningDaysHint": "Comma separated. Empty uses the general setting.",
     "generalSetting": "General setting",
     "supplierPlan": "Supplier and plan",
-    "statusHealth": "Status and health"
+    "statusHealth": "Status and health",
+    "usage": "Usage by window",
+    "window": {
+      "short": "Short",
+      "weekly": "Weekly",
+      "monthly": "Monthly"
+    },
+    "shortUsage": "Short-window usage",
+    "weeklyUsage": "Weekly usage",
+    "monthlyUsage": "Monthly usage"
   },
   "credential": {
     "set": "Set credential",
@@ -395,7 +401,28 @@
     "change": "Change",
     "created": "Created as {state}",
     "cause": "Cause",
-    "reason": "Reason"
+    "reason": "Reason",
+    "causes": {
+      "operator": "Operator",
+      "verification": "Connection check",
+      "quota": "Quota",
+      "expiry": "Term date",
+      "health": "Health check",
+      "enforcement": "Supplier enforcement",
+      "system": "System"
+    },
+    "reasons": {
+      "account_created": "Subscription recorded",
+      "credential_set": "A key was stored",
+      "connection_verified": "The connection check succeeded",
+      "term_ended": "The term ended",
+      "term_ending": "The term is about to end",
+      "term_extended": "The term was extended",
+      "supplier_quota_exhausted": "The supplier's limit was reached",
+      "quota_available_again": "Capacity is available again",
+      "health_check_passed": "The health check succeeded",
+      "health_check_failed": "The health check failed repeatedly"
+    }
   },
   "pools": {
     "title": "Capacity pools",
@@ -464,7 +491,7 @@
     "title": "Supply overview",
     "subtitle": "Supplier capacity and its month-to-date results",
     "asOf": "As of {time}",
-    "active": "Active supplier subscriptions",
+    "active": "Supplier subscriptions in service",
     "expiring": "Expiring subscriptions",
     "degraded": "Degraded sources",
     "procurement": "Procurement paid this month",
@@ -499,7 +526,21 @@
     "unknownUsage": "Requests without a usable usage figure, counted in no consumption total: {count}.",
     "tabSummary": "Summary",
     "tabMargin": "Margin breaches",
-    "tabProcurement": "Procurement plan"
+    "tabProcurement": "Procurement plan",
+    "notInService": "Not in service: {count} ({reasons})",
+    "reasonCount": "{reason}: {count}",
+    "notInServiceReasons": {
+      "AGREEMENT_NOT_APPROVED": "Agreement not approved",
+      "AGREEMENT_SUSPENDED": "Agreement suspended",
+      "AGREEMENT_NOT_VALID_NOW": "Agreement not valid today",
+      "ACCOUNT_STATE": "Status does not allow serving",
+      "NO_CURRENT_TERM": "No running term",
+      "ROUTING_OFF": "Routing off",
+      "ENFORCEMENT_HOLD": "Enforcement hold",
+      "other": "Another reason"
+    },
+    "capacityExcludes": "Their quota is not counted in the figures below.",
+    "paceInServiceOnly": "The daily average counts only use by subscriptions in service now, so use moved off the others is not fully in it and the days shown can be too many."
   },
   "renewals": {
     "title": "Renewals",

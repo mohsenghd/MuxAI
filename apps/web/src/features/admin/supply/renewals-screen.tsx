@@ -9,7 +9,7 @@ import {
   type SupplyRenewalDto,
   type SupplyTermDto,
 } from '@muxai/contracts';
-import { Badge, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatUsd, Ltr, normalizeDigits, Select } from '@muxai/ui';
+import { Badge, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatList, formatUsd, Ltr, normalizeDigits, Select } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -43,7 +43,7 @@ function Settings() {
           {(s) => (
             <div className="flex flex-wrap items-center gap-3">
               <span>
-                {s.warningDays.length ? t('daysBefore', { days: s.warningDays.map((d) => formatInteger(d, locale)).join(', ') }) : t('noWarnings')}
+                {s.warningDays.length ? t('daysBefore', { days: formatList(s.warningDays.map((d) => formatInteger(d, locale)), locale) }) : t('noWarnings')}
               </span>
               <span className="text-xs text-fg-muted">{s.updatedAt ? formatDateTime(s.updatedAt, locale) : t('defaults')}</span>
               <ActionDialog

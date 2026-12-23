@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createRoutingPolicySchema, quotaWindowSchema, routingPlanSchema, supplyAccountSchema, supplyBulkSchema, supplyOverviewSchema, type QuotaWindowDto,
+import { createRoutingPolicySchema, quotaWindowSchema, routingPlanSchema, supplyAccountSchema, supplyBulkSchema, supplyOverviewSchema, SUPPLY_NOT_IN_SERVICE_REASONS, type QuotaWindowDto,
   resolveCapacityReservationSchema,
 } from '@muxai/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -11,7 +11,8 @@ import errors from '../messages/en/errors.json';
 import supply from '../messages/en/supply.json';
 import notifications from '../messages/en/notifications.json';
 import { bulkBody } from '../src/features/admin/supply/bulk.tsx';
-import { OverviewView } from '../src/features/admin/supply/overview-screen.tsx';
+import { NotInService, OverviewView } from '../src/features/admin/supply/overview-screen.tsx';
+import supplyFa from '../messages/fa/supply.json';
 import { reservationResolution } from '../src/features/admin/supply/capacity-operations.tsx';
 import { RowResults } from '../src/features/admin/supply/row-results.tsx';
 import { PlanView } from '../src/features/admin/supply/plan-view.tsx';
@@ -23,6 +24,7 @@ import { QuotaCell } from '../src/features/admin/supply/accounts-screen.tsx';
 import { QuotaBar } from '../src/features/admin/supply/quota-bar.tsx';
 import { bucketOf, tightestByBucket, usedBps } from '../src/features/admin/supply/quota.ts';
 import { Gate } from '../src/features/admin/supply/shared.tsx';
+import { quotaFormSchema, QuotaDefinitions } from '../src/features/admin/supply/quota-admin.tsx';
 
 afterEach(() => {
   cleanup();
@@ -163,7 +165,13 @@ describe('wave 2', () => {
     const money = '0.000000000';
     const data = supplyOverviewSchema.parse({
       asOf: '2026-12-23T10:00:00.000Z',
-      accounts: { active: 0, expiring: 0, degraded: 0, degradedAccountIds: [] },
+      accounts: {
+        active: 0,
+        notInService: [{ accountId: 'a1', accountName: 'Plan 1', reasons: ['ROUTING_OFF', 'AGREEMENT_SUSPENDED'] }],
+        expiring: 0,
+        degraded: 0,
+        degradedAccountIds: [],
+      },
       capacity: null,
       month: {
         from: '2026-12-01T00:00:00.000Z',
@@ -190,6 +198,15 @@ describe('wave 2', () => {
     expect(screen.getByText(supply.overview.noMargin)).toBeTruthy();
     expect(screen.getByText(supply.overview.capacityUnknown)).toBeTruthy();
     expect(screen.getByText(supply.overview.beforeUnused)).toBeTruthy();
+    const left = screen.getByTestId('not-in-service').textContent;
+    expect(left).toContain(supply.overview.notInServiceReasons.ROUTING_OFF);
+    expect(left).toContain(supply.overview.notInServiceReasons.AGREEMENT_SUSPENDED);
+    expect(left).toContain('Plan 1');
+    // The reason stands with the capacity figures and with the days of cover too.
+    const summaries = screen.getAllByTestId('not-in-service-summary');
+    expect(summaries).toHaveLength(2);
+    for (const line of summaries) expect(line.textContent).toContain(supply.overview.notInServiceReasons.ROUTING_OFF);
+    expect(screen.getByText(supply.overview.paceInServiceOnly)).toBeTruthy();
   });
 
   it('words the supplier expiry notification', () => {
@@ -284,5 +301,58 @@ describe('routing', () => {
     expect(text).toContain('agreement clause: API distribution');
     expect(text).toContain(supply.plan.synthetic);
     expect(text).toContain(supply.plan.marginUnknown);
+  });
+});
+
+describe('quota definition actions', () => {
+  it('offers editing under the action name the API sends', async () => {
+    vi.stubGlobal('fetch', async (url: string) =>
+      new Response(
+        JSON.stringify(
+          String(url).includes('quota-definitions')
+            ? {
+                data: [
+                  {
+                    id: 'q1', scope: 'ACCOUNT', scopeId: 'a1', unit: 'REQUESTS', modelIds: [], coefficients: {}, modelMultipliers: {},
+                    window: { kind: 'FIXED', seconds: 3600, anchorAt: '2026-12-23T00:00:00.000Z' },
+                    allowance: '100', supplierKey: null, label: 'Plan window', syncExpected: false, staleAfterSeconds: null,
+                    stalePolicy: 'REDUCE_WHEN_STALE', safetyMarginBps: 2000, createdAt: '2026-12-23T00:00:00.000Z',
+                    updatedAt: '2026-12-23T00:00:00.000Z', archivedAt: null,
+                    allowedActions: ['update', 'archive'].map((action) => ({ action, allowed: true })),
+                  },
+                ],
+                nextCursor: null,
+              }
+            : { data: [], nextCursor: null },
+        ),
+      ),
+    );
+    view(<QuotaDefinitions scope="ACCOUNT" scopeId="a1" />);
+    expect((await screen.findAllByRole('button', { name: supply.common.edit })).length).toBeGreaterThan(0);
+  });
+});
+
+describe('not-in-service reasons', () => {
+  it('has a label for every reason of the contract in both languages', () => {
+    for (const messages of [supply, supplyFa]) {
+      const labels: Record<string, string> = messages.overview.notInServiceReasons;
+      for (const code of [...SUPPLY_NOT_IN_SERVICE_REASONS, 'other']) expect(labels[code], code).toBeTruthy();
+    }
+  });
+
+  it('words a reason it does not know yet instead of printing the code', () => {
+    view(<NotInService rows={[{ accountId: 'a1', accountName: 'Plan 1', reasons: ['SOMETHING_NEW'] }]} list />);
+    const text = screen.getByTestId('not-in-service').textContent;
+    expect(text).toContain(supply.overview.notInServiceReasons.other);
+    expect(text).not.toContain('SOMETHING_NEW');
+  });
+});
+
+describe('quota form', () => {
+  it('asks for the stale time when the supplier is expected to report', () => {
+    const body = { scope: 'ACCOUNT', scopeId: 'a1', unit: 'REQUESTS', allowance: '10', window: { kind: 'ROLLING', seconds: 3600 }, syncExpected: true };
+    const refused = quotaFormSchema.safeParse(body);
+    expect(refused.success ? [] : refused.error.issues.map((i) => i.path.join('.'))).toEqual(['staleAfterSeconds']);
+    expect(quotaFormSchema.safeParse({ ...body, staleAfterSeconds: 600 }).success).toBe(true);
   });
 });

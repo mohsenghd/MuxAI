@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // All API answers here are stubs; nothing in this file talks to the real API.
-import { quotaWindowSchema, routingDistributionSchema, supplyAccountEconomicsSchema, supplyUsageSchema, type QuotaWindowDto, type SupplyAccountDto, type SupplyAccountEconomicsDto } from '@muxai/contracts';
+import { quotaWindowSchema, routingDistributionSchema, supplyAccountEconomicsSchema, supplyUsageSchema, type QuotaWindowDto, type SupplyAccountDto, type SupplyAccountEconomicsDto, SUPPLY_NOT_IN_SERVICE_REASONS } from '@muxai/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -17,7 +17,7 @@ import { HistoryTab } from '../src/features/admin/supply-analytics/account-tabs.
 import { ProfitBasis } from '../src/features/admin/supply-analytics/marks.tsx';
 import { UsageFigures } from '../src/features/admin/supply-analytics/usage-report.tsx';
 import { QuotaTable } from '../src/features/admin/supply-analytics/quota-table.tsx';
-import { MarginFindings, Totals } from '../src/features/admin/supply-analytics/economics-screen.tsx';
+import { Capacity, MarginFindings, Totals } from '../src/features/admin/supply-analytics/economics-screen.tsx';
 import { intervalOf } from '../src/features/admin/supply-analytics/ranges.ts';
 
 afterEach(() => {
@@ -445,7 +445,7 @@ describe('differences from the capacity record', () => {
   it('shows the block and the wider unknown-usage label on the period summary', async () => {
     view(<Totals />, summary({ capacityComparison: { ...none, acrossRangeEdge: 3 } }));
     expect(await screen.findByText(sentence(text.acrossRangeEdge, '3'))).toBeTruthy();
-    expect(screen.getByText(sentence(analytics.common.unknownAttemptsBilling, '2'))).toBeTruthy();
+    expect(screen.getByText(sentence(analytics.common.unknownAttempts, '2'))).toBeTruthy();
     expect(screen.getByTestId('source-mark').getAttribute('data-estimate')).toBe('true');
   });
 
@@ -456,5 +456,49 @@ describe('differences from the capacity record', () => {
       expect(screen.queryByTestId('capacity-differences')).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe('integration pass: capacity that cannot serve, and cost not recognised yet', () => {
+  const overview = {
+    asOf: '2026-12-23T10:00:00.000Z',
+    accounts: { active: 0, expiring: 0, degraded: 0, degradedAccountIds: [], notInService: [] },
+    capacity: { byUnit: [], accountsWithoutQuota: 0 },
+    month: {
+      from: '2026-12-01T00:00:00.000Z', procurementPaid: '0.000000000', recognizedExpense: '0.000000000', incrementalExpense: '0.000000000',
+      attributedNetRevenue: '0.000000000', promoUsage: '0.000000000', subscriptionUsageValue: '0.000000000', grossProfit: '0.000000000',
+      grossProfitBasis: 'FULL', grossMarginBps: null, pendingCostRecords: 0, consumedTokens: '0', usageSource: 'MEASURED',
+      confidence: 'HIGH', unknownUsageAttempts: 0, costPerMillionTokens: null, revenuePerMillionTokens: null,
+    },
+    forecast: { basis: 'TRAILING_DAILY_AVERAGE', capacityReserve: [] },
+  };
+
+  it('lists what the server says is not in service, with a label for every reason', async () => {
+    const notInService = [
+      { accountId: 'a1', accountName: 'Account one', reasons: [...SUPPLY_NOT_IN_SERVICE_REASONS] },
+      { accountId: 'a2', accountName: 'Account two', reasons: ['ENFORCEMENT_HOLD'] },
+    ];
+    view(<Capacity />, async (url) =>
+      url.includes('supply/overview')
+        ? new Response(JSON.stringify({ data: { ...overview, accounts: { ...overview.accounts, notInService } } }))
+        : emptyList(url),
+    );
+    const block = within(await screen.findByTestId('not-in-service'));
+    const [first, second] = block.getAllByRole('listitem');
+    for (const reason of SUPPLY_NOT_IN_SERVICE_REASONS) expect(first!.textContent).toContain(supply.overview.notInServiceReasons[reason]);
+    expect(second!.textContent).toBe(`Account two: ${supply.overview.notInServiceReasons.ENFORCEMENT_HOLD}`);
+  });
+
+  it('explains a zero expense only when something was paid', () => {
+    const zero = '0.000000000';
+    view(<AccountFigures data={economics({ recognizedExpense: zero, landedCost: '240.000000000' })} />);
+    expect(screen.getByText(analytics.common.notYetRecognized)).toBeTruthy();
+    expect(screen.getAllByTitle(`${zero} USD`).length).toBeGreaterThan(0);
+    cleanup();
+    view(<AccountFigures data={economics()} />);
+    expect(screen.queryByText(analytics.common.notYetRecognized)).toBeNull();
+    cleanup();
+    view(<AccountFigures data={economics({ recognizedExpense: zero, landedCost: null, purchaseCost: null })} />);
+    expect(screen.queryByText(analytics.common.notYetRecognized)).toBeNull();
   });
 });

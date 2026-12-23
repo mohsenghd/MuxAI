@@ -15,7 +15,7 @@ import {
   type ReconciliationHoldDto,
   type ReconciliationUsageDto,
 } from '@muxai/contracts';
-import { Badge, bpsToPercent, Button, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatUsd, Ltr } from '@muxai/ui';
+import { Badge, bpsToPercent, Button, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatList, formatUsd, Ltr } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -220,6 +220,7 @@ function Reconciliation() {
   const check = useQuery({ queryKey: ['admin', 'ledger-check'], queryFn: () => apiData(`${BASE}/reconciliation`, ledgerCheckDtoSchema) });
   const usd = (value: string) => <bdi>{formatUsd(value, locale, { precision: 'cost' })}</bdi>;
   const supplierCost = { name: 'supplierCost', label: t('supplierCost'), type: 'money' as const, hint: t('supplierCostHint') };
+  const reasonList = (codes: string[]) => formatList(codes.map((c) => (t.has(`reasonCodes.${c}`) ? t(`reasonCodes.${c}`) : c)), locale);
   return (
     <>
       <Card>
@@ -270,7 +271,7 @@ function Reconciliation() {
             },
             { header: t('model'), cell: (h) => <Ltr className="break-all">{h.modelId}</Ltr> },
             { header: t('held'), cell: (h) => usd(h.held) },
-            { header: t('reason'), cell: (h) => h.reason ?? '—' },
+            { header: t('reason'), cell: (h) => (h.reason ? reasonList(h.reason.split(',')) : '—') },
           ]}
           actions={(h) => (
             <ActionDialog
@@ -327,7 +328,7 @@ function Reconciliation() {
                 </>
               ),
             },
-            { header: t('reason'), cell: (u) => <Ltr className="text-xs">{u.reasons.join(', ')}</Ltr> },
+            { header: t('reason'), cell: (u) => <span className="text-xs">{reasonList(u.reasons)}</span> },
             { header: t('charged'), cell: (u) => usd(u.charged) },
             { header: t('writtenOff'), cell: (u) => usd(u.writtenOff) },
           ]}

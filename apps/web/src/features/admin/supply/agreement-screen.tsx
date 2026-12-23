@@ -10,7 +10,7 @@ import {
   updateAgreementSchema,
   type SupplierAgreementDto,
 } from '@muxai/contracts';
-import { Card, CardBody, CardHeader, formatDateTime, formatInteger, Ltr } from '@muxai/ui';
+import { Card, CardBody, CardHeader, formatDateTime, formatInteger, formatList, Ltr } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
@@ -162,9 +162,9 @@ function Agreement({ id }: { id: string }) {
     queryFn: () => apiData(`${url}/approvals`, z.array(agreementApprovalSchema)),
   });
   const workspaces = useWorkspaces();
-  const names = (ids: string[]) => ids.map((w) => workspaces.data?.find((x) => x.id === w)?.name ?? w).join(', ');
+  const names = (ids: string[]) => formatList(ids.map((w) => workspaces.data?.find((x) => x.id === w)?.name ?? w), locale);
   const yesNo = (value: boolean) => (value ? tc('yes') : tc('no'));
-  const joined = (values: string[]) => (values.length ? values.join(', ') : null);
+  const joined = (values: string[]) => (values.length ? formatList(values, locale) : null);
   return (
     <QueryState query={query}>
       {(a) => (

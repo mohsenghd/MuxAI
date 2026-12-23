@@ -48,6 +48,11 @@ export function quotaWindowRule(v: Values) {
   return { kind, nextResetAt: isoOrNull(v, 'nextResetAt') };
 }
 
+/** The server's rule, checked here so that the field is marked instead of the whole form refused. */
+export const quotaFormSchema = createQuotaDefinitionSchema.superRefine((value, ctx) => {
+  if (value.syncExpected && value.staleAfterSeconds === null) ctx.addIssue({ code: 'custom', path: ['staleAfterSeconds'], message: 'required' });
+});
+
 function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: string }) {
   const t = useTranslations('supply.quotaAdmin');
   const tc = useTranslations('supply.common');
@@ -119,7 +124,7 @@ function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: stri
           safetyMarginBps: margin === null ? undefined : margin * 100,
         };
       }}
-      schema={createQuotaDefinitionSchema}
+      schema={quotaFormSchema}
       submit={(body) => apiData(`${BASE}/quota-definitions`, quotaDefinitionSchema, { method: 'POST', body })}
       submitLabel={tc('save')}
       success={tc('saved')}
@@ -159,7 +164,7 @@ export function QuotaDefinitions({ scope, scopeId }: { scope: QuotaScope; scopeI
         ]}
         actions={(q) => (
           <>
-            <Gate actions={q.allowedActions} action="edit" label={tc('edit')}>
+            <Gate actions={q.allowedActions} action="update" label={tc('edit')}>
               <ActionDialog
                 trigger={tc('edit')}
                 triggerProps={{ size: 'sm', variant: 'secondary' }}

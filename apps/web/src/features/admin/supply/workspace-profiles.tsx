@@ -6,7 +6,7 @@ import {
   supplyWorkspaceProfileSchema,
   type SupplyWorkspaceProfileDto,
 } from '@muxai/contracts';
-import { Card, CardBody, CardHeader, formatDateTime, Select } from '@muxai/ui';
+import { Card, CardBody, CardHeader, formatDateTime, formatList, Select } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -84,7 +84,7 @@ export function WorkspaceProfiles() {
         columns={[
           { header: t('workspace'), cell: (p) => <bdi>{p.workspaceName ?? p.workspaceId}</bdi> },
           { header: t('segment'), cell: (p) => (p.segment ? <bdi>{p.segment}</bdi> : '—') },
-          { header: t('dataTags'), cell: (p) => <bdi>{p.dataTags.join(', ') || '—'}</bdi> },
+          { header: t('dataTags'), cell: (p) => <bdi>{formatList(p.dataTags, locale) || '—'}</bdi> },
           { header: t('mode'), cell: (p) => label(p.dedicatedMode) },
           { header: t('updated'), cell: (p) => (p.updatedAt ? formatDateTime(p.updatedAt, locale) : '—') },
         ]}

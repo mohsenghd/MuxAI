@@ -1,7 +1,7 @@
 'use client';
 
 import { billingSettingsDtoSchema, updateBillingSettingsRequestSchema, type BillingSettingsDto } from '@muxai/contracts';
-import { bpsToPercent, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatToman, Ltr, formatPercent } from '@muxai/ui';
+import { bpsToPercent, Card, CardBody, CardHeader, formatDateTime, formatInteger, formatList, formatToman, Ltr, formatPercent } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { ConfirmButton } from '@/components/confirm';
@@ -54,7 +54,7 @@ function Sections({ settings }: { settings: BillingSettingsDto }) {
     input === null ? <span className="text-fg-muted">{t('notConfigured')}</span> : ltr ? <Ltr className="break-all">{input}</Ltr> : <bdi>{input}</bdi>;
 
   const rate = settings.exchangeRate;
-  const percents = (list: number[]) => list.map((percent) => formatPercent(percent * 100, locale)).join('، ');
+  const percents = (list: number[]) => formatList(list.map((percent) => formatPercent(percent * 100, locale)), locale);
   return (
     <>
       {rate && (

@@ -84,11 +84,19 @@ export function ProfitBasis({ basis, pending = 0 }: { basis: ProfitBasisValue; p
   );
 }
 
+/** Fixed cost is recognized per whole day, so a young term shows zero although money was paid for it. */
+export function NotYetRecognized({ recognized, paid }: { recognized: string; paid: string | null }) {
+  const t = useTranslations('supply-analytics.common');
+  const isZero = (value: string) => /^0(\.0+)?$/.test(value);
+  if (paid === null || isZero(paid) || !isZero(recognized)) return null;
+  return <span className="block text-xs font-normal text-fg-muted">{t('notYetRecognized')}</span>;
+}
+
 /** Attempts whose usage nobody counted, next to the figure they affect. */
-export function UnknownAttempts({ count, billing = false }: { count: number | string; billing?: boolean }) {
+export function UnknownAttempts({ count }: { count: number | string }) {
   const t = useTranslations('supply-analytics.common');
   const locale = useUiLocale();
-  return <span className="block text-xs text-fg-muted">{t(billing ? 'unknownAttemptsBilling' : 'unknownAttempts', { count: formatInteger(count, locale) })}</span>;
+  return <span className="block text-xs text-fg-muted">{t('unknownAttempts', { count: formatInteger(count, locale) })}</span>;
 }
 
 const DIFFERENCES = ['unrecordedAttempts', 'unrecordedTokens', 'upperBoundAttempts', 'parkedHolds', 'operatorCorrections', 'acrossRangeEdge'] as const;

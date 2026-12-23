@@ -12,7 +12,7 @@
       "CONTRIBUTION_BEFORE_FIXED_CAPACITY_COST": "Profit basis: request contribution before fixed capacity cost"
     },
     "unknownAttempts": "Attempts with unknown usage: {count}",
-    "unknownAttemptsBilling": "Attempts with unknown usage, including any missing from billing: {count}"
+    "notYetRecognized": "Not recognised yet: fixed cost is recognised one whole day at a time. This is not “no expense”."
   },
   "range": {
     "label": "Time range",
@@ -151,7 +151,7 @@
     "revenuePerMillion": "Revenue per 1M tokens",
     "tokens": "Consumed tokens",
     "pending": "Pending cost records",
-    "unknownUsage": "Attempts with unknown usage, including any missing from billing",
+    "unknownUsage": "Attempts with unknown usage",
     "promo": "Promotional credit used (not revenue)",
     "subscriptionValue": "Customer-subscription usage value (not revenue)",
     "whyPending": "Not calculated while a cost is pending",
@@ -160,7 +160,7 @@
     "whyNoCost": "No recorded cost",
     "whyNoTokens": "No consumed tokens",
     "capacityTitle": "Capacity and utilisation now",
-    "capacityHint": "Active accounts, by the unit of their tightest window.",
+    "capacityHint": "Accounts the router can use now, by the unit of their tightest window.",
     "noCapacityAnswer": "The capacity engine gave no answer",
     "noCapacity": "No active account has a quota window.",
     "accountsCount": "{count} accounts",

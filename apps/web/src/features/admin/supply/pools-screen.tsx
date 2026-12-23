@@ -10,7 +10,7 @@ import {
   type SupplyPoolDto,
   type SupplyPoolMemberDto,
 } from '@muxai/contracts';
-import { buttonVariants, Card, CardBody, CardHeader, formatInteger } from '@muxai/ui';
+import { buttonVariants, Card, CardBody, CardHeader, formatInteger, formatList } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
@@ -178,7 +178,7 @@ function Pool({ id }: { id: string }) {
   const workspaces = useWorkspaces();
   const suppliers = useSuppliers();
   const named = <T extends { id: string }>(rows: T[] | undefined, ids: string[], name: (row: T) => string) =>
-    <bdi>{ids.map((x) => { const row = rows?.find((r) => r.id === x); return row ? name(row) : x; }).join(', ')}</bdi>;
+    <bdi>{formatList(ids.map((x) => { const row = rows?.find((r) => r.id === x); return row ? name(row) : x; }), locale)}</bdi>;
   return (
     <QueryState query={query}>
       {(p) => (

@@ -496,7 +496,17 @@
     "noUsage": "موردی نیست",
     "charged": "دریافت‌شده",
     "writtenOff": "سوخت‌شده",
-    "collect": "مبلغ دریافت‌نشده از کیف پول برداشته شود"
+    "collect": "مبلغ دریافت‌نشده از کیف پول برداشته شود",
+    "reasonCodes": {
+      "USAGE_UNKNOWN": "مصرف نامعلوم",
+      "USAGE_ESTIMATED": "مصرف برآوردی",
+      "PROVIDER_OUTCOME_UNKNOWN": "نتیجه نزد ارائه‌دهنده نامعلوم",
+      "SUPPLIER_COST_UNKNOWN": "هزینه تأمین نامعلوم",
+      "SUPPLIER_COST_ESTIMATED": "هزینه تأمین برآوردی",
+      "UNPRICED_DIMENSION": "مصرف بدون قیمت",
+      "WRITTEN_OFF": "بخشی از مبلغ بخشوده شد",
+      "SETTLED_AFTER_RELEASE": "تسویه پس از آزاد شدن بلوکه"
+    }
   },
   "health": {
     "title": "سلامت سامانه",

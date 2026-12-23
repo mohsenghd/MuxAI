@@ -43,7 +43,7 @@ export function QuotaTable({
           cell: (w) => (
             <span>
               {[label(w.unit), t(`kinds.${w.windowKind}`), size(w)].filter(Boolean).join(' · ')}
-              {w.label && <bdi className="block text-xs text-fg-muted">{w.label}</bdi>}
+              {w.label && <bdi className="block text-xs text-fg-muted whitespace-normal! [overflow-wrap:anywhere]">{w.label}</bdi>}
               <span className="block text-xs text-fg-muted">
                 {t('reset')}: {w.nextResetAt ? formatDateTime(w.nextResetAt, locale) : <Unknown />}
               </span>

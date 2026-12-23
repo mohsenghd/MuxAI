@@ -496,7 +496,17 @@
     "noUsage": "Nothing to reconcile",
     "charged": "Charged",
     "writtenOff": "Written off",
-    "collect": "Collect uncharged usage from the wallet"
+    "collect": "Collect uncharged usage from the wallet",
+    "reasonCodes": {
+      "USAGE_UNKNOWN": "Usage unknown",
+      "USAGE_ESTIMATED": "Usage estimated",
+      "PROVIDER_OUTCOME_UNKNOWN": "Outcome at the provider unknown",
+      "SUPPLIER_COST_UNKNOWN": "Supply cost unknown",
+      "SUPPLIER_COST_ESTIMATED": "Supply cost estimated",
+      "UNPRICED_DIMENSION": "Usage with no price",
+      "WRITTEN_OFF": "Part of the charge was written off",
+      "SETTLED_AFTER_RELEASE": "Settled after the hold was released"
+    }
   },
   "health": {
     "title": "System health",

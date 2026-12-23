@@ -11,7 +11,7 @@ import { apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { BASE, useAdminModels, useValueLabel } from '../supply/shared.tsx';
 import { KEY, useAccountEconomics } from './data.ts';
-import { Amount, CapacityDifferences, EstimateBox, Percent, ProfitBasis, SourceMark, Stat, Stats, Unknown } from './marks.tsx';
+import { Amount, CapacityDifferences, EstimateBox, NotYetRecognized, Percent, ProfitBasis, SourceMark, Stat, Stats, Unknown } from './marks.tsx';
 
 type Prices = z.infer<typeof priceListDtoSchema>;
 const PRICE_KEYS = ['input', 'cachedInput', 'cacheWrite', 'output', 'perImage', 'perAudioSecond'] as const;
@@ -86,7 +86,10 @@ export function AccountFigures({ data }: { data: SupplyAccountEconomicsDto }) {
       <Stats>
         <Stat label={t('purchaseCost')}>{cost(a.purchaseCost)}</Stat>
         <Stat label={t('landedCost')}>{cost(a.landedCost)}</Stat>
-        <Stat label={t('recognized')}><Amount value={a.recognizedExpense} /></Stat>
+        <Stat label={t('recognized')}>
+          <Amount value={a.recognizedExpense} />
+          <NotYetRecognized recognized={a.recognizedExpense} paid={a.landedCost} />
+        </Stat>
         <Stat label={t('incremental')}><Amount value={a.incrementalExpense} /></Stat>
         <Stat label={t('revenue')}><Amount value={a.attributedNetRevenue} /></Stat>
         <Stat label={t('grossProfit')}>
