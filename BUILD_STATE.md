@@ -71,13 +71,13 @@ skipped by design, 0 failed. Identical to the Phase 1 final counts. This is the 
 
 | Name | Agent ID | Current task | Status |
 |------|----------|--------------|--------|
-| ORION (opus) | a6db7d4c2fb2ca010 | probe done | idle |
-| VEGA (opus) | a209f425a8db23d06 | probe done | idle |
-| LUNA (sonnet) | a6c0fe1a4548b597c | probe done | idle |
-| NOVA (opus) | — | not started | |
-| TERRA (opus) | — | not started | |
-| SOL (sonnet) | — | not started | |
-| ATLAS (sonnet) | — | not started | |
+| ORION (opus) | a6db7d4c2fb2ca010 | Wave 1: inventory, vault, pools, directory port, migration | running since 09:03Z |
+| VEGA (opus) | a209f425a8db23d06 | Wave 1: quota engine, reservations, sweeper, Tests 4–7 | running since 09:03Z |
+| NOVA (opus) | a0ae42d4aa5358183 | Wave 1: sources, agreement gate, strategies, synthetic adapter, orchestrator | running since 09:05Z |
+| TERRA (opus) | a834325522ca6c3fc | Wave 1: procurement book, recognition, cost rates, settlement cost basis | running since 09:05Z |
+| ATLAS (sonnet) | a237a86d734fe6009 | Wave 1: synthetic supplier server, start.ps1 wiring, seed (after services exist) | running since 09:05Z |
+| LUNA (sonnet) | a6c0fe1a4548b597c | probe done; starts when inventory DTOs exist | idle |
+| SOL (sonnet) | — | not started (Wave 2) | |
 
 ## Phase 2 contract decisions (ASTRA; these settle open points in S02–S06)
 
