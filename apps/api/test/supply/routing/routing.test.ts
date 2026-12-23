@@ -402,9 +402,12 @@ describe('failures of the supplier', () => {
     expect(res.payload).toContain('"error"');
     expect(s.capacity.asked).toHaveLength(1);
     expect(s.capacity.settles).toMatchObject([
-      { reachedProvider: true, definitiveError: false, usage: null },
+      { reachedProvider: true, definitiveError: false, usage: { source: 'estimated' } },
     ]);
-    expect(s.h.billing.settled).toMatchObject([{ outcome: 'partial' }]);
+    // The limit counts what the customer pays for.
+    const [settled] = s.h.billing.settled;
+    expect(settled).toMatchObject({ outcome: 'partial', attempts: [{ usage: settled?.usage }] });
+    expect(s.capacity.settles[0]?.usage).toEqual(settled?.usage);
   });
 
   it('settles when the customer leaves in the middle', async () => {

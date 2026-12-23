@@ -84,7 +84,8 @@ export class HealthProbeService {
         detail: result.detail ?? 'the connection check failed',
       });
       const from = ['ACTIVE', 'LIMITED', 'EXPIRING'] as const;
-      degraded ||= await this.move(account.id, 'DEGRADED', from, 'health_check_failed');
+      // Also when it was degraded before: an operator's ACTIVE does not end an outage.
+      degraded = (await this.move(account.id, 'DEGRADED', from, 'health_check_failed')) || degraded;
     }
     const data = {
       checkedAt: now,

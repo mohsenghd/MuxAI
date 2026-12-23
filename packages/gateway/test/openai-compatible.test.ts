@@ -262,9 +262,16 @@ describe('transport', () => {
   });
 
   it('knows when nothing was sent: refused connection, missing key, forbidden destination', async () => {
-    const closed = await startMockUpstream();
-    await closed.close();
-    const refused = errorOf(await drain(adapter.chat(request(), ctx({ baseUrl: closed.baseUrl }))));
+    // Nobody listens on this loopback address. The port is one that our own server keeps on
+    // 127.0.0.1, so no server of another test file can be given it meanwhile.
+    const nowhere = createOpenAiCompatibleAdapter({
+      mode: 'demo',
+      lookup: async () => ['127.0.0.2'],
+    });
+    const baseUrl = upstream.baseUrl.replace('127.0.0.1', 'localhost');
+    const refused = errorOf(
+      await drain(nowhere.chat(request(), ctx({ baseUrl, timeoutMs: 10_000 }))),
+    );
     expect(refused).toMatchObject({ reachedProvider: false, failover: true });
 
     const missing = errorOf(await drain(adapter.chat(request(), ctx({ credentials: {} }))));

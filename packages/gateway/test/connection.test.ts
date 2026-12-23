@@ -5,6 +5,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+import { Agent, fetch as undiciFetch } from 'undici';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { UpstreamContext } from '@muxai/contracts';
 import { checkedLookup } from '../src/adapters/connection.ts';
@@ -242,4 +243,34 @@ describe('the lookup of a socket', () => {
   it('keeps the synthetic supplier out of live mode', () => {
     expect(() => createSyntheticSubscriptionAdapter({ mode: 'live' })).toThrow('demo mode only');
   });
+});
+
+it("tells the client's own limit for silence from a supplier that hangs up", async () => {
+  const server = createHttpServer((req, res) => {
+    res.write('data: {}\n\n');
+    if (req.url === '/cut') setTimeout(() => res.destroy(), 20);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const dispatcher = new Agent({ bodyTimeout: 50 });
+  const failureOf = async (path: string) => {
+    const response = await undiciFetch(`http://127.0.0.1:${port}${path}`, { dispatcher });
+    const error = await response.text().catch((cause: unknown) => cause);
+    const send = () => Promise.reject(new Error('not used'));
+    return classify(error, { deadline: new AbortController().signal, secrets: [], send });
+  };
+  try {
+    expect(await failureOf('/silent')).toMatchObject({
+      detail: 'network error: UND_ERR_BODY_TIMEOUT',
+      stoppedByUs: true,
+    });
+    expect(await failureOf('/cut')).toMatchObject({
+      detail: 'network error: UND_ERR_SOCKET',
+      stoppedByUs: false,
+    });
+  } finally {
+    await dispatcher.destroy();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

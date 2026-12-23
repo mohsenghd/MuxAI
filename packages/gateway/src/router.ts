@@ -601,10 +601,12 @@ async function* run(
               : null;
           if (failureClass) attempt.failureClass = failureClass;
           const definitiveError = !contentStarted && isDefinitive(failure);
-          // What the customer received is counted once: capacity, billing and the stored attempt
-          // take the same figure. Without an answer or a refusal, the use stays unknown.
-          if (finish !== null || (contentStarted && !failureClass))
-            attempt.usage ??= supply.countedUsage();
+          // What was delivered is what was produced only if the supplier ended the answer. When we
+          // stopped listening it may have gone on, and the engine books the whole hold.
+          const endedBySupplier =
+            finish !== null ||
+            (contentStarted && failure !== null && !signal?.aborted && !failure.stoppedByUs);
+          if (endedBySupplier) attempt.usage ??= supply.countedUsage();
           await settleCapacity(route, supply, {
             reservationId,
             reachedProvider: attempt.reachedProvider,
@@ -616,6 +618,8 @@ async function* run(
               ? { quotaSignal: failure.quotaSignal }
               : {}),
           });
+          // A customer who left still pays for what it received.
+          if (contentStarted && !failureClass) attempt.usage ??= supply.countedUsage();
           if (definitiveError && attempt.reachedProvider)
             attempt.usage ??= refusedUsage(supply.estimate);
           if (failureClass) {

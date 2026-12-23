@@ -28,6 +28,11 @@ export interface UpstreamErrorOptions {
   knownUsage?: NormalizedUsage;
   /** Status of the supplier's own error answer; absent when the supplier did not answer. */
   answeredStatus?: number;
+  /**
+   * The gateway gave up on the answer although the supplier had not ended it: what the supplier
+   * went on to produce is unknown.
+   */
+  stoppedByUs?: boolean;
   /** What the supplier said, when its protocol says so precisely. Set by supply adapters. */
   failureClass?: SupplyFailureClass;
   quotaSignal?: QuotaSignal;
@@ -46,6 +51,7 @@ export class UpstreamError extends GatewayError {
   readonly affectsHealth: boolean;
   readonly knownUsage: NormalizedUsage | null;
   readonly answeredStatus: number | null;
+  readonly stoppedByUs: boolean;
   readonly failureClass: SupplyFailureClass | null;
   readonly quotaSignal: QuotaSignal | null;
 
@@ -62,6 +68,7 @@ export class UpstreamError extends GatewayError {
     this.affectsHealth = options.affectsHealth ?? this.failover;
     this.knownUsage = options.knownUsage ?? null;
     this.answeredStatus = options.answeredStatus ?? null;
+    this.stoppedByUs = options.stoppedByUs ?? ['timeout', 'aborted'].includes(this.attemptResult);
     this.failureClass = options.failureClass ?? null;
     this.quotaSignal = options.quotaSignal ?? null;
     if (options.cause !== undefined) this.cause = options.cause;

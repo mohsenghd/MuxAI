@@ -86,6 +86,7 @@ function readError(response: Response, error: UpstreamError): UpstreamError {
     reachedProvider: error.reachedProvider,
     failover: error.failover,
     affectsHealth: error.affectsHealth,
+    stoppedByUs: error.stoppedByUs,
     failureClass: FAILURES.get(code) ?? fallback,
     answeredStatus: response.status,
     ...(error.detail === undefined ? {} : { detail: error.detail }),

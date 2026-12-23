@@ -46,6 +46,7 @@ export function withoutSecrets(error: UpstreamError, secrets: readonly string[])
     reachedProvider: error.reachedProvider,
     failover: error.failover,
     affectsHealth: error.affectsHealth,
+    stoppedByUs: error.stoppedByUs,
     ...(detail === undefined ? {} : { detail }),
     ...(error.details.retryAfterSeconds === undefined
       ? {}

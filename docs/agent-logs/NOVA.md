@@ -284,3 +284,14 @@ Known limitations: no reasoning capability in the model record; the usage list d
 - Preview of a pool draft without a model takes the first model the pool serves, else 409 `POOL_SERVES_NO_MODEL`.
 - Tests: gateway 409; API `test/gateway` 159, `test/supply/routing` 138, `test/limits` 22 passed. The whole api suite has not been
   run by NOVA: the slot was requested, not yet given.
+
+## NOVA report — D11: broken-off streams at the capacity engine (contract 0.2.7)
+
+- `router.ts`: an answer the supplier ended after content is settled with the counted estimate. When the customer left or our
+  timeout ended it, `usage: null` goes to `settle` and the engine books the whole hold. The charge is unchanged.
+  The stored attempt now also has the count when a non-streaming answer broke off (was null; the customer still pays nothing). Usage reported by the supplier wins. An answer we stop reading
+  because it is malformed is settled with `null` too (`UpstreamError.stoppedByUs`, set by `malformed()`).
+- Health probe: the next failing check undoes an operator's ACTIVE during an outage.
+- Tests: gateway 412; API `test/gateway` 159, `test/supply/routing` 139, `test/limits` 22, defects 2, one-figure 2, settlement 32 passed.
+- Phase 1 test "knows when nothing was sent" no longer depends on a freed port: it calls 127.0.0.2 on a port the test itself holds on
+  127.0.0.1. The body-timeout line of `classify` has a test (`connection.test.ts`). Gateway unit tests: 413, five runs in a row.

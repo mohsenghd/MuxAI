@@ -41,7 +41,7 @@ export async function* eventStreamMessages(
     chunks = [buffer];
     size = buffer.length;
   }
-  if (size > 0) throw malformed('event stream ended inside a message');
+  if (size > 0) throw malformed('event stream ended inside a message', false);
 }
 
 function decode(message: Buffer): EventStreamMessage {

@@ -15,6 +15,8 @@ import {
   routeStateKey,
   UpstreamError,
 } from '../../src/index.ts';
+import { eventStreamMessages } from '../../src/adapters/aws-event-stream.ts';
+import { malformed } from '../../src/adapters/http.ts';
 import type { RouteCandidate, SupplyExecution, UpstreamErrorOptions } from '../../src/index.ts';
 import { drain, request, route, textOf } from '../helpers.ts';
 import { source } from './fixtures.ts';
@@ -296,10 +298,70 @@ describe('attempts on capacity sources', () => {
         throw new Error('socket closed');
       },
     ]);
-    const { events } = await bench.run([source('a'), source('b')]);
+    const { events, attempts } = await bench.run([source('a'), source('b')]);
     expect(errorOf(events)).toBe('upstream_error');
     expect(bench.accounts()).toEqual(['a']);
+    expect(attempts).toMatchObject([{ result: 'error', usage: counted }]);
+    // The supplier ended it: what was delivered is what was produced.
+    expect(bench.settles).toMatchObject([{ definitiveError: false, usage: counted }]);
+  });
+
+  it('claims no count when its own timeout ends an answer that has begun', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [
+      async function* (signal) {
+        yield { type: 'text_delta', text: 'Hal' };
+        await new Promise((resolve) => signal?.addEventListener('abort', resolve));
+      },
+    ]);
+    const { attempts } = await bench.run([source('a', {}, { idleTimeoutMs: 30 })]);
+    expect(attempts).toMatchObject([{ result: 'timeout' }]);
     expect(bench.settles).toMatchObject([{ definitiveError: false, usage: null }]);
+  });
+
+  it('claims no count when it stops reading a malformed answer', async () => {
+    const cut = async (error: UpstreamError) => {
+      const bench = new Bench();
+      bench.credentials = async (id) => ({ apiKey: `key-${id}`, token: 'token-0123456789' });
+      bench.scripts.set('a', [
+        async function* () {
+          yield { type: 'text_delta', text: 'Hal' };
+          throw error;
+        },
+      ]);
+      const { events, attempts } = await bench.run([source('a'), source('b')]);
+      expect(errorOf(events)).toBe('upstream_error');
+      expect(bench.accounts()).toEqual(['a']);
+      return { attempts, usage: bench.settles[0]?.usage };
+    };
+    // Also when the error is written anew because it repeats the key.
+    for (const detail of ['chunk is not an object', 'bad chunk token-0123456789']) {
+      const { attempts, usage: settled } = await cut(malformed(detail));
+      expect(settled).toBeNull();
+      expect(attempts).toMatchObject([{ result: 'error', failureClass: 'TEMPORARY_UPSTREAM' }]);
+    }
+    // The supplier closed the connection in the middle of a message.
+    const half = async function* () {
+      yield new Uint8Array(5);
+    };
+    const error = await eventStreamMessages(half())
+      .next()
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ stoppedByUs: false });
+    expect((await cut(error as UpstreamError)).usage).toEqual(counted);
+  });
+
+  it('takes the figure of the supplier also for an answer that it broke off', async () => {
+    const bench = new Bench();
+    bench.scripts.set('a', [
+      async function* () {
+        yield { type: 'text_delta', text: 'Hal' };
+        yield { type: 'usage', usage };
+        throw new Error('socket closed');
+      },
+    ]);
+    await bench.run([source('a')]);
+    expect(bench.settles).toMatchObject([{ usage }]);
   });
 
   it('settles when the caller aborts and when the consumer walks away', async () => {
@@ -311,17 +373,21 @@ describe('attempts on capacity sources', () => {
     aborted.scripts.set('a', [slow]);
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 20);
-    await aborted.run([source('a')], controller.signal);
-    expect(aborted.settles).toMatchObject([{ reachedProvider: true, usage: counted }]);
+    const { attempts } = await aborted.run([source('a')], controller.signal);
+    // The supplier may have gone on; the customer pays for what it received.
+    expect(aborted.settles).toMatchObject([{ reachedProvider: true, usage: null }]);
+    expect(attempts).toMatchObject([{ usage: counted }]);
     expect(aborted.failures).toEqual([]);
 
     const abandoned = new Bench();
     abandoned.scripts.set('a', [slow]);
-    for await (const event of abandoned.start([source('a')]).events) {
+    const left = abandoned.start([source('a')]);
+    for await (const event of left.events) {
       if (event.type === 'text_delta') break;
     }
     abandoned.expectBalanced();
-    expect(abandoned.settles).toMatchObject([{ usage: counted }]);
+    expect(abandoned.settles).toMatchObject([{ usage: null }]);
+    expect(left.attempts).toMatchObject([{ usage: counted }]);
   });
 
   it('gives capacity back when the caller leaves between reservation and dispatch', async () => {

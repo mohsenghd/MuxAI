@@ -107,9 +107,11 @@ async function endpoint(
   }
 }
 
-export function malformed(detail: string): UpstreamError {
+/** The rest of the answer is not read, unless the supplier had already closed the stream. */
+export function malformed(detail: string, stoppedByUs = true): UpstreamError {
   return new UpstreamError('upstream_error', 'The model provider returned an invalid response.', {
     detail,
+    stoppedByUs,
   });
 }
 
@@ -159,6 +161,8 @@ export function classify(error: unknown, { deadline, secrets }: UpstreamCall): U
   return new UpstreamError('upstream_error', 'The model provider could not be reached.', {
     reachedProvider: !NOT_REACHED.has(code),
     detail: `network error: ${code}`,
+    // Our client's own limit for silence during an answer.
+    stoppedByUs: code === 'UND_ERR_BODY_TIMEOUT',
   });
 }
 

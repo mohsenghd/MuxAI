@@ -542,6 +542,25 @@ describe('health', () => {
     expect(s.directory.views[1]!.accountState).toBe('DEGRADED');
   });
 
+  it('degrades an account again that an operator activated during the outage', async () => {
+    await s.members({ a: {} });
+    const connection = s.h.app.get<SupplyConnectionPort>(SUPPLY_CONNECTION_PORT);
+    const outage = vi
+      .spyOn(connection, 'validate')
+      .mockResolvedValue({ ok: false, failureClass: 'NETWORK_TIMEOUT' });
+    const state = () => s.directory.views[0]!.accountState;
+    for (let i = 0; i < 3; i += 1) await probe();
+    expect(state()).toBe('DEGRADED');
+    s.directory.views[0]!.accountState = 'ACTIVE';
+    await probe();
+    expect(state()).toBe('DEGRADED');
+    await probe();
+    expect(s.directory.transitions.map(({ to }) => to)).toEqual(['DEGRADED', 'DEGRADED']);
+    outage.mockRestore();
+    await probe();
+    expect(state()).toBe('ACTIVE');
+  });
+
   it('acts on a refused key like a request does, and never lifts the hold afterwards', async () => {
     await s.members({ a: {} });
     await s.control.faults({ authFailure: true });
