@@ -1,4 +1,5 @@
 // Shared helpers of the supply inventory.
+import { setTimeout } from 'node:timers/promises';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   AppError,
@@ -17,10 +18,13 @@ import {
   type RowResult,
 } from '@muxai/contracts';
 import { Prisma } from '@muxai/database';
+import { asDatabaseConflict } from '../../../common/database-conflict.ts';
 import { describeError } from '../../../common/logging/redact.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 
 export type Tx = Prisma.TransactionClient;
+
+const FOLLOW_UP_ATTEMPTS = 5;
 
 export interface Work {
   tx: Tx;
@@ -78,10 +82,36 @@ export class InventoryWork {
     } catch (error) {
       if (isUniqueViolation(error))
         throw AppError.conflict('NAME_TAKEN', 'This name is already in use.');
-      throw error;
+      const conflict = asDatabaseConflict(error);
+      if (!conflict) throw error;
+      logger.warn(describeError(error));
+      throw conflict;
     }
     for (const event of pending) this.events.publish(event);
     return result;
+  }
+
+  /**
+   * What belongs to a request whose main change is committed already. The answer of the request must
+   * say what was stored, so this never fails it: a conflict is repeated, and what still cannot be
+   * written is an error in the log.
+   */
+  async runAfter(
+    principal: Principal,
+    what: string,
+    change: (work: Work) => Promise<void>,
+  ): Promise<void> {
+    for (let attempt = 1; ; attempt += 1)
+      try {
+        return await this.run(principal, change);
+      } catch (error) {
+        const conflict = error instanceof AppError && error.code === 'CONCURRENT_CHANGE';
+        if (!conflict || attempt === FOLLOW_UP_ATTEMPTS) {
+          logger.error(`${what} was not recorded: ${describeError(error)}`);
+          return;
+        }
+        await setTimeout(attempt * 50);
+      }
   }
 
   async assertWorkspaces(

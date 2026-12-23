@@ -9,7 +9,7 @@ import {
   type SupplyExpenseKind,
 } from '@muxai/contracts';
 import { normalizeExchangeRate, normalizeOriginalAmount, toNanoUsd } from '@muxai/billing';
-import type { Prisma, SupplyExpense } from '@muxai/database';
+import { Prisma, type SupplyExpense } from '@muxai/database';
 import type { Reader, Tx } from './database.ts';
 
 const BASE_CURRENCY = 'USD';
@@ -118,6 +118,41 @@ export async function lockAccounts(tx: Tx, accountIds: readonly (string | null)[
   }
 }
 
+/** How long an operator's entry waits for a month that is being closed. */
+const ENTRY_WAIT_MS = 5_000;
+
+/**
+ * The same lock for a new entry. Closing a heavy month can hold it for minutes, which is no time to
+ * keep an operator waiting and the caller's transaction open: nothing is recorded, try again.
+ */
+export async function lockForEntry(tx: Tx, accountIds: readonly (string | null)[]): Promise<void> {
+  const limit = (value: string) =>
+    tx.$queryRaw<{ before: string }[]>`
+      SELECT before, set_config('lock_timeout', ${value}, true)
+      FROM (SELECT current_setting('lock_timeout') AS before OFFSET 0) AS setting`;
+  const [setting] = await limit(`${String(ENTRY_WAIT_MS)}ms`);
+  try {
+    await lockAccounts(tx, accountIds);
+  } catch (error) {
+    if (!isLockTimeout(error)) throw error;
+    throw AppError.conflict(
+      'SUPPLY_EXPENSES_BUSY',
+      'The book of this account is busy, usually because a month is being closed. Nothing was recorded; try again in a few minutes',
+      { retryAfterSeconds: 60 },
+    );
+  }
+  await limit(setting?.before ?? '0');
+}
+
+/** PostgreSQL `lock_not_available`, as the driver adapter passes it on. */
+function isLockTimeout(error: unknown): boolean {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  const { driverAdapterError } = (error.meta ?? {}) as {
+    driverAdapterError?: { cause?: { originalCode?: string } };
+  };
+  return driverAdapterError?.cause?.originalCode === '55P03';
+}
+
 /** A term as recorded with its purchase. */
 export interface RecordedTerm {
   termId: string;
@@ -140,7 +175,7 @@ export class ExpenseBook {
     tx: Tx,
     entries: readonly NewExpense[],
   ): Promise<{ rows: SupplyExpense[]; created: number }> {
-    await lockAccounts(
+    await lockForEntry(
       tx,
       entries.map((entry) => entry.accountId),
     );
@@ -172,7 +207,7 @@ export class ExpenseBook {
     original: SupplyExpense,
     by: { userId: string; reason: string },
   ): Promise<SupplyExpense | null> {
-    await lockAccounts(tx, [original.accountId]);
+    await lockForEntry(tx, [original.accountId]);
     const { originalAmount } = original;
     const idempotencyKey = `reversal:${original.id}`;
     const { count } = await tx.supplyExpense.createMany({

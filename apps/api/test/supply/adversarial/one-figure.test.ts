@@ -1,6 +1,8 @@
 // One request, one figure: however an attempt ended, the capacity engine, the gateway, billing and
 // economics say the same about what it used, and an estimate is called an estimate everywhere.
 import '../../gateway/harness.ts'; // Points DATABASE_URL at the private test database.
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import type { IncomingMessage } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { NormalizedUsage, SupplyAccountEconomicsDto, SupplyUsageDto } from '@muxai/contracts';
 import { ReservationsService } from '../../../src/domains/billing/charging/reservations.service.ts';
@@ -8,26 +10,67 @@ import { InterruptedRequestsJob } from '../../../src/domains/gateway/jobs/interr
 import { RequestLogService } from '../../../src/domains/gateway/request-log.service.ts';
 import { chatBody, World, type Customer } from './world.ts';
 
+/** Chat requests that have reached the supplier, as its own HTTP server announces them. */
+let arrived = 0;
+const REQUEST_START = 'http.server.request.start';
+const count = (message: unknown) => {
+  const { request } = message as { request: IncomingMessage };
+  const here = request.headers.host === new URL(w.supplier.url).host;
+  if (here && request.url === '/v1/chat/completions') arrived += 1;
+};
+
 let API = '';
 let w: World;
 beforeAll(async () => {
   w = await World.start();
+  subscribe(REQUEST_START, count);
   await w.t.app.listen(0, '127.0.0.1');
   API = await w.t.app.getUrl();
 });
 afterAll(async () => {
+  unsubscribe(REQUEST_START, count);
   await w.stop();
 });
 
-const send = (customer: Customer, extra: object, signal?: AbortSignal): Promise<string> =>
+const open = (customer: Customer, extra: object, signal?: AbortSignal): Promise<Response> =>
   fetch(`${API}/v1/chat/completions`, {
     method: 'POST',
     headers: { authorization: `Bearer ${customer.apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify(chatBody(extra)),
     ...(signal ? { signal } : {}),
-  })
-    .then((res) => res.text())
-    .catch(() => 'gone');
+  });
+const send = async (customer: Customer, extra: object) => (await open(customer, extra)).text();
+
+const PATIENT = { timeout: 60_000, interval: 10 };
+/** An answer of this many tokens takes minutes at the speed below: nobody hangs up too late. */
+const ENDLESS = 2_000;
+/** What the caller has seen, or the supplier has done, when the caller hangs up. */
+type Moment = 'arrived' | 'accepted' | { deltas: number };
+
+async function hangUp(customer: Customer, accounts: string[], stream: boolean, moment: Moment) {
+  await w.control.faults(
+    moment === 'arrived'
+      ? { latencyMs: { min: 600_000, max: 600_000 } }
+      : { chunkDelayMs: moment === 'accepted' ? 600_000 : 100 },
+  );
+  const before = { arrived, accepted: await w.accepted(accounts) };
+  const caller = new AbortController();
+  const answer = open(customer, { stream, max_tokens: ENDLESS }, caller.signal);
+  // It ends with the hang-up, now or below.
+  answer.catch(() => {});
+  if (moment === 'arrived') await expect.poll(() => arrived, PATIENT).toBe(before.arrived + 1);
+  else if (moment === 'accepted')
+    await expect.poll(() => w.accepted(accounts), PATIENT).toBe(before.accepted + 1);
+  else {
+    let text = '';
+    for await (const part of (await answer).body!.pipeThrough(new TextDecoderStream())) {
+      text += part;
+      if ((text.match(/"content":"[^"]/g) ?? []).length >= moment.deltas) break;
+    }
+  }
+  caller.abort();
+  await w.advance(120_000);
+}
 
 /** What one place says about one attempt. `null`: it says that it does not know. */
 type Figure = { tokens: number; estimated: boolean } | null;
@@ -46,12 +89,15 @@ it('in a mixed run every place has the same figure for every attempt', async () 
   const customer = await w.customer();
   const { workspaceId } = customer;
   // The silent account never states usage. Both serve in turn, so failures move between them.
-  const one = await w.supply(customer, 1, { quota: [{ allowance: '1000' }] });
+  const one = await w.supply(customer, 1, {
+    quota: [{ allowance: '1000' }],
+    supplier: { responseTokens: ENDLESS },
+  });
   const silent = await w.account({
     agreementId: one.agreementId,
     poolId: one.poolId,
     quota: [{ allowance: '1000' }],
-    supplier: { estimatedOnly: true },
+    supplier: { estimatedOnly: true, responseTokens: ENDLESS },
   });
   await w.strategy(one.poolId, 'ROUND_ROBIN');
   const accounts = [...one.accounts, silent];
@@ -61,6 +107,7 @@ it('in a mixed run every place has the same figure for every attempt', async () 
     await w.advance(120_000);
   };
 
+  const reached = arrived;
   await both({});
   await both({ stream: true });
   await both({ stream: true, stream_options: { include_usage: true } });
@@ -81,19 +128,24 @@ it('in a mixed run every place has the same figure for every attempt', async () 
     await send(customer, { stream: true });
     await w.advance(120_000);
   }
-  await w.control.faults({ chunkDelayMs: 20 });
-  for (const ms of [30, 120, 250, 400]) {
-    await send(customer, { stream: true }, AbortSignal.timeout(ms));
-    await send(customer, {}, AbortSignal.timeout(ms));
-    await w.advance(120_000);
-  }
+  const finished = arrived - reached;
+  // Everybody who could hang up at a moment of the clock did so at one of these; twice, so that it
+  // meets both accounts.
+  const moments: [stream: boolean, moment: Moment][] = [
+    [true, 'arrived'],
+    [false, 'arrived'],
+    [true, 'accepted'],
+    [false, 'accepted'],
+    [true, { deltas: 1 }],
+    [true, { deltas: 10 }],
+  ];
+  for (const [stream, moment] of moments)
+    for (let i = 0; i < 2; i += 1) await hangUp(customer, accounts, stream, moment);
   await w.control.faults({});
-  const open = async () =>
+  const unfinished = async () =>
     (await w.reservations(accounts)).filter((r) => r.state === 'HELD').length +
     (await db.gatewayRequest.count({ where: { workspaceId, completedAt: null } }));
-  for (let i = 0; i < 400 && (await open()) > 0; i += 1)
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(await open()).toBe(0);
+  await expect.poll(unfinished, PATIENT).toBe(0);
 
   const wrong: unknown[] = [];
   const seen = new Set<string>();
@@ -105,7 +157,24 @@ it('in a mixed run every place has the same figure for every attempt', async () 
     include: { request: true },
     orderBy: { startedAt: 'asc' },
   });
-  expect(attempts.length).toBeGreaterThan(35);
+  // Stronger than the "more than 35" it replaces, which could hide lost attempts: the supplier's own
+  // count of what reached it, and each attempt is judged below. A hang-up is one contact, never
+  // repeated on the other account, and ends as `aborted`.
+  const gone = attempts.filter(({ result }) => result === 'aborted');
+  expect({
+    attempts: attempts.length,
+    gone: gone.length,
+    goneAt: new Set(gone.map((attempt) => attempt.supplyAccountId)),
+    arrived: arrived - reached,
+  }).toEqual({
+    attempts: finished + 2 * moments.length,
+    gone: 2 * moments.length,
+    goneAt: new Set(accounts),
+    arrived: finished + 2 * moments.length,
+  });
+  // The twelve calls without a fault, and the four that moved on after a refusal.
+  const ended = (what: string) => attempts.filter(({ result }) => result === what).length;
+  expect([ended('success'), ended('rate_limited')]).toEqual([16, 2]);
   for (const attempt of attempts) {
     const { requestId, sequence, result, supplyAccountId } = attempt;
     const record = await db.usageRecord.findUnique({
@@ -235,7 +304,7 @@ describe('an answer that broke off after some content', () => {
     caller.abort();
     const event = async () =>
       w.t.db.supplyUsageEvent.findFirst({ where: { accountId: { in: accounts }, kind: 'USAGE' } });
-    await expect.poll(event, { timeout: 5_000 }).not.toBeNull();
+    await expect.poll(event, PATIENT).not.toBeNull();
     await w.control.faults({});
     return (await event())!;
   }

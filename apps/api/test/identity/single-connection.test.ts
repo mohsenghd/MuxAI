@@ -85,6 +85,19 @@ describe('identity on a single database connection', () => {
     await t.app.close();
   });
   const post = async <T>(url: string, body: object) => dataOf<T>(await publicPost(t, url, body), url);
+  /** In a browser that is signed in already: the session before ends in the same transaction. */
+  const signIn = async ({ email, password }: Actor, code: { code?: string }, before: SessionClient) => {
+    const res = await t.app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: { origin: t.env.WEB_ORIGIN },
+      cookies: { [SESSION_COOKIE]: before.token },
+      payload: { email, password, ...code },
+    });
+    const me = dataOf<MeResponse>(res, 'login');
+    expect((await before.request('GET', '/api/me')).statusCode).toBe(401);
+    return new SessionClient(t, res.cookies.find((c) => c.name === SESSION_COOKIE)?.value ?? '', me);
+  };
   const setup = async () => {
     const owner = await createUser(t);
     const id = await createWorkspaceWith(t, owner);
@@ -113,6 +126,7 @@ describe('identity on a single database connection', () => {
     await ok(admin, 'POST', `/api/me/sessions/${sessions.find((s) => !s.current)?.id}/revoke`);
     expect((await elsewhere.request('GET', '/api/me')).statusCode).toBe(401);
     await login(t, owner);
+    await signIn(owner, {}, await login(t, owner));
     await ok(admin, 'POST', '/api/me/sessions/revoke-others');
     await ok(admin, 'POST', '/api/me/password', { currentPassword: owner.password, newPassword: 'another-password-1' });
     await post('/api/auth/password-reset/request', { email: owner.email });
@@ -139,7 +153,8 @@ describe('identity on a single database connection', () => {
     const me = dataOf<MeResponse>(res, 'login with a code');
     session = new SessionClient(t, res.cookies.find((c) => c.name === SESSION_COOKIE)?.value ?? '', me);
     await ok(session, 'POST', `${base}/verify`, { code: code() });
-    await ok<RecoveryCodesDto>(session, 'POST', `${base}/recovery-codes`, { code: code() });
+    const { recoveryCodes } = await ok<RecoveryCodesDto>(session, 'POST', `${base}/recovery-codes`, { code: code() });
+    session = await signIn(actor, { code: recoveryCodes[0]! }, session);
     await ok(session, 'POST', `${base}/disable`, { password: actor.password, code: code() });
     begun = await enrol();
     await ok(session, 'POST', `${base}/confirm`, { code: code() });

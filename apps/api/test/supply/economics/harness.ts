@@ -21,6 +21,7 @@ import {
   type UnitPrices,
 } from '@muxai/contracts';
 import { SupplyEconomicsModule } from '../../../src/domains/supply/economics/economics.module.ts';
+import { ServiceFactsLookup } from '../../../src/domains/supply/economics/service-facts.ts';
 import { ProcurementReconciliationService } from '../../../src/domains/supply/economics/procurement-reconciliation.service.ts';
 import {
   attempt,
@@ -84,6 +85,12 @@ export async function startSupplyHarness(): Promise<SupplyHarness> {
       { provide: SUPPLY_RELIABILITY_PORT, useValue: measured },
     ],
   });
+  // The inventory is a fake, so its accounts are in no table. Real ones: service-facts.test.ts.
+  const reachable = { activePool: true, degradedAllowed: true, connected: true, rated: true };
+  const lookup: Pick<ServiceFactsLookup, 'of'> = {
+    of: async (list) => new Map(list.map(({ id: key }) => [key, reachable])),
+  };
+  Object.assign(harness.app.get(ServiceFactsLookup), lookup);
   return Object.assign(harness, {
     costs: harness.app.get<SupplyCostPort>(SUPPLY_COST_PORT),
     procurement: harness.app.get(ProcurementReconciliationService),

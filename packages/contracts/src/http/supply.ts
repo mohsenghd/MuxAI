@@ -1981,9 +1981,17 @@ export type SupplyCostRateQuery = z.infer<typeof supplyCostRateQuerySchema>;
  * on. The rate is computed from the recorded landed cost of the term, never typed, except where a
  * model states its own.
  */
+/**
+ * `modelId` of the row of a rate version that stands for "no rate follows from the cost of the
+ * term": every model without a stated rate beside it answers cost_unknown. Never a model, never a
+ * zero price (0.2.12).
+ */
+export const SUPPLY_NO_RATE_MODEL_ID = '(no rate)';
+
 export const createSupplyCostRateSchema = z
   .strictObject({
     accountId: supplyId,
+    /** The term this rate is computed from and belongs to: the running one, or one that begins later. */
     termId: supplyId,
     /** Units the supplier allows over the whole term. */
     allowance: wholeAmountStringSchema
@@ -1999,7 +2007,7 @@ export const createSupplyCostRateSchema = z
     models: z
       .array(
         z.strictObject({
-          modelId: supplyId,
+          modelId: supplyId.refine((id) => id !== SUPPLY_NO_RATE_MODEL_ID, 'is not a model'),
           /** Omitted = the computed rate. */
           unitCosts: priceListInputSchema.optional(),
           /** Omitted = the fees above. */
@@ -2008,7 +2016,13 @@ export const createSupplyCostRateSchema = z
       )
       .max(500)
       .default([]),
-    /** Now by default; not in the past, so no served request changes its rate. */
+    /**
+     * Default: the start of the term, or now when it has begun. Neither in the past (no served
+     * request changes its rate) nor before the term. A rate ends when the version of the next term
+     * begins, so a correction for that term must name it in `termId`. Refused when another term with
+     * a recorded cost covers that moment (`details.termId`, `details.termStartsAt`). During a term
+     * without a cost, a rate for a term that is over is allowed: the only way to state one then.
+     */
     validFrom: isoDateTime.optional(),
     note: supplyText(1000),
   })
@@ -2027,7 +2041,10 @@ export const supplyCostRateSchema = z.object({
   /** Rows with the same version were published together. */
   versionId: z.string(),
   accountId: z.string(),
-  /** `null` = every model without a row of its own in this version. */
+  /**
+   * `null` = every model without a row of its own in this version. `SUPPLY_NO_RATE_MODEL_ID` = no rate
+   * follows from the cost of this term; its zeros mean nothing. Only stated rates may stand beside it.
+   */
   modelId: z.string().nullable(),
   /** Planning rate, USD per 1M tokens (or per image, second, request). Not an expense. */
   unitCosts: priceListDtoSchema,
@@ -2384,12 +2401,18 @@ export const SUPPLY_NOT_IN_SERVICE_REASONS = [
   'AGREEMENT_SUSPENDED',
   /** Approved, but before its first or after its last day. */
   'AGREEMENT_NOT_VALID_NOW',
-  /** Not in a routable state; the account says which one it is in. */
+  /** Not in a routable state, or DEGRADED and in no active pool that takes degraded accounts. */
   'ACCOUNT_STATE',
   'NO_CURRENT_TERM',
   'ROUTING_OFF',
   /** Open on the account, one of its quota groups or its agreement. */
   'ENFORCEMENT_HOLD',
+  /** No enabled place in a pool that is active: no request can reach it (0.2.10). */
+  'NO_ACTIVE_POOL',
+  /** Its provider connection is switched off (0.2.10). */
+  'CONNECTION_DISABLED',
+  /** No planning cost rate in force for any model: every route answers cost_unknown (0.2.10). */
+  'NO_PLANNING_RATE',
 ] as const;
 export type SupplyNotInServiceReason = (typeof SUPPLY_NOT_IN_SERVICE_REASONS)[number];
 
@@ -2397,8 +2420,11 @@ export const supplyOverviewSchema = z.object({
   asOf: isoDateTime,
   accounts: z.object({
     /**
-     * Capacity accounts the router can use now: a routable state, a paid term running, routing on,
-     * an approved agreement inside its validity range, and no open enforcement hold.
+     * Capacity accounts the router can use now, for some request: a routable state, a paid term
+     * running, routing on, an approved agreement inside its validity range, no open enforcement hold,
+     * an enabled place in an active pool, a provider connection that is switched on and a planning
+     * rate for some model. After a quota reset an account in state QUOTA_EXHAUSTED counts as not in
+     * service until the next sweep (at most 60 s), although the router serves from it already.
      */
     active: z.number().int(),
     /** Every other capacity account that is not archived, with all that stands against it. */

@@ -181,6 +181,15 @@ it('terms, expenses, rates and the close of a month', async () => {
       },
     ],
   ]);
+  // A renewal at another price publishes the rate again, on the connection of the renewal.
+  await works(session, [
+    [
+      'POST',
+      `/api/admin/supply/accounts/${account.id}/renewals`,
+      { endsAt: i.at(60 * 86_400_000), purchasedAt: i.at(0), currency: 'USD', price: '77' },
+    ],
+  ]);
+  expect(await t.db.supplyCostRate.count({ where: { accountId: account.id } })).toBe(2);
   const month = new Date(Date.UTC(2020, 0, 1)); // before the term: it closes with nothing to carry
   expect(await service(AllocationsService).close(account.id, month)).toBe(true);
   expect(await service(ProcurementReconciliationService).findDifferences()).toEqual([]);

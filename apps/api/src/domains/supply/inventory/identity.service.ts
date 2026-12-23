@@ -91,12 +91,14 @@ export class IdentityService implements OnApplicationBootstrap {
   /**
    * One live account per supplier and reference, whatever the agreement. `account.id` is null for a
    * new one. References are compared exactly, after the trim of the request schema: whether a
-   * supplier ignores case is not known here.
+   * supplier ignores case is not known here. `regrouping`: the same edit goes on to change the
+   * group of the account.
    */
   async claimReference(
     tx: Tx,
     account: Omit<Owner, 'id'> & { id: string | null },
     reference: string,
+    { regrouping = false } = {},
   ): Promise<void> {
     await lock(tx);
     const { supplierId, agreementId } = account;
@@ -135,6 +137,7 @@ export class IdentityService implements OnApplicationBootstrap {
       account.id === null ? 'create' : 'edit',
       account.id,
       former.map(({ id }) => id),
+      { regrouping },
     );
   }
 

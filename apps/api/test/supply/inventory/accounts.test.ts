@@ -15,6 +15,7 @@ import {
   activeAccount,
   apiKey,
   approved,
+  archiveLeftovers,
   BASE,
   DAY,
   newAccount,
@@ -30,6 +31,7 @@ describe('supply accounts', () => {
   let agreementId: string;
   beforeAll(async () => {
     i = await startInventory();
+    await archiveLeftovers(i);
     agreementId = (await approved(i)).id;
   });
   afterAll(async () => {

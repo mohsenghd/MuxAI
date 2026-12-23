@@ -16,6 +16,7 @@ import {
 import {
   activeAccount,
   approved,
+  archiveLeftovers,
   DAY,
   newAccount,
   startInventory,
@@ -122,6 +123,7 @@ describe('renewals and expiry warnings', () => {
   const events: DomainEvent[] = [];
   beforeAll(async () => {
     i = await startInventory();
+    await archiveLeftovers(i);
     agreementId = (await approved(i, { validTo: null })).id;
     const bus = i.t.app.get<InProcessEventBus>(EVENT_BUS);
     bus.subscribe('supply.expiring', (event) => void events.push(event));
@@ -220,6 +222,42 @@ describe('renewals and expiry warnings', () => {
     await run();
     expect(mine()).toHaveLength(3);
     expect(await told()).toBe(1);
+  });
+
+  it('does not let a subscriber that hangs hold the job', async () => {
+    const service = i.t.app.get(ExpiryService);
+    const { limits } = service as unknown as { limits: { noticeMs: number; runMs: number } };
+    const normal = { ...limits };
+    const bus = i.t.app.get<InProcessEventBus>(EVENT_BUS);
+    let release = () => {};
+    const hanging = new Promise<void>((resolve) => (release = resolve));
+    let hangs = true;
+    bus.subscribe('supply.expiring', () => (hangs ? hanging : undefined));
+    const [first, second] = [
+      await activeAccount(i, agreementId, { warningDays: [40] }),
+      await activeAccount(i, agreementId, { warningDays: [40] }),
+    ];
+    const open = () =>
+      i.t.db.supplyExpiryNotice.count({
+        where: { term: { accountId: { in: [first.id, second.id] } }, deliveredAt: null },
+      });
+    try {
+      Object.assign(limits, { noticeMs: 50, runMs: 5_000 });
+      await service.run();
+      expect(await open()).toBe(2);
+      // The states do not wait for it, in this run and in the next one.
+      expect((await get(first.id)).state).toBe('EXPIRING');
+      const third = await activeAccount(i, agreementId, { warningDays: [40] });
+      Object.assign(limits, { noticeMs: 5_000, runMs: 50 });
+      await service.run();
+      expect((await get(third.id)).state).toBe('EXPIRING');
+    } finally {
+      Object.assign(limits, normal);
+      hangs = false;
+      release();
+    }
+    await run();
+    expect(await open()).toBe(0);
   });
 
   it('continues after a renewal, which only an operator records', async () => {

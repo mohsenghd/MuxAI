@@ -19,6 +19,7 @@ import { PrismaService } from '../../../common/prisma.service.ts';
 import { sha256Hex } from '../../../common/security/crypto.ts';
 import { base32, matchTotp, newTotpSecret, otpauthUrl } from '../../../common/security/totp.ts';
 import { AuditService } from '../audit/audit.service.ts';
+import { lockUser, shareWorkspacesOf } from '../database.ts';
 import { AttemptLimiter } from './attempt-limiter.ts';
 import type { ClientInfo } from './client-info.ts';
 import { PasswordService } from './password.service.ts';
@@ -67,15 +68,33 @@ export class SecondFactorService {
     return !enabled || provenUntil !== null;
   }
 
-  /** After a correct password. Returns whether a second factor was used. */
-  async checkSignIn(userId: string, code: string | undefined, client: ClientInfo): Promise<boolean> {
-    const factor = await this.prisma.client.secondFactor.findUnique({ where: { userId } });
-    if (!factor?.confirmedAt) return false;
-    if (code === undefined)
-      throw new AppError(401, 'SECOND_FACTOR_REQUIRED', 'The code of the second factor is needed');
+  /**
+   * After a correct password. `open` runs in the transaction that uses up the code and learns
+   * whether there was one. The locks come first, see the lock order in `database.ts`.
+   */
+  async signIn<T extends object>(
+    userId: string,
+    code: string | undefined,
+    client: ClientInfo,
+    open: (tx: Tx, secondFactor: boolean) => Promise<T>,
+  ): Promise<T> {
+    const { client: db } = this.prisma;
+    const factor = await db.secondFactor.findUnique({ where: { userId } });
+    if (!factor?.confirmedAt)
+      return db.$transaction(async (tx) => {
+        await shareWorkspacesOf(tx, userId);
+        // Turned on since it was read above.
+        if (await this.lock(tx, userId)) throw codeRequired();
+        return open(tx, false);
+      });
+    if (code === undefined) throw codeRequired();
     await this.limiter.consume('second_factor', client.ip, userId);
-    const accepted = await this.prisma.client.$transaction((tx) => this.redeem(tx, userId, code, null));
-    if (!accepted) {
+    const opened = await db.$transaction(async (tx) => {
+      await shareWorkspacesOf(tx, userId);
+      await lockUser(tx, userId);
+      return (await this.redeem(tx, userId, code, null)) ? open(tx, true) : null;
+    });
+    if (!opened) {
       await this.audit.record({
         principal: null,
         workspaceId: null,
@@ -87,7 +106,7 @@ export class SecondFactorService {
       throw new AppError(401, 'SECOND_FACTOR_INVALID', 'The code is wrong or was already used');
     }
     await this.limiter.succeed('second_factor', client.ip, userId);
-    return true;
+    return opened;
   }
 
   async begin(principal: SessionPrincipal, password: string, client: ClientInfo): Promise<SecondFactorEnrolmentDto> {
@@ -263,7 +282,7 @@ export class SecondFactorService {
 
   /** Serializes changes of one user's factor; returns whether it is on. */
   private async lock(tx: Tx, userId: string): Promise<boolean> {
-    await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+    await lockUser(tx, userId);
     const factor = await tx.secondFactor.findUnique({ where: { userId }, select: { confirmedAt: true } });
     return Boolean(factor?.confirmedAt);
   }
@@ -286,6 +305,8 @@ export class SecondFactorService {
   }
 }
 
+const codeRequired = () =>
+  new AppError(401, 'SECOND_FACTOR_REQUIRED', 'The code of the second factor is needed');
 const notEnabled = () => AppError.conflict('SECOND_FACTOR_NOT_ENABLED', 'There is no second factor');
 
 /** Dashes, spaces and capitals do not matter. */

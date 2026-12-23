@@ -225,6 +225,22 @@ export type DomainEvent =
       severity?: 'BREACH' | 'WARNING';
       occurredAt: string;
     }
+  /**
+   * A new term changed the landed cost of an account: what became of its planning rates (0.2.11).
+   * One event per outcome that occurred. REPUBLISHED = derived rates were recomputed at the new
+   * cost from the previous allowance (wrong if the plan or the term length changed: review).
+   * STATED_KEPT = a rate stated by an operator was left as it is. NO_RATE = no derived rate
+   * follows (for example a free term): models without a stated rate answer cost_unknown until a
+   * rate is published. Published in process after the commit: a crash in between loses the event,
+   * the audit log and the rate list still show what happened.
+   */
+  | {
+      type: 'supply.rates_after_term';
+      accountId: string;
+      termId: string;
+      outcome: 'REPUBLISHED' | 'STATED_KEPT' | 'NO_RATE';
+      occurredAt: string;
+    }
   /** For platform operators: the Toman exchange rate is about to expire or has expired. */
   | {
       type: 'billing.exchange_rate_expiring';

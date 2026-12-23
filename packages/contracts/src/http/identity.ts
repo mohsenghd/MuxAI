@@ -63,7 +63,8 @@
 // notifications (billing.exchange_rate_expiring, billing.exchange_rate_expired; params: expiresAt,
 // absent when the rate was never dated; provider.low_balance, provider.unhealthy, provider.recovered; params: providerName;
 // supply.expiring: accountName, daysLeft, expiresAt; supply.expired: accountName, expiredAt;
-// supply.margin_breach, supply.margin_warning: accountName, modelId),
+// supply.margin_breach, supply.margin_warning: accountName, modelId;
+// supply.rates_republished, supply.stated_rate_kept, supply.no_rate_after_term: accountName),
 // with or without an active workspace. Everybody else without one: 403 NO_ACTIVE_WORKSPACE.
 //   GET    /api/notifications?unread=true              page of NotificationDto
 //   GET    /api/notifications/unread-count             -> { count: number }

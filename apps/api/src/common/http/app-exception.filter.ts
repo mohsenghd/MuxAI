@@ -4,6 +4,7 @@
 import { Catch, HttpException, Logger, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AppError, BillingError, GatewayError } from '@muxai/contracts';
+import { asDatabaseConflict } from '../database-conflict.ts';
 import { describeError, redactUrl } from '../logging/redact.ts';
 import { findErrorRenderer } from './error-renderer.registry.ts';
 
@@ -75,6 +76,13 @@ export class AppExceptionFilter implements ExceptionFilter {
       void reply.status(fastifyStatus).send({
         error: { code: `HTTP_${fastifyStatus}`, message: redactUrl((exception as Error).message) },
       });
+      return;
+    }
+    const conflict = asDatabaseConflict(exception);
+    if (conflict) {
+      // Expected to be rare: a lock order that is wrong somewhere shows here first.
+      this.logger.warn(describeError(exception));
+      void reply.status(conflict.status).send({ error: { code: conflict.code, message: conflict.message } });
       return;
     }
     // Never leak internals. The request ID in the log line correlates with the response header.

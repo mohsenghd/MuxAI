@@ -164,8 +164,7 @@ export class MediaService {
       model: edit.model,
       prompt: edit.prompt,
       params: params as Prisma.InputJsonValue,
-      input: input as unknown as Prisma.InputJsonValue,
-    });
+    }, input);
   }
 
   async transcribe(
@@ -199,8 +198,7 @@ export class MediaService {
       model: query.model,
       prompt: name,
       params: params as Prisma.InputJsonValue,
-      input: input as unknown as Prisma.InputJsonValue,
-    });
+    }, input);
   }
 
   /**
@@ -249,14 +247,7 @@ export class MediaService {
     });
     if (!count) throw AppError.conflict('JOB_STILL_RUNNING', 'Cancel the job before deleting it');
     for (const file of [...storedFiles(row), ...(row.input ? [row.input as unknown as StoredMedia] : [])]) {
-      try {
-        await this.storage.delete(
-          { workspaceId: principal.workspaceId, area: 'media', objectId: file.objectId },
-          principal,
-        );
-      } catch (error) {
-        this.logger.error(`could not delete object ${file.objectId}: ${error instanceof Error ? error.name : 'error'}`);
-      }
+      await this.discard(principal, file);
     }
     return { id };
   }
@@ -278,16 +269,46 @@ export class MediaService {
     return row;
   }
 
+  /** `upload` is already stored: without a row nobody could see or delete it, so it goes with a failed write. */
   private async queue(
     principal: SessionPrincipal,
-    data: Pick<Prisma.StudioMediaJobUncheckedCreateInput, 'operation' | 'model' | 'prompt' | 'params' | 'input'>,
+    data: Pick<Prisma.StudioMediaJobUncheckedCreateInput, 'operation' | 'model' | 'prompt' | 'params'>,
+    upload?: StoredMedia,
   ): Promise<MediaJobDto> {
-    const row = await this.prisma.client.studioMediaJob.create({
-      data: { ...data, ...own(principal), updatedAt: this.clock.now() },
-    });
-    // One attempt: an automatic retry could bill the same generation twice.
-    await this.jobs.enqueue(MEDIA_JOB, { workspaceId: row.workspaceId, payload: { jobId: row.id } }, { attempts: 1 });
+    let row: StudioMediaJob;
+    try {
+      row = await this.prisma.client.studioMediaJob.create({
+        data: {
+          ...data,
+          ...(upload ? { input: upload as unknown as Prisma.InputJsonValue } : {}),
+          ...own(principal),
+          updatedAt: this.clock.now(),
+        },
+      });
+    } catch (error) {
+      if (upload) await this.discard(principal, upload);
+      throw error;
+    }
+    try {
+      // One attempt: an automatic retry could bill the same generation twice.
+      await this.jobs.enqueue(MEDIA_JOB, { workspaceId: row.workspaceId, payload: { jobId: row.id } }, { attempts: 1 });
+    } catch (error) {
+      // No worker will take it. If this write fails too, the job is shown as lost later.
+      await this.prisma.client.studioMediaJob
+        .updateMany({ where: { id: row.id, status: 'QUEUED' }, data: { status: 'FAILED', errorCode: 'NOT_QUEUED' } })
+        .catch(() => undefined);
+      throw error;
+    }
     return toJobDto(row);
+  }
+
+  /** Never throws: the failure that led here is the one to report. */
+  private async discard(principal: SessionPrincipal, file: StoredMedia): Promise<void> {
+    try {
+      await this.storage.delete({ workspaceId: principal.workspaceId, area: 'media', objectId: file.objectId }, principal);
+    } catch (error) {
+      this.logger.error(`could not delete object ${file.objectId}: ${error instanceof Error ? error.name : 'error'}`);
+    }
   }
 }
 

@@ -28,6 +28,13 @@ import { SupplyDirectoryLookup } from './supply-directory.ts';
 
 /** Requests of the last moments of a month are stored by then. */
 const GRACE_MS = 3_600_000;
+/**
+ * Closing a month adds up all its requests, and the month must stay locked while that happens. With
+ * hundreds of thousands of them this takes longer than the 15 s every other transaction may last,
+ * and a month that does not fit would never close. No request of a customer waits for it; a new
+ * expense of the same account does, for `ENTRY_WAIT_MS`. It ends well inside the job's 15 minutes.
+ */
+const CLOSE_TIMEOUT_MS = 300_000;
 
 export type AllocationUnit = QuotaUnit | 'PLANNING_VALUE';
 
@@ -168,21 +175,24 @@ export class AllocationsService {
   /** `false` when the month is closed already. */
   close(accountId: string, start: Date): Promise<boolean> {
     const end = addMonths(start, 1);
-    return this.prisma.client.$transaction(async (tx) => {
-      await lockAccounts(tx, [accountId]);
-      const period = { accountId, periodStart: start, periodEnd: end };
-      if (await tx.supplyRevenueAllocation.findFirst({ where: period })) return false;
-      const split = await this.compute(tx, accountId, start, end);
-      const common = { ...period, unit: split.unit, createdAt: this.clock.now() };
-      await tx.supplyRevenueAllocation.createMany({
-        data: [
-          ...split.lines.map((line) => ({ ...common, line: 'USED' as const, ...line })),
-          // Always written, also for zero: it marks the month as closed.
-          { ...common, line: 'UNUSED' as const, allocatedCost: split.unusedCapacityCost },
-        ],
-      });
-      return true;
-    });
+    return this.prisma.client.$transaction(
+      async (tx) => {
+        await lockAccounts(tx, [accountId]);
+        const period = { accountId, periodStart: start, periodEnd: end };
+        if (await tx.supplyRevenueAllocation.findFirst({ where: period })) return false;
+        const split = await this.compute(tx, accountId, start, end);
+        const common = { ...period, unit: split.unit, createdAt: this.clock.now() };
+        await tx.supplyRevenueAllocation.createMany({
+          data: [
+            ...split.lines.map((line) => ({ ...common, line: 'USED' as const, ...line })),
+            // Always written, also for zero: it marks the month as closed.
+            { ...common, line: 'UNUSED' as const, allocatedCost: split.unusedCapacityCost },
+          ],
+        });
+        return true;
+      },
+      { timeout: CLOSE_TIMEOUT_MS },
+    );
   }
 
   private async compute(

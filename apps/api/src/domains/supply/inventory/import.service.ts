@@ -99,7 +99,8 @@ export class ImportService {
       failed,
     };
     if (!dryRun)
-      await this.work.run(principal, ({ note }) =>
+      // The rows are stored, each account with an audit entry of its own.
+      await this.work.runAfter(principal, `the import ${JSON.stringify(result)}`, ({ note }) =>
         note('supply.accounts.imported', 'supply_account', 'import', result),
       );
     return { ...result, rows };

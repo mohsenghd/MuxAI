@@ -7,6 +7,9 @@ import {
 } from '@muxai/contracts';
 import type { SupplyCostRate } from '@muxai/database';
 
+/** Largest BIGINT. */
+export const MAX_UNIT_COST = 9_223_372_036_854_775_807n;
+
 type Dimension = 'input' | 'cachedInput' | 'cacheWrite' | 'output';
 type OptionalDimension = 'perImage' | 'perAudioSecond' | 'perVideoSecond' | 'perRequest';
 /** The money columns of a cost-rate row. */

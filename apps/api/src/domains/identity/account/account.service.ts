@@ -24,6 +24,7 @@ import type { ClientInfo } from '../auth/client-info.ts';
 import { OneTimeLinks } from '../auth/one-time-links.ts';
 import { PasswordService } from '../auth/password.service.ts';
 import { SessionService } from '../auth/session.service.ts';
+import { lockUser } from '../database.ts';
 import { MailQueue } from '../mail/mail-queue.ts';
 
 export const RESET_TTL_MS = 3_600_000;
@@ -158,6 +159,7 @@ export class AccountService implements OnModuleDestroy {
     if (!row) throw invalidResetToken();
     const passwordHash = await this.passwords.hash(input.password);
     await this.prisma.client.$transaction(async (tx) => {
+      await lockUser(tx, row.userId);
       // Exactly one request can claim the token.
       const { count } = await tx.passwordResetToken.updateMany({ where: usable, data: { usedAt: this.clock.now() } });
       if (count !== 1) throw invalidResetToken();

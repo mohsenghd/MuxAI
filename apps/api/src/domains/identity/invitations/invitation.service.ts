@@ -210,23 +210,21 @@ export class InvitationService {
     await this.findUsable(this.prisma.client, input.token);
     const passwordHash = await this.passwords.hash(input.password);
     const accountExists = () => AppError.conflict('ACCOUNT_EXISTS', 'An account with this email already exists');
-    let joined: { userId: string; workspaceId: string };
     try {
-      joined = await this.prisma.client.$transaction(async (tx) => {
+      return await this.prisma.client.$transaction(async (tx) => {
         const row = await this.findUsable(tx, input.token);
         if ((await tx.user.count({ where: { email: row.email } })) > 0) throw accountExists();
         const user = await tx.user.create({
           data: { email: row.email, name: input.name, passwordHash, locale: input.locale ?? 'fa' },
         });
         await this.join(tx, row, user.id);
-        return { userId: user.id, workspaceId: row.workspaceId };
+        return this.auth.openSession(tx, user.id, client, { preferredWorkspaceId: row.workspaceId });
       });
     } catch (error) {
       // Two accept requests for the same email at once.
       if (isUniqueViolation(error)) throw accountExists();
       throw error;
     }
-    return this.auth.openSession(joined.userId, client, joined.workspaceId);
   }
 
   /** Existing account: the signed-in user must be the person who was invited. */

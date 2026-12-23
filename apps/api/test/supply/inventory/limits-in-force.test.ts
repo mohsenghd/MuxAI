@@ -211,4 +211,75 @@ describe('limits in force', () => {
     await i.ok('POST', `/holds/${id}/lift`, { reason: 'reviewed' });
     expect((await reparent(null)).statusCode).toBe(200);
   });
+
+  it('keeps the groups of an archived account in place while its reference could be taken over', async () => {
+    const top = await group();
+    const inner = await group(top.id);
+    const reparent = (parentGroupId: string | null) =>
+      i.operator.request('PATCH', `/api/admin/supply/quota-groups/${inner.id}`, { parentGroupId });
+    const reference = unique('ref');
+    const former = await activeAccount(i, agreementId, {
+      providerId,
+      quotaGroupId: inner.id,
+      supplierAccountReference: reference,
+    });
+    await i.ok('PATCH', `/accounts/${former.id}`, { supplierAccountReference: null });
+    await limit('QUOTA_GROUP', top.id);
+    await i.ok('POST', `/accounts/${former.id}/archive`, { reason: 'filed wrongly' });
+    // Nothing stands against it: an archived account alone blocks no edit.
+    expect((await reparent(null)).statusCode).toBe(200);
+    expect((await reparent(top.id)).statusCode).toBe(200);
+
+    const next = await member(null);
+    const claim = () =>
+      i.operator.request('PATCH', `/api/admin/supply/accounts/${next.id}`, {
+        supplierAccountReference: reference,
+      });
+    const { id } = await hold('QUOTA_GROUP', top.id);
+    expect(reasonOf(await reparent(null))).toEqual([409, 'ENFORCEMENT_HOLD']);
+    expect(reasonOf(await claim())).toEqual([409, 'ENFORCEMENT_HOLD']);
+    await i.ok('POST', `/holds/${id}/lift`, { reason: 'reviewed' });
+
+    await use((await member(top.id)).id);
+    expect(reasonOf(await reparent(null))).toEqual([409, 'LIMIT_IN_USE']);
+    expect(reasonOf(await claim())).toEqual([409, 'LIMIT_IN_USE']);
+    // Another group below the same limit takes nothing away.
+    expect((await reparent((await group(top.id)).id)).statusCode).toBe(200);
+    expect(reasonOf(await claim())).toEqual([409, 'LIMIT_IN_USE']);
+  });
+
+  it('does not restructure a group while any of its accounts or subgroups is held', async () => {
+    const top = await group();
+    const middle = await group(top.id);
+    const inner = await group(middle.id);
+    const other = await group(top.id);
+    const reparent = (parentGroupId: string | null) =>
+      i.operator.request('PATCH', `/api/admin/supply/quota-groups/${middle.id}`, { parentGroupId });
+    const members = [
+      await member(middle.id),
+      await member(inner.id),
+      await member(inner.id),
+    ] as const;
+    await i.ok('POST', `/accounts/${members[2].id}/archive`, { reason: 'filed wrongly' });
+    const beside = await member(other.id);
+    const elsewhere = await hold('ACCOUNT', beside.id);
+    for (const [scope, scopeId] of [
+      ...members.map(({ id }) => ['ACCOUNT', id] as const),
+      ['QUOTA_GROUP', inner.id],
+      ['QUOTA_GROUP', middle.id],
+      ['QUOTA_GROUP', top.id],
+      ['AGREEMENT', agreementId],
+    ] as const) {
+      const { id } = await hold(scope, scopeId);
+      // Also a change that would only add a limit.
+      for (const to of [null, other.id])
+        expect(reasonOf(await reparent(to)), scope).toEqual([409, 'ENFORCEMENT_HOLD']);
+      // The parent it has is no change.
+      expect((await reparent(top.id)).statusCode).toBe(200);
+      await i.ok('POST', `/holds/${id}/lift`, { reason: 'reviewed' });
+    }
+    // A hold beside the group is none of its business.
+    expect((await reparent(null)).statusCode).toBe(200);
+    await i.ok('POST', `/holds/${elsewhere.id}/lift`, { reason: 'reviewed' });
+  });
 });

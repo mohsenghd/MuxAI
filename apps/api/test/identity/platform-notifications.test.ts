@@ -221,6 +221,37 @@ describe('platform notifications', () => {
     expect(await kinds(customer.userId)).toEqual([]);
   });
 
+  it('tells operators once per term and outcome what became of the cost rates of an account', async () => {
+    const { userId } = await createUser(api, { isPlatformOperator: true });
+    const customer = await createUser(api);
+    const accountId = `account-${randomUUID()}`;
+    const send = async (termId: string, outcome: 'REPUBLISHED' | 'STATED_KEPT' | 'NO_RATE') => {
+      // A replay may carry another time.
+      for (const t of [api, watcher, api])
+        bus(t).publish({
+          type: 'supply.rates_after_term',
+          accountId,
+          termId,
+          outcome,
+          occurredAt: new Date(Date.now() + Math.floor(Math.random() * 1e6)).toISOString(),
+        });
+      await Promise.all([bus(api).drain(), bus(watcher).drain()]);
+    };
+    await send('term-1', 'REPUBLISHED');
+    await send('term-1', 'STATED_KEPT');
+    await send('term-1', 'NO_RATE');
+    await send('term-2', 'REPUBLISHED');
+    const rows = await api.db.notification.findMany({ where: { userId, kind: { startsWith: 'supply.' } } });
+    expect(rows.map((row) => row.kind).sort()).toEqual([
+      'supply.no_rate_after_term',
+      'supply.rates_republished',
+      'supply.rates_republished',
+      'supply.stated_rate_kept',
+    ]);
+    for (const row of rows) expect(row).toMatchObject({ workspaceId: null, params: { accountName: accountId } });
+    expect(await api.db.notification.count({ where: { userId: customer.userId } })).toBe(0);
+  });
+
   it('announces an exchange rate once per expiry, before and after it', async () => {
     const start = Date.now() + Math.floor(Math.random() * 1e12);
     const [day, next] = [start, start + 86_400_000].map((ms) => new Date(ms).toISOString()) as [string, string];

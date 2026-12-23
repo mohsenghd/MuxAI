@@ -27,6 +27,7 @@ import {
   type Figures,
 } from './figures.ts';
 import { notInServiceReasons } from './in-service.ts';
+import { ServiceFactsLookup } from './service-facts.ts';
 import { SupplyDirectoryLookup } from './supply-directory.ts';
 
 const DAY_MS = 86_400_000;
@@ -55,6 +56,7 @@ export class SupplyOverviewService {
     private readonly capacity: SupplyCapacityLookup,
     private readonly usage: AccountUsageService,
     private readonly figures: SupplyFiguresService,
+    private readonly facts: ServiceFactsLookup,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -65,9 +67,10 @@ export class SupplyOverviewService {
       (account) => account.archivedAt === null && isCapacitySupplyType(account.supplyType),
     );
     const agreementIds = [...new Set(open.map((account) => account.agreementId))];
-    const [views, periods, agreements] = await Promise.all([
+    const [views, periods, facts, agreements] = await Promise.all([
       this.capacity.availability(open.map((account) => account.id)),
       this.figures.between(from, to),
+      this.facts.of(open, now),
       Promise.all(agreementIds.map((id) => this.directory.agreement(id))),
     ]);
     const agreementOf = new Map(agreementIds.map((id, index) => [id, agreements[index] ?? null]));
@@ -78,6 +81,7 @@ export class SupplyOverviewService {
         agreementOf.get(account.agreementId) ?? null,
         views?.get(account.id),
         now,
+        facts.get(account.id),
       ),
     }));
     const active = service.flatMap(({ account, reasons }) => (reasons.length > 0 ? [] : [account]));

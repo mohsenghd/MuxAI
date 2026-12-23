@@ -43,6 +43,9 @@
 //        on SupplyDirectoryPort.providerUsage and SupplyCapacityPort.heldCount; new
 //        SupplyCapacityPort.limitsInForce(scopes, { transaction }) / ScopeLimitsInForce.
 // 0.2.9  SupplyAccountSummary.routingEnabled (economics counts only capacity that can serve).
+// 0.2.10 SUPPLY_NOT_IN_SERVICE_REASONS: NO_ACTIVE_POOL, CONNECTION_DISABLED, NO_PLANNING_RATE.
+// 0.2.11 Event supply.rates_after_term (what a re-priced term did to the planning rates).
+// 0.2.12 SUPPLY_NO_RATE_MODEL_ID (marker row of a rate version that prices nothing).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

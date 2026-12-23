@@ -137,6 +137,17 @@ export async function startInventory({
   };
 }
 
+/**
+ * For a suite that moves the clock by weeks and runs the expiry job: every account that other files
+ * left in the database would come due with it and be expired and announced one by one.
+ */
+export async function archiveLeftovers({ t }: Inventory): Promise<void> {
+  await t.db.supplyAccount.updateMany({
+    where: { archivedAt: null },
+    data: { state: 'ARCHIVED', archivedAt: new Date(), routingEnabled: false },
+  });
+}
+
 export const unique = (label: string) => `${label} ${randomUUID().slice(0, 8)}`;
 export const apiKey = () => ({
   credential: { kind: 'API_KEY', fields: { apiKey: `syn_${randomUUID()}` } },

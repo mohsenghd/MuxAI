@@ -163,6 +163,25 @@ describe('second factor', () => {
     expect(used).toBe(2);
   });
 
+  it('does not use up a recovery code when the session cannot be opened', async () => {
+    const [unused = ''] = codes;
+    const left = (await state()).recoveryCodesLeft;
+    // The database ends the transaction as the victim of a deadlock, at the write of the session.
+    await t.db.$executeRawUnsafe(`CREATE FUNCTION orion_no_session() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END $$`);
+    try {
+      await t.db.$executeRawUnsafe(`CREATE TRIGGER orion_no_session BEFORE INSERT ON sessions FOR EACH ROW
+        WHEN (NEW.user_id = '${operator.userId}') EXECUTE FUNCTION orion_no_session()`);
+      const res = await signIn(operator, unused);
+      expect([res.statusCode, res.json().error.code]).toEqual([409, 'CONCURRENT_CHANGE']);
+    } finally {
+      await t.db.$executeRawUnsafe('DROP FUNCTION orion_no_session() CASCADE');
+    }
+    expect((await state()).recoveryCodesLeft).toBe(left);
+    await open(operator, unused);
+    expect((await state()).recoveryCodesLeft).toBe(left - 1);
+  });
+
   it('asks for a recent proof before sensitive actions, and only in this session', async () => {
     const target = await createUser(t);
     const grant = `/api/admin/users/${target.userId}/operator`;

@@ -17,10 +17,18 @@ interface ProviderEvent {
   occurredAt: string;
 }
 
+const RATES_AFTER_TERM = {
+  REPUBLISHED: 'supply.rates_republished',
+  STATED_KEPT: 'supply.stated_rate_kept',
+  NO_RATE: 'supply.no_rate_after_term',
+} as const;
+
 /**
  * Tells every active operator about a provider that ran low, failed or recovered, about supplier
- * subscriptions that end soon or have ended, about supply that costs
- * more than its price allows, and about an exchange rate that expires. The rows have no workspace; NotificationController shows them only while the user is an operator.
+ * subscriptions that end soon or have ended, about supply that costs more than its price allows,
+ * about what a new term did to the cost rates of its account, and about an exchange rate that
+ * expires. The rows have no workspace; NotificationController shows them only while the user is an
+ * operator.
  */
 @Injectable()
 export class PlatformNotifications implements OnModuleInit {
@@ -60,6 +68,11 @@ export class PlatformNotifications implements OnModuleInit {
           `${accountId}:${modelId}:${costRateId}:${occurredAt}`,
           { accountName: await this.accountName(accountId), modelId },
         ),
+    );
+    this.events.subscribe('supply.rates_after_term', async ({ accountId, termId, outcome }) =>
+      this.notifyOperators(RATES_AFTER_TERM[outcome], `${accountId}:${termId}:${outcome}`, {
+        accountName: await this.accountName(accountId),
+      }),
     );
     // Repeated by the billing job until the operator confirms or changes the rate.
     this.events.subscribe('billing.exchange_rate_expiring', ({ expiresAt, expired }) =>

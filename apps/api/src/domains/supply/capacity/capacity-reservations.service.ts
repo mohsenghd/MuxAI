@@ -223,7 +223,8 @@ export class CapacityReservationsService {
   /**
    * One statement decides against the sweeper, and against an enforcement hold, a suspended
    * agreement or an account taken out of service since the source was chosen: whatever an operator
-   * stopped before this statement is not used after it.
+   * stopped before this statement is not used after it. Groups count that the reservation ran in,
+   * and groups that the account has joined since.
    * An account that turned DEGRADED meanwhile may still send: that is a preference of the pool about
    * quality, answered when the source was chosen, and no limit of what the agreement covers.
    */
@@ -236,7 +237,13 @@ export class CapacityReservationsService {
            SELECT 1 FROM supply_enforcement_holds h
             WHERE h.lifted_at IS NULL
               AND ((h.scope = 'ACCOUNT' AND h.scope_id = r.account_id)
-                OR (h.scope = 'QUOTA_GROUP' AND h.scope_id = ANY(r.quota_group_ids))
+                OR (h.scope = 'QUOTA_GROUP' AND (h.scope_id = ANY(r.quota_group_ids)
+                  OR h.scope_id IN (
+                    WITH RECURSIVE above (id) AS (
+                      SELECT quota_group_id FROM supply_accounts WHERE id = r.account_id
+                       UNION
+                      SELECT g.parent_group_id FROM supply_quota_groups g JOIN above USING (id))
+                    SELECT id FROM above WHERE id IS NOT NULL)))
                 OR (h.scope = 'AGREEMENT' AND h.scope_id = r.agreement_id)))
          AND NOT EXISTS (
            SELECT 1 FROM supplier_agreements g

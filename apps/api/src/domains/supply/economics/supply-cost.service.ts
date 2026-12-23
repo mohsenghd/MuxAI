@@ -1,4 +1,4 @@
-// SupplyCostPort. Depends on the database only, so inventory and routing can inject it freely.
+// SupplyCostPort. Asks no other supply area while it is built, so inventory and routing can inject it freely.
 import { Injectable } from '@nestjs/common';
 import { AppError } from '@muxai/contracts';
 import type {
@@ -10,6 +10,7 @@ import type {
 import { PrismaService } from '../../../common/prisma.service.ts';
 import type { Tx } from './database.ts';
 import { ExpenseBook } from './expense-book.ts';
+import { TermRatesService } from './term-rates.service.ts';
 import { feesOf, planningCostsOf, type RateColumns } from './unit-costs.ts';
 
 @Injectable()
@@ -17,6 +18,7 @@ export class SupplyCostService implements SupplyCostPort {
   constructor(
     private readonly prisma: PrismaService,
     private readonly book: ExpenseBook,
+    private readonly rates: TermRatesService,
   ) {}
 
   async effectiveUnitCosts(
@@ -92,7 +94,7 @@ export class SupplyCostService implements SupplyCostPort {
     };
     // A cost the operator left at zero is not a payment.
     const lines = input.lines.filter((line) => !/^-?0+(\.0+)?$/.test(line.originalAmount));
-    const { rows } = await this.book.append(
+    const { rows, created } = await this.book.append(
       tx,
       lines.map((line) => ({
         kind: line.kind,
@@ -112,7 +114,17 @@ export class SupplyCostService implements SupplyCostPort {
       })),
     );
     const landed = await this.book.landedCosts(tx, [input.termId]);
-    return { expenseIds: rows.map((row) => row.id), landedCost: landed.get(input.termId) ?? 0n };
+    const landedCost = landed.get(input.termId) ?? 0n;
+    const { accountId, termId, recordedByUserId } = input;
+    await this.rates.follow(tx, {
+      accountId,
+      termId,
+      ...servicePeriod,
+      landedCost,
+      recordedByUserId,
+      repeated: lines.length > 0 && created === 0,
+    });
+    return { expenseIds: rows.map((row) => row.id), landedCost };
   }
 
   termLandedCosts(termIds: readonly string[]): Promise<Map<string, NanoUsd>> {

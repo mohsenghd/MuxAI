@@ -1,4 +1,5 @@
 // Runs one media generation: progress, cancellation, one billed gateway call, private storage.
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { CLOCK, DIRECTORY_PORT, GATEWAY_CLIENT, JOB_REGISTRY, STORAGE_PORT } from '@muxai/contracts';
 import type {
@@ -22,7 +23,21 @@ import { newRequestId } from '../stream-run.ts';
 
 const CANCEL_POLL_MS = 300;
 const HEARTBEAT_MS = 30_000;
+/** Waits between the tries to keep a result that has been paid for. */
+const KEEP_RETRY_MS = [100, 500, 2_000, 10_000, 30_000];
 const EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'audio/wav': 'wav', 'audio/mpeg': 'mp3', 'video/mp4': 'mp4' };
+
+/** Only for work that may be repeated: nothing that calls the provider or bills. */
+async function retried<T>(work: () => Promise<T>): Promise<T> {
+  for (const delay of KEEP_RETRY_MS) {
+    try {
+      return await work();
+    } catch {
+      await sleep(delay);
+    }
+  }
+  return work();
+}
 
 @Injectable()
 export class StudioMediaJobRunner implements OnModuleInit {
@@ -73,10 +88,15 @@ export class StudioMediaJobRunner implements OnModuleInit {
     const fail = (errorCode: string) =>
       db.studioMediaJob.updateMany({ where: { ...where, status: 'RUNNING' }, data: { status: 'FAILED', errorCode } });
 
+    const files: StoredMedia[] = [];
+    /** Every file of the paid result is stored; only the job row may still be missing it. */
+    let stored = false;
+    let owner: Awaited<ReturnType<typeof jobPrincipal>> = null;
     try {
       const job = await db.studioMediaJob.findFirstOrThrow({ where });
       const principal = await jobPrincipal(this.directory, workspaceId, job.userId);
       if (!principal) return void (await fail('OWNER_NOT_ACTIVE'));
+      owner = principal;
       // The plan may have changed since the job was queued.
       await this.models.requireTool(principal, MEDIA_TOOL[job.operation as MediaOperationName]);
 
@@ -94,30 +114,45 @@ export class StudioMediaJobRunner implements OnModuleInit {
         },
       });
 
-      const files: StoredMedia[] = [];
       for (const [index, file] of result.files.entries()) {
         const name = `${result.demo ? 'demo-' : ''}${job.operation}-${job.id.slice(-6)}-${index + 1}.${EXTENSIONS[file.mediaType] ?? 'bin'}`;
-        const stored = await this.storage.put({ workspaceId, area: 'media', name }, file.data, { contentType: file.mediaType });
-        files.push({ objectId: stored.objectId, name, mediaType: file.mediaType, size: file.data.byteLength });
+        const { objectId } = await retried(() =>
+          this.storage.put({ workspaceId, area: 'media', name }, file.data, { contentType: file.mediaType }),
+        );
+        files.push({ objectId, name, mediaType: file.mediaType, size: file.data.byteLength });
       }
+      stored = true;
       // Paid for, so it is kept even if a cancel arrived while it was being delivered.
-      const saved = await db.studioMediaJob.updateMany({
+      // The charge is settled and cannot be released, so the result is kept: the write is tried again.
+      const saved = await retried(() => db.studioMediaJob.updateMany({
         where,
         data: {
           status: 'COMPLETE',
+          errorCode: null,
           progress: 100,
           demo: result.demo,
           files: files as unknown as Prisma.InputJsonValue,
           text: result.text ?? null,
           chargedNanoUsd: result.charged ?? null,
         },
-      });
+      }));
       if (saved.count === 0) {
         for (const file of files) {
           await this.storage.delete({ workspaceId, area: 'media', objectId: file.objectId }, principal);
         }
       }
     } catch (error) {
+      if (stored) {
+        // Never reported as failed: the result exists. An operator can attach or refund it from this.
+        this.logger.error(
+          `media job ${payload.jobId}: paid result not recorded, request=${requestId} objects=${files.map((f) => f.objectId).join(',')}`,
+        );
+        return;
+      }
+      // Part of a result is no result, and nobody could reach these files.
+      for (const file of owner ? files : []) {
+        await this.storage.delete({ workspaceId, area: 'media', objectId: file.objectId }, owner!).catch(() => undefined);
+      }
       if (!stop.signal.aborted) {
         await fail(failureCode(error));
         this.logger.warn(`media job ${payload.jobId} failed: ${failureCode(error)}`);

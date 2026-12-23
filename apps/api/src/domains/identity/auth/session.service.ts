@@ -103,9 +103,9 @@ export class SessionService {
     return session;
   }
 
-  async revokeByToken(token: string, reason: string): Promise<void> {
+  async revokeByToken(tx: Prisma.TransactionClient, token: string, reason: string): Promise<void> {
     if (!TOKEN.test(token)) return;
-    await this.revokeWhere(this.prisma.client, { tokenHash: sha256Hex(token) }, reason);
+    await this.revokeWhere(tx, { tokenHash: sha256Hex(token) }, reason);
   }
 
   async revoke(tx: Prisma.TransactionClient, sessionId: string, reason: string): Promise<void> {

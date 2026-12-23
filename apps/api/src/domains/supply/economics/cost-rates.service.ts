@@ -19,19 +19,21 @@ import { planningUnitCosts } from '@muxai/billing';
 import { Prisma, type SupplyCostRate } from '@muxai/database';
 import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
-import { ExpenseBook } from './expense-book.ts';
+import type { Reader, Tx } from './database.ts';
+import { ExpenseBook, lockForEntry } from './expense-book.ts';
 import { MarginBreachesService } from './margin-breaches.service.ts';
 import { SupplyDirectoryLookup, unknownReference } from './supply-directory.ts';
+import { TermRatesService } from './term-rates.service.ts';
 import {
   feeColumns,
   feesOf,
   formatUnitCosts,
+  MAX_UNIT_COST,
   parseUnitCosts,
   planningCostsOf,
 } from './unit-costs.ts';
 
 const NO_FEES: UnitPrices = { input: 0n, cachedInput: 0n, cacheWrite: 0n, output: 0n };
-const MAX_BIGINT = 9_223_372_036_854_775_807n;
 
 @Injectable()
 export class CostRatesService {
@@ -40,6 +42,7 @@ export class CostRatesService {
     private readonly book: ExpenseBook,
     private readonly directory: SupplyDirectoryLookup,
     private readonly breaches: MarginBreachesService,
+    private readonly termRates: TermRatesService,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -72,9 +75,8 @@ export class CostRatesService {
     body: CreateSupplyCostRate,
   ): Promise<SupplyCostRateDto[]> {
     const { accountId, termId, allowanceUnit, targetUtilizationBps } = body;
-    const now = this.clock.now();
-    const validFrom = body.validFrom ? new Date(body.validFrom) : now;
-    if (validFrom < now) {
+    const stated = body.validFrom ? new Date(body.validFrom) : null;
+    if (stated && stated < this.clock.now()) {
       throw AppError.badRequest('VALIDATION_ERROR', 'A rate cannot start in the past', {
         field: 'validFrom',
       });
@@ -84,11 +86,35 @@ export class CostRatesService {
     const fees = body.incrementalUnitCosts ? parseUnitCosts(body.incrementalUnitCosts) : NO_FEES;
     const versionId = randomUUID();
 
-    const [replaced = null] = await this.versionsInForce([accountId], validFrom);
-
-    await this.prisma.client.$transaction(async (tx) => {
+    const replaced = await this.prisma.client.$transaction(async (tx) => {
+      // A term being recorded publishes rates too: one after the other, and the later one is newer.
+      await lockForEntry(tx, [accountId]);
+      const now = this.clock.now();
       const term = await this.book.term(tx, termId);
       if (term?.accountId !== accountId) throw unknownReference('termId');
+      const { start } = term.period;
+      // A rate belongs to its term, so it does not count before that begins.
+      if (stated && stated < start) {
+        throw AppError.badRequest('VALIDATION_ERROR', 'A rate cannot start before its term', {
+          field: 'validFrom',
+          termStartsAt: start.toISOString(),
+        });
+      }
+      const earliest = start > now ? start : now;
+      const validFrom = stated && stated > earliest ? stated : earliest;
+      const other = await this.pricedTermAt(tx, accountId, validFrom);
+      if (other && other.id !== termId) {
+        throw AppError.badRequest(
+          'VALIDATION_ERROR',
+          'Another term covers the moment this rate would start: publish the rate for that term',
+          {
+            field: stated?.getTime() === validFrom.getTime() ? 'validFrom' : 'termId',
+            termId: other.id,
+            termStartsAt: other.startsAt.toISOString(),
+          },
+        );
+      }
+      const [before = null] = await this.versionsInForce([accountId], validFrom, tx);
       const landedCost = (await this.book.landedCosts(tx, [termId])).get(termId) ?? 0n;
       // A rate of zero would make the capacity look free to the margin guard.
       if (landedCost <= 0n) {
@@ -106,7 +132,7 @@ export class CostRatesService {
             'No rate follows from this unit: state the unit costs of every model',
           );
         }
-        if (Object.values(costs).some((cost) => cost > MAX_BIGINT)) {
+        if (Object.values(costs).some((cost) => cost > MAX_UNIT_COST)) {
           throw AppError.badRequest('VALIDATION_ERROR', 'The allowance is too small for the cost', {
             field: 'allowance',
           });
@@ -161,6 +187,14 @@ export class CostRatesService {
         },
         { transaction: tx },
       );
+      await this.termRates.followLater(tx, {
+        accountId,
+        termId,
+        from: validFrom,
+        now,
+        recordedByUserId: principal.userId,
+      });
+      return before;
     });
     await this.breaches.announce(accountId, versionId, replaced);
     const [rows, current] = await Promise.all([
@@ -173,13 +207,25 @@ export class CostRatesService {
     return rows.map((row) => toDto(row, current));
   }
 
+  /** The term that covers the moment, unless it has no recorded cost to compute a rate from. */
+  private async pricedTermAt(tx: Tx, accountId: string, at: Date) {
+    const term = await tx.supplyTerm.findFirst({
+      where: { accountId, startsAt: { lte: at }, endsAt: { gt: at } },
+      select: { id: true, startsAt: true },
+    });
+    if (!term) return null;
+    const cost = (await this.book.landedCosts(tx, [term.id])).get(term.id) ?? 0n;
+    return cost > 0n ? term : null;
+  }
+
   /** The version in force of each account; the same rule as `effectiveUnitCosts`. */
   private async versionsInForce(
     accountIds: string[] | null,
     at = this.clock.now(),
+    db: Reader = this.prisma.client,
   ): Promise<Set<string>> {
     const only = accountIds ? Prisma.sql`AND account_id = ANY(${accountIds})` : Prisma.empty;
-    const rows = await this.prisma.client.$queryRaw<{ versionId: string }[]>`
+    const rows = await db.$queryRaw<{ versionId: string }[]>`
       SELECT DISTINCT ON (account_id) version_id AS "versionId"
       FROM supply_cost_rates WHERE valid_from <= ${at} ${only}
       ORDER BY account_id, valid_from DESC, sequence DESC`;

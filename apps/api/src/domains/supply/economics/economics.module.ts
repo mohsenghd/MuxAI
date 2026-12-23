@@ -18,9 +18,11 @@ import { MarginBreachesService } from './margin-breaches.service.ts';
 import { SupplyOverviewService } from './overview.service.ts';
 import { ProcurementPlanService } from './procurement-plan.service.ts';
 import { ProcurementReconciliationService } from './procurement-reconciliation.service.ts';
+import { ServiceFactsLookup } from './service-facts.ts';
 import { SupplySummaryService } from './summary.service.ts';
 import { SupplyCostService } from './supply-cost.service.ts';
 import { SupplyDirectoryLookup } from './supply-directory.ts';
+import { TermRatesService } from './term-rates.service.ts';
 
 const services = [
   ExpenseBook,
@@ -28,6 +30,8 @@ const services = [
   SupplyCapacityLookup,
   AccountUsageService,
   SupplyFiguresService,
+  ServiceFactsLookup,
+  TermRatesService,
   SupplyCostService,
   ExpensesService,
   MarginBreachesService,

@@ -107,12 +107,9 @@ export class AccountUsageService {
     const only = accountIds
       ? Prisma.sql`AND a.supply_account_id = ANY(${[...accountIds]})`
       : Prisma.empty;
-    // The caller hung up, for example: billing has what was delivered, nobody knows the rest.
-    const upperBounds = Prisma.sql`(
-      SELECT COUNT(*) FROM supply_capacity_reservations r
-      JOIN supply_usage_events e ON e.reservation_id = r.id
-      WHERE r.request_id = u.request_id AND e.account_id = own.account_id AND e.upper_bound
-        AND ${COUNTED})`;
+    // A month can hold hundreds of thousands of requests. `records` is materialized: inlined, its
+    // subqueries run again for every use of a column. `upper_bounds` is added per line of the result,
+    // not joined per request: a planner that expects few rows would compute it anew for each one.
     const rows = await db.$queryRaw<Row[]>`
       WITH own AS (
         SELECT a.usage_record_id AS id, a.supply_account_id AS account_id,
@@ -132,8 +129,22 @@ export class AccountUsageService {
         WHERE a.supply_account_id IS NOT NULL ${only} AND u.created_at >= ${from} AND u.created_at < ${to}
         GROUP BY 1, 2
       ),
-      records AS (
-        SELECT own.*, GREATEST(own.unknown_usage, ${upperBounds}) AS uncounted, u.model_id, u.workspace_id, u.funding::text AS funding, u.supplier_cost,
+      -- The caller hung up, for example: billing has what was delivered, nobody knows the rest.
+      -- Of the unknown and the upper-bound attempts of a request the greater number counts.
+      upper_bounds AS MATERIALIZED (
+        SELECT account_id, model_id, workspace_id, SUM(GREATEST(attempts - unknown_usage, 0)) AS surplus
+        FROM (
+          SELECT own.id, own.account_id, own.unknown_usage, u.model_id, u.workspace_id, COUNT(*) AS attempts
+          FROM own JOIN usage_records u ON u.id = own.id
+          JOIN supply_capacity_reservations r ON r.request_id = u.request_id
+          JOIN supply_usage_events e ON e.reservation_id = r.id AND e.account_id = own.account_id
+          WHERE e.upper_bound AND ${COUNTED}
+          GROUP BY 1, 2, 3, 4, 5
+        ) AS bounded
+        GROUP BY 1, 2, 3
+      ),
+      records AS MATERIALIZED (
+        SELECT own.*, u.model_id, u.workspace_id, u.funding::text AS funding, u.supplier_cost,
                u.charged, u.refunded, u.charged_paid, u.refunded_paid, u.charged_promo,
                COALESCE((SELECT SUM(a.supplier_cost) FROM usage_attempts a
                          WHERE a.usage_record_id = u.id), 0) AS known,
@@ -145,12 +156,13 @@ export class AccountUsageService {
                 ORDER BY (a.result = 'success') DESC, a.position DESC LIMIT 1) AS holds_open
         FROM own JOIN usage_records u ON u.id = own.id
       )
+      SELECT totals.*, (unknown_attempts + COALESCE(b.surplus, 0))::int AS "unknownUsage" FROM (
       SELECT account_id AS "accountId", model_id AS "modelId", workspace_id AS "workspaceId",
         SUM(input)::text AS "inputTokens", SUM(cached_input)::text AS "cachedInputTokens",
         SUM(cache_write)::text AS "cacheWriteTokens", SUM(output)::text AS "outputTokens",
         SUM(images)::text AS images, SUM(requests)::text AS requests,
         SUM(audio_ms)::text AS "audioMs", SUM(video_ms)::text AS "videoMs",
-        SUM(uncounted)::int AS "unknownUsage", SUM(estimated_usage)::int AS "estimatedUsage",
+        SUM(unknown_usage) AS unknown_attempts, SUM(estimated_usage)::int AS "estimatedUsage",
         COALESCE(SUM(charged_paid - refunded_paid) FILTER (WHERE served), 0)::text AS revenue,
         COALESCE(SUM(charged_promo - (refunded - refunded_paid))
           FILTER (WHERE served AND funding = 'WALLET'), 0)::text AS promo,
@@ -165,7 +177,11 @@ export class AccountUsageService {
         (COUNT(*) FILTER (WHERE supplier_cost IS NULL AND own_open))::int AS pending,
         SUM(allocated)::text AS allocated, SUM(unallocated)::int AS unallocated,
         SUM(unrated)::int AS unrated
-      FROM records GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`;
+      FROM records GROUP BY 1, 2, 3
+      ) AS totals
+      LEFT JOIN upper_bounds b ON b.account_id = "accountId" AND b.model_id = "modelId"
+        AND b.workspace_id = "workspaceId"
+      ORDER BY 1, 2, 3`;
     const lines = rows.map((row): UsageLine => {
       const quantities = { ...NO_QUANTITIES };
       for (const key of DIMENSIONS) quantities[key] = BigInt(row[key]);

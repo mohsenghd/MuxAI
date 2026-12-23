@@ -157,6 +157,29 @@ describe('inventory on a single database connection', () => {
     await i.ok('PUT', `/accounts/${other.id}/credential`, { ...key, takeOver });
   });
 
+  it('changes the group, the connection and the reference of a former account in one edit', async () => {
+    const top = (await group()).id;
+    const [from, to] = [await group({ parentGroupId: top }), await group({ parentGroupId: top })];
+    const reference = unique('ref');
+    const former = await active({ quotaGroupId: from.id });
+    await patch(former.id, { supplierAccountReference: reference });
+    await patch(former.id, { supplierAccountReference: null });
+    await i.ok('POST', `/accounts/${former.id}/archive`, { reason });
+    const live = await active({ quotaGroupId: from.id, supplierAccountReference: unique('own') });
+    const edit = { quotaGroupId: to.id, supplierAccountReference: reference };
+    expect(await patch(live.id, edit)).toMatchObject(edit);
+
+    // The same with a key: a new account under the group takes it over, then moves on.
+    const key = apiKey();
+    await i.ok('PUT', `/accounts/${live.id}/credential`, key);
+    await patch(live.id, { supplierAccountReference: null });
+    await i.ok('POST', `/accounts/${live.id}/archive`, { reason });
+    const next = await newAccount(i, agreement.id, { quotaGroupId: from.id });
+    await i.ok('PUT', `/accounts/${next.id}/credential`, { ...key, takeOver });
+    const last = { quotaGroupId: null, supplierAccountReference: reference, providerId };
+    expect(await patch(next.id, last)).toMatchObject({ ...last, credentialId: null });
+  });
+
   it('moves out of a quota group while requests reserve on it', async () => {
     const top = await group();
     const inner = await group({ parentGroupId: top.id });

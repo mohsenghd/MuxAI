@@ -36,7 +36,7 @@ import {
 import { CredentialsService } from './credentials.service.ts';
 import { IdentityService } from './identity.service.ts';
 import { byOperator, LifecycleService, lockAccount } from './lifecycle.service.ts';
-import { LimitsInForceService } from './limits-in-force.service.ts';
+import { LimitsInForceService, lockGroupLinks } from './limits-in-force.service.ts';
 import { lockProviders, originsOf } from './provider-origin.ts';
 import { looksLikeSecret } from './secrets.ts';
 import {
@@ -242,14 +242,7 @@ export class AccountsService {
     return this.change(principal, id, 'edit', async (work, row) => {
       const { displayName, providerId, ...fields } = input;
       const { quotaGroupId } = fields;
-      if (quotaGroupId !== undefined && quotaGroupId !== row.quotaGroupId)
-        await this.limits.assertMayChangeGroup(work.tx, row, quotaGroupId);
-      const { supplierAccountReference: reference } = fields;
-      const former = row.supplierAccountReference;
-      if (reference !== undefined && reference !== former) {
-        if (reference !== null) await this.identity.claimReference(work.tx, row, reference);
-        if (former !== null) await this.identity.rememberReference(work.tx, id, former);
-      }
+      const regrouped = quotaGroupId !== undefined && quotaGroupId !== row.quotaGroupId;
       const moved = providerId !== undefined && providerId !== row.providerId;
       // A stored key must never be sent to a connection it was not entered for.
       if (moved && !['PENDING_SETUP', 'PENDING_VERIFICATION'].includes(row.state))
@@ -257,11 +250,21 @@ export class AccountsService {
           'CONNECTION_IN_USE',
           'The connection can change only before the account is verified.',
         );
+      // In the order of the locks, see `lockGroupLinks`.
+      if (regrouped) await lockGroupLinks(work.tx, row.agreementId);
       if (moved) {
         // Serialized with a change of either address, like storing a credential.
         await lockProviders(work.tx, [row.providerId, providerId]);
         await this.credentials.detach(work.tx, row);
       }
+      const { supplierAccountReference: reference } = fields;
+      const former = row.supplierAccountReference;
+      if (reference !== undefined && reference !== former) {
+        if (reference !== null)
+          await this.identity.claimReference(work.tx, row, reference, { regrouping: regrouped });
+        if (former !== null) await this.identity.rememberReference(work.tx, id, former);
+      }
+      if (regrouped) await this.limits.assertMayChangeGroup(work.tx, row, quotaGroupId);
       await uniqueReference(
         work.tx.supplyAccount.update({
           where: { id },
@@ -372,7 +375,8 @@ export class AccountsService {
       return { supported: false, reason: report.reason, windows: 0, account: await this.get(id) };
     await capacity.recordSnapshot(id, report.value);
     const windows = report.value.windows.length;
-    await this.work.run(principal, async ({ tx, note }) => {
+    // The report is stored and counts from now on.
+    await this.work.runAfter(principal, `the quota refresh of ${id}`, async ({ tx, note }) => {
       await tx.supplyAccount.update({ where: { id }, data: { lastQuotaSyncAt: this.work.now() } });
       await note('supply.account.quota_refreshed', 'supply_account', id, { windows });
     });

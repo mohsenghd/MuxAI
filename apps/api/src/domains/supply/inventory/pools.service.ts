@@ -20,7 +20,7 @@ import type {
 } from '@muxai/contracts';
 import type { Prisma } from '@muxai/database';
 import { afterCursor, toPage } from '../../../common/http/keyset.ts';
-import { LimitsInForceService } from './limits-in-force.service.ts';
+import { LimitsInForceService, lockGroupLinks } from './limits-in-force.service.ts';
 import {
   defined,
   InventoryWork,
@@ -167,7 +167,10 @@ export class PoolsService {
     if (!(await this.work.db.supplierAgreement.findUnique({ where: { id: agreementId } })))
       throw unknownReference('agreementId');
     return this.work.run(principal, async ({ tx, note }) => {
-      if (parentGroupId) await assertParent(tx, agreementId, parentGroupId, null);
+      if (parentGroupId) {
+        await lockGroupLinks(tx, agreementId);
+        await assertParent(tx, agreementId, parentGroupId, null);
+      }
       const row = await tx.supplyQuotaGroup.create({ data: defined(input), include: GROUP });
       await note('supply.quota_group.created', 'supply_quota_group', row.id, { changes: input });
       return groupDto(row);
@@ -183,6 +186,7 @@ export class PoolsService {
     if (!current) throw AppError.notFound();
     return this.work.run(principal, async ({ tx, note }) => {
       const { parentGroupId } = input;
+      if (parentGroupId !== undefined) await lockGroupLinks(tx, current.agreementId);
       if (parentGroupId) await assertParent(tx, current.agreementId, parentGroupId, id);
       if (parentGroupId !== undefined)
         await this.limits.assertMayChangeParent(tx, current, parentGroupId);
@@ -275,15 +279,16 @@ async function lockPool(tx: Tx, id: string) {
   return row;
 }
 
-/** The parent is in the same agreement and not below the group itself. */
+/**
+ * The parent is in the same agreement and not below the group itself. The caller holds
+ * `lockGroupLinks`: two concurrent moves could each look fine and close a cycle together.
+ */
 async function assertParent(
   tx: Tx,
   agreementId: string,
   parentId: string,
   groupId: string | null,
 ): Promise<void> {
-  // Two concurrent moves could each look fine and close a cycle together.
-  await tx.$queryRaw`SELECT id FROM supplier_agreements WHERE id = ${agreementId} FOR UPDATE`;
   const groups = await tx.supplyQuotaGroup.findMany({ where: { agreementId } });
   const parents = new Map(groups.map((group) => [group.id, group.parentGroupId]));
   if (!parents.has(parentId)) throw unknownReference('parentGroupId');

@@ -46,6 +46,9 @@ async function served(accounts = 1) {
   return { customer, ...supply };
 }
 
+const agreementOf = async (id: string) =>
+  (await w.t.db.supplyAccount.findUniqueOrThrow({ where: { id } })).agreementId;
+
 it('one key at two processes at the same moment: one contact, one charge', async () => {
   const { customer, accounts } = await served(2);
   for (let round = 1; round <= 8; round += 1) {
@@ -202,3 +205,97 @@ it('refused calls without a valid API key or body leave no key behind', async ()
   );
   expect(await count()).toBe(before);
 });
+
+it('forty calls with ten keys for the last three requests of a limit: three served, seven keys free again', async () => {
+  const customer = await w.customer();
+  for (let round = 0; round < 4; round += 1) {
+    const { accounts, poolId } = await w.supply(customer, 1, { quota: [{ allowance: '3' }] });
+    const keys = Array.from({ length: 10 }, () => randomUUID());
+    const before = await charges(customer);
+    const answers = await Promise.all(
+      Array.from({ length: 40 }, (_, i) =>
+        ask(customer.apiKey, keys[i % 10]!, {}, i % 2 === 0 ? w.t : other),
+      ),
+    );
+    expect(answers.filter((res) => codeOf(res) === 'served')).toHaveLength(3);
+    expect([await w.accepted(accounts), await charges(customer)]).toEqual([3, before + 3]);
+    await w.expectClosedBooks(customer, accounts);
+    // Nobody waits for a request that was refused: with new capacity each key buys its request once.
+    accounts.push(await w.account({ agreementId: await agreementOf(accounts[0]!), poolId }));
+    const again = await Promise.all(
+      keys.flatMap((key) => [ask(customer.apiKey, key), ask(customer.apiKey, key, {}, other)]),
+    );
+    expect(again.filter((res) => codeOf(res) === 'served')).toHaveLength(7);
+    expect([await w.accepted(accounts), await charges(customer)]).toEqual([10, before + 10]);
+    await w.expectClosedBooks(customer, accounts);
+    await w.retire(poolId);
+  }
+}, 60_000);
+
+it('one key while its request moves on from a failing account: one charge, one booking per attempt', async () => {
+  const { customer, accounts } = await served(2);
+  for (let round = 1; round <= 6; round += 1) {
+    const key = randomUUID();
+    await w.control.faults({ serverError: 503, times: 1 });
+    const answers = await Promise.all(
+      Array.from({ length: 24 }, (_, i) =>
+        ask(customer.apiKey, key, {}, i % 2 === 0 ? w.t : other),
+      ),
+    );
+    expect(answers.filter((res) => codeOf(res) === 'served')).toHaveLength(1);
+    expect([await w.accepted(accounts), await charges(customer)]).toEqual([round, round]);
+    const booked = await w.reservations(accounts);
+    expect(booked.map(({ state }) => state)).toEqual(
+      Array.from({ length: 2 * round }, () => 'SETTLED'),
+    );
+  }
+  await w.expectClosedBooks(customer, accounts);
+});
+
+it('one key repeated at the very moment its caller hangs up: never a second contact, never stuck', async () => {
+  const { customer, accounts } = await served();
+  await w.control.faults({ chunkDelayMs: 5 });
+  // From before the request is known to after its answer has ended.
+  for (const [round, delay] of [0, 1, 2, 5, 10, 20, 40, 80, 120, 200].entries()) {
+    const key = randomUUID();
+    const abort = new AbortController();
+    const first = fetch(`${api}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${customer.apiKey}`,
+        'content-type': 'application/json',
+        'idempotency-key': key,
+      },
+      body: JSON.stringify(chatBody({ stream: true })),
+      signal: abort.signal,
+    }).then(
+      (res) => res.text().catch(() => ''),
+      () => '',
+    );
+    const contacts = await w.accepted(accounts);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    abort.abort();
+    const repeats = Array.from({ length: 10 }, (_, i) =>
+      ask(customer.apiKey, key, { stream: true }, i % 2 === 0 ? w.t : other),
+    );
+    await Promise.all([first, ...repeats]);
+    // Whoever holds the key at the end, it says how its request went.
+    await expect
+      .poll(async () => codeOf(await ask(customer.apiKey, key, { stream: true }, other)))
+      .toMatch(/^(served|idempotency_request_completed)$/);
+    const made = await w.t.db.gatewayRequest.findMany({
+      where: { workspaceId: customer.workspaceId, attempts: { some: { reachedProvider: true } } },
+      select: { charged: true },
+    });
+    expect((await w.accepted(accounts)) - contacts, `round ${round}`).toBeLessThanOrEqual(1);
+    expect(await charges(customer)).toBe(made.filter(({ charged }) => charged! > 0n).length);
+  }
+  await expect
+    .poll(() =>
+      w.t.db.gatewayRequest.count({
+        where: { workspaceId: customer.workspaceId, status: 'PENDING' },
+      }),
+    )
+    .toBe(0);
+  await w.expectClosedBooks(customer, accounts);
+}, 60_000);

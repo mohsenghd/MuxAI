@@ -21,7 +21,16 @@ import { OPERATOR_TARGETS } from '../../../src/domains/supply/inventory/account-
 import { writeCsv } from '../../../src/domains/supply/inventory/csv.ts';
 import { ExpiryService } from '../../../src/domains/supply/inventory/expiry.service.ts';
 import { createUser, createWorkspaceWith } from '../../identity/helpers.ts';
-import { apiKey, approved, BASE, DAY, startInventory, unique, type Inventory } from './harness.ts';
+import {
+  apiKey,
+  approved,
+  archiveLeftovers,
+  BASE,
+  DAY,
+  startInventory,
+  unique,
+  type Inventory,
+} from './harness.ts';
 
 const TOTAL = 50;
 /** Every fifth ends in 5 days, the others in 30. */
@@ -61,6 +70,7 @@ describe('Test 1: inventory of 50 synthetic subscriptions', () => {
 
   beforeAll(async () => {
     i = await startInventory({ realCosts: true });
+    await archiveLeftovers(i);
     const [first, second] = [
       await approved(i, { validTo: null }),
       await approved(i, { validTo: null }),

@@ -16,6 +16,8 @@ import { InventoryWork, operatorId, type Tx, type Work } from './support.ts';
 
 const DAY = 86_400_000;
 export const EXPIRY_NOTICE = 0;
+/** How long subscribers may take: for one notice, and for all notices of a run. */
+const DELIVERY_LIMITS = { noticeMs: 10_000, runMs: 30_000 };
 
 export interface ExpiryFacts {
   state: SupplyAccountState;
@@ -79,6 +81,7 @@ export function planExpiry({ state, warningDays, terms }: ExpiryFacts, now: Date
 @Injectable()
 export class ExpiryService {
   private readonly logger = new Logger('SupplyExpiry');
+  private readonly limits = { ...DELIVERY_LIMITS };
   private lastDelivery: Promise<void> = Promise.resolve();
 
   constructor(
@@ -118,6 +121,9 @@ export class ExpiryService {
    * crash or a failed handler only delays it to the next run. No transaction is open meanwhile:
    * subscribers need connections of their own. A second worker, or a crash in between, may send a
    * notice twice; subscribers drop the repeat (notification dedupe key).
+   *
+   * A subscriber that hangs must not keep the next run from changing states: whatever does not fit
+   * into the limits waits for that run.
    */
   private async deliverNotices(): Promise<void> {
     const { db } = this.work;
@@ -126,16 +132,27 @@ export class ExpiryService {
       include: { term: { select: { accountId: true, endsAt: true } } },
       orderBy: { createdAt: 'asc' },
     });
-    for (const { termId, thresholdDays, daysLeft, term } of waiting)
+    const deadline = performance.now() + this.limits.runMs;
+    for (const [index, { termId, thresholdDays, daysLeft, term }] of waiting.entries()) {
+      const left = Math.min(this.limits.noticeMs, deadline - performance.now());
+      if (left <= 0) {
+        this.logger.warn(`${waiting.length - index} expiry notices wait for the next run`);
+        return;
+      }
       try {
         const { accountId } = term;
         const endsAt = term.endsAt.toISOString();
-        const handled = await this.events.deliver(
-          thresholdDays === EXPIRY_NOTICE
-            ? { type: 'supply.expired', accountId, termId, expiredAt: endsAt }
-            : { type: 'supply.expiring', accountId, termId, daysLeft, expiresAt: endsAt },
+        const handled = await within(
+          left,
+          this.events.deliver(
+            thresholdDays === EXPIRY_NOTICE
+              ? { type: 'supply.expired', accountId, termId, expiredAt: endsAt }
+              : { type: 'supply.expiring', accountId, termId, daysLeft, expiresAt: endsAt },
+          ),
         );
-        if (handled)
+        if (handled === 'timeout')
+          this.logger.error(`expiry notice of term ${termId} waits: a subscriber takes too long`);
+        else if (handled)
           await db.supplyExpiryNotice.updateMany({
             where: { termId, thresholdDays, deliveredAt: null },
             data: { deliveredAt: this.work.now() },
@@ -143,6 +160,7 @@ export class ExpiryService {
       } catch (error) {
         this.logger.error(`expiry notice of term ${termId} waits: ${describeError(error)}`);
       }
+    }
   }
 
   /** Brings one account up to date inside the caller's transaction. The job sends the notice. */
@@ -210,6 +228,19 @@ export class ExpiryService {
   private async generalDays(db: Tx): Promise<number[]> {
     const row = await db.supplyInventorySettings.findUnique({ where: { id: 'default' } });
     return row?.warningDays ?? [...DEFAULT_EXPIRY_WARNING_DAYS];
+  }
+}
+
+/** `work` goes on after the time is up; only the waiting ends. */
+async function within<T>(ms: number, work: Promise<T>): Promise<T | 'timeout'> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
