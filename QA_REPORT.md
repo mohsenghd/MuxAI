@@ -123,3 +123,10 @@ Spikes:
 - Read directly: `apps/web/src/lib/api/client.ts` (CSRF token in memory only, one retry on CSRF_INVALID, contract validation in development), `packages/ui/src/lib/format.ts` (money string → BigInt, never a JS number; balances truncate). No browser storage use, no mock imports in `src`, DEMO badge driven by `/api/me` and `/api/meta` mode.
 - Looked at 3 of 70 screenshots (fa desktop overview, fa mobile billing, en desktop admin payments). Defects sent back: clipped Invoice column on admin payments; action buttons off-screen on mobile tables.
 - LIMIT: all Wave 1 screens were exercised against LUNA's mock API only. No screen has been verified against the real API yet; that happens at G2.
+
+### ATLAS phase 2 seed review (H1:04)
+
+- Re-run by ASTRA on a fresh `muxai_test_astra --push`: `vitest run test/ops` → 3 files, 19 passed (includes 8 seed tests: zero-sum ledger, wallet = ledger, reconciliation 0 differences, second run identical, passwords work). `@muxai/api` typecheck clean at that moment.
+- Read directly: `seed.ts` (demo mode only, prints no secrets), `domains/ops/seed/run-seed.ts`, `credentials.ts` (random passwords, git-ignored `.local/demo-credentials.txt`), `gateway.adapter.ts` (real GATEWAY_CLIENT calls). No raw SQL or direct Prisma writes in the seed.
+- NOT verified by ASTRA: `start.ps1` end to end after the seed step moved (ATLAS did not re-run it either; asked to). Seed not yet run on `muxai_dev`.
+- Gaps: no plans/subscriptions/budgets, reseller customer has zero balance, no backdated usage, no embedding requests; gateway adapter matches an error by message text.
