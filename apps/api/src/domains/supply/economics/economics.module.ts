@@ -3,7 +3,7 @@
 // service classes are for the seed, jobs and tests, which run inside the application context.
 import { Global, Module } from '@nestjs/common';
 import { SUPPLY_COST_PORT } from '@muxai/contracts';
-import { SUPPLY_FINANCIALS_PORT } from '../../billing/supply-ports.ts';
+import { MARGIN_WATCH_PORT, SUPPLY_FINANCIALS_PORT } from '../../billing/supply-ports.ts';
 import { SupplyEconomicsJobs } from '../jobs/economics/economics-jobs.ts';
 import { AccountEconomicsService } from './account-economics.service.ts';
 import { AccountUsageService } from './account-usage.service.ts';
@@ -48,7 +48,8 @@ const services = [
     ...services,
     { provide: SUPPLY_COST_PORT, useExisting: SupplyCostService },
     { provide: SUPPLY_FINANCIALS_PORT, useExisting: SupplySummaryService },
+    { provide: MARGIN_WATCH_PORT, useExisting: MarginBreachesService },
   ],
-  exports: [...services, SUPPLY_COST_PORT, SUPPLY_FINANCIALS_PORT],
+  exports: [...services, SUPPLY_COST_PORT, SUPPLY_FINANCIALS_PORT, MARGIN_WATCH_PORT],
 })
 export class SupplyEconomicsModule {}

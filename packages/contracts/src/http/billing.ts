@@ -117,7 +117,12 @@
 //   400 VALIDATION_ERROR, INVALID_CURSOR, INVALID_AMOUNT, INVALID_BANK_REFERENCE, INVALID_PROOF_FILE,
 //       INVALID_BILLING_SETTINGS, INVALID_TARGET_MARGIN, NOT_A_MEMBER
 //   402 INSUFFICIENT_CREDIT, ALLOWANCE_EXHAUSTED (details.resetAt), NO_ACTIVE_SUBSCRIPTION
-//   403 FORBIDDEN, MODEL_NOT_IN_PLAN, WORKSPACE_SUSPENDED, TRANSFER_NOT_ALLOWED
+//   403 FORBIDDEN, MODEL_NOT_IN_PLAN, WORKSPACE_SUSPENDED, TRANSFER_NOT_ALLOWED,
+//       SECOND_FACTOR_STEP_UP (a user with a second factor and no recent proof of it.
+//       Operators: payment approval and refund, grants, adjustments, reversals, usage refund, both
+//       reconciliation decisions, all of pricing, creating, changing and activating a plan, and
+//       settings other than `alerts`, `seller` and `reservationTtlSeconds`.
+//       Workspace admins: subscription checkout and renewal. Resellers: credit transfers)
 //   404 NOT_FOUND       413 FILE_TOO_LARGE
 //   409 IDEMPOTENCY_KEY_REUSED, PAYMENT_ALREADY_SUBMITTED, BANK_REFERENCE_ALREADY_USED,
 //       PAYMENT_NOT_DECIDABLE, PAYMENT_NOT_EDITABLE, PAYMENT_UNDER_REVIEW, PLAN_NOT_AVAILABLE,

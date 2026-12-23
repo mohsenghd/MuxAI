@@ -18,8 +18,8 @@ export class PriceLimitsService implements PriceLimitsPort {
   }
 
   /** The limits the router gets with an authorization, at the largest discount a list can give. */
-  async limits(modelIds?: string[]): Promise<PriceLimit[]> {
-    const rows = await this.pricing.everyCurrentPrice(modelIds);
+  async limits(modelIds?: string[], at?: Date): Promise<PriceLimit[]> {
+    const rows = await this.pricing.everyCurrentPrice(modelIds, at);
     const { defaultTargetMarginBps: fallback, marginWarningBps } = await this.settings.get();
     const publicTarget = new Map(
       rows

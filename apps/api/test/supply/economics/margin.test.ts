@@ -173,6 +173,7 @@ describe('breaches', () => {
 
     await settings(1_500); // warn below 55 %: above $0.90
     try {
+      expect(events()).toEqual(['WARNING']); // the price is in the margin from now on
       const { breaches: none, warnings } = await list();
       expect(none).toEqual([]);
       expect(warnings?.[0]?.prices[0]).toMatchObject({
@@ -184,15 +185,16 @@ describe('breaches', () => {
       });
       await publish(7_500); // $0.80: a margin of 60 %
       expect(await list()).toMatchObject({ breaches: [], warnings: [] });
+      expect(events()).toEqual(['WARNING']);
       await publish(6_000);
-      expect(events()).toEqual(['WARNING']);
+      expect(events()).toEqual(['WARNING', 'WARNING']);
       await publish(5_900); // still inside
-      expect(events()).toEqual(['WARNING']);
+      expect(events()).toEqual(['WARNING', 'WARNING']);
       await publish(4_000); // $1.50
-      expect(events()).toEqual(['WARNING', 'BREACH']);
+      expect(events()).toEqual(['WARNING', 'WARNING', 'BREACH']);
       expect(await list()).toMatchObject({ breaches: [{ modelId }], warnings: [] });
       await publish(6_000); // better than before: nothing to announce
-      expect(events()).toEqual(['WARNING', 'BREACH']);
+      expect(events()).toEqual(['WARNING', 'WARNING', 'BREACH']);
     } finally {
       await settings(0);
     }

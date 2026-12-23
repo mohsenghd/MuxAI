@@ -33,6 +33,7 @@ import {
   RequireSecondFactor,
 } from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
+import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { AccountEconomicsService } from './account-economics.service.ts';
 import { AllocationsService } from './allocations.service.ts';
 import { CostRatesService } from './cost-rates.service.ts';
@@ -68,7 +69,7 @@ export class SupplyEconomicsController {
   @Post('expenses')
   async recordExpense(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(recordSupplyExpenseSchema)) body: RecordSupplyExpense,
+    @Body(new OperatorTextPipe(recordSupplyExpenseSchema)) body: RecordSupplyExpense,
   ) {
     return { data: await this.expenses.record(asSession(principal), body) };
   }
@@ -78,7 +79,7 @@ export class SupplyEconomicsController {
   async reverseExpense(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(reverseSupplyExpenseSchema)) body: ReverseSupplyExpense,
+    @Body(new OperatorTextPipe(reverseSupplyExpenseSchema)) body: ReverseSupplyExpense,
   ) {
     return { data: await this.expenses.reverse(asSession(principal), id, body.reason) };
   }
@@ -92,7 +93,7 @@ export class SupplyEconomicsController {
   @Post('cost-rates')
   async createRate(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createSupplyCostRateSchema)) body: CreateSupplyCostRate,
+    @Body(new OperatorTextPipe(createSupplyCostRateSchema)) body: CreateSupplyCostRate,
   ) {
     return { data: await this.rates.create(asSession(principal), body) };
   }

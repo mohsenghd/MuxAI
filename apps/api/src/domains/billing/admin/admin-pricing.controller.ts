@@ -22,8 +22,14 @@ import {
   type UnitPrices,
   type WithdrawPriceRequest,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import {
+  asSession,
+  CurrentPrincipal,
+  RequireOperator,
+  RequireSecondFactor,
+} from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
+import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { toPage } from '../database.ts';
 import {
   PricingService,
@@ -63,10 +69,11 @@ export class AdminPricingController {
     return { data: await this.toDtos(rows), nextCursor: page.nextCursor };
   }
 
+  @RequireSecondFactor()
   @Post()
   async publish(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(publishPriceRequestSchema)) body: PublishPriceRequest,
+    @Body(new OperatorTextPipe(publishPriceRequestSchema)) body: PublishPriceRequest,
   ) {
     const list = listOf(body);
     const { priceVersionId } = await this.pricing.publish(asSession(principal), list, {
@@ -80,11 +87,12 @@ export class AdminPricingController {
     return { data: await this.toDto(await this.pricing.getVersion(priceVersionId, body.modelId)) };
   }
 
+  @RequireSecondFactor()
   @HttpCode(200)
   @Post('withdraw')
   async withdraw(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(withdrawPriceRequestSchema)) body: WithdrawPriceRequest,
+    @Body(new OperatorTextPipe(withdrawPriceRequestSchema)) body: WithdrawPriceRequest,
   ) {
     const row = await this.pricing.withdraw(
       asSession(principal),
@@ -95,11 +103,12 @@ export class AdminPricingController {
     return { data: await this.toDto(row) };
   }
 
+  @RequireSecondFactor()
   @Put('models/:modelId/margin')
   async setMargin(
     @CurrentPrincipal() principal: Principal,
     @Param('modelId') modelId: string,
-    @Body(new ZodPipe(setModelMarginRequestSchema)) body: SetModelMarginRequest,
+    @Body(new OperatorTextPipe(setModelMarginRequestSchema)) body: SetModelMarginRequest,
   ) {
     const row = await this.pricing.setModelMargin(
       asSession(principal),
@@ -118,10 +127,12 @@ export class AdminPricingController {
     return { data: await this.discounts.get(query.workspaceId ?? null) };
   }
 
+  @RequireSecondFactor()
   @Post('volume-discounts')
   async publishVolumeDiscounts(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(publishVolumeDiscountRequestSchema)) body: PublishVolumeDiscountRequest,
+    @Body(new OperatorTextPipe(publishVolumeDiscountRequestSchema))
+    body: PublishVolumeDiscountRequest,
   ) {
     return {
       data: await this.pricing.publishDiscounts(asSession(principal), {

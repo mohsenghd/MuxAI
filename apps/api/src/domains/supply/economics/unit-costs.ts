@@ -7,10 +7,21 @@ import {
 } from '@muxai/contracts';
 import type { SupplyCostRate } from '@muxai/database';
 
+type Dimension = 'input' | 'cachedInput' | 'cacheWrite' | 'output';
+type OptionalDimension = 'perImage' | 'perAudioSecond' | 'perVideoSecond' | 'perRequest';
+/** The money columns of a cost-rate row. */
+export type RateColumns = Pick<
+  SupplyCostRate,
+  | Dimension
+  | OptionalDimension
+  | `fee${Capitalize<Dimension>}`
+  | `fee${Capitalize<OptionalDimension>}`
+>;
+
 const OPTIONAL = ['perImage', 'perAudioSecond', 'perVideoSecond', 'perRequest'] as const;
 
 function unitCosts(
-  required: Pick<UnitPrices, 'input' | 'cachedInput' | 'cacheWrite' | 'output'>,
+  required: Pick<UnitPrices, Dimension>,
   optional: Record<(typeof OPTIONAL)[number], NanoUsd | null>,
 ): UnitPrices {
   const result: UnitPrices = { ...required };
@@ -21,7 +32,7 @@ function unitCosts(
   return result;
 }
 
-export const planningCostsOf = (row: SupplyCostRate): UnitPrices =>
+export const planningCostsOf = (row: RateColumns): UnitPrices =>
   unitCosts(
     {
       input: row.input,
@@ -32,7 +43,7 @@ export const planningCostsOf = (row: SupplyCostRate): UnitPrices =>
     row,
   );
 
-export const feesOf = (row: SupplyCostRate): UnitPrices =>
+export const feesOf = (row: RateColumns): UnitPrices =>
   unitCosts(
     {
       input: row.feeInput,
@@ -72,7 +83,7 @@ export const formatUnitCosts = (costs: UnitPrices): PriceListDto =>
   ) as PriceListDto;
 
 /** What the margin guard compares with a price: planning rate plus fee, per dimension. */
-export function effectiveCostsOf(row: SupplyCostRate): UnitPrices {
+export function effectiveCostsOf(row: RateColumns): UnitPrices {
   const planning = planningCostsOf(row);
   const fees = feesOf(row);
   const dimensions = [...Object.keys(planning), ...Object.keys(fees)] as (keyof UnitPrices)[];

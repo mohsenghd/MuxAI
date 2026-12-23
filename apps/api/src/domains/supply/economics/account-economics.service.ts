@@ -82,6 +82,9 @@ export class AccountEconomicsService {
       this.book.terms(this.prisma.client, [accountId]),
     ]);
     const landedCost = totalLandedCost(entries);
+    // Without a term nobody recorded what the capacity cost. That is unknown, not free.
+    const isRecorded = entries.some((e) => e.termId !== null && e.kind !== 'INCREMENTAL_USAGE');
+    const ifKnown = (amount: bigint | null) => (isRecorded ? optional(amount) : null);
     const recognizedExpense = recognizedFixedExpense(entries, asOf);
     const incrementalExpense = recognizedIncrementalExpense(entries, asOf) + usage.fees;
     const result = accountResult({
@@ -107,8 +110,8 @@ export class AccountEconomicsService {
       termId,
       asOf: asOf.toISOString(),
       actual: {
-        purchaseCost: formatNanoUsd(purchaseCost(entries)),
-        landedCost: formatNanoUsd(landedCost),
+        purchaseCost: ifKnown(purchaseCost(entries)),
+        landedCost: ifKnown(landedCost),
         recognizedExpense: formatNanoUsd(recognizedExpense),
         incrementalExpense: formatNanoUsd(incrementalExpense),
         attributedNetRevenue: formatNanoUsd(usage.revenue),
@@ -117,18 +120,17 @@ export class AccountEconomicsService {
         grossProfit: formatNanoUsd(result.grossProfit),
         grossProfitBasis: 'FULL',
         grossMarginBps: stated(result.grossMarginBps),
-        returnOnCostBps: stated(result.returnOnCostBps),
+        returnOnCostBps: isRecorded ? stated(result.returnOnCostBps) : null,
         pendingCostRecords: usage.pending,
         consumedTokens: tokens.toString(),
         ...certaintyOf(usage),
-        costPerMillionTokens: optional(perMillionUnits(recognizedExpense, tokens)),
+        costPerMillionTokens: ifKnown(perMillionUnits(recognizedExpense, tokens)),
         revenuePerMillionTokens: optional(perMillionUnits(usage.revenue, tokens)),
       },
       targets: {
-        breakEvenRevenue: formatNanoUsd(landedCost),
+        breakEvenRevenue: ifKnown(landedCost),
         targetMarginBps,
-        targetRevenue:
-          landedCost < 0n ? null : optional(targetRevenue(landedCost, targetMarginBps)),
+        targetRevenue: landedCost < 0n ? null : ifKnown(targetRevenue(landedCost, targetMarginBps)),
       },
       utilization: own?.utilization ?? null,
       capacity: query.asOf ? null : await this.capacityNow(accountId),

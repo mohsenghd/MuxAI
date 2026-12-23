@@ -1,6 +1,7 @@
 // Operator-configurable billing settings (single row). Changes never touch history: payments,
 // reservations and usage records snapshot what they used.
 import { Inject, Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   AppError,
   AUDIT_PORT,
@@ -15,6 +16,7 @@ import {
 import type { BillingSettings } from '@muxai/database';
 import { PrismaService } from '../../common/prisma.service.ts';
 import { inTransaction } from './database.ts';
+import { watchingMargins } from './pricing/margin-watch.ts';
 
 export interface BillingSettingsPatch {
   tomanPerUsd?: bigint;
@@ -94,6 +96,7 @@ export class BillingSettingsService {
     private readonly prisma: PrismaService,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   async get(): Promise<BillingSettings> {
@@ -125,6 +128,17 @@ export class BillingSettingsService {
       throw outOfRange();
     }
     await this.get();
+    const store = () => this.store(principal, patch, confirmRate);
+    const movesMargins =
+      patch.marginWarningBps !== undefined || patch.defaultTargetMarginBps !== undefined;
+    return movesMargins ? watchingMargins(this.moduleRef, store) : store();
+  }
+
+  private store(
+    principal: Principal | null,
+    patch: BillingSettingsPatch,
+    confirmRate: boolean,
+  ): Promise<BillingSettings> {
     return inTransaction(this.prisma.client, async (tx) => {
       await tx.$queryRaw`SELECT id FROM billing_settings WHERE id = 'default' FOR UPDATE`;
       const before = await tx.billingSettings.findUniqueOrThrow({ where: { id: 'default' } });

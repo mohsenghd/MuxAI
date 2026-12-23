@@ -10,7 +10,7 @@ import type {
 import { PrismaService } from '../../../common/prisma.service.ts';
 import type { Tx } from './database.ts';
 import { ExpenseBook } from './expense-book.ts';
-import { feesOf, planningCostsOf } from './unit-costs.ts';
+import { feesOf, planningCostsOf, type RateColumns } from './unit-costs.ts';
 
 @Injectable()
 export class SupplyCostService implements SupplyCostPort {
@@ -19,28 +19,57 @@ export class SupplyCostService implements SupplyCostPort {
     private readonly book: ExpenseBook,
   ) {}
 
-  /** From the version in force at `at`: the model's own rate, else the account's default. */
   async effectiveUnitCosts(
     accountId: string,
     modelId: string,
     at: Date,
   ): Promise<EffectiveUnitCosts | null> {
-    const newest = await this.prisma.client.supplyCostRate.findFirst({
-      where: { accountId, validFrom: { lte: at } },
-      orderBy: [{ validFrom: 'desc' }, { sequence: 'desc' }],
-      select: { versionId: true },
-    });
-    if (!newest) return null;
-    const rows = await this.prisma.client.supplyCostRate.findMany({
-      where: { versionId: newest.versionId, OR: [{ modelId }, { modelId: null }] },
-    });
-    const row = rows.find((r) => r.modelId === modelId) ?? rows[0];
-    if (!row) return null;
-    return {
-      unitCosts: planningCostsOf(row),
-      incrementalUnitCosts: feesOf(row),
-      costRateId: row.id,
-    };
+    return (await this.effectiveUnitCostsOf([accountId], modelId, at)).get(accountId) ?? null;
+  }
+
+  /**
+   * The cost of one model on every candidate account, in one query. From the version in force at
+   * `at`: the model's own rate, else the account's default. An account without an entry has no rate.
+   */
+  async effectiveUnitCostsOf(
+    accountIds: readonly string[],
+    modelId: string,
+    at: Date,
+  ): Promise<Map<string, EffectiveUnitCosts>> {
+    const ids = [...new Set(accountIds)];
+    if (ids.length === 0) return new Map();
+    const rows = await this.prisma.client.$queryRaw<
+      (RateColumns & { accountId: string; id: string })[]
+    >`
+      SELECT account.id AS "accountId", rate.id, rate.input, rate.cached_input AS "cachedInput",
+             rate.cache_write AS "cacheWrite", rate.output, rate.per_image AS "perImage",
+             rate.per_audio_second AS "perAudioSecond", rate.per_video_second AS "perVideoSecond",
+             rate.per_request AS "perRequest", rate.fee_input AS "feeInput",
+             rate.fee_cached_input AS "feeCachedInput", rate.fee_cache_write AS "feeCacheWrite",
+             rate.fee_output AS "feeOutput", rate.fee_per_image AS "feePerImage",
+             rate.fee_per_audio_second AS "feePerAudioSecond",
+             rate.fee_per_video_second AS "feePerVideoSecond", rate.fee_per_request AS "feePerRequest"
+        FROM unnest(${ids}::text[]) AS account(id)
+       CROSS JOIN LATERAL (
+         SELECT version_id FROM supply_cost_rates
+          WHERE account_id = account.id AND valid_from <= ${at}
+          ORDER BY valid_from DESC, sequence DESC LIMIT 1
+       ) newest
+       CROSS JOIN LATERAL (
+         SELECT * FROM supply_cost_rates
+          WHERE version_id = newest.version_id AND (model_id = ${modelId} OR model_id IS NULL)
+          ORDER BY model_id NULLS LAST LIMIT 1
+       ) rate`;
+    return new Map(
+      rows.map((row) => [
+        row.accountId,
+        {
+          unitCosts: planningCostsOf(row),
+          incrementalUnitCosts: feesOf(row),
+          costRateId: row.id,
+        },
+      ]),
+    );
   }
 
   async recordTermExpenses(

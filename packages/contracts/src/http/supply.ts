@@ -132,13 +132,18 @@ export type RowResult = z.infer<typeof rowResultSchema>;
 //              TRANSITION_NOT_ALLOWED {from,to}, OPERATOR_REVIEW_REQUIRED {from,to}
 //   limits     ENFORCEMENT_HOLD, LIMIT_EXHAUSTED {until}, LIMIT_IN_USE {until?}, REQUESTS_IN_FLIGHT:
 //              the edit would take an account out from under a limit that applies now. Leaving a quota
-//              group (account `quotaGroupId`, group `parentGroupId`), or giving an account the key
-//              of another one whose limits it does not share.
+//              group (account `quotaGroupId`, group `parentGroupId`), or giving an account the key or
+//              the reference that such an account had.
+//   identity   CREDENTIAL_OF_OTHER_ACCOUNT {accountId}, REFERENCE_OF_OTHER_ACCOUNT {accountId},
+//              CREDENTIAL_OF_ARCHIVED_ACCOUNT {accountId}: one key and one reference of a supplier are
+//              one account, now and in the past. Only the last one can be repeated with `takeOver`.
+//              Enabling routing is refused while two accounts have the same key or reference.
 // Other codes: 400 UNKNOWN_REFERENCE {field}, INVALID_PERIOD, CREDENTIAL_NOT_PROGRAMMATIC,
 //   SECRET_NOT_ALLOWED {field} for any text of a body, names included, CSV_* (see the import),
 //   QUOTA_GROUP_CYCLE; 409 NAME_TAKEN, AGREEMENT_CHANGED {version}, AGREEMENT_IN_USE, TERM_OVERLAP,
-//   CAPACITY_HELD {held}, CREDENTIAL_SHARED {accounts}, CREDENTIAL_NOT_SHAREABLE, PROVIDER_ORIGIN_CHANGED {origin},
-//   REFERENCE_TAKEN, NO_PREVIOUS_TERM, CONNECTION_IN_USE, POOL_CLOSED, POOL_SUPPLIER, POOL_WORKSPACE; 503 supply_port_unavailable {port}
+//   CAPACITY_HELD {held}, CREDENTIAL_NOT_SHAREABLE, PROVIDER_ORIGIN_CHANGED {origin},
+//   REFERENCE_TAKEN {accountId?}, NO_PREVIOUS_TERM, CONNECTION_IN_USE, POOL_CLOSED, POOL_SUPPLIER, POOL_WORKSPACE; 503 supply_port_unavailable {port},
+//   supply_identity_unavailable (the database was restored without its encryption key)
 import { CAPACITY_SHARING_MODES, CAPACITY_SUPPLY_TYPES } from '../supply.ts';
 import { AGREEMENT_STATUSES, DEDICATED_MODES, ROUTING_STRATEGIES } from '../supply.ts';
 import { SUPPLY_ACCOUNT_STATES, SUPPLY_CREDENTIAL_KINDS } from '../supply.ts';
@@ -741,17 +746,24 @@ export const supplyCredentialInputSchema = z.discriminatedUnion('kind', [
  * address is not compared.
  */
 const expectedOrigin = z.string().min(1).max(2000).nullable().optional();
+/**
+ * Takes the key of an archived account over, audited with the reason. Refused while a hold, a
+ * used-up limit or usage in a current window stands against that account.
+ */
+const takeOver = z.strictObject({ reason: z.string().trim().min(3).max(500) }).optional();
 export const setSupplyCredentialSchema = z.strictObject({
   expectedOrigin,
   credential: supplyCredentialInputSchema,
-  /** Needed when other accounts use the same credential: it is replaced for all of them. */
+  takeOver,
+  /** @deprecated No effect: accounts no longer share a credential. */
   replaceShared: z.boolean().optional(),
 });
 export type SetSupplyCredential = z.infer<typeof setSupplyCredentialSchema>;
-/** Uses the credential of another account of the same agreement and connection. */
+/** The stored credential of an archived account of the same agreement and connection. */
 export const linkSupplyCredentialSchema = z.strictObject({
   credentialId: supplyId,
   expectedOrigin,
+  takeOver,
 });
 export type LinkSupplyCredential = z.infer<typeof linkSupplyCredentialSchema>;
 export const supplyCredentialSchema = z.object({
@@ -1370,7 +1382,7 @@ export type SupplyUsageDto = z.infer<typeof supplyUsageSchema>;
 //
 // Refusals: 409 SUPPLY_ACTION_REFUSED with details { action, reason: ReasonCode }:
 //   POLICY_STATUS {status}, STRATEGY_NOT_PERMITTED {strategy, agreements}, POOL_NOT_AVAILABLE
-//   (gone or archived), INCIDENT_STATUS {status}. 404 for an unknown model or pool. The codes are
+//   (gone or archived), POOL_SERVES_NO_MODEL (preview without a model), INCIDENT_STATUS {status}. 404 for an unknown model or pool. The codes are
 //   listed in ROUTING_REFUSAL_CODES.
 
 import { AGREEMENT_CLAUSES, HYBRID_POLICIES, SUPPLY_FAILURE_CLASSES } from '../supply.ts';
@@ -1381,6 +1393,7 @@ export const ROUTING_REFUSAL_CODES = [
   'POLICY_STATUS',
   'STRATEGY_NOT_PERMITTED',
   'POOL_NOT_AVAILABLE',
+  'POOL_SERVES_NO_MODEL',
   'INCIDENT_STATUS',
 ] as const;
 export type RoutingRefusalCode = (typeof ROUTING_REFUSAL_CODES)[number];
@@ -1603,10 +1616,15 @@ export const routingPlanSchema = z.object({
 });
 export type RoutingPlanDto = z.infer<typeof routingPlanSchema>;
 
-/** For a pool policy the model is one the pool serves; for a model policy it is that model. */
+/**
+ * For a pool policy the model is one the pool serves, by default the first by ID; for a model policy
+ * it is that model.
+ */
 export const previewRoutingPolicySchema = simulateRoutingSchema.partial({ modelId: true });
 export type PreviewRoutingPolicy = z.output<typeof previewRoutingPolicySchema>;
 export const routingPreviewSchema = z.object({
+  /** The model it was tried with: the requested one, or for a pool the first one it serves. */
+  modelId: z.string(),
   current: routingPlanSchema,
   proposed: routingPlanSchema,
   /** Present when the draft cannot be activated as it is. */

@@ -6,8 +6,14 @@ import {
   type PageQuery,
   type Principal,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireReseller } from '../../../common/auth/decorators.ts';
+import {
+  asSession,
+  CurrentPrincipal,
+  RequireReseller,
+  RequireSecondFactor,
+} from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
+import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { ResellerCreditService } from './reseller-credit.service.ts';
 
 @RequireReseller()
@@ -33,10 +39,11 @@ export class ResellerCreditController {
     return this.reseller.listTransfers(asSession(principal), query);
   }
 
+  @RequireSecondFactor()
   @Post('transfers')
   async transfer(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createTransferRequestSchema)) body: CreateTransferRequest,
+    @Body(new OperatorTextPipe(createTransferRequestSchema)) body: CreateTransferRequest,
   ) {
     return { data: await this.reseller.transfer(asSession(principal), body) };
   }

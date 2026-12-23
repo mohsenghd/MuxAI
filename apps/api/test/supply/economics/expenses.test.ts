@@ -417,3 +417,50 @@ describe('procurement reconciliation', () => {
     expect(data).toMatchObject({ ok: true, differences: [] });
   });
 });
+
+it('refuses a key in the words of an operator and keeps ordinary references', async () => {
+  const { account, input } = await term120(h);
+  const KEY = 'syn_somebody_0123456789abcdef0123456789abcdef';
+  const [entry] = await rowsOf(input.termId);
+  const expense = (over: object) => ({
+    kind: 'VERIFICATION',
+    amount: '1',
+    currency: 'USD',
+    paidAt: '2026-01-05T00:00:00.000Z',
+    accountId: account.id,
+    recognition: 'IMMEDIATE',
+    idempotencyKey: id('fee'),
+    ...over,
+  });
+  const card = {
+    accountId: account.id,
+    termId: input.termId,
+    allowance: '1000000',
+    allowanceUnit: 'TOKENS_TOTAL',
+    targetUtilizationBps: 5_000,
+  };
+  const count = () => h.prisma.supplyExpense.count();
+  const before = await count();
+  for (const [path, body] of [
+    ['expenses', expense({ reference: KEY })],
+    ['expenses', expense({ note: `login: a@example.test:${KEY}` })],
+    [`expenses/${entry?.id ?? ''}/reverse`, { reason: KEY }],
+    ['cost-rates', { ...card, note: KEY }],
+  ] as const) {
+    const response = await call(h, operator, 'POST', `${BASE}/${path}`, body);
+    expect([response.status, response.code], path).toEqual([400, 'SECRET_NOT_ALLOWED']);
+    expect(response.body).not.toContain('0123456789abcdef');
+  }
+  expect(await count()).toBe(before);
+  expect(await h.prisma.supplyCostRate.count({ where: { accountId: account.id } })).toBe(0);
+
+  for (const reference of [
+    'INV-2026-000123',
+    'IR220000000000000000000001',
+    '0000 1111 2222 3333',
+  ]) {
+    const body = expense({ reference, note: 'card fee, see invoice' });
+    const { status } = await call(h, operator, 'POST', `${BASE}/expenses`, body);
+    expect(status, reference).toBe(201);
+  }
+});

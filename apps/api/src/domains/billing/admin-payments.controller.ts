@@ -19,6 +19,7 @@ import {
 } from '../../common/auth/decorators.ts';
 import { sendFile } from '../../common/downloads/send-file.ts';
 import { ZodPipe } from '../../common/http/zod.pipe.ts';
+import { OperatorTextPipe } from '../../common/http/operator-text.pipe.ts';
 import { AdminBillingService } from './admin/admin-billing.service.ts';
 import { CorrectionsService } from './corrections/corrections.service.ts';
 import { PaymentsService } from './payments/payments.service.ts';
@@ -47,12 +48,13 @@ export class AdminPaymentsController {
     await sendFile(reply, await this.payments.readProof(null, id));
   }
 
+  @RequireSecondFactor()
   @HttpCode(200)
   @Post(':id/refund')
   async refund(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(refundRequestSchema)) body: RefundRequest,
+    @Body(new OperatorTextPipe(refundRequestSchema)) body: RefundRequest,
   ) {
     const { id: transactionId } = await this.corrections.refundPayment(asSession(principal), id, {
       ...body,
@@ -73,7 +75,7 @@ export class AdminPaymentsController {
   async reject(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(rejectPaymentRequestSchema)) body: RejectPaymentRequest,
+    @Body(new OperatorTextPipe(rejectPaymentRequestSchema)) body: RejectPaymentRequest,
   ) {
     return { data: await this.payments.reject(asSession(principal), id, body.reason) };
   }

@@ -44,7 +44,10 @@ const success = (outputTokens: number, over: Partial<RouteAttempt> = {}) => {
   return { usage, attempts: [attempt({ usage, ...over })], outcome: 'completed' as const };
 };
 const record = (reservationId: string) =>
-  h.prisma.usageRecord.findUniqueOrThrow({ where: { reservationId }, include: { attempts: true } });
+  h.prisma.usageRecord.findUniqueOrThrow({
+    where: { reservationId },
+    include: { attempts: { orderBy: { position: 'asc' } } },
+  });
 const status = async (reservationId: string) =>
   (await h.prisma.reservation.findUniqueOrThrow({ where: { id: reservationId } })).status;
 

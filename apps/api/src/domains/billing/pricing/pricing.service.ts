@@ -4,6 +4,7 @@
 // Resolution per model: negotiated workspace price, then the reseller's list (for the reseller
 // and its customers), then the public price. A withdrawn price falls through to the next list.
 import { Inject, Injectable } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   AppError,
   AUDIT_PORT,
@@ -23,6 +24,7 @@ import type { PriceEntry, PriceScope, PriceVersion } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { afterCursor, inTransaction, NEWEST_FIRST } from '../database.ts';
 
+import { watchingMargins } from './margin-watch.ts';
 import { MinimumPriceGuard, type PriceViolation } from './minimum-price.guard.ts';
 import {
   formatTier,
@@ -83,6 +85,7 @@ export class PricingService implements PricingPort {
     @Inject(DIRECTORY_PORT) private readonly directory: DirectoryPort,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   // ------------------------------------------------------------------ publishing
@@ -169,6 +172,21 @@ export class PricingService implements PricingPort {
       throw AppError.badRequest('INVALID_AMOUNT', 'Unit prices must not be negative');
     }
     const overridden = withdrawn ? [] : await this.enforceMinimum(list, input, target);
+    const store = () => this.store(principal, list, input, withdrawn, overridden);
+    return watchingMargins(this.moduleRef, store, {
+      modelIds: [input.modelId],
+      at: input.effectiveAt,
+    });
+  }
+
+  private store(
+    principal: Principal | null,
+    list: PriceList,
+    input: PublishPriceInput,
+    withdrawn: boolean,
+    overridden: PriceViolation[],
+  ): Promise<PriceRow> {
+    const target = input.targetMarginBps ?? null;
     const now = this.clock.now();
     return inTransaction(this.prisma.client, async (tx) => {
       const { entries, ...priceVersion } = await tx.priceVersion.create({
@@ -262,32 +280,34 @@ export class PricingService implements PricingPort {
       input.overrideMinimumPrice ?? false,
     );
     const now = this.clock.now();
-    return inTransaction(this.prisma.client, async (tx) => {
-      const version = await tx.volumeDiscountVersion.create({
-        data: {
-          scopeWorkspaceId: workspaceId,
-          tiers: tiers.map(formatTier),
-          note: input.note ?? null,
-          createdAt: now,
-          createdByUserId: principal.kind === 'session' ? principal.userId : null,
-        },
-      });
-      await this.audit.record(
-        {
-          principal,
-          workspaceId,
-          action: 'pricing.volume_discount_published',
-          targetType: 'volume_discount_version',
-          targetId: version.id,
-          metadata: {
+    const store = () =>
+      inTransaction(this.prisma.client, async (tx) => {
+        const version = await tx.volumeDiscountVersion.create({
+          data: {
+            scopeWorkspaceId: workspaceId,
             tiers: tiers.map(formatTier),
-            ...(overridden.length > 0 ? { minimumPriceOverridden: overridden } : {}),
+            note: input.note ?? null,
+            createdAt: now,
+            createdByUserId: principal.kind === 'session' ? principal.userId : null,
           },
-        },
-        { transaction: tx },
-      );
-      return toVolumeDiscountDto(version);
-    });
+        });
+        await this.audit.record(
+          {
+            principal,
+            workspaceId,
+            action: 'pricing.volume_discount_published',
+            targetType: 'volume_discount_version',
+            targetId: version.id,
+            metadata: {
+              tiers: tiers.map(formatTier),
+              ...(overridden.length > 0 ? { minimumPriceOverridden: overridden } : {}),
+            },
+          },
+          { transaction: tx },
+        );
+        return toVolumeDiscountDto(version);
+      });
+    return watchingMargins(this.moduleRef, store);
   }
 
   /** Prices one workspace may pay, from every list that applies to it. */
@@ -295,8 +315,8 @@ export class PricingService implements PricingPort {
     return (await this.latest(listsFor(workspace))).filter((row) => !row.withdrawn);
   }
 
-  /** The price in force of every list, public and private. */
-  async everyCurrentPrice(modelIds?: string[]): Promise<PriceRow[]> {
+  /** The price in force of every list, public and private, now or `at` a later time. */
+  async everyCurrentPrice(modelIds?: string[], at?: Date): Promise<PriceRow[]> {
     const owners = await this.prisma.client.priceVersion.findMany({
       distinct: ['scope', 'scopeWorkspaceId'],
       select: { scope: true, scopeWorkspaceId: true },
@@ -306,7 +326,7 @@ export class PricingService implements PricingPort {
         ? { scope: 'PUBLIC' }
         : { scope, workspaceId: scopeWorkspaceId },
     );
-    return (await this.latest(lists, modelIds)).filter((row) => !row.withdrawn);
+    return (await this.latest(lists, modelIds, at)).filter((row) => !row.withdrawn);
   }
 
   private async assertListOwner(list: PriceList): Promise<void> {
@@ -346,8 +366,11 @@ export class PricingService implements PricingPort {
     });
   }
 
-  private async latest(lists: PriceList[], modelIds?: string[]): Promise<PriceRow[]> {
-    const now = this.clock.now();
+  private async latest(
+    lists: PriceList[],
+    modelIds?: string[],
+    at: Date = this.clock.now(),
+  ): Promise<PriceRow[]> {
     const found = await Promise.all(
       lists.map(
         (list) => this.prisma.client.$queryRaw<{ id: string }[]>`
@@ -356,7 +379,7 @@ export class PricingService implements PricingPort {
           JOIN price_versions v ON v.id = e.price_version_id
           WHERE v.scope::text = ${list.scope}
             AND v.scope_workspace_id IS NOT DISTINCT FROM ${ownerOf(list)}
-            AND v.effective_at <= ${now}
+            AND v.effective_at <= ${at}
             AND (${modelIds === undefined} OR e.model_id = ANY(${modelIds ?? []}))
           ORDER BY e.model_id, v.effective_at DESC, v.sequence DESC`,
       ),

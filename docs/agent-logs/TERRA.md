@@ -315,3 +315,76 @@ authorization 14; `packages/billing` 78. Both reconciliations zero. Typecheck, l
 
 Open: NOVA has to use `REQUEST_CHARGE_PORT`; nobody turns `supply.margin_breach` into a notification;
 reliability in the procurement plan waits for a read method on the health port.
+
+## TERRA report — Phase 2 Wave 3 follow-up: step-up, margin watch, worked example, unknown costs, abandoned holds
+
+Work completed:
+- Second factor also on payment refunds, grants, adjustments, reversals, usage refunds and on
+  `PATCH billing/settings` when `payee` is in the body. The audit entry carries old and new bank details.
+- `supply.margin_breach` is also published after a price, a model margin, the default margin, a volume discount
+  or the warning margin changed (`MARGIN_WATCH_PORT`), only for what is newly in breach or warning.
+- One query for the cost rates of all candidates: `SupplyCostPort.effectiveUnitCostsOf` (contract 0.2.6).
+- Procurement plan shows the measured reliability of each account (`SUPPLY_RELIABILITY_PORT`).
+- Account economics: purchase, landed cost, break-even, target revenue, return and cost per 1M are `null`
+  without a recorded term. A term that adds up to zero stays `"0"`.
+- Holds of requests that were never sent: only the sweep gives them back (`claimUndispatched`, `UNDISPATCHED`).
+  `releaseAbandoned` of the first round is removed; its scenario is `test/billing/settlement/undispatched-hold.test.ts`.
+- Free text of operators in billing and procurement refuses secrets (`SECRET_NOT_ALLOWED`).
+
+Decisions:
+- A future price is compared, and announced, when it is published. A breach that becomes a warning is no news.
+- Reliability is information next to the recommendation. No rule turns an error rate into a quantity.
+- Upgrade note (for ATLAS): after an upgrade the exchange rate counts as stale, because no confirmation was ever
+  stored; operators see a warning, payments keep working, and it ends when an operator confirms or changes the rate.
+- Usage route and economics count the same tokens for the same settled attempts. They may differ when: an attempt
+  was never counted (the engine adds the most it may have used, economics adds nothing; both show it as unknown);
+  a hold is parked in billing (no usage record yet); an operator corrected a capacity reservation (engine only);
+  the range cuts between the two write times. Attempts stored before the fix of P2-5 stay unknown in economics.
+
+### Worked example (one synthetic account; all in USD)
+
+`apps/api/test/supply/economics/worked-example.test.ts` builds it and checks both the API and plain SQL.
+
+| Step | Figure | How | Query |
+|---|---|---|---|
+| Purchase, 1 June 2028, 30 days | 100.00 | tax 12.50 and verification 7.50 are entries of their own | 1 |
+| Landed cost | 120.00 | 100 + 12.50 + 7.50 | 2 |
+| Recognized by 11 June (10 full days) | 40.00 | 120 x 10 / 30, whatever was used | 3 |
+| Planning rate per 1M tokens | 1.00 | 120 / (200M x 60 %) | 4 |
+| Request of 60M tokens at 3.00 per 1M | charge 180.00, allocated 60.00, contribution 180.00 | supplier cost of the request 0 | 5, 6 |
+| Request of 30M tokens | charge 90.00, allocated 30.00, contribution 90.00 | same | 5, 6 |
+| Request of 10M tokens | charge 30.00, allocated 10.00, contribution 30.00 | same | 5, 6 |
+| Close of June | recognized 120.00 = 100.00 used + 20.00 unused | usage is capped at its planning value | 7 |
+| Result | 300.00 - 120.00 - 0 = 180.00, margin 60 % | allocated cost is in no sum of expenses | 8 |
+
+The queries are in `apps/api/test/supply/economics/worked-example.queries.ts` (read-only connection; `--sql` prints them
+with their values). With `DATABASE_URL` set:
+
+    node apps/api/test/supply/economics/worked-example.queries.ts --account "Synthetic shared account 1"
+    node apps/api/test/supply/economics/worked-example.queries.ts --account "Synthetic shared account 1" --as-of 2027-01-10T00:00:00Z
+    node apps/api/test/supply/economics/worked-example.queries.ts --account "Synthetic shared account 1" --sql
+
+- The table above: run the test on a private test database, then the script there with `--as-of 2028-07-01T01:00:00Z`
+  (`--as-of 2028-06-11` for the 40.00).
+- The seeded database has other figures: 240.00 for 365 days, planning rates stated by the operator (0.10 and 0.01;
+  derived would be 0.15). It has no requests on supply accounts and no closed month: send requests first; query 7 is
+  empty until the first close (one hour into the next UTC month). The open month is at `accounts/:id/allocations`.
+
+### Second round: D3, D4, D5
+
+- Free text goes through ORION's shared `OperatorTextPipe`; my own pipe is gone. Plan input stays on `ZodPipe`,
+  because the shared rule takes a plan name such as "Basic subscription" for a credential.
+- D4, D5: the proof of the second factor is asked for by class. Nothing changes for a user without a factor.
+
+| Class | Routes | Guarded |
+|---|---|---|
+| Moves money | operator: payment approve and refund, grants, adjustments, reversals, usage refund, both reconciliation decisions, expenses, expense reversal; reseller: transfers; workspace admin: subscribe, renew | yes |
+| Changes what is owed or priced | publish and withdraw a price, model margin, volume discounts, create, change and activate a plan, cost rates, settings (payee, exchange rate, tax, default margin) | yes |
+| Other | payment reject, operator and customer cancellation of a subscription, plan off sale, settings `alerts`, `seller`, `reservationTtlSeconds`, customer payment request, proof and submission, budgets, seats | no: it stops, limits or only asks, and stopping has to work at once |
+
+- An unknown settings key asks for the proof; so does any plan status that is not exactly `active: false`.
+- Tests: `test/billing/step-up.test.ts` (all tables unchanged after the refusals) and `test/supply/economics/second-factor.test.ts`.
+
+Tests executed (private database `muxai_test_terra`): `test/billing` 250 passed, `test/supply/economics` 66,
+`test/supply/inventory` 76, `packages/billing` 78, gateway real-modules and idempotency 40. D4 and D5 green, unchanged.
+Reconciliation: zero differences. No schema change, no dependency.

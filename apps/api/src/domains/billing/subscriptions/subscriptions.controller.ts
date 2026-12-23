@@ -11,7 +11,12 @@ import {
   type SubscriptionAllowanceDto,
   type SubscriptionCheckoutDto,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireAdmin } from '../../../common/auth/decorators.ts';
+import {
+  asSession,
+  CurrentPrincipal,
+  RequireAdmin,
+  RequireSecondFactor,
+} from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { PaymentsService } from '../payments/payments.service.ts';
 import { EntitlementService } from './entitlement.service.ts';
@@ -46,6 +51,7 @@ export class SubscriptionsController {
   }
 
   @RequireAdmin()
+  @RequireSecondFactor()
   @Post()
   async create(
     @CurrentPrincipal() principal: Principal,
@@ -64,6 +70,7 @@ export class SubscriptionsController {
   }
 
   @RequireAdmin()
+  @RequireSecondFactor()
   @Post(':id/renew')
   async renew(
     @CurrentPrincipal() principal: Principal,

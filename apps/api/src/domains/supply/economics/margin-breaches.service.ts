@@ -25,6 +25,7 @@ import { PrismaService } from '../../../common/prisma.service.ts';
 import { optionalPort } from '../../billing/gateway-ports.ts';
 import {
   PRICE_LIMITS_PORT,
+  type MarginWatchPort,
   type PriceLimit,
   type PriceLimitsPort,
 } from '../../billing/supply-ports.ts';
@@ -37,7 +38,7 @@ type Severity = 'BREACH' | 'WARNING';
 type Finding = SupplyMarginBreachDto & { severity: Severity };
 
 @Injectable()
-export class MarginBreachesService {
+export class MarginBreachesService implements MarginWatchPort {
   private readonly logger = new Logger('MarginBreaches');
 
   constructor(
@@ -74,20 +75,48 @@ export class MarginBreachesService {
           this.findingsOf(versions.filter((row) => row.versionId === id)),
         ),
       );
-      const known = new Set(before?.map((finding) => `${finding.severity}:${finding.modelId}`));
-      for (const { modelId, costRateId, severity } of after ?? []) {
-        if (known.has(`BREACH:${modelId}`) || known.has(`${severity}:${modelId}`)) continue;
-        this.events.publish({
-          type: 'supply.margin_breach',
-          accountId,
-          modelId,
-          costRateId,
-          ...(severity === 'WARNING' ? { severity } : {}), // absent = BREACH
-          occurredAt: this.clock.now().toISOString(),
-        });
-      }
+      this.publishNew(before ?? [], after ?? []);
     } catch (error) {
       this.logger.error(`version=${versionId} not checked: ${describeError(error)}`);
+    }
+  }
+
+  async announceAfter<T>(
+    change: () => Promise<T>,
+    { modelIds, at }: { modelIds?: string[]; at?: Date | undefined } = {},
+  ): Promise<T> {
+    const find = async (): Promise<Finding[] | null> => {
+      try {
+        const when = at ?? this.clock.now();
+        return await this.findingsOf(await this.ratesAt(when, null), modelIds, when);
+      } catch (error) {
+        this.logger.error(`margins not compared: ${describeError(error)}`);
+        return null;
+      }
+    };
+    const before = await find();
+    const result = await change();
+    const after = before && (await find());
+    if (before && after) this.publishNew(before, after);
+    return result;
+  }
+
+  /** What got worse for an account and model. A breach that became a warning is no news. */
+  private publishNew(before: readonly Finding[], after: readonly Finding[]): void {
+    const key = (finding: Finding, severity: Severity) =>
+      `${severity}:${finding.accountId}:${finding.modelId}`;
+    const known = new Set(before.map((finding) => key(finding, finding.severity)));
+    for (const finding of after) {
+      const { accountId, modelId, costRateId, severity } = finding;
+      if (known.has(key(finding, 'BREACH')) || known.has(key(finding, severity))) continue;
+      this.events.publish({
+        type: 'supply.margin_breach',
+        accountId,
+        modelId,
+        costRateId,
+        ...(severity === 'WARNING' ? { severity } : {}), // absent = BREACH
+        occurredAt: this.clock.now().toISOString(),
+      });
     }
   }
 
@@ -109,11 +138,12 @@ export class MarginBreachesService {
   private async findingsOf(
     rates: readonly SupplyCostRate[],
     modelIds?: string[],
+    at?: Date,
   ): Promise<Finding[]> {
     if (rates.length === 0) return [];
     const priceLimits = optionalPort<PriceLimitsPort>(this.moduleRef, PRICE_LIMITS_PORT);
     if (!priceLimits) return [];
-    const limits = groupBy(await priceLimits.limits(modelIds), (limit) => limit.modelId);
+    const limits = groupBy(await priceLimits.limits(modelIds, at), (limit) => limit.modelId);
     const routes = await this.routesOf([...limits.keys()]);
     const accounts = new Map((await this.directory.accounts()).map((a) => [a.id, a]));
     const findings: Finding[] = [];

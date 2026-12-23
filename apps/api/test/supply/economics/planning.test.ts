@@ -43,6 +43,7 @@ beforeEach(() => {
 afterEach(() => {
   h.accounts.clear();
   h.capacity.clear();
+  h.reliability.clear();
   h.agreements.clear();
   h.fakes.routeCosts.length = 0;
 });
@@ -106,6 +107,16 @@ describe('procurement plan', () => {
       landedUnitCosts: price === null ? null : uniform(price),
     });
     h.fakes.routeCosts.push(route(900_000_000n), route(500_000_000n), route(null));
+    const measured = {
+      attempts: 40,
+      failures: 2,
+      errorRateBps: 500,
+      averageLatencyMs: 320,
+      lastSuccessAt: '2035-05-15T00:00:00.000Z',
+      lastFailureClass: 'NETWORK_TIMEOUT',
+      openIncidents: 1,
+    } as const;
+    h.reliability.set(running.id, measured);
     const book = await h.prisma.supplyExpense.count();
 
     const result = await plan();
@@ -169,7 +180,10 @@ describe('procurement plan', () => {
             unitsPerSubscription: '60000000',
             costPerSubscription: '120.000000000',
             seasonality: { status: 'NOT_ENOUGH_DATA', factorBps: null },
-            reliability: { status: 'NOT_AVAILABLE' },
+            reliability: {
+              status: 'INFORMATION',
+              accounts: [{ accountId: running.id, ...measured }],
+            },
           },
         },
         comparison: {
@@ -237,6 +251,10 @@ describe('procurement plan', () => {
     ]);
     for (const { recommendation } of groups) {
       expect(recommendation).toMatchObject({ quantity: null, expectedCost: null });
+      expect(recommendation.inputs.reliability).toEqual({
+        status: 'NOT_ENOUGH_DATA',
+        accounts: [],
+      });
     }
   });
 });

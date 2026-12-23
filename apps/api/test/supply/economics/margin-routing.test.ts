@@ -4,10 +4,14 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   EVENT_BUS,
+  supplyProcurementPlanSchema,
   type DomainEvent,
   type EventBus,
   type SessionPrincipal,
+  type SupplyAccountEconomicsDto,
   type SupplyMarginBreachesDto,
+  type SupplyProcurementPlanDto,
+  type SupplyUsageDto,
 } from '@muxai/contracts';
 import { SYNTHETIC_MODELS } from '@muxai/gateway';
 import {
@@ -102,7 +106,34 @@ describe('Test 11: the running product', () => {
       targetUtilizationBps,
     });
 
-  async function account(agreementId: string, poolId: string) {
+  async function agreed() {
+    const { id: supplierId } = await ok('POST', '/suppliers', {
+      name: `Margin ${randomUUID()}`,
+      billingCurrency: 'USD',
+    });
+    const { id: poolId } = await ok('POST', '/pools', {
+      name: `Margin ${randomUUID()}`,
+      authorizedWorkspaceIds: [workspaceId],
+    });
+    const { id: agreementId, version } = await ok('POST', '/agreements', {
+      supplierId,
+      name: 'Margin',
+      validFrom: at(-1),
+      apiDistributionAllowed: true,
+      studioUseAllowed: true,
+      capacitySharing: 'UNRESTRICTED',
+      customerScope: 'ANY',
+    });
+    await ok('POST', `/agreements/${agreementId}/submit`);
+    await ok('POST', `/agreements/${agreementId}/approve`, {
+      version,
+      documentRef: 'DOC-1',
+      attestation: 'I read the signed contract and it covers this use.',
+    });
+    return { supplierId, poolId, agreementId };
+  }
+
+  async function account(agreementId: string, poolId: string, spec: { estimatedOnly?: true } = {}) {
     const { id: accountId } = await ok('POST', '/accounts', {
       displayName: `Margin ${randomUUID()}`,
       agreementId,
@@ -110,7 +141,7 @@ describe('Test 11: the running product', () => {
       supplyType: 'SUBSCRIPTION_CAPACITY',
     });
     const [created] = await syntheticControl(supplier.url, TOKEN).accounts({
-      accounts: [{ id: accountId.replaceAll(/[^a-z0-9]/gi, '') }],
+      accounts: [{ id: accountId.replaceAll(/[^a-z0-9]/gi, ''), ...spec }],
     });
     await ok('PUT', `/accounts/${accountId}/credential`, {
       credential: { kind: 'API_KEY', fields: { apiKey: created!.apiKey } },
@@ -138,29 +169,7 @@ describe('Test 11: the running product', () => {
   }
 
   it('stops using a source as soon as its cost breaks the margin', async () => {
-    const { id: supplierId } = await ok('POST', '/suppliers', {
-      name: `Margin ${randomUUID()}`,
-      billingCurrency: 'USD',
-    });
-    const { id: poolId } = await ok('POST', '/pools', {
-      name: `Margin ${randomUUID()}`,
-      authorizedWorkspaceIds: [workspaceId],
-    });
-    const { id: agreementId, version } = await ok('POST', '/agreements', {
-      supplierId,
-      name: 'Margin',
-      validFrom: at(-1),
-      apiDistributionAllowed: true,
-      studioUseAllowed: true,
-      capacitySharing: 'UNRESTRICTED',
-      customerScope: 'ANY',
-    });
-    await ok('POST', `/agreements/${agreementId}/submit`);
-    await ok('POST', `/agreements/${agreementId}/approve`, {
-      version,
-      documentRef: 'DOC-1',
-      attestation: 'I read the signed contract and it covers this use.',
-    });
+    const { supplierId, poolId, agreementId } = await agreed();
     const accounts = [await account(agreementId, poolId), await account(agreementId, poolId)];
     const [first, second] = accounts as [(typeof accounts)[number], (typeof accounts)[number]];
 
@@ -214,7 +223,37 @@ describe('Test 11: the running product', () => {
     const economics = await ok<{ capacity: object }>('GET', `/accounts/${second.id}/economics`);
     expect(economics.capacity).toMatchObject({ governing: { unit: 'REQUESTS', allowance: '100' } });
     expect(await ok('GET', '/overview')).toMatchObject({ capacity: { byUnit: expect.any(Array) } });
-    expect(await ok('GET', '/procurement/plan')).toMatchObject({ advisory: true });
+    const plan = supplyProcurementPlanSchema
+      .strict()
+      .parse(await ok<SupplyProcurementPlanDto>('GET', '/procurement/plan'));
+    const measured = plan.groups.flatMap((g) => g.recommendation.inputs.reliability.accounts);
+    const ofBoth = measured.filter(({ accountId }) => [first.id, second.id].includes(accountId));
+    expect(ofBoth.map(({ errorRateBps }) => errorRateBps)).toEqual([0, 0]);
+    expect(ofBoth.reduce((sum, { attempts }) => sum + attempts, 0)).toBe(8); // every request served
     expect(await ok('GET', '/economics/summary?groupBy=pool')).toMatchObject({ groupBy: 'pool' });
+  });
+
+  // One settlement writes both: billing's usage of the attempt and the engine's usage event.
+  it('counts the same tokens as the capacity engine, reported by the supplier or estimated', async () => {
+    const { poolId, agreementId } = await agreed();
+    const reported = await account(agreementId, poolId);
+    const silent = await account(agreementId, poolId, { estimatedOnly: true });
+    for (let i = 0; i < 6; i += 1) {
+      const res = await chat();
+      expect(res.statusCode, res.body).toBe(200);
+    }
+    const { rows } = await ok<SupplyUsageDto>('GET', `/usage?groupBy=account&from=${at(-1)}`);
+    for (const [{ id }, usageSource, confidence] of [
+      [reported, 'MEASURED', 'HIGH'],
+      [silent, 'ESTIMATED', 'LOW'],
+    ] as const) {
+      const engine = rows.find((row) => row.key === id);
+      const { actual } = await ok<SupplyAccountEconomicsDto>('GET', `/accounts/${id}/economics`);
+      expect(BigInt(actual.consumedTokens), usageSource).toBeGreaterThan(0n);
+      expect(actual).toMatchObject({ usageSource, confidence, unknownUsageAttempts: 0 });
+      expect(engine).toMatchObject({ usageSource, confidence, unknownUsageAttempts: '0' });
+      const counted = BigInt(engine?.inputTokens ?? 0) + BigInt(engine?.outputTokens ?? 0);
+      expect(actual.consumedTokens, usageSource).toBe(counted.toString());
+    }
   });
 });

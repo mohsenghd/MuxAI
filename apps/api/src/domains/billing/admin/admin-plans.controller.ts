@@ -10,10 +10,20 @@ import {
   type Principal,
   type ReasonRequest,
 } from '@muxai/contracts';
-import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import {
+  asSession,
+  CurrentPrincipal,
+  RequireOperator,
+  RequireSecondFactor,
+} from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
+import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { PlansService } from '../subscriptions/plans.service.ts';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.ts';
+
+/** Taking a plan off sale has to work at once; whatever is not exactly that asks for the proof. */
+const putsOnSale = (body: unknown): boolean =>
+  (body as { active?: unknown } | null | undefined)?.active !== false;
 
 @RequireOperator()
 @Controller('api/admin')
@@ -28,6 +38,7 @@ export class AdminPlansController {
     return { data: await this.plans.listForOperator() };
   }
 
+  @RequireSecondFactor()
   @Post('plans')
   async create(
     @CurrentPrincipal() principal: Principal,
@@ -36,6 +47,7 @@ export class AdminPlansController {
     return { data: await this.plans.create(asSession(principal), body) };
   }
 
+  @RequireSecondFactor()
   @Put('plans/:id')
   async update(
     @CurrentPrincipal() principal: Principal,
@@ -45,6 +57,7 @@ export class AdminPlansController {
     return { data: await this.plans.update(asSession(principal), id, body) };
   }
 
+  @RequireSecondFactor(putsOnSale)
   @HttpCode(200)
   @Post('plans/:id/status')
   async setStatus(
@@ -67,7 +80,7 @@ export class AdminPlansController {
   async cancelSubscription(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(reasonRequestSchema)) body: ReasonRequest,
+    @Body(new OperatorTextPipe(reasonRequestSchema)) body: ReasonRequest,
   ) {
     return { data: await this.subscriptions.cancelNow(asSession(principal), id, body.reason) };
   }

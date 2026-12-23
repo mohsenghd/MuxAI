@@ -1,19 +1,23 @@
 // Settlement on fixed-price capacity, planning rates and the result of an account: vectors A1, A5,
 // A7 and A9 on PostgreSQL.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  supplyAccountEconomicsSchema,
   supplyCostRateSchema,
   type FinancialReportDto,
   type RouteAttempt,
   type SupplyCostRateDto,
 } from '@muxai/contracts';
+import { SupplyCostService } from '../../../src/domains/supply/economics/supply-cost.service.ts';
 import {
   attempt,
+  authorizeInput,
   call,
   expectReconciled,
   id,
   operator,
   pricedModel,
+  providerUsage,
   USD,
 } from '../../billing/harness.ts';
 import {
@@ -254,6 +258,34 @@ describe('planning rates', () => {
     expect(await list('&modelId=special&current=true')).toHaveLength(2);
   });
 
+  it('reads the rates of all candidates in one query', async () => {
+    const [own, general, none] = [await term120(h), await term120(h), await term120(h)];
+    const card = (term: typeof own, over: object = {}) =>
+      create({ ...inputs, accountId: term.account.id, termId: term.termId, ...over });
+    const price = { input: '1', cachedInput: '1', cacheWrite: '1', output: '1' };
+    const [, special] = (await card(own, { models: [{ modelId: 'm', unitCosts: price }] })).data;
+    const [fallback] = (await card(general)).data;
+    const ids = [own, general, none, own].map(({ account }) => account.id);
+    const costs = h.app.get(SupplyCostService);
+    const query = vi.spyOn(h.prisma, '$queryRaw');
+    const found = await costs.effectiveUnitCostsOf(ids, 'm', new Date());
+    expect(query).toHaveBeenCalledTimes(1);
+    query.mockRestore();
+    expect([...found]).toEqual([
+      [own.account.id, expect.objectContaining({ unitCosts: all(USD), costRateId: special?.id })],
+      [
+        general.account.id,
+        expect.objectContaining({ unitCosts: all(2n * USD), costRateId: fallback?.id }),
+      ],
+    ]);
+    for (const { account } of [own, general, none]) {
+      expect(await costs.effectiveUnitCosts(account.id, 'm', new Date())).toEqual(
+        found.get(account.id) ?? null,
+      );
+    }
+    expect(await costs.effectiveUnitCostsOf([], 'm', new Date())).toEqual(new Map());
+  });
+
   it('refuses a rate without a basis', async () => {
     const { account, termId } = await term120(h);
     const other = await term120(h);
@@ -293,6 +325,89 @@ describe('planning rates', () => {
 });
 
 describe('account economics', () => {
+  it('counts measured and estimated usage, and says what nobody counted', async () => {
+    const { account } = await term120(h);
+    const ws = await funded(1_000);
+    const million = (source: 'provider' | 'estimated', tokens: number) => ({
+      ...providerUsage({ outputTokens: tokens * 1_000_000 }),
+      source,
+    });
+    const settle = async (
+      usd: number,
+      attempts: RouteAttempt[],
+      source: 'provider' | 'estimated',
+    ) => {
+      const auth = await h.billing.authorize(authorizeInput(ws, modelId, usd * 1_000_000));
+      const usage = million(source, usd);
+      await h.billing.settle({
+        reservationId: auth.reservationId,
+        usage,
+        outcome: 'completed',
+        attempts: attempts.map((a) => (a.result === 'success' ? { ...a, usage } : a)),
+      });
+    };
+    const actual = async () => (await economics(account.id)).actual;
+
+    await settle(1, [fixed(account.id)], 'provider');
+    expect(await actual()).toMatchObject({
+      consumedTokens: '1000000',
+      usageSource: 'MEASURED',
+      confidence: 'HIGH',
+      unknownUsageAttempts: 0,
+    });
+    await settle(2, [fixed(account.id)], 'estimated');
+    expect(await actual()).toMatchObject({
+      consumedTokens: '3000000',
+      usageSource: 'ESTIMATED',
+      confidence: 'LOW',
+      unknownUsageAttempts: 0, // an estimate is a count
+    });
+    // The account's answer broke off uncounted; another source served the request.
+    const lost = fixed(account.id, { result: 'error', usage: null, reachedProvider: true });
+    await settle(1, [lost, attempt()], 'provider');
+    const { recognizedExpense, ...figures } = await actual();
+    expect(recognizedExpense).toBe('120.000000000'); // the term is over
+    expect(figures).toMatchObject({
+      consumedTokens: '3000000',
+      usageSource: 'ESTIMATED',
+      confidence: 'LOW',
+      unknownUsageAttempts: 1,
+      attributedNetRevenue: '3.000000000',
+      costPerMillionTokens: '40.000000000',
+      revenuePerMillionTokens: '1.000000000',
+    });
+  });
+
+  it('knows no cost without a recorded term, and a zero cost when a term adds up to it', async () => {
+    const account = addAccount(h);
+    await serve(await funded(1_000), 100, [fixed(account.id)]);
+    const unknown = {
+      actual: {
+        purchaseCost: null,
+        landedCost: null,
+        returnOnCostBps: null,
+        costPerMillionTokens: null,
+      },
+      targets: { breakEvenRevenue: null, targetRevenue: null },
+    };
+    const before = supplyAccountEconomicsSchema.strict().parse(await economics(account.id));
+    expect(before).toMatchObject(unknown);
+    expect(before.actual).toMatchObject({
+      recognizedExpense: '0.000000000',
+      attributedNetRevenue: '1.000000000',
+      revenuePerMillionTokens: '1.000000000',
+    });
+
+    const input = termInput(account, [line('PURCHASE', '20'), line('REFUND', '-20')]);
+    await recordTerm(h, input);
+    for (const query of ['', `?termId=${input.termId}`]) {
+      expect(await economics(account.id, query)).toMatchObject({
+        actual: { purchaseCost: '20.000000000', landedCost: '0.000000000', returnOnCostBps: null },
+        targets: { breakEvenRevenue: '0.000000000', targetRevenue: '0.000000000' },
+      });
+    }
+  });
+
   it('A1: $120 of cost and $230 of revenue', async () => {
     const { account, termId } = await term120(h);
     h.fakes.now = new Date('2026-01-10T12:00:00Z');

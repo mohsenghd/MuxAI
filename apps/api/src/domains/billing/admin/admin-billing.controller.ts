@@ -42,8 +42,14 @@ import {
   type UpdateBillingSettingsRequest,
 } from '@muxai/contracts';
 import type { BillingSettings } from '@muxai/database';
-import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
+import {
+  asSession,
+  CurrentPrincipal,
+  RequireOperator,
+  RequireSecondFactor,
+} from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
+import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { ReservationsService, type Resolved } from '../charging/reservations.service.ts';
 import { CorrectionsService } from '../corrections/corrections.service.ts';
 import { CreditService } from '../ledger/credit.service.ts';
@@ -61,6 +67,12 @@ import {
   type BillingSettingsPatch,
 } from '../settings.service.ts';
 import { AdminBillingService } from './admin-billing.service.ts';
+
+/** Settings that neither move money nor change what somebody owes. */
+const HARMLESS = new Set(['alerts', 'seller', 'reservationTtlSeconds']);
+/** The bank account customers pay into, the exchange rate, the tax and the default margin. */
+const changesTerms = (body: unknown): boolean =>
+  typeof body !== 'object' || body === null || Object.keys(body).some((key) => !HARMLESS.has(key));
 
 @RequireOperator()
 @Controller('api/admin/billing')
@@ -83,10 +95,12 @@ export class AdminBillingController {
     return { data: toSettingsDto(await this.settings.get(), this.clock.now()) };
   }
 
+  @RequireSecondFactor(changesTerms)
   @Patch('settings')
   async updateSettings(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(updateBillingSettingsRequestSchema)) body: UpdateBillingSettingsRequest,
+    @Body(new OperatorTextPipe(updateBillingSettingsRequestSchema))
+    body: UpdateBillingSettingsRequest,
   ) {
     const { tomanPerUsd, confirmExchangeRate, exchangeRate, alerts, seller, payee, ...patch } =
       body;
@@ -124,10 +138,11 @@ export class AdminBillingController {
     return this.admin.transactions(query);
   }
 
+  @RequireSecondFactor()
   @Post('grants')
   async grant(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createGrantRequestSchema)) body: CreateGrantRequest,
+    @Body(new OperatorTextPipe(createGrantRequestSchema)) body: CreateGrantRequest,
   ) {
     await this.admin.requireWorkspace(body.workspaceId);
     const { id } = await this.credits.grant(asSession(principal), {
@@ -141,10 +156,11 @@ export class AdminBillingController {
     return { data: await this.admin.transaction(id) };
   }
 
+  @RequireSecondFactor()
   @Post('adjustments')
   async adjust(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createAdjustmentRequestSchema)) body: CreateAdjustmentRequest,
+    @Body(new OperatorTextPipe(createAdjustmentRequestSchema)) body: CreateAdjustmentRequest,
   ) {
     await this.admin.requireWorkspace(body.workspaceId);
     const input = { ...body, amount: parseNanoUsd(body.amount) };
@@ -152,10 +168,11 @@ export class AdminBillingController {
     return { data: await this.admin.transaction(id) };
   }
 
+  @RequireSecondFactor()
   @Post('reversals')
   async reverse(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createReversalRequestSchema)) body: CreateReversalRequest,
+    @Body(new OperatorTextPipe(createReversalRequestSchema)) body: CreateReversalRequest,
   ) {
     const { id } = await this.corrections.reverse(asSession(principal), body.transactionId, {
       reason: body.reason,
@@ -165,11 +182,12 @@ export class AdminBillingController {
     return { data: await this.admin.transaction(id) };
   }
 
+  @RequireSecondFactor()
   @Post('usage/:id/refund')
   async refundUsage(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(refundRequestSchema)) body: RefundRequest,
+    @Body(new OperatorTextPipe(refundRequestSchema)) body: RefundRequest,
   ) {
     const input = { ...body, amount: parseNanoUsd(body.amount) };
     const { id: transactionId } = await this.corrections.refundUsage(
@@ -226,12 +244,13 @@ export class AdminBillingController {
     return this.admin.holds(query);
   }
 
+  @RequireSecondFactor()
   @HttpCode(200)
   @Post('reconciliation/holds/:id/resolve')
   async resolveHold(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(resolveHoldRequestSchema)) body: ResolveHoldRequest,
+    @Body(new OperatorTextPipe(resolveHoldRequestSchema)) body: ResolveHoldRequest,
   ) {
     const supplierCost = body.supplierCost === null ? null : parseNanoUsd(body.supplierCost);
     const resolved = await this.reservations.resolveHold(
@@ -254,12 +273,13 @@ export class AdminBillingController {
     return this.admin.pendingUsage(query);
   }
 
+  @RequireSecondFactor()
   @HttpCode(200)
   @Post('reconciliation/usage/:id/resolve')
   async resolveUsage(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(resolveUsageRequestSchema)) body: ResolveUsageRequest,
+    @Body(new OperatorTextPipe(resolveUsageRequestSchema)) body: ResolveUsageRequest,
   ) {
     const resolved = await this.reservations.resolveUsage(asSession(principal), id, {
       ...body,

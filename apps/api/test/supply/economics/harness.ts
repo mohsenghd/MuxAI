@@ -4,16 +4,19 @@ import {
   SUPPLY_CAPACITY_PORT,
   SUPPLY_COST_PORT,
   SUPPLY_DIRECTORY_PORT,
+  SUPPLY_RELIABILITY_PORT,
   type AgreementView,
   type AuthorizeInput,
   type AvailabilityView,
   type RecordTermExpensesInput,
   type RouteAttempt,
+  type SourceReliability,
   type SupplyAccountEconomicsDto,
   type SupplyAccountSummary,
   type SupplyCapacityPort,
   type SupplyCostPort,
   type SupplyDirectoryPort,
+  type SupplyReliabilityPort,
   type TermExpenseLine,
   type UnitPrices,
 } from '@muxai/contracts';
@@ -41,6 +44,8 @@ export interface SupplyHarness extends Harness {
   accounts: Map<string, SupplyAccountSummary>;
   /** Answers of the capacity engine; an account without one is unknown to it. */
   capacity: Map<string, AvailabilityView>;
+  /** What routing measured; an account without an entry was never attempted. */
+  reliability: Map<string, SourceReliability>;
   /** Overrides of the approved default. */
   agreements: Map<string, Partial<AgreementView>>;
 }
@@ -48,11 +53,13 @@ export interface SupplyHarness extends Harness {
 export async function startSupplyHarness(): Promise<SupplyHarness> {
   const accounts = new Map<string, SupplyAccountSummary>();
   const capacity = new Map<string, AvailabilityView>();
+  const reliability = new Map<string, SourceReliability>();
   const agreements = new Map<string, Partial<AgreementView>>();
   const engine: Partial<SupplyCapacityPort> = {
     availability: async (ids) =>
       new Map(ids.flatMap((key) => (capacity.has(key) ? [[key, capacity.get(key)!]] : []))),
   };
+  const measured: SupplyReliabilityPort = { reliability: async () => reliability };
   const directory: Partial<SupplyDirectoryPort> = {
     accountSummaries: async (ids) =>
       [...accounts.values()].filter((account) => !ids || ids.includes(account.id)),
@@ -74,6 +81,7 @@ export async function startSupplyHarness(): Promise<SupplyHarness> {
     ports: [
       { provide: SUPPLY_DIRECTORY_PORT, useValue: directory },
       { provide: SUPPLY_CAPACITY_PORT, useValue: engine },
+      { provide: SUPPLY_RELIABILITY_PORT, useValue: measured },
     ],
   });
   return Object.assign(harness, {
@@ -81,6 +89,7 @@ export async function startSupplyHarness(): Promise<SupplyHarness> {
     procurement: harness.app.get(ProcurementReconciliationService),
     accounts,
     capacity,
+    reliability,
     agreements,
   });
 }

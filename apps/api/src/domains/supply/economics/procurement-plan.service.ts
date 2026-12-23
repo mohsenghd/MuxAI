@@ -1,5 +1,5 @@
 // Advice on renewals and purchases. It reads and computes; nothing here buys or renews anything.
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import {
   CLOCK,
@@ -7,6 +7,7 @@ import {
   isCapacitySupplyType,
   ROUTABLE_ACCOUNT_STATES,
   ROUTE_COST_PORT,
+  SUPPLY_RELIABILITY_PORT,
   type AgreementView,
   type Clock,
   type QuotaUnit,
@@ -15,7 +16,9 @@ import {
   type SupplyAccountSummary,
   type SupplyProcurementGroupDto,
   type SupplyProcurementPlanDto,
+  type SourceReliability,
   type SupplyProcurementPlanQuery,
+  type SupplyReliabilityPort,
 } from '@muxai/contracts';
 import {
   allowanceWithin,
@@ -93,6 +96,9 @@ export class ProcurementPlanService {
     private readonly figures: SupplyFiguresService,
     private readonly moduleRef: ModuleRef,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Optional()
+    @Inject(SUPPLY_RELIABILITY_PORT)
+    private readonly reliability?: SupplyReliabilityPort,
   ) {}
 
   async plan(query: SupplyProcurementPlanQuery): Promise<SupplyProcurementPlanDto> {
@@ -102,11 +108,16 @@ export class ProcurementPlanService {
       (account) => account.archivedAt === null && isCapacitySupplyType(account.supplyType),
     );
     const until = new Date(now.getTime() + 1);
-    const [terms, rates, history, observed] = await Promise.all([
+    const [terms, rates, history, observed, reliability] = await Promise.all([
       this.book.terms(this.prisma.client, null),
       this.newestRates(),
       this.figures.between(new Date(0), until),
       this.figures.between(plusDays(now, -OBSERVED_DAYS), until),
+      this.reliability?.reliability({
+        accountIds: accounts.map((account) => account.id),
+        from: plusDays(now, -OBSERVED_DAYS),
+        to: now,
+      }) ?? null,
     ]);
     const capacities = accounts.map((account): Capacity => {
       const own = terms.filter((term) => term.accountId === account.id);
@@ -139,6 +150,7 @@ export class ProcurementPlanService {
             horizon,
             history: history.filter(ofGroup),
             observed: observed.filter(ofGroup),
+            reliability,
           });
         }),
       ),
@@ -153,6 +165,7 @@ export class ProcurementPlanService {
       horizon: Date;
       history: AccountPeriod[];
       observed: AccountPeriod[];
+      reliability: Map<string, SourceReliability> | null;
     },
   ): Promise<SupplyProcurementGroupDto> {
     const { query, now, horizon } = at;
@@ -274,8 +287,7 @@ export class ProcurementPlanService {
             status: season === null ? 'NOT_ENOUGH_DATA' : 'APPLIED',
             factorBps: toBps(season),
           },
-          // The health port takes reports; it answers no question about them.
-          reliability: { status: 'NOT_AVAILABLE' },
+          reliability: reliabilityOf(members, at.reliability),
         },
       },
       comparison: {
@@ -383,6 +395,19 @@ export class ProcurementPlanService {
     });
     return new Map(rows.map((row) => [row.accountId, row]));
   }
+}
+
+/** Shown next to the recommendation. No rule turns an error rate into a number of subscriptions. */
+function reliabilityOf(
+  members: readonly Capacity[],
+  measured: Map<string, SourceReliability> | null,
+): SupplyProcurementGroupDto['recommendation']['inputs']['reliability'] {
+  if (!measured) return { status: 'NOT_AVAILABLE', accounts: [] };
+  const accounts = members.flatMap(({ account: { id: accountId } }) => {
+    const found = measured.get(accountId);
+    return found ? [{ accountId, ...found }] : [];
+  });
+  return { status: accounts.length > 0 ? 'INFORMATION' : 'NOT_ENOUGH_DATA', accounts };
 }
 
 /** The newest term with a rate card: what one more subscription costs and brings. */

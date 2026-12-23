@@ -7,7 +7,10 @@ export const PRICE_LIMITS_PORT = Symbol.for('muxai.billing.PriceLimitsPort');
 /** Provided by supply economics. */
 export const SUPPLY_FINANCIALS_PORT = Symbol.for('muxai.supply.SupplyFinancialsPort');
 
-/** One price now in force, with what a source may cost to be used for it. */
+/** Provided by supply economics: tells operators which supply sources a price change made too dear. */
+export const MARGIN_WATCH_PORT = Symbol.for('muxai.supply.MarginWatchPort');
+
+/** One price in force, with what a source may cost to be used for it. */
 export interface PriceLimit {
   modelId: string;
   scope: 'PUBLIC' | 'RESELLER' | 'WORKSPACE';
@@ -22,8 +25,20 @@ export interface PriceLimit {
 
 export interface PriceLimitsPort {
   defaultTargetMarginBps(): Promise<number>;
-  /** Every list that has a price for the models. Omitted = every priced model. */
-  limits(modelIds?: string[]): Promise<PriceLimit[]>;
+  /** Every list that has a price for the models. Omitted: every priced model, and now. */
+  limits(modelIds?: string[], at?: Date): Promise<PriceLimit[]>;
+}
+
+export interface MarginWatchPort {
+  /**
+   * Runs a change of prices, discounts or margin settings, then announces the sources that are in
+   * breach or in the warning margin after it and were better before. `modelIds` and `at` (when the
+   * change takes effect) narrow the comparison. A failing comparison never fails the change.
+   */
+  announceAfter<T>(
+    change: () => Promise<T>,
+    scope?: { modelIds?: string[]; at?: Date | undefined },
+  ): Promise<T>;
 }
 
 export interface SupplyFixedCost {

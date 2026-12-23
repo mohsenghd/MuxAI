@@ -167,8 +167,9 @@ export class EntitlementService implements EntitlementPort {
   ): Promise<ActiveSeat | null> {
     if (principal.kind !== 'session') return null;
     const { workspaceId, userId } = principal;
-    const seat = await client.subscriptionSeat.findUnique({
-      where: { workspaceId_userId: { workspaceId, userId } },
+    // Not findUnique: with an include that varies, Prisma turns it into overlapping batch queries.
+    const seat = await client.subscriptionSeat.findFirst({
+      where: { workspaceId, userId },
       include: {
         subscription: {
           include: { terms: { where: servingAt(now), include: { planVersion: true }, take: 1 } },
