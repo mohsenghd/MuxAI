@@ -160,6 +160,17 @@ Append the same summary to `docs/agent-logs/<NAME>.md`. A report is a claim; AST
 - Inside a database transaction only its handle (`tx`) may query. A call into another service or
   port from inside a transaction passes the handle (`{ transaction }`) or moves before/after the
   transaction: a second pool connection taken inside a transaction can starve the pool.
+- Lock order, so that transactions wait for each other and never deadlock. Identity
+  (`apps/api/src/domains/identity/database.ts`): workspaces in ID order, then users in ID order,
+  then everything that belongs to them. Supply inventory (`inventory/limits-in-force.service.ts`):
+  account row, group links (`lockGroupLinks`), providers, identity, counters (all in one call),
+  group row. Supply expense book: `lockForEntry` from `economics/expense-book.ts` before reading
+  what the entry depends on. A serialization failure or deadlock answers 409 `CONCURRENT_CHANGE`;
+  an answer never says nothing changed when something did.
+- `packages/billing/test/money-guard.test.ts` scans `packages/billing/src`,
+  `apps/api/src/domains/billing` and `apps/api/src/domains/supply/economics`: no `Math.*`,
+  `Number`, `parseInt` or `parseFloat` there, also not for time arithmetic. Run
+  `pnpm --filter @muxai/billing test` with every change under those directories.
 - Dependency versions shared across packages come from the `catalog:` in `pnpm-workspace.yaml`.
 - No package-level ESLint config. `no-explicit-any`, `no-console` (except warn/error) and unused
   variables are errors.
@@ -191,3 +202,9 @@ Run from the repository root unless stated.
 Integration tests: set `DATABASE_URL` to your private test database and `REDIS_KEY_PREFIX=<name>:`
 in the test's environment (for example in a vitest `globalSetup` or on the command line). Never run
 destructive tests against `muxai_dev`.
+
+One heavy suite at a time on this machine: two side by side give false failures (timeouts, real-time
+assertions). The full gate (`pnpm typecheck`, `pnpm lint`, prisma validate, `pnpm test` on a fresh
+database, `pnpm build`) runs alone, with the integration stack stopped, and takes about 25 minutes.
+The economics suites assert exact totals over an append-only book: they need a fresh database.
+Chaos, soak and performance scripts (`tests/chaos`, `tests/perf`) are run by hand, one after another.
