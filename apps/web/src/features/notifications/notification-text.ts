@@ -1,7 +1,7 @@
 'use client';
 
 import type { NotificationDto } from '@muxai/contracts';
-import { formatPercent, formatUsd } from '@muxai/ui';
+import { formatDate, formatPercent, formatUsd } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
 import { useUiLocale } from '@/lib/locale';
 
@@ -16,6 +16,7 @@ export function useNotificationText() {
     const values: Record<string, string> = {};
     for (const [name, value] of Object.entries(params)) {
       if (name.endsWith('Usd')) values[name] = formatUsd(String(value), locale);
+      else if (name === 'resetAt') values[name] = formatDate(String(value), locale);
       else if (name === 'thresholdPercent') values[name] = formatPercent(Number(value) * 100, locale);
       else if (name === 'scope') values[name] = t.has(`scopes.${value}`) ? t(`scopes.${value}`) : String(value);
       else values[name] = String(value);

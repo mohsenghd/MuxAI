@@ -29,6 +29,14 @@
       "renewal_due": "پیش‌فاکتور تمدید اشتراک به مبلغ {valueUsd} صادر شد.",
       "activated": "اشتراک فعال شد.",
       "expired": "اشتراک به پایان رسید."
+    },
+    "allowance": {
+      "threshold": "{thresholdPercent} از سهمیهٔ اشتراک شما مصرف شده است ({usedUsd} از {totalUsd}). سهمیه در {resetAt} تمدید می‌شود."
+    },
+    "provider": {
+      "low_balance": "موجودی نزد تأمین‌کنندهٔ {providerName} از حد هشدار پایین‌تر رفته است.",
+      "unhealthy": "تأمین‌کنندهٔ {providerName} پاسخ نمی‌دهد و از مسیریابی خارج شد.",
+      "recovered": "تأمین‌کنندهٔ {providerName} دوباره سالم است."
     }
   },
   "noCredit": {
@@ -36,5 +44,8 @@
       "approved": "پرداخت فاکتور {invoiceNumber} تأیید شد.",
       "rejected": "پرداخت فاکتور {invoiceNumber} رد شد."
     }
-  }
+  },
+  "operatorSubtitle": "رویدادهای سامانه و فضای کاری شما",
+  "operatorEmptyBody": "هشدارهای تأمین‌کنندگان و هشدارهای فضای کاری شما اینجا نمایش داده می‌شود.",
+  "openProviders": "مشاهدهٔ تأمین‌کنندگان"
 }

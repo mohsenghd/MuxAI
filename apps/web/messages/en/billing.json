@@ -198,7 +198,7 @@
     "cancel": "Cancel subscription",
     "cancelActiveBody": "It stays active until the term ends and will not renew.",
     "cancelPendingBody": "The unpaid request is cancelled.",
-    "planSummary": "{seats} seats; monthly allowance per seat:",
+    "planSummary": "Seats: {seats}; monthly allowance per seat:",
     "subscribe": "Subscribe",
     "subscribeTo": "Subscribe to {plan}",
     "subscribeHint": "An invoice is created; the plan starts once the transfer is approved."

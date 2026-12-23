@@ -10,6 +10,7 @@ import {
   type SubscriptionAllowanceDto,
   type PlanDto,
   type SubscriptionDto,
+  planToolsOf,
 } from '@muxai/contracts';
 import { buttonVariants, Card, CardBody, CardHeader, EmptyState, formatDate, formatInteger, Money } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
@@ -27,6 +28,23 @@ import { useUiLocale } from '@/lib/locale';
 
 const BASE = '/api/subscriptions';
 
+/** What a plan includes, by name. Stored values outside PLAN_TOOLS are never shown. */
+export function PlanFeatures({ tools }: { tools: readonly string[] }) {
+  const t = useTranslations('common.planTools');
+  return (
+    <div className="grid gap-1" data-testid="plan-features">
+      <p className="text-xs text-fg-muted">{t('included')}</p>
+      <ul className="flex flex-wrap gap-1.5">
+        {[...(['chat', 'playground', 'compare'] as const), ...planToolsOf(tools)].map((key) => (
+          <li key={key} className="rounded-md border border-border px-2 py-0.5 text-xs">
+            {t(key)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function AllowanceCard({ workspaceId }: { workspaceId: string }) {
   const allowance = useQuery({
     queryKey: ['ws', workspaceId, 'allowance'],
@@ -41,7 +59,7 @@ export function Allowance({ allowance: a }: { allowance: SubscriptionAllowanceDt
   return (
     <Card>
       <CardHeader title={t('myAllowance', { plan: a.planName })} description={t('resets', { date: formatDate(a.resetAt, locale) })} />
-      <CardBody>
+      <CardBody className="grid gap-3">
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {(['limit', 'consumed', 'reserved', 'remaining'] as const).map((key) => (
             <div key={key}>
@@ -52,6 +70,7 @@ export function Allowance({ allowance: a }: { allowance: SubscriptionAllowanceDt
             </div>
           ))}
         </dl>
+        <PlanFeatures tools={a.tools} />
       </CardBody>
     </Card>
   );
@@ -156,6 +175,9 @@ function SubscriptionCard({ workspaceId, subscription: s }: { workspaceId: strin
           </div>
         }
       />
+      <CardBody>
+        <PlanFeatures tools={s.plan.tools} />
+      </CardBody>
       {s.seats.length > 0 && <Seats workspaceId={workspaceId} subscription={s} />}
     </Card>
   );
@@ -192,6 +214,7 @@ function PlanCard({ plan }: { plan: PlanDto }) {
           </span>
         )}
       </p>
+      <PlanFeatures tools={plan.tools} />
       <ActionDialog
         trigger={t('subscribe')}
         title={t('subscribeTo', { plan: plan.name })}

@@ -9,7 +9,7 @@ import { Link } from '@/i18n/navigation';
 import { apiData } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 
-/** Header entry to the notifications of the active workspace, with the unread count. */
+/** Header entry to the notifications, with the unread count. `workspaceId` scopes the cache: 'platform' when there is none. */
 export function NotificationBell({ workspaceId }: { workspaceId: string }) {
   const t = useTranslations('notifications');
   const locale = useUiLocale();

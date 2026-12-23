@@ -73,7 +73,8 @@ function Navigation({ me, onNavigate }: { me: MeResponse; onNavigate?: () => voi
   const workspace = useActiveWorkspace();
   return (
     <nav aria-label={t('mainNavigation')}>
-      <NavGroup items={customerNav} onNavigate={onNavigate} />
+      {/* An operator without a workspace has nothing to open there. */}
+      {!(me.user.isPlatformOperator && me.memberships.length === 0) && <NavGroup items={customerNav} onNavigate={onNavigate} />}
       {workspace?.isReseller && <NavGroup title={t('nav.reseller')} items={resellerNav} onNavigate={onNavigate} />}
       {me.user.isPlatformOperator && (
         <NavGroup title={t('nav.administration')} items={adminNav} onNavigate={onNavigate} />
@@ -270,7 +271,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             <WorkspaceSwitcher me={me.data} />
           </div>
           {me.data.mode === 'demo' && <DemoBadge />}
-          {me.data.activeWorkspaceId && <NotificationBell workspaceId={me.data.activeWorkspaceId} />}
+          {(me.data.activeWorkspaceId || me.data.user.isPlatformOperator) && (
+            <NotificationBell workspaceId={me.data.activeWorkspaceId ?? 'platform'} />
+          )}
           <LanguageSwitcher />
           <UserMenu me={me.data} />
         </header>

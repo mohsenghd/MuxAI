@@ -29,6 +29,14 @@
       "renewal_due": "A renewal invoice of {valueUsd} was issued for the subscription.",
       "activated": "The subscription is active.",
       "expired": "The subscription ended."
+    },
+    "allowance": {
+      "threshold": "You have used {thresholdPercent} of your subscription allowance ({usedUsd} of {totalUsd}). It resets on {resetAt}."
+    },
+    "provider": {
+      "low_balance": "The balance at provider {providerName} is below its warning threshold.",
+      "unhealthy": "Provider {providerName} is not responding and was taken out of routing.",
+      "recovered": "Provider {providerName} is healthy again."
     }
   },
   "noCredit": {
@@ -36,5 +44,8 @@
       "approved": "The payment of invoice {invoiceNumber} was approved.",
       "rejected": "The payment of invoice {invoiceNumber} was rejected."
     }
-  }
+  },
+  "operatorSubtitle": "Events of the platform and of your workspace",
+  "operatorEmptyBody": "Provider alerts and the alerts of your workspace appear here.",
+  "openProviders": "Open providers"
 }

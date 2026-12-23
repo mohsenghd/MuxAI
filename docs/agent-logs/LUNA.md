@@ -64,3 +64,15 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - Browser (real API, `test/real-api/holds.ts`): `outcome_unknown`, wallet (admin) and allowance
   (member), en/fa at 1280 and 375. `usage_unknown`, `interrupted` and the reviewed badge: web test only.
 - Web tests 31/31.
+
+## Hardening round: security headers, plan tools, live-mode providers, operator notifications
+
+- Security headers: `apps/web/security-headers.ts`, wired in `next.config.ts`. CSP allows inline scripts/styles
+  (no nonce: pages are prerendered); everything else is `'self'` plus the API origin. Zod runs jitless in the
+  browser (`src/instrumentation-client.ts`) because its `new Function` probe violated the policy.
+- `API_PUBLIC_URL` (media links) and `NEXT_PUBLIC_API_URL` are both allowed when present at web build time.
+- Plan form: five `PLAN_TOOLS` checkboxes; included features listed by label. Demo provider kind hidden in live mode.
+- Notifications: `allowance.threshold` and three `provider.*` kinds; bell and page work for an operator without a
+  workspace. Seen with intercepted responses only; ORION's backend was not in the tree (unread-count returns 403).
+- Checks: web tests 42/42, ui 10/10, typecheck 9/9, eslint clean, production build OK,
+  `test/real-api/csp.ts` 18/18 steps, no CSP violations; 16 console 403 entries (operator, see above).

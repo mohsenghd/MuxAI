@@ -1,0 +1,25 @@
+import { describe, expect, it } from 'vitest';
+import nextConfig from '../next.config.ts';
+import { API_URL } from '../src/lib/api/url.ts';
+
+describe('security headers', () => {
+  it('are set on every path', async () => {
+    const [rule] = await nextConfig.headers!();
+    expect(rule!.source).toBe('/:path*');
+    const headers = Object.fromEntries(rule!.headers.map((h) => [h.key, h.value]));
+    expect(headers['X-Content-Type-Options']).toBe('nosniff');
+    expect(headers['Referrer-Policy']).toBe('strict-origin-when-cross-origin');
+    expect(headers['X-Frame-Options']).toBe('DENY');
+    expect(headers['Permissions-Policy']).toBe('camera=(), microphone=(), geolocation=()');
+
+    const csp = new Map(headers['Content-Security-Policy']!.split('; ').map((d) => [d.split(' ')[0]!, d.split(' ').slice(1)]));
+    expect(csp.get('frame-ancestors')).toEqual(["'none'"]);
+    expect(csp.get('object-src')).toEqual(["'none'"]);
+    expect(csp.get('base-uri')).toEqual(["'self'"]);
+    expect(csp.get('form-action')).toEqual(["'self'"]);
+    expect(csp.get('script-src')).toEqual(["'self'", "'unsafe-inline'"]);
+    const api = new URL(API_URL).origin;
+    for (const directive of ['connect-src', 'img-src', 'media-src']) expect(csp.get(directive)).toContain(api);
+    expect(headers['Content-Security-Policy']).not.toContain('*');
+  });
+});

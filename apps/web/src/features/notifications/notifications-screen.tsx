@@ -1,20 +1,21 @@
 'use client';
 
 import { notificationDtoSchema, type NotificationDto } from '@muxai/contracts';
-import { Badge, Button, Card, EmptyState, formatDateTime, LoadMore, toast } from '@muxai/ui';
+import { Badge, Button, buttonVariants, Card, EmptyState, formatDateTime, LoadMore, toast } from '@muxai/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Bell } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
 import { PageHeader, QueryState } from '@/components/page';
 import { RequireWorkspace } from '@/components/require';
+import { Link } from '@/i18n/navigation';
 import { apiData, apiPage } from '@/lib/api/client';
-import { usePagedList } from '@/lib/api/queries';
+import { useActiveWorkspace, useMe, usePagedList } from '@/lib/api/queries';
 import { useErrorMessage } from '@/lib/errors';
 import { useUiLocale } from '@/lib/locale';
 import { useNotificationText } from './notification-text.ts';
 
-function List({ workspaceId }: { workspaceId: string }) {
+function List({ workspaceId, operator }: { workspaceId: string; operator: boolean }) {
   const t = useTranslations('notifications');
   const common = useTranslations('common');
   const locale = useUiLocale();
@@ -45,7 +46,7 @@ function List({ workspaceId }: { workspaceId: string }) {
     <>
       <PageHeader
         title={t('title')}
-        description={t('subtitle')}
+        description={t(operator ? 'operatorSubtitle' : 'subtitle')}
         actions={
           <Button
             variant="secondary"
@@ -63,7 +64,7 @@ function List({ workspaceId }: { workspaceId: string }) {
         <QueryState query={{ data: list.rows, error: list.error, refetch: list.refetch }}>
           {(rows) =>
             rows.length === 0 ? (
-              <EmptyState icon={Bell} title={t('empty')} description={t('emptyBody')} />
+              <EmptyState icon={Bell} title={t('empty')} description={t(operator ? 'operatorEmptyBody' : 'emptyBody')} />
             ) : (
               <>
                 <ul className="divide-y divide-border" data-testid="notification-list">
@@ -80,11 +81,18 @@ function List({ workspaceId }: { workspaceId: string }) {
                           )}
                         </p>
                       </div>
-                      {!n.readAt && (
-                        <Button size="sm" variant="ghost" onClick={() => read.mutate(n.id)}>
-                          {t('markRead')}
-                        </Button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {operator && n.kind.startsWith('provider.') && (
+                          <Link href="/admin/providers" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
+                            {t('openProviders')}
+                          </Link>
+                        )}
+                        {!n.readAt && (
+                          <Button size="sm" variant="ghost" onClick={() => read.mutate(n.id)}>
+                            {t('markRead')}
+                          </Button>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -103,6 +111,13 @@ function List({ workspaceId }: { workspaceId: string }) {
   );
 }
 
+/** An operator also receives platform notifications, with or without a workspace. */
 export function NotificationsScreen() {
-  return <RequireWorkspace>{(ws) => <List key={ws.id} workspaceId={ws.id} />}</RequireWorkspace>;
+  const operator = useMe().data?.user.isPlatformOperator === true;
+  const active = useActiveWorkspace();
+  if (operator) {
+    const workspaceId = active?.workspaceId ?? 'platform';
+    return <List key={workspaceId} workspaceId={workspaceId} operator />;
+  }
+  return <RequireWorkspace>{(ws) => <List key={ws.id} workspaceId={ws.id} operator={false} />}</RequireWorkspace>;
 }

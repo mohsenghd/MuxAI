@@ -1,8 +1,9 @@
 // Typed client for the session-authenticated `/api` surface.
 import { apiErrorSchema, CSRF_HEADER, meResponseSchema, type ApiPage } from '@muxai/contracts';
 import { z } from 'zod';
+import { API_URL } from './url.ts';
 
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+export { API_URL };
 
 export class ApiError extends Error {
   readonly status: number;

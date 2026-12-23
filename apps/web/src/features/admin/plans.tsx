@@ -2,6 +2,7 @@
 
 import {
   adminPlanDtoSchema,
+  PLAN_TOOLS,
   planInputSchema,
   RATE_LIMIT_WINDOWS,
   renewalRuleSchema,
@@ -25,6 +26,7 @@ const optionalMoney = (v: Values, name: string) => (digits(v, name) === '' ? nul
 function PlanDialog({ plan }: { plan?: AdminPlanDto }) {
   const t = useTranslations('admin.plans');
   const windows = useTranslations('common.limits.windows');
+  const features = useTranslations('common.planTools');
   const models = useAdminModels();
   const rate = (w: string, metric: 'maxRequests' | 'maxTokens') => plan?.rateLimits.find((r) => r.window === w)?.[metric] ?? '';
   const rateFields: FieldDef[] = RATE_LIMIT_WINDOWS.flatMap((w) =>
@@ -55,7 +57,7 @@ function PlanDialog({ plan }: { plan?: AdminPlanDto }) {
         renewalRule: plan?.renewalRule ?? 'MANUAL',
         restrict: plan !== undefined && plan.allowedModels !== null,
         allowedModels: plan?.allowedModels ?? [],
-        tools: plan?.tools.join(', ') ?? '',
+        tools: plan?.tools ?? [],
         limitRates: (plan?.rateLimits.length ?? 0) > 0,
         ...Object.fromEntries(
           RATE_LIMIT_WINDOWS.flatMap((w) => [
@@ -86,7 +88,13 @@ function PlanDialog({ plan }: { plan?: AdminPlanDto }) {
           options: (models.data ?? []).map((m) => ({ value: m.id, label: m.id })),
           visible: (v) => v.restrict === true,
         },
-        { name: 'tools', label: t('tools'), hint: t('toolsHint'), ltr: true },
+        {
+          name: 'tools',
+          label: t('tools'),
+          hint: t('toolsHint'),
+          type: 'multi',
+          options: PLAN_TOOLS.map((value) => ({ value, label: features(value) })),
+        },
         { name: 'limitRates', label: t('limitRates'), type: 'checkbox' },
         ...rateFields,
       ]}
@@ -100,10 +108,7 @@ function PlanDialog({ plan }: { plan?: AdminPlanDto }) {
         apiCreditGrant: money(v, 'apiCreditGrant'),
         renewalRule: v.renewalRule,
         allowedModels: v.restrict ? v.allowedModels : null,
-        tools: text(v, 'tools')
-          .split(/[,،]/)
-          .map((s) => s.trim())
-          .filter(Boolean),
+        tools: v.tools,
         rateLimits: v.limitRates
           ? RATE_LIMIT_WINDOWS.map((window) => ({
               window,

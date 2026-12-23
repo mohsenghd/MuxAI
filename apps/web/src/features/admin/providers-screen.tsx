@@ -27,8 +27,10 @@ import { Stats } from '@/components/stat';
 import { Status } from '@/components/status';
 import { Link } from '@/i18n/navigation';
 import { apiData, apiPage } from '@/lib/api/client';
+import { useMe } from '@/lib/api/queries';
 import { useUiLocale } from '@/lib/locale';
 import { HealthHistory } from './health-history.tsx';
+import { connectableKinds } from './provider-kinds.ts';
 
 const BASE = '/api/admin/providers';
 
@@ -87,7 +89,8 @@ function Providers() {
     queryKey: ['admin', 'providers'],
     queryFn: () => apiData(BASE, z.array(providerDtoSchema)),
   });
-  const connectable = (kinds.data ?? []).filter((k) => k.availability !== 'planned');
+  const me = useMe();
+  const connectable = connectableKinds(kinds.data ?? [], me.data?.mode);
   const planned = (kinds.data ?? []).filter((k) => k.availability === 'planned');
 
   return (

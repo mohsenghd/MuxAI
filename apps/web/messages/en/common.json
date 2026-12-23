@@ -135,5 +135,16 @@
     "RECIPIENT_REJECTED": "Check the address.",
     "SERVER_UNAVAILABLE": "Mail server unavailable.",
     "NOT_PROCESSED": "No result after an hour; it may still arrive."
+  },
+  "planTools": {
+    "included": "Included features",
+    "chat": "Chat",
+    "playground": "Playground",
+    "compare": "Model comparison",
+    "assistants": "Assistants",
+    "knowledge": "Knowledge base",
+    "image": "Image studio",
+    "audio": "Audio studio",
+    "video": "Video studio"
   }
 }
