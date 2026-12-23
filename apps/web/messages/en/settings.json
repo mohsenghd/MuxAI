@@ -1,0 +1,14 @@
+{
+  "title": "Settings",
+  "account": "Account",
+  "accountReadOnly": "Editing your profile is not available yet.",
+  "name": "Name",
+  "email": "Email",
+  "workspaces": "Workspaces",
+  "roles": {
+    "ADMIN": "Admin",
+    "MEMBER": "Member"
+  },
+  "language": "Language",
+  "languageHint": "Your choice is saved in this browser."
+}

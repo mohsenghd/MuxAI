@@ -1,0 +1,107 @@
+// Typed client for the session-authenticated `/api` surface.
+import { apiErrorSchema, CSRF_HEADER, meResponseSchema, type ApiPage } from '@muxai/contracts';
+import { z } from 'zod';
+
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details: Record<string, unknown> | undefined;
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/** Held in memory only; never written to browser storage. */
+let csrfToken: string | null = null;
+export function setCsrfToken(token: string | null): void {
+  csrfToken = token;
+}
+
+const validate = process.env.NODE_ENV !== 'production';
+
+interface RequestOptions {
+  method?: 'GET' | 'POST';
+  body?: unknown;
+  signal?: AbortSignal;
+  /** Login has no session yet, so it carries no CSRF token. */
+  csrf?: boolean;
+}
+
+async function send(path: string, options: RequestOptions, retried = false): Promise<unknown> {
+  const { method = 'GET', body, signal, csrf = method !== 'GET' } = options;
+  const headers: Record<string, string> = { accept: 'application/json' };
+  if (body !== undefined) headers['content-type'] = 'application/json';
+  if (csrf) {
+    if (!csrfToken) {
+      const me = (await send('/api/me', {})) as { data?: unknown };
+      setCsrfToken(meResponseSchema.parse(me.data).csrfToken);
+    }
+    headers[CSRF_HEADER] = csrfToken!;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'include',
+      cache: 'no-store',
+      signal,
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new ApiError(0, 'NETWORK_ERROR', 'The API could not be reached');
+  }
+
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const parsed = apiErrorSchema.safeParse(payload);
+    if (parsed.success) {
+      const { code, message, details } = parsed.data.error;
+      // The token rotates with the session; fetch the current one and repeat once.
+      // The server rejected the request before doing anything, so repeating is safe.
+      if (code === 'CSRF_INVALID' && csrf && !retried) {
+        csrfToken = null;
+        return send(path, options, true);
+      }
+      throw new ApiError(response.status, code, message, details);
+    }
+    throw new ApiError(response.status, `HTTP_${response.status}`, response.statusText);
+  }
+  return payload;
+}
+
+function check<T>(schema: z.ZodType<T>, value: unknown): T {
+  if (!validate) return value as T;
+  const result = schema.safeParse(value);
+  if (!result.success) {
+    console.error('API response does not match the contract', result.error.issues);
+    throw new ApiError(200, 'CONTRACT_MISMATCH', 'Unexpected response from the API');
+  }
+  return result.data;
+}
+
+export async function apiData<T>(path: string, schema: z.ZodType<T>, options: RequestOptions = {}): Promise<T> {
+  const payload = (await send(path, options)) as { data?: unknown } | null;
+  return check(schema, payload?.data);
+}
+
+export async function apiPage<T>(
+  path: string,
+  item: z.ZodType<T>,
+  query: Record<string, string | number | undefined> = {},
+  signal?: AbortSignal,
+): Promise<ApiPage<T>> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+  const suffix = params.size ? `?${params}` : '';
+  const payload = await send(`${path}${suffix}`, { signal });
+  return check(z.object({ data: z.array(item), nextCursor: z.string().nullable() }), payload) as ApiPage<T>;
+}

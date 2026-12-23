@@ -1,0 +1,22 @@
+{
+  "title": "Models",
+  "subtitle": "Models available to this workspace. Prices are per 1,000,000 tokens.",
+  "model": "Model",
+  "capabilities": "Capabilities",
+  "context": "Context window",
+  "input": "Input",
+  "cachedInput": "Cached input",
+  "output": "Output",
+  "empty": "No models available",
+  "emptyBody": "The operator has not enabled a model for this workspace yet.",
+  "capability": {
+    "streaming": "Streaming",
+    "tools": "Tools",
+    "structuredOutput": "Structured output",
+    "vision": "Vision",
+    "embeddings": "Embeddings",
+    "image": "Image",
+    "audio": "Audio",
+    "video": "Video"
+  }
+}

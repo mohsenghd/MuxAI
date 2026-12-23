@@ -1,0 +1,23 @@
+{
+  "title": "Overview",
+  "subtitle": "Balance and usage of this workspace",
+  "topUp": "Top up",
+  "available": "Available balance",
+  "reserved": "Reserved",
+  "spend30d": "Spend, last 30 days",
+  "requests30d": "Requests, last 30 days",
+  "rate": "Display rate: {rate} per USD",
+  "dailySpend": "Daily spend",
+  "dailySpendHint": "Last 30 days, by UTC day",
+  "noSpend": "No spend in this period",
+  "noSpendBody": "The chart appears after your first request.",
+  "day": "Day",
+  "amount": "Amount",
+  "requests": "Requests",
+  "requestCount": "{count} requests",
+  "recentRequests": "Recent requests",
+  "allUsage": "All usage",
+  "noRequests": "No requests yet",
+  "noRequestsBody": "Create an API key and send your first request.",
+  "createKey": "Create an API key"
+}

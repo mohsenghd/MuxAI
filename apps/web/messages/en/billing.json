@@ -1,0 +1,109 @@
+{
+  "title": "Usage & Billing",
+  "subtitle": "Wallet, transactions and payment requests",
+  "available": "Available balance",
+  "reserved": "Reserved",
+  "rate": "Rate per USD",
+  "transactions": {
+    "title": "Transactions",
+    "time": "Time",
+    "type": "Type",
+    "availableDelta": "Balance change",
+    "reservedDelta": "Reserved change",
+    "original": "Original amount",
+    "reference": "Reference",
+    "empty": "No transactions yet",
+    "emptyBody": "They appear after your first approved payment.",
+    "types": {
+      "PAYMENT": "Payment",
+      "GRANT": "Grant",
+      "RESERVE": "Reservation",
+      "SETTLE": "Usage settlement",
+      "RELEASE": "Release",
+      "TRANSFER_OUT": "Transfer out",
+      "TRANSFER_IN": "Transfer in",
+      "EXPIRY": "Expiry",
+      "REFUND": "Refund",
+      "REVERSAL": "Reversal",
+      "ADJUSTMENT": "Adjustment",
+      "SUBSCRIPTION_PAYMENT": "Subscription payment"
+    }
+  },
+  "usage": {
+    "title": "Usage",
+    "time": "Time",
+    "model": "Model",
+    "inputTokens": "Input tokens",
+    "outputTokens": "Output tokens",
+    "charged": "Charged",
+    "outcome": "Outcome",
+    "requestId": "Request ID",
+    "cached": "{count} cached",
+    "outcomes": {
+      "completed": "Completed",
+      "partial": "Partial",
+      "failed": "Failed"
+    },
+    "sources": {
+      "provider": "provider",
+      "estimated": "estimated",
+      "unknown": "unknown"
+    },
+    "empty": "No usage yet",
+    "emptyBody": "Every API request is recorded here."
+  },
+  "payments": {
+    "title": "Payment requests",
+    "invoice": "Invoice no.",
+    "date": "Date",
+    "total": "Total",
+    "credit": "Credit",
+    "status": "Status",
+    "pay": "Submit payment",
+    "view": "View",
+    "empty": "No payment requests",
+    "emptyBody": "Request a top-up to add credit."
+  },
+  "paymentStatus": {
+    "REQUESTED": "Awaiting transfer",
+    "SUBMITTED": "Under review",
+    "APPROVED": "Approved",
+    "REJECTED": "Rejected"
+  },
+  "topUp": {
+    "request": "Request top-up",
+    "intro": "Enter the amount in TOMAN. Tax, rate and USD credit are calculated by the server.",
+    "created": "The pro forma invoice was created.",
+    "amount": "Amount before tax (TOMAN)",
+    "amountHint": "Whole TOMAN, not IRR.",
+    "amountError": "Enter a whole number above zero and at most one trillion TOMAN.",
+    "currentRate": "Current rate: {rate} per USD",
+    "createInvoice": "Create pro forma invoice",
+    "openInvoice": "Open invoice and submit reference"
+  },
+  "summary": {
+    "amount": "Amount",
+    "tax": "Tax ({percent}%)",
+    "total": "Total payable",
+    "rate": "Rate per USD",
+    "credit": "USD credit"
+  },
+  "invoice": {
+    "title": "Pro forma invoice",
+    "notice": "This document is not an official tax invoice.",
+    "number": "Number",
+    "issued": "Issued",
+    "customer": "Customer",
+    "bankReference": "Bank reference",
+    "decided": "Reviewed",
+    "rejected": "Rejection reason: {reason}",
+    "waiting": "The transfer is recorded and awaits operator review.",
+    "back": "Back to billing",
+    "print": "Print",
+    "referenceTitle": "Submit the bank reference",
+    "referenceHint": "After the bank transfer, enter its reference number.",
+    "referenceError": "The reference must be 3 to 64 characters.",
+    "submit": "Submit",
+    "submitted": "Bank reference submitted."
+  }
+}
