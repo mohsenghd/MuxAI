@@ -1,8 +1,10 @@
 'use client';
 
 import type { UsageRecordDto } from '@muxai/contracts';
-import { Badge, formatDateTime, formatInteger, Ltr, Money, Table, Td, Th } from '@muxai/ui';
+import { Badge, bpsToPercent, formatDateTime, formatInteger, Ltr, Money } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
+import { DataTable } from '@/components/data-table';
+import { Reference } from '@/components/reference';
 import { useUiLocale } from '@/lib/locale';
 
 const tone = { completed: 'success', partial: 'warning', failed: 'danger' } as const;
@@ -11,49 +13,62 @@ export function UsageTable({ rows }: { rows: UsageRecordDto[] }) {
   const t = useTranslations('billing.usage');
   const locale = useUiLocale();
   return (
-    <Table label={t('title')}>
-      <thead>
-        <tr>
-          <Th>{t('time')}</Th>
-          <Th>{t('model')}</Th>
-          <Th>{t('inputTokens')}</Th>
-          <Th>{t('outputTokens')}</Th>
-          <Th>{t('charged')}</Th>
-          <Th>{t('outcome')}</Th>
-          <Th>{t('requestId')}</Th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row) => (
-          <tr key={row.id}>
-            <Td>{formatDateTime(row.createdAt, locale)}</Td>
-            <Td>
-              <Ltr>{row.modelId}</Ltr>
-            </Td>
-            <Td className="tabular-nums">
-              {formatInteger(row.inputTokens + row.cachedInputTokens, locale)}
+    <DataTable
+      testId="usage-table"
+      label={t('title')}
+      rows={rows}
+      rowKey={(row) => row.id}
+      empty={t('empty')}
+      columns={[
+        {
+          header: t('model'),
+          cell: (row) => (
+            <>
+              <Ltr className="break-all">{row.modelId}</Ltr>
+              <span className="block text-xs text-fg-muted">{formatDateTime(row.createdAt, locale)}</span>
+            </>
+          ),
+        },
+        {
+          header: t('tokens'),
+          cell: (row) => (
+            <span className="tabular-nums">
+              <span className="block">
+                {t('inputTokens')}: {formatInteger(row.inputTokens + row.cachedInputTokens, locale)}
+              </span>
               {row.cachedInputTokens > 0 && (
-                <span className="ms-1 text-xs text-fg-muted">
-                  ({t('cached', { count: formatInteger(row.cachedInputTokens, locale) })})
+                <span className="block text-xs text-fg-muted">
+                  {t('cached', { count: formatInteger(row.cachedInputTokens, locale) })}
                 </span>
               )}
-            </Td>
-            <Td className="tabular-nums">{formatInteger(row.outputTokens, locale)}</Td>
-            <Td>
+              <span className="block">
+                {t('outputTokens')}: {formatInteger(row.outputTokens, locale)}
+              </span>
+            </span>
+          ),
+        },
+        {
+          header: t('charged'),
+          cell: (row) => (
+            <>
               <Money value={row.charged} locale={locale} precision="cost" />
-            </Td>
-            <Td>
-              <Badge tone={tone[row.outcome]}>{t(`outcomes.${row.outcome}`)}</Badge>
-              {row.usageSource !== 'provider' && (
-                <Badge className="ms-1">{t(`sources.${row.usageSource}`)}</Badge>
+              {row.discountBps > 0 && (
+                <span className="block text-xs text-success">{t('discount', { percent: bpsToPercent(row.discountBps) })}</span>
               )}
-            </Td>
-            <Td>
-              <Ltr className="text-xs text-fg-muted">{row.requestId}</Ltr>
-            </Td>
-          </tr>
-        ))}
-      </tbody>
-    </Table>
+            </>
+          ),
+        },
+        {
+          header: t('outcome'),
+          cell: (row) => (
+            <span className="flex flex-wrap gap-1">
+              <Badge tone={tone[row.outcome]}>{t(`outcomes.${row.outcome}`)}</Badge>
+              {row.usageSource !== 'provider' && <Badge>{t(`sources.${row.usageSource}`)}</Badge>}
+            </span>
+          ),
+        },
+        { header: t('requestId'), cell: (row) => <Reference value={row.requestId} /> },
+      ]}
+    />
   );
 }

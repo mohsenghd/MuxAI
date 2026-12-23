@@ -1,138 +1,231 @@
 'use client';
 
-import type { ApiKeyDto } from '@muxai/contracts';
 import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  Badge,
-  Button,
-  Card,
-  EmptyState,
-  formatDate,
-  formatDateTime,
-  Ltr,
-  Money,
-  Table,
-  Td,
-  Th,
-  toast,
-} from '@muxai/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound } from 'lucide-react';
+  apiKeyDtoSchema,
+  createdApiKeyDtoSchema,
+  limitStatusDtoSchema,
+  updateApiKeyRequestSchema,
+  type ApiKeyDto,
+} from '@muxai/contracts';
+import { Badge, Card, CardHeader, EmptyState, formatDate, formatDateTime, formatInteger, Ltr, Money } from '@muxai/ui';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
-import { PageHeader, QueryState } from '@/components/page';
+import { z } from 'zod';
+import { ActionDialog, digits, isoOrNull, money, text } from '@/components/action-dialog';
+import { ConfirmButton } from '@/components/confirm';
+import { QueryTable } from '@/components/data-table';
+import { PageHeader } from '@/components/page';
 import { RequireWorkspace } from '@/components/require';
-import { api } from '@/lib/api/endpoints';
-import { useErrorMessage } from '@/lib/errors';
+import { SecretBox } from '@/components/secret-box';
+import { Status } from '@/components/status';
+import { apiData } from '@/lib/api/client';
+import { useMembers, useModels } from '@/lib/api/options';
 import { useUiLocale } from '@/lib/locale';
 import { CreateKeyDialog } from './create-key-dialog.tsx';
 import { HowToCall } from './how-to-call.tsx';
 
-const tone = { ACTIVE: 'success', REVOKED: 'danger', EXPIRED: 'neutral' } as const;
+const BASE = '/api/workspaces/current/api-keys';
 
-function Keys({ workspaceId }: { workspaceId: string }) {
+/** A date input shows the local calendar day. */
+function localDay(iso: string): string {
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+
+/** "25.500000000" -> "25.5" for editing. */
+const trimMoney = (value: string) => value.replace(/\.?0+$/, '');
+
+function EditKey({ apiKey, workspaceId, isAdmin }: { apiKey: ApiKeyDto; workspaceId: string; isAdmin: boolean }) {
   const t = useTranslations('api');
-  const common = useTranslations('common');
+  const models = useModels(workspaceId);
+  const members = useMembers(workspaceId, isAdmin);
+  const initial = {
+    name: apiKey.name,
+    expiresOn: apiKey.expiresAt ? localDay(apiKey.expiresAt) : '',
+    spendingLimit: apiKey.spendingLimit ? trimMoney(apiKey.spendingLimit) : '',
+    ownerUserId: apiKey.ownerUserId ?? '',
+    restrict: apiKey.allowedModels !== null,
+    allowedModels: apiKey.allowedModels ?? [],
+  };
+  return (
+    <ActionDialog
+      trigger={t('edit')}
+      triggerProps={{ variant: 'secondary', size: 'sm', 'aria-label': t('editNamed', { name: apiKey.name }) }}
+      title={t('editNamed', { name: apiKey.name })}
+      submitLabel={t('save')}
+      success={t('saved')}
+      initial={initial}
+      fields={[
+        { name: 'name', label: t('name') },
+        { name: 'expiresOn', label: t('expiryOptional'), type: 'date', hint: t('expiryHint') },
+        { name: 'spendingLimit', label: t('limitOptional'), type: 'money', hint: t('limitHint') },
+        ...(isAdmin
+          ? [
+              {
+                name: 'ownerUserId',
+                label: t('owner'),
+                type: 'select' as const,
+                hint: t('ownerHint'),
+                options: [
+                  { value: '', label: t('serviceKey') },
+                  ...(members.data ?? []).map((m) => ({ value: m.userId, label: `${m.name} (${m.email})` })),
+                ],
+              },
+            ]
+          : []),
+        { name: 'restrict', label: t('restrictModels'), type: 'checkbox' },
+        {
+          name: 'allowedModels',
+          label: t('models'),
+          type: 'multi',
+          options: (models.data ?? []).map((m) => ({ value: m.id, label: m.id })),
+          visible: (v) => v.restrict === true,
+        },
+      ]}
+      // Only changed fields are sent, so an untouched past expiry is never resubmitted.
+      toBody={(v) => ({
+        name: text(v, 'name'),
+        ...(text(v, 'expiresOn') !== initial.expiresOn && { expiresAt: isoOrNull(v, 'expiresOn') }),
+        ...(digits(v, 'spendingLimit') !== initial.spendingLimit && {
+          spendingLimit: digits(v, 'spendingLimit') ? money(v, 'spendingLimit') : null,
+        }),
+        ...(isAdmin && text(v, 'ownerUserId') !== initial.ownerUserId && { ownerUserId: text(v, 'ownerUserId') || null }),
+        allowedModels: v.restrict ? (v.allowedModels as string[]) : null,
+      })}
+      schema={updateApiKeyRequestSchema}
+      submit={(body) => apiData(`${BASE}/${apiKey.id}`, apiKeyDtoSchema, { method: 'PATCH', body })}
+    />
+  );
+}
+
+function Keys({ workspaceId, isAdmin }: { workspaceId: string; isAdmin: boolean }) {
+  const t = useTranslations('api');
   const locale = useUiLocale();
-  const message = useErrorMessage();
-  const client = useQueryClient();
-  const [revoking, setRevoking] = useState<ApiKeyDto | null>(null);
-  const keys = useQuery({ queryKey: ['ws', workspaceId, 'api-keys'], queryFn: api.apiKeys });
-  const revoke = useMutation({
-    mutationFn: api.revokeApiKey,
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['ws', workspaceId, 'api-keys'] });
-      setRevoking(null);
-      toast.success(t('revoked'));
-    },
-    onError: (error) => toast.error(message(error)),
+  const members = useMembers(workspaceId, isAdmin);
+  const keys = useQuery({
+    queryKey: ['ws', workspaceId, 'api-keys'],
+    queryFn: () => apiData(BASE, z.array(apiKeyDtoSchema)),
   });
+  const owner = (id: string | null) =>
+    id === null ? t('serviceKey') : (members.data?.find((m) => m.userId === id)?.name ?? t('member'));
 
   return (
-    <>
-      <Card>
-        <QueryState query={keys}>
-          {(list) =>
-            list.length === 0 ? (
-              <EmptyState icon={KeyRound} title={t('emptyTitle')} description={t('emptyBody')} />
-            ) : (
-              <Table label={t('keys')}>
-                <thead>
-                  <tr>
-                    <Th>{t('name')}</Th>
-                    <Th>{t('prefix')}</Th>
-                    <Th>{t('status')}</Th>
-                    <Th>{t('createdAt')}</Th>
-                    <Th>{t('expiresAt')}</Th>
-                    <Th>{t('lastUsed')}</Th>
-                    <Th>{t('limit')}</Th>
-                    <Th>{t('models')}</Th>
-                    <Th>
-                      <span className="sr-only">{common('actions')}</span>
-                    </Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {list.map((key) => (
-                    <tr key={key.id}>
-                      <Td className="font-medium">{key.name}</Td>
-                      <Td>
-                        <Ltr>{key.prefix}</Ltr>
-                      </Td>
-                      <Td>
-                        <Badge tone={tone[key.status]}>{t(`statuses.${key.status}`)}</Badge>
-                      </Td>
-                      <Td>{formatDate(key.createdAt, locale)}</Td>
-                      <Td>{key.expiresAt ? formatDate(key.expiresAt, locale) : t('never')}</Td>
-                      <Td>{key.lastUsedAt ? formatDateTime(key.lastUsedAt, locale) : t('notUsed')}</Td>
-                      <Td>
-                        {key.spendingLimit ? (
-                          <Money value={key.spendingLimit} locale={locale} precision="cost" />
-                        ) : (
-                          t('noLimit')
-                        )}
-                      </Td>
-                      <Td>
-                        {key.allowedModels ? (
-                          <Ltr className="text-xs">{key.allowedModels.join(', ')}</Ltr>
-                        ) : (
-                          t('allModels')
-                        )}
-                      </Td>
-                      <Td className="bg-surface sm:sticky sm:end-0 text-end">
-                        {key.status === 'ACTIVE' && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-danger"
-                            aria-label={t('revokeNamed', { name: key.name })}
-                            onClick={() => setRevoking(key)}
-                          >
-                            {t('revoke')}
-                          </Button>
-                        )}
-                      </Td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            )
-          }
-        </QueryState>
-      </Card>
-      <AlertDialog open={revoking !== null} onOpenChange={(open) => !open && setRevoking(null)}>
-        <AlertDialogContent title={t('revokeTitle')} description={t('revokeBody', { name: revoking?.name ?? '' })}>
-          <AlertDialogCancel asChild>
-            <Button variant="secondary">{common('cancel')}</Button>
-          </AlertDialogCancel>
-          <Button variant="danger" loading={revoke.isPending} onClick={() => revoking && revoke.mutate(revoking.id)}>
-            {t('revokeConfirm')}
-          </Button>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+    <Card>
+      <QueryTable
+        query={keys}
+        label={t('keys')}
+        empty={t('emptyTitle')}
+        emptyBody={t('emptyBody')}
+        rowKey={(k) => k.id}
+        testId="api-keys-table"
+        columns={[
+          {
+            header: t('name'),
+            cell: (k) => (
+              <>
+                <span className="font-medium break-words">{k.name}</span>
+                <Ltr className="block text-xs text-fg-muted">{k.prefix}</Ltr>
+                {isAdmin && <span className="block text-xs text-fg-muted">{owner(k.ownerUserId)}</span>}
+              </>
+            ),
+          },
+          { header: t('status'), cell: (k) => <Status value={k.status} /> },
+          {
+            header: t('dates'),
+            cell: (k) => (
+              <span className="text-xs">
+                <span className="block">
+                  {t('createdAt')}: {formatDate(k.createdAt, locale)}
+                </span>
+                {k.rotatedAt && <span className="block">{t('rotatedOn', { date: formatDate(k.rotatedAt, locale) })}</span>}
+                <span className="block">
+                  {t('expiresAt')}: {k.expiresAt ? formatDate(k.expiresAt, locale) : t('never')}
+                </span>
+                <span className="block">
+                  {t('lastUsed')}: {k.lastUsedAt ? formatDateTime(k.lastUsedAt, locale) : t('notUsed')}
+                </span>
+              </span>
+            ),
+          },
+          {
+            header: t('limits'),
+            cell: (k) => (
+              <span className="text-xs">
+                <span className="block">
+                  {t('limit')}: {k.spendingLimit ? <Money value={k.spendingLimit} locale={locale} precision="cost" /> : t('noLimit')}
+                </span>
+                <span className="block">
+                  {t('models')}: {k.allowedModels ? <Ltr className="break-all">{k.allowedModels.join(', ')}</Ltr> : t('allModels')}
+                </span>
+              </span>
+            ),
+          },
+        ]}
+        actions={(k) =>
+          k.status === 'REVOKED' ? null : (
+            <>
+              {k.status === 'ACTIVE' && (
+                <>
+                  <EditKey apiKey={k} workspaceId={workspaceId} isAdmin={isAdmin} />
+                  <ActionDialog
+                    trigger={t('rotate')}
+                    triggerProps={{ variant: 'secondary', size: 'sm', 'aria-label': t('rotateNamed', { name: k.name }) }}
+                    title={t('rotateNamed', { name: k.name })}
+                    description={t('rotateBody')}
+                    submitLabel={t('rotate')}
+                    danger
+                    fields={[]}
+                    toBody={() => undefined}
+                    submit={() => apiData(`${BASE}/${k.id}/rotate`, createdApiKeyDtoSchema, { method: 'POST' })}
+                    result={(r) => <SecretBox value={r.secret} warning={t('secretWarning')} />}
+                  />
+                </>
+              )}
+              <ConfirmButton
+                label={t('revoke')}
+                title={t('revokeTitle')}
+                description={t('revokeBody', { name: k.name })}
+                confirmLabel={t('revokeConfirm')}
+                success={t('revoked')}
+                buttonProps={{ variant: 'ghost', className: 'text-danger', 'aria-label': t('revokeNamed', { name: k.name }) }}
+                action={() => apiData(`${BASE}/${k.id}/revoke`, apiKeyDtoSchema, { method: 'POST' })}
+              />
+            </>
+          )
+        }
+      />
+    </Card>
+  );
+}
+
+function MyLimits({ workspaceId }: { workspaceId: string }) {
+  const t = useTranslations('common.limits');
+  const locale = useUiLocale();
+  const limits = useQuery({
+    queryKey: ['ws', workspaceId, 'limit-status'],
+    queryFn: () => apiData('/api/limits', z.array(limitStatusDtoSchema)),
+  });
+  const n = (value: number) => formatInteger(value, locale);
+  return (
+    <Card>
+      <CardHeader title={t('mine')} description={t('mineHint')} />
+      <QueryTable
+        query={limits}
+        label={t('mine')}
+        empty={t('noneApply')}
+        rowKey={(l) => `${l.scope}:${l.targetId}:${l.window}:${l.metric}`}
+        columns={[
+          { header: t('scope'), cell: (l) => t(`scopes.${l.scope}`) },
+          { header: t('window'), cell: (l) => t(`windows.${l.window}`) },
+          { header: t('metric'), cell: (l) => t(l.metric) },
+          { header: t('used'), cell: (l) => <bdi>{`${n(l.current)} / ${n(l.limit)}`}</bdi> },
+          {
+            header: t('percent'),
+            cell: (l) => <Badge tone={l.warning === 100 ? 'danger' : l.warning ? 'warning' : 'neutral'}>{n(l.percent)}%</Badge>,
+          },
+        ]}
+      />
+    </Card>
   );
 }
 
@@ -142,9 +235,20 @@ export function ApiAccessScreen() {
     <RequireWorkspace>
       {(ws) => (
         <>
-          <PageHeader title={t('title')} description={t('subtitle')} actions={<CreateKeyDialog workspaceId={ws.id} />} />
+          <PageHeader
+            title={t('title')}
+            description={t('subtitle')}
+            actions={ws.isAdmin ? <CreateKeyDialog workspaceId={ws.id} isAdmin={ws.isAdmin} /> : undefined}
+          />
           <div className="grid grid-cols-1 gap-4">
-            <Keys workspaceId={ws.id} />
+            {ws.isAdmin ? (
+              <Keys workspaceId={ws.id} isAdmin={ws.isAdmin} />
+            ) : (
+              <Card>
+                <EmptyState title={t('adminOnlyTitle')} description={t('adminOnlyBody')} />
+              </Card>
+            )}
+            <MyLimits workspaceId={ws.id} />
             <HowToCall workspaceId={ws.id} />
           </div>
         </>

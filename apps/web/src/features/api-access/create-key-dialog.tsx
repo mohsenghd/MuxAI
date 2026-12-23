@@ -5,7 +5,6 @@ import { formatNanoUsd, usdDecimalToNano, type CreatedApiKeyDto } from '@muxai/c
 import {
   Button,
   Checkbox,
-  CopyButton,
   Dialog,
   DialogContent,
   Field,
@@ -13,15 +12,17 @@ import {
   Input,
   Ltr,
   normalizeDigits,
-  toast,
+  Select,
 } from '@muxai/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, TriangleAlert } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { SecretBox } from '@/components/secret-box';
 import { api } from '@/lib/api/endpoints';
+import { useMembers, useModels } from '@/lib/api/options';
 import { useErrorMessage } from '@/lib/errors';
 import { useUiLocale } from '@/lib/locale';
 
@@ -45,6 +46,7 @@ export const keyFormSchema = z
     expiresOn: z.string().refine((v) => v === '' || endOfDay(v).getTime() > Date.now()),
     spendingLimit: z.string().transform(normalizeDigits).refine(isUsdLimit),
     restrictModels: z.boolean(),
+    ownerUserId: z.string().optional(),
     allowedModels: z.array(z.string()),
   })
   .refine((v) => !v.restrictModels || v.allowedModels.length > 0, { path: ['allowedModels'] });
@@ -52,15 +54,24 @@ export const keyFormSchema = z
 type FormInput = z.input<typeof keyFormSchema>;
 type FormOutput = z.output<typeof keyFormSchema>;
 
-function CreateKeyForm({ workspaceId, onCreated }: { workspaceId: string; onCreated: (c: CreatedApiKeyDto) => void }) {
+function CreateKeyForm({
+  workspaceId,
+  isAdmin,
+  onCreated,
+}: {
+  workspaceId: string;
+  isAdmin: boolean;
+  onCreated: (c: CreatedApiKeyDto) => void;
+}) {
   const t = useTranslations('api');
   const locale = useUiLocale();
   const message = useErrorMessage();
   const [failure, setFailure] = useState<string | null>(null);
-  const models = useQuery({ queryKey: ['ws', workspaceId, 'models'], queryFn: api.models });
+  const models = useModels(workspaceId);
+  const members = useMembers(workspaceId, isAdmin);
   const form = useForm<FormInput, unknown, FormOutput>({
     resolver: zodResolver(keyFormSchema),
-    defaultValues: { name: '', expiresOn: '', spendingLimit: '', restrictModels: false, allowedModels: [] },
+    defaultValues: { name: '', expiresOn: '', spendingLimit: '', ownerUserId: '', restrictModels: false, allowedModels: [] },
   });
   const { errors, isSubmitting } = form.formState;
   const restrict = form.watch('restrictModels');
@@ -75,6 +86,7 @@ function CreateKeyForm({ workspaceId, onCreated }: { workspaceId: string; onCrea
         expiresAt: values.expiresOn ? endOfDay(values.expiresOn).toISOString() : null,
         spendingLimit: values.spendingLimit ? formatNanoUsd(usdDecimalToNano(values.spendingLimit)) : null,
         allowedModels: values.restrictModels ? values.allowedModels : null,
+        ...(values.ownerUserId ? { ownerUserId: values.ownerUserId } : {}),
       });
       onCreated(created);
     } catch (error) {
@@ -105,6 +117,18 @@ function CreateKeyForm({ workspaceId, onCreated }: { workspaceId: string; onCrea
           {...form.register('spendingLimit')}
         />
       </Field>
+      {isAdmin && (
+        <Field id="key-owner" label={t('owner')} hint={t('ownerHint')}>
+          <Select id="key-owner" {...form.register('ownerUserId')}>
+            <option value="">{t('serviceKey')}</option>
+            {members.data?.filter((m) => m.status === 'ACTIVE').map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {m.name} ({m.email})
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
       <fieldset className="grid gap-2">
         <legend className="mb-1 font-medium">{t('models')}</legend>
         <label className="flex items-center gap-2">
@@ -135,14 +159,14 @@ function CreateKeyForm({ workspaceId, onCreated }: { workspaceId: string; onCrea
           {failure}
         </p>
       )}
-      <Button type="submit" loading={isSubmitting}>
+      <Button type="submit" data-testid="create-api-key-submit" loading={isSubmitting}>
         {t('create')}
       </Button>
     </form>
   );
 }
 
-export function CreateKeyDialog({ workspaceId }: { workspaceId: string }) {
+export function CreateKeyDialog({ workspaceId, isAdmin }: { workspaceId: string; isAdmin: boolean }) {
   const t = useTranslations('api');
   const common = useTranslations('common');
   const client = useQueryClient();
@@ -156,7 +180,7 @@ export function CreateKeyDialog({ workspaceId }: { workspaceId: string }) {
 
   return (
     <>
-      <Button onClick={() => setOpen(true)}>
+      <Button data-testid="create-api-key" onClick={() => setOpen(true)}>
         <Plus aria-hidden="true" />
         {t('newKey')}
       </Button>
@@ -169,28 +193,13 @@ export function CreateKeyDialog({ workspaceId }: { workspaceId: string }) {
         >
           {created ? (
             <div className="grid grid-cols-1 gap-4">
-              <p className="flex items-start gap-2 rounded-md bg-warning-soft px-3 py-2 text-warning">
-                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                {t('secretWarning')}
-              </p>
-              <code dir="ltr" data-testid="secret" className="block rounded-md border border-border bg-surface-muted p-3 font-mono text-xs break-all">
-                {created.secret}
-              </code>
-              <div className="flex flex-wrap justify-end gap-2">
-                <CopyButton
-                  value={created.secret}
-                  label={common('copy')}
-                  copiedLabel={common('copied')}
-                  onFailure={() => toast.error(common('copyFailed'))}
-                />
-                <Button size="sm" onClick={close}>
-                  {t('secretStored')}
-                </Button>
-              </div>
+              <SecretBox value={created.secret} warning={t('secretWarning')} />
+              <Button onClick={close}>{t('secretStored')}</Button>
             </div>
           ) : (
             <CreateKeyForm
               workspaceId={workspaceId}
+              isAdmin={isAdmin}
               onCreated={(result) => {
                 setCreated(result);
                 void client.invalidateQueries({ queryKey: ['ws', workspaceId, 'api-keys'] });

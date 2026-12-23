@@ -12,17 +12,22 @@ import {
   LoadMore,
   Ltr,
   Money,
-  Table,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
-  Td,
-  Th,
 } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Receipt, Wallet } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { creditLotDtoSchema } from '@muxai/contracts';
+import { z } from 'zod';
+import { DataTable, QueryTable } from '@/components/data-table';
+import { Reference } from '@/components/reference';
+import { useEnumLabel } from '@/components/status';
+import { apiData } from '@/lib/api/client';
+import { Budgets, MyBudget } from './budgets.tsx';
+import { AllowanceCard, Subscriptions } from './subscriptions.tsx';
 import { PageHeader, QueryState } from '@/components/page';
 import { RequireWorkspace } from '@/components/require';
 import { Link } from '@/i18n/navigation';
@@ -30,8 +35,10 @@ import { api } from '@/lib/api/endpoints';
 import { usePagedList } from '@/lib/api/queries';
 import { useUiLocale } from '@/lib/locale';
 import { PaymentStatusBadge } from './status.tsx';
+import { ExportLink } from './exports.tsx';
 import { TopUpDialog } from './top-up-dialog.tsx';
 import { UsageTable } from './usage-table.tsx';
+import { VolumeDiscountCard } from './volume-discount.tsx';
 
 function Transactions({ workspaceId }: { workspaceId: string }) {
   const t = useTranslations('billing.transactions');
@@ -46,49 +53,50 @@ function Transactions({ workspaceId }: { workspaceId: string }) {
           <EmptyState icon={Wallet} title={t('empty')} description={t('emptyBody')} />
         ) : (
           <>
-            <Table label={t('title')}>
-              <thead>
-                <tr>
-                  <Th>{t('time')}</Th>
-                  <Th>{t('type')}</Th>
-                  <Th>{t('availableDelta')}</Th>
-                  <Th>{t('reservedDelta')}</Th>
-                  <Th>{t('original')}</Th>
-                  <Th>{t('reference')}</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.id}>
-                    <Td>{formatDateTime(row.createdAt, locale)}</Td>
-                    <Td>
+            <DataTable
+              testId="transactions-table"
+              label={t('title')}
+              rows={rows}
+              rowKey={(row) => row.id}
+              empty={t('empty')}
+              columns={[
+                {
+                  header: t('type'),
+                  cell: (row) => (
+                    <>
                       {t(`types.${row.type}`)}
-                      {row.note && <span className="block text-xs text-fg-muted">{row.note}</span>}
-                    </Td>
-                    <Td>
-                      <Money value={row.availableDelta} locale={locale} precision="cost" signed />
-                    </Td>
-                    <Td>
-                      <Money value={row.reservedDelta} locale={locale} precision="cost" signed />
-                    </Td>
-                    <Td className="tabular-nums">
-                      {row.original ? (
-                        <bdi>
-                          {row.original.currency === 'TOMAN'
-                            ? formatToman(row.original.amount, locale)
-                            : `${formatInteger(row.original.amount, locale)} ${row.original.currency}`}
-                        </bdi>
-                      ) : (
-                        '—'
-                      )}
-                    </Td>
-                    <Td>
-                      <Ltr className="text-xs text-fg-muted">{row.externalReference ?? row.relatedRequestId ?? row.id}</Ltr>
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
+                      <span className="block text-xs text-fg-muted">{formatDateTime(row.createdAt, locale)}</span>
+                      {row.note && <span className="block text-xs break-words text-fg-muted">{row.note}</span>}
+                    </>
+                  ),
+                },
+                {
+                  header: t('availableDelta'),
+                  cell: (row) => <Money value={row.availableDelta} locale={locale} precision="cost" signed />,
+                },
+                {
+                  header: t('reservedDelta'),
+                  cell: (row) => <Money value={row.reservedDelta} locale={locale} precision="cost" signed />,
+                },
+                {
+                  header: t('original'),
+                  cell: (row) =>
+                    row.original ? (
+                      <bdi>
+                        {row.original.currency === 'TOMAN'
+                          ? formatToman(row.original.amount, locale)
+                          : `${formatInteger(row.original.amount, locale)} ${row.original.currency}`}
+                      </bdi>
+                    ) : (
+                      '—'
+                    ),
+                },
+                {
+                  header: t('reference'),
+                  cell: (row) => <Reference value={row.externalReference ?? row.relatedRequestId ?? row.id} />,
+                },
+              ]}
+            />
             <LoadMore
               hasMore={list.hasNextPage}
               loading={list.isFetchingNextPage}
@@ -141,47 +149,40 @@ function Payments({ workspaceId }: { workspaceId: string }) {
           <EmptyState icon={Receipt} title={t('empty')} description={t('emptyBody')} />
         ) : (
           <>
-            <Table label={t('title')}>
-              <thead>
-                <tr>
-                  <Th>{t('invoice')}</Th>
-                  <Th>{t('date')}</Th>
-                  <Th>{t('total')}</Th>
-                  <Th>{t('credit')}</Th>
-                  <Th>{t('status')}</Th>
-                  <Th>
-                    <span className="sr-only">{common('actions')}</span>
-                  </Th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.id}>
-                    <Td>
+            <DataTable
+              testId="payments-table"
+              label={t('title')}
+              rows={rows}
+              rowKey={(row) => row.id}
+              empty={t('empty')}
+              columns={[
+                {
+                  header: t('invoice'),
+                  cell: (row) => (
+                    <>
                       <Ltr>{row.invoiceNumber}</Ltr>
-                    </Td>
-                    <Td>{formatDate(row.createdAt, locale)}</Td>
-                    <Td>
-                      <bdi>{formatToman(row.totalToman, locale)}</bdi>
-                    </Td>
-                    <Td>
-                      <bdi>{formatUsd(row.creditUsd, locale)}</bdi>
-                    </Td>
-                    <Td>
+                      <span className="block text-xs text-fg-muted">{formatDate(row.createdAt, locale)}</span>
+                    </>
+                  ),
+                },
+                { header: t('total'), cell: (row) => <bdi>{formatToman(row.totalToman, locale)}</bdi> },
+                { header: t('credit'), cell: (row) => <bdi>{formatUsd(row.creditUsd, locale)}</bdi> },
+                {
+                  header: t('status'),
+                  cell: (row) => (
+                    <>
                       <PaymentStatusBadge status={row.status} />
-                      {row.rejectionReason && (
-                        <span className="block text-xs text-danger">{row.rejectionReason}</span>
-                      )}
-                    </Td>
-                    <Td className="bg-surface sm:sticky sm:end-0 text-end">
-                      <Link href={`/billing/invoice/${row.id}`} className={buttonVariants({ variant: 'link', size: 'sm' })}>
-                        {row.status === 'REQUESTED' ? t('pay') : t('view')}
-                      </Link>
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
+                      {row.rejectionReason && <span className="block text-xs text-danger">{row.rejectionReason}</span>}
+                    </>
+                  ),
+                },
+              ]}
+              actions={(row) => (
+                <Link href={`/billing/invoice/${row.id}`} className={buttonVariants({ variant: 'link', size: 'sm' })}>
+                  {row.status === 'REQUESTED' ? t('pay') : t('view')}
+                </Link>
+              )}
+            />
             <LoadMore
               hasMore={list.hasNextPage}
               loading={list.isFetchingNextPage}
@@ -196,19 +197,47 @@ function Payments({ workspaceId }: { workspaceId: string }) {
 }
 
 // Transactions and payments are limited to workspace admins by the API; members see usage.
+function Lots({ workspaceId }: { workspaceId: string }) {
+  const t = useTranslations('billing.lots');
+  const label = useEnumLabel();
+  const locale = useUiLocale();
+  const lots = useQuery({
+    queryKey: ['ws', workspaceId, 'lots'],
+    queryFn: () => apiData('/api/billing/lots', z.array(creditLotDtoSchema)),
+  });
+  return (
+    <QueryTable
+      query={lots}
+      label={t('title')}
+      empty={t('empty')}
+      rowKey={(l) => l.id}
+      columns={[
+        { header: t('kind'), cell: (l) => label(l.kind) },
+        { header: t('original'), cell: (l) => <Money value={l.originalAmount} locale={locale} precision="cost" /> },
+        { header: t('remaining'), cell: (l) => <Money value={l.remaining} locale={locale} precision="cost" /> },
+        { header: t('expires'), cell: (l) => (l.expiresAt ? formatDate(l.expiresAt, locale) : t('never')) },
+      ]}
+    />
+  );
+}
+
 function Billing({ workspaceId, isAdmin }: { workspaceId: string; isAdmin: boolean }) {
   const t = useTranslations('billing');
   const locale = useUiLocale();
-  const wallet = useQuery({ queryKey: ['ws', workspaceId, 'wallet'], queryFn: api.wallet });
+  // The balance belongs to the workspace: the API serves it to admins only.
+  const wallet = useQuery({ queryKey: ['ws', workspaceId, 'wallet'], queryFn: api.wallet, enabled: isAdmin });
 
   return (
     <>
       <PageHeader
         title={t('title')}
-        description={t('subtitle')}
+        description={isAdmin ? t('subtitle') : t('memberSubtitle')}
         actions={isAdmin ? <TopUpDialog workspaceId={workspaceId} tomanPerUsd={wallet.data?.tomanPerUsd} /> : undefined}
       />
       <div className="grid grid-cols-1 gap-4">
+        <AllowanceCard workspaceId={workspaceId} />
+        {!isAdmin && <MyBudget workspaceId={workspaceId} />}
+        {isAdmin && (
         <Card>
           <QueryState query={wallet} rows={2}>
             {(data) => (
@@ -235,21 +264,38 @@ function Billing({ workspaceId, isAdmin }: { workspaceId: string; isAdmin: boole
             )}
           </QueryState>
         </Card>
+        )}
+        {isAdmin && <VolumeDiscountCard workspaceId={workspaceId} />}
         <Card>
           <Tabs defaultValue={isAdmin ? 'transactions' : 'usage'}>
             <TabsList className="px-2">
               {isAdmin && <TabsTrigger value="transactions">{t('transactions.title')}</TabsTrigger>}
               <TabsTrigger value="usage">{t('usage.title')}</TabsTrigger>
               {isAdmin && <TabsTrigger value="payments">{t('payments.title')}</TabsTrigger>}
+              {isAdmin && <TabsTrigger value="budgets">{t('budgets.title')}</TabsTrigger>}
+              {isAdmin && <TabsTrigger value="subscriptions">{t('subscriptions.title')}</TabsTrigger>}
+              {isAdmin && <TabsTrigger value="lots">{t('lots.title')}</TabsTrigger>}
             </TabsList>
             <TabsContent value="transactions">
+              <ExportLink kind="transactions" />
               <Transactions workspaceId={workspaceId} />
             </TabsContent>
             <TabsContent value="usage">
+              {isAdmin && <ExportLink kind="usage" />}
               <Usage workspaceId={workspaceId} />
             </TabsContent>
             <TabsContent value="payments">
+              <ExportLink kind="payments" />
               <Payments workspaceId={workspaceId} />
+            </TabsContent>
+            <TabsContent value="budgets">
+              <Budgets workspaceId={workspaceId} />
+            </TabsContent>
+            <TabsContent value="subscriptions">
+              <Subscriptions workspaceId={workspaceId} />
+            </TabsContent>
+            <TabsContent value="lots">
+              <Lots workspaceId={workspaceId} />
             </TabsContent>
           </Tabs>
         </Card>

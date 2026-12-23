@@ -1,0 +1,62 @@
+{
+  "mailbox": {
+    "title": "Demo mailbox",
+    "subtitle": "Demo mode only: links that have to be passed on by hand.",
+    "demoOnly": "Available in demo mode only.",
+    "empty": "No messages",
+    "to": "To",
+    "kind": "Kind",
+    "time": "Time",
+    "link": "Link"
+  },
+  "invite": {
+    "title": "Invitation",
+    "noToken": "The link is incomplete.",
+    "invalid": "This invitation cannot be used",
+    "invitedTo": "You are invited to “{workspace}” as {role}.",
+    "validUntil": "valid until {date}",
+    "createAccount": "Create account",
+    "name": "Name",
+    "password": "Password",
+    "passwordRule": "At least {count} characters.",
+    "accept": "Accept invitation",
+    "signInFirst": "Sign in as {email} first.",
+    "signIn": "Sign in",
+    "openAgain": "After signing in, open this link again."
+  },
+  "reset": {
+    "requestTitle": "Reset your password",
+    "requestHint": "No email is sent.",
+    "request": "Request a reset link",
+    "email": "Email",
+    "deliveryMailbox": "If the account exists, an operator can open the link in the demo mailbox.",
+    "deliveryNone": "Nothing is delivered. Ask an operator for a reset link.",
+    "backToSignIn": "Back to sign in",
+    "confirmTitle": "Set a new password",
+    "noToken": "The link is incomplete.",
+    "done": "Your password was changed. You can sign in now.",
+    "newPassword": "New password",
+    "passwordRule": "At least {count} characters."
+  },
+  "landing": {
+    "apiTitle": "One OpenAI-compatible API",
+    "apiBody": "Create a key and call models from one endpoint.",
+    "walletTitle": "Prepaid wallet",
+    "walletBody": "Each request is reserved first and settled exactly after the response.",
+    "controlTitle": "Spending control",
+    "controlBody": "Member budgets, key caps and rate limits.",
+    "teamsTitle": "Team subscriptions",
+    "teamsBody": "Seats, allowances and member management for organisations."
+  },
+  "request": {
+    "title": "Request access",
+    "hint": "No account is created; we will contact you.",
+    "company": "Company",
+    "name": "Your name",
+    "email": "Work email",
+    "message": "Message (optional)",
+    "send": "Send request",
+    "sent": "Your request was recorded.",
+    "invalid": "This value is not valid."
+  }
+}

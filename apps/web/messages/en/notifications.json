@@ -1,0 +1,40 @@
+{
+  "title": "Notifications",
+  "subtitle": "Events of this workspace",
+  "bellUnread": "Notifications, {count} unread",
+  "readAll": "Mark all read",
+  "nothingUnread": "Nothing is unread",
+  "markRead": "Mark read",
+  "unread": "Unread",
+  "empty": "No notifications",
+  "emptyBody": "Balance, budget, payment and subscription alerts appear here.",
+  "unknownKind": "New notification ({kind})",
+  "scopes": {
+    "workspace": "the workspace",
+    "member": "a member",
+    "api_key": "an API key"
+  },
+  "kinds": {
+    "wallet": {
+      "low_balance": "Wallet balance is running low: {thresholdPercent}% of the credit is used ({usedUsd} of {totalUsd}), {remainingUsd} remains."
+    },
+    "budget": {
+      "threshold": "The budget of {scope} reached {thresholdPercent}%: {usedUsd} of {totalUsd} used."
+    },
+    "payment": {
+      "approved": "The payment of invoice {invoiceNumber} was approved ({creditUsd}).",
+      "rejected": "The payment of invoice {invoiceNumber} was rejected ({creditUsd})."
+    },
+    "subscription": {
+      "renewal_due": "A renewal invoice of {valueUsd} was issued for the subscription.",
+      "activated": "The subscription is active.",
+      "expired": "The subscription ended."
+    }
+  },
+  "noCredit": {
+    "payment": {
+      "approved": "The payment of invoice {invoiceNumber} was approved.",
+      "rejected": "The payment of invoice {invoiceNumber} was rejected."
+    }
+  }
+}

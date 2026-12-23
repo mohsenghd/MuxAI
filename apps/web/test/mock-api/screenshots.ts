@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const BASE = 'http://localhost:3100';
-const OUT = fileURLToPath(new URL('../../../../docs/screenshots/wave1/', import.meta.url));
+const OUT = fileURLToPath(new URL('../../../../docs/screenshots/wave2-mock/', import.meta.url));
 mkdirSync(OUT, { recursive: true });
 
 const sizes = { desktop: { width: 1440, height: 900 }, mobile: { width: 390, height: 844 } } as const;
@@ -17,7 +17,23 @@ const screens = [
   ['admin-payments', '/admin/payments'],
   ['models', '/models'],
   ['settings', '/settings'],
-  ['unbuilt-people', '/people'],
+  ['people', '/people'],
+  ['dev-mailbox', '/dev-mailbox'],
+  ['admin-invoice', '/admin/payments/p1'],
+  ['admin-overview', '/admin'],
+  ['admin-customers', '/admin/customers'],
+  ['admin-workspace', '/admin/customers/w1'],
+  ['admin-providers', '/admin/providers'],
+  ['admin-provider', '/admin/providers/pr1'],
+  ['admin-models', '/admin/models'],
+  ['admin-reports', '/admin/reports'],
+  ['admin-health', '/admin/health'],
+  ['admin-settings', '/admin/settings'],
+  ['reseller', '/reseller'],
+  ['reseller-customers', '/reseller/customers'],
+  ['reseller-credit', '/reseller/credit'],
+  ['reseller-usage', '/reseller/usage'],
+  ['reseller-transactions', '/reseller/transactions'],
 ] as const;
 
 const problems: string[] = [];
@@ -28,6 +44,7 @@ async function shot(page: Page, name: string) {
   await page.waitForTimeout(400);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (overflow > 1) problems.push(`${name}: horizontal overflow ${overflow}px`);
+  if (await page.getByText(/Could not load this data|دریافت اطلاعات ناموفق بود/).count()) problems.push(`${name}: error state shown`);
   await page.screenshot({ path: `${OUT}${name}.png`, fullPage: true });
 }
 
@@ -59,9 +76,38 @@ for (const locale of ['fa', 'en'] as const) {
 
     for (const [name, path] of screens) {
       await page.goto(`${BASE}/${locale}${path}`);
-      await page.locator('h1').first().waitFor();
+      await page.locator('h1').first().waitFor().catch((e: unknown) => {
+        console.warn(page.url(), problems.join('\n'));
+        throw e;
+      });
       await shot(page, `${tag}-${name}`);
     }
+
+    for (const tab of ['budgets', 'subscriptions', 'lots']) {
+      await page.goto(`${BASE}/${locale}/billing`);
+      await page.getByRole('tab').nth(['transactions', 'usage', 'payments', 'budgets', 'subscriptions', 'lots'].indexOf(tab)).click();
+      await shot(page, `${tag}-billing-${tab}`);
+    }
+    for (const [screen, path, count] of [['admin-customers', '/admin/customers', 4], ['admin-models', '/admin/models', 4], ['admin-reports', '/admin/reports', 3]] as const) {
+      await page.goto(`${BASE}/${locale}${path}`);
+      for (let i = 1; i < count; i++) {
+        await page.getByRole('tab').nth(i).click();
+        await shot(page, `${tag}-${screen}-tab${i}`);
+      }
+    }
+    await page.goto(`${BASE}/${locale}`);
+    await page.fill('#request-company', 'Mock Co');
+    await page.fill('#request-name', 'Mock Person');
+    await page.fill('#request-email', 'person@mock.test');
+    await page.locator('#request-access button[type=submit]').click();
+    await page.locator('#request-access [role=status]').waitFor();
+    await page.goto(`${BASE}/${locale}/people`);
+    await page.getByRole('button', { name: locale === 'fa' ? 'دعوت عضو' : 'Invite member' }).click();
+    await page.getByRole('dialog').locator('input[type=email]').fill('x@mock.test');
+    await page.getByRole('button', { name: locale === 'fa' ? 'ساخت پیوند دعوت' : 'Create invite link' }).click();
+    await page.getByTestId('invite-link').waitFor();
+    await shot(page, `${tag}-invite-link`);
+    await page.keyboard.press('Escape');
 
     // API key: create, show once, revoke confirmation.
     await page.goto(`${BASE}/${locale}/api-access`);
@@ -70,14 +116,15 @@ for (const locale of ['fa', 'en'] as const) {
     await shot(page, `${tag}-key-form`);
     await page.getByRole('button', { name: locale === 'fa' ? 'ساخت کلید' : 'Create key' }).click();
     await page.getByTestId('secret').waitFor({ timeout: 30_000 }).catch(async (error: unknown) => {
-      await page.screenshot({ path: 'test-failure.png' });
+      if (await page.getByText(/Could not load this data|دریافت اطلاعات ناموفق بود/).count()) problems.push(`${name}: error state shown`);
+  await page.screenshot({ path: 'test-failure.png' });
       console.warn(problems.join('\n'));
       throw error;
     });
     await shot(page, `${tag}-key-secret`);
     await page.getByRole('button', { name: locale === 'fa' ? 'ذخیره کردم' : 'I have stored it' }).click();
     if (await page.getByText('not-a-real-secret').count()) problems.push(`${tag}: secret still in the page`);
-    await page.getByRole('button', { name: new RegExp(`shot-${tag}`) }).first().click();
+    await page.getByRole('button', { name: new RegExp(locale === 'fa' ? `ابطال کلید shot-${tag}` : `Revoke key shot-${tag}`) }).first().click();
     await shot(page, `${tag}-revoke-confirm`);
     await page.keyboard.press('Escape');
 
@@ -89,9 +136,10 @@ for (const locale of ['fa', 'en'] as const) {
     await page.getByRole('link', { name: locale === 'fa' ? /مشاهده پیش‌فاکتور/ : /Open invoice/ }).waitFor();
     await shot(page, `${tag}-topup-created`);
     await page.getByRole('link', { name: locale === 'fa' ? /مشاهده پیش‌فاکتور/ : /Open invoice/ }).click();
-    await page.fill('#reference', 'TRX-556677');
-    await page.getByRole('button', { name: locale === 'fa' ? 'ثبت واریز' : 'Submit' }).click();
-    await page.locator('#reference').waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: locale === 'fa' ? 'ثبت شماره پیگیری' : 'Submit the bank reference' }).click();
+    await page.getByRole('dialog').locator('input').fill('TRX-556677');
+    await page.getByRole('dialog').getByRole('button', { name: locale === 'fa' ? 'ثبت واریز' : 'Submit', exact: true }).click();
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
     await page.emulateMedia({ media: 'print' });
     await shot(page, `${tag}-invoice-print`);
     await page.emulateMedia({ media: 'screen' });

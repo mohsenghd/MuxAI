@@ -1,106 +1,117 @@
 'use client';
 
-import { paymentStatusSchema, type AdminPaymentDto, type PaymentStatus } from '@muxai/contracts';
 import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  Badge,
-  Button,
-  Card,
-  Dialog,
-  DialogContent,
-  EmptyState,
-  Field,
-  formatDateTime,
-  formatToman,
-  formatUsd,
-  LoadMore,
-  Ltr,
-  Select,
-  Table,
-  Td,
-  Textarea,
-  Th,
-  toast,
-} from '@muxai/ui';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CreditCard } from 'lucide-react';
+  adminPaymentDtoSchema,
+  adminTransactionDtoSchema,
+  paymentStatusSchema,
+  refundRequestSchema,
+  rejectPaymentRequestSchema,
+  type AdminPaymentDto,
+  type PaymentStatus,
+} from '@muxai/contracts';
+import { Badge, buttonVariants, Card, formatDateTime, formatToman, formatUsd, Ltr, Select } from '@muxai/ui';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
-import { PageHeader, QueryState } from '@/components/page';
+import { ActionDialog, money, text } from '@/components/action-dialog';
+import { ConfirmButton } from '@/components/confirm';
+import { PagedTable } from '@/components/data-table';
+import { PageHeader } from '@/components/page';
 import { RequireOperator } from '@/components/require';
-import { api } from '@/lib/api/endpoints';
-import { usePagedList } from '@/lib/api/queries';
-import { useErrorMessage } from '@/lib/errors';
+import { Link } from '@/i18n/navigation';
+import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
+import { ProofLink } from '../billing/invoice-screen.tsx';
 import { PaymentStatusBadge } from '../billing/status.tsx';
 
-function RejectDialog({ payment, onClose }: { payment: AdminPaymentDto | null; onClose: () => void }) {
+const base = '/api/admin/payments';
+
+function Actions({ row }: { row: AdminPaymentDto }) {
   const t = useTranslations('admin.payments');
-  const common = useTranslations('common');
-  const message = useErrorMessage();
-  const client = useQueryClient();
-  const [reason, setReason] = useState('');
-  const reject = useMutation({
-    mutationFn: (input: { id: string; reason: string }) => api.rejectPayment(input.id, input.reason),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ['admin', 'payments'] });
-      toast.success(t('rejectedToast'));
-      setReason('');
-      onClose();
-    },
-    onError: (error) => toast.error(message(error)),
-  });
+  const locale = useUiLocale();
+  const path = `${base}/${encodeURIComponent(row.id)}`;
+  const submitted = row.status === 'SUBMITTED';
 
   return (
-    <Dialog open={payment !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        title={t('rejectTitle')}
-        description={t('rejectBody', { invoice: payment?.invoiceNumber ?? '', workspace: payment?.workspaceName ?? '' })}
-        closeLabel={common('close')}
-      >
-        <form
-          className="grid gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (payment && reason.trim()) reject.mutate({ id: payment.id, reason: reason.trim() });
-          }}
-        >
-          <Field id="reason" label={t('reason')} hint={t('reasonHint')}>
-            <Textarea id="reason" required maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
-          </Field>
-          <Button type="submit" variant="danger" loading={reject.isPending} disabled={!reason.trim()}>
-            {t('rejectConfirm')}
-          </Button>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <>
+      {submitted && (
+        <>
+          <ConfirmButton
+            testId="approve-payment"
+            label={t('approve')}
+            confirmLabel={t('approveConfirm')}
+            title={t('approveTitle')}
+            danger={false}
+            buttonProps={{ variant: 'primary' }}
+            success={t('approvedToast')}
+            description={
+              <>
+                <span className="block">
+                  {t('approveBody', {
+                    workspace: row.workspaceName,
+                    credit: formatUsd(row.creditUsd, locale),
+                    total: formatToman(row.totalToman, locale),
+                    reference: row.bankReference ?? '—',
+                  })}
+                </span>
+                {row.referenceUsedElsewhere && (
+                  <span className="mt-2 block rounded-md bg-danger-soft px-3 py-2 text-danger">
+                    {t('duplicateReferenceWarning')}
+                  </span>
+                )}
+              </>
+            }
+            action={() => apiData(`${path}/approve`, adminPaymentDtoSchema, { method: 'POST' })}
+          />
+          <ActionDialog
+            testId="reject-payment"
+            trigger={t('reject')}
+            triggerProps={{ size: 'sm', variant: 'secondary' }}
+            title={t('rejectTitle')}
+            description={t('rejectBody', { invoice: row.invoiceNumber, workspace: row.workspaceName })}
+            fields={[{ name: 'reason', label: t('reason'), type: 'textarea', hint: t('reasonHint') }]}
+            toBody={(v) => ({ reason: text(v, 'reason') })}
+            schema={rejectPaymentRequestSchema}
+            submit={(body) => apiData(`${path}/reject`, adminPaymentDtoSchema, { method: 'POST', body })}
+            submitLabel={t('rejectConfirm')}
+            danger
+            success={t('rejectedToast')}
+          />
+        </>
+      )}
+      {row.status === 'APPROVED' && (
+        <ActionDialog
+          testId="refund-payment"
+            trigger={t('refund')}
+          triggerProps={{ size: 'sm', variant: 'secondary' }}
+          title={t('refundTitle')}
+          description={t(row.purpose === 'TOPUP' ? 'refundTopupBody' : 'refundSubscriptionBody', {
+            invoice: row.invoiceNumber,
+            workspace: row.workspaceName,
+          })}
+          fields={[
+            { name: 'amount', label: t('refundAmount'), type: 'money' },
+            { name: 'reason', label: t('reason'), type: 'textarea' },
+          ]}
+          toBody={(v, idempotencyKey) => ({ amount: money(v, 'amount'), reason: text(v, 'reason'), idempotencyKey })}
+          schema={refundRequestSchema}
+          submit={(body) => apiData(`${path}/refund`, adminTransactionDtoSchema, { method: 'POST', body })}
+          submitLabel={t('refundConfirm')}
+          danger
+          success={t('refunded')}
+        />
+      )}
+      <Link href={`/admin/payments/${row.id}`} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+        {t('invoice')}
+      </Link>
+    </>
   );
 }
 
 function Payments() {
   const t = useTranslations('admin.payments');
   const statusLabel = useTranslations('billing.paymentStatus');
-  const common = useTranslations('common');
   const locale = useUiLocale();
-  const message = useErrorMessage();
-  const client = useQueryClient();
   const [status, setStatus] = useState<PaymentStatus | ''>('SUBMITTED');
-  const [approving, setApproving] = useState<AdminPaymentDto | null>(null);
-  const [rejecting, setRejecting] = useState<AdminPaymentDto | null>(null);
-  const list = usePagedList(['admin', 'payments', status], (cursor) => api.adminPayments(status || undefined, cursor));
-  const approve = useMutation({
-    mutationFn: api.approvePayment,
-    onSuccess: async () => {
-      // Approval changes wallet balances, which an operator may also be viewing.
-      await client.invalidateQueries({ queryKey: ['admin', 'payments'] });
-      void client.invalidateQueries({ queryKey: ['ws'] });
-      setApproving(null);
-      toast.success(t('approvedToast'));
-    },
-    onError: (error) => toast.error(message(error)),
-  });
 
   return (
     <>
@@ -122,141 +133,97 @@ function Payments() {
         }
       />
       <Card>
-        <QueryState query={{ data: list.rows, error: list.error, refetch: list.refetch }}>
-          {(rows) =>
-            rows.length === 0 ? (
-              <EmptyState icon={CreditCard} title={t('empty')} description={t('emptyBody')} />
-            ) : (
-              <>
-                <Table label={t('title')}>
-                  <thead>
-                    <tr>
-                      <Th>{t('workspace')}</Th>
-                      <Th>{t('total')}</Th>
-                      <Th>{t('credit')}</Th>
-                      <Th>{t('rate')}</Th>
-                      <Th>{t('reference')}</Th>
-                      <Th>{t('status')}</Th>
-                      <Th>{t('invoice')}</Th>
-                      <Th>
-                        <span className="sr-only">{common('actions')}</span>
-                      </Th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row) => (
-                      <tr key={row.id}>
-                        <Td>
-                          <span className="font-medium">{row.workspaceName}</span>
-                          {row.requestedByEmail && (
-                            <span className="block text-xs text-fg-muted">
-                              <bdi dir="ltr">{row.requestedByEmail}</bdi>
-                            </span>
-                          )}
-                        </Td>
-                        <Td>
-                          <bdi>{formatToman(row.totalToman, locale)}</bdi>
-                          <span className="block text-xs text-fg-muted">
-                            {t('beforeTax', { amount: formatToman(row.amountToman, locale) })}
-                          </span>
-                          <span className="block text-xs text-fg-muted">
-                            {t('taxAmount', { amount: formatToman(row.taxToman, locale) })}
-                          </span>
-                        </Td>
-                        <Td className="font-medium">
-                          <bdi>{formatUsd(row.creditUsd, locale)}</bdi>
-                        </Td>
-                        <Td>
-                          <bdi>{formatToman(row.tomanPerUsd, locale)}</bdi>
-                        </Td>
-                        <Td>
-                          {row.bankReference ? <Ltr>{row.bankReference}</Ltr> : '—'}
-                          {row.referenceUsedElsewhere && (
-                            <Badge tone="danger" className="mt-1 flex w-fit whitespace-normal">
-                              {t('duplicateReference')}
-                            </Badge>
-                          )}
-                        </Td>
-                        <Td>
-                          <PaymentStatusBadge status={row.status} />
-                          {row.decidedByEmail && (
-                            <span className="block text-xs text-fg-muted">
-                              <bdi dir="ltr">{row.decidedByEmail}</bdi>
-                            </span>
-                          )}
-                          {row.rejectionReason && <span className="block text-xs text-danger">{row.rejectionReason}</span>}
-                        </Td>
-                        <Td>
-                          <Ltr>{row.invoiceNumber}</Ltr>
-                          <span className="block text-xs text-fg-muted">{formatDateTime(row.createdAt, locale)}</span>
-                        </Td>
-                        <Td className="bg-surface sm:sticky sm:end-0 text-end">
-                          {(row.status === 'SUBMITTED' || row.status === 'REQUESTED') && (
-                            <>
-                              <div className="flex justify-end gap-2">
-                                <Button size="sm" disabled={row.status !== 'SUBMITTED'} onClick={() => setApproving(row)}>
-                                  {t('approve')}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  disabled={row.status !== 'SUBMITTED'}
-                                  onClick={() => setRejecting(row)}
-                                >
-                                  {t('reject')}
-                                </Button>
-                              </div>
-                              {row.status === 'REQUESTED' && (
-                                <span className="block text-xs text-fg-muted">{t('awaitingReference')}</span>
-                              )}
-                            </>
-                          )}
-                        </Td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-                <LoadMore
-                  hasMore={list.hasNextPage}
-                  loading={list.isFetchingNextPage}
-                  onClick={() => void list.fetchNextPage()}
-                  label={common('loadMore')}
-                />
-              </>
-            )
-          }
-        </QueryState>
+        <PagedTable<AdminPaymentDto>
+          label={t('title')}
+          queryKey={['admin', 'payments', status]}
+          fetchPage={(cursor) => apiPage(base, adminPaymentDtoSchema, { status: status || undefined, cursor })}
+          rowKey={(row) => row.id}
+          empty={t('empty')}
+          emptyBody={t('emptyBody')}
+          actions={(row) => <Actions row={row} />}
+          columns={[
+            {
+              header: t('workspace'),
+              cell: (row) => (
+                <>
+                  <span className="font-medium">{row.workspaceName}</span>
+                  {row.requestedByEmail && (
+                    <span className="block text-xs break-all text-fg-muted">
+                      <bdi dir="ltr" className="!whitespace-normal">
+                        {row.requestedByEmail}
+                      </bdi>
+                    </span>
+                  )}
+                  <span className="block text-xs text-fg-muted">
+                    <Ltr>{row.invoiceNumber}</Ltr>
+                  </span>
+                  <span className="block text-xs text-fg-muted">{formatDateTime(row.createdAt, locale)}</span>
+                </>
+              ),
+            },
+            {
+              header: t('total'),
+              cell: (row) => (
+                <>
+                  <bdi>{formatToman(row.totalToman, locale)}</bdi>
+                  <span className="block text-xs text-fg-muted">
+                    {t('beforeTax', { amount: formatToman(row.amountToman, locale) })}
+                  </span>
+                  <span className="block text-xs text-fg-muted">
+                    {t('taxAmount', { amount: formatToman(row.taxToman, locale) })}
+                  </span>
+                  <span className="block text-xs text-fg-muted">
+                    {t('rateLine', { rate: formatToman(row.tomanPerUsd, locale) })}
+                  </span>
+                </>
+              ),
+            },
+            {
+              header: t('credit'),
+              cell: (row) => (
+                <bdi className="font-medium">{formatUsd(row.creditUsd, locale)}</bdi>
+              ),
+            },
+            {
+              header: t('reference'),
+              cell: (row) => (
+                <>
+                  {row.bankReference ? <Ltr>{row.bankReference}</Ltr> : '—'}
+                  {row.referenceUsedElsewhere && (
+                    <Badge tone="danger" className="mt-1 flex w-fit whitespace-normal">
+                      {t('duplicateReference')}
+                    </Badge>
+                  )}
+                  {row.hasProof && (
+                    <span className="block text-xs">
+                      <ProofLink href={`${base}/${row.id}/proof`} />
+                    </span>
+                  )}
+                </>
+              ),
+            },
+            {
+              header: t('status'),
+              cell: (row) => (
+                <>
+                  <PaymentStatusBadge status={row.status} />
+                  {row.status === 'REQUESTED' && (
+                    <span className="block text-xs text-fg-muted">{t('awaitingReference')}</span>
+                  )}
+                  {row.decidedByEmail && (
+                    <span className="block text-xs break-all text-fg-muted">
+                      <bdi dir="ltr" className="!whitespace-normal">
+                        {row.decidedByEmail}
+                      </bdi>
+                    </span>
+                  )}
+                  {row.rejectionReason && <span className="block text-xs text-danger">{row.rejectionReason}</span>}
+                </>
+              ),
+            },
+          ]}
+        />
       </Card>
-      <AlertDialog open={approving !== null} onOpenChange={(open) => !open && setApproving(null)}>
-        <AlertDialogContent
-          title={t('approveTitle')}
-          description={
-            approving && (
-              <>
-                <p>
-                  {t('approveBody', {
-                    workspace: approving.workspaceName,
-                    credit: formatUsd(approving.creditUsd, locale),
-                    total: formatToman(approving.totalToman, locale),
-                    reference: approving.bankReference ?? '—',
-                  })}
-                </p>
-                {approving.referenceUsedElsewhere && (
-                  <p className="mt-2 rounded-md bg-danger-soft px-3 py-2 text-danger">{t('duplicateReferenceWarning')}</p>
-                )}
-              </>
-            )
-          }
-        >
-          <AlertDialogCancel asChild>
-            <Button variant="secondary">{common('cancel')}</Button>
-          </AlertDialogCancel>
-          <Button loading={approve.isPending} onClick={() => approving && approve.mutate(approving.id)}>
-            {t('approveConfirm')}
-          </Button>
-        </AlertDialogContent>
-      </AlertDialog>
-      <RejectDialog payment={rejecting} onClose={() => setRejecting(null)} />
     </>
   );
 }

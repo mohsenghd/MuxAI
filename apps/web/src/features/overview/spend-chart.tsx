@@ -8,7 +8,7 @@ import { useUiLocale } from '@/lib/locale';
 
 const SCALE = 10_000n;
 
-export function SpendChart({ days }: { days: BillingOverviewDto['dailySpend'] }) {
+export function SpendChart({ days, caption }: { days: BillingOverviewDto['dailySpend']; caption?: string }) {
   const t = useTranslations('overview');
   const locale = useUiLocale();
   const rtl = locale === 'fa';
@@ -17,7 +17,7 @@ export function SpendChart({ days }: { days: BillingOverviewDto['dailySpend'] })
   // ever becomes a floating-point number. Labels are formatted from the exact amounts.
   const amounts = days.map((d) => moneyToNano(d.amount));
   const max = amounts.reduce((a, b) => (b > a ? b : a), 0n) || 1n;
-  const data = days.map((d, i) => ({ ...d, ratio: Number((amounts[i]! * SCALE) / max) }));
+  const data = days.map((d, i) => ({ ...d, ratio: amounts[i]! > 0n ? Number((amounts[i]! * SCALE) / max) : 0 }));
   const axisLabel = (ratio: number) =>
     formatUsd(nanoToMoneyString((max * BigInt(Math.round(ratio))) / SCALE), locale, { precision: 'cost' });
 
@@ -65,7 +65,7 @@ export function SpendChart({ days }: { days: BillingOverviewDto['dailySpend'] })
         </ResponsiveContainer>
       </div>
       <table className="sr-only">
-        <caption>{t('dailySpend')}</caption>
+        <caption>{caption ?? t('dailySpend')}</caption>
         <thead>
           <tr>
             <th scope="col">{t('day')}</th>

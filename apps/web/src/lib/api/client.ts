@@ -26,7 +26,7 @@ export function setCsrfToken(token: string | null): void {
 const validate = process.env.NODE_ENV !== 'production';
 
 interface RequestOptions {
-  method?: 'GET' | 'POST';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
   /** Login has no session yet, so it carries no CSRF token. */
@@ -36,7 +36,9 @@ interface RequestOptions {
 async function send(path: string, options: RequestOptions, retried = false): Promise<unknown> {
   const { method = 'GET', body, signal, csrf = method !== 'GET' } = options;
   const headers: Record<string, string> = { accept: 'application/json' };
-  if (body !== undefined) headers['content-type'] = 'application/json';
+  // A FormData body (file upload) sets its own multipart content type.
+  const form = typeof FormData !== 'undefined' && body instanceof FormData;
+  if (body !== undefined && !form) headers['content-type'] = 'application/json';
   if (csrf) {
     if (!csrfToken) {
       const me = (await send('/api/me', {})) as { data?: unknown };
@@ -50,7 +52,7 @@ async function send(path: string, options: RequestOptions, retried = false): Pro
     response = await fetch(`${API_URL}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : form ? (body as FormData) : JSON.stringify(body),
       credentials: 'include',
       cache: 'no-store',
       signal,

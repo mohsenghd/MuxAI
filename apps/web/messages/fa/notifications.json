@@ -1,0 +1,40 @@
+{
+  "title": "اعلان‌ها",
+  "subtitle": "رویدادهای این فضای کاری",
+  "bellUnread": "اعلان‌ها، {count} خوانده‌نشده",
+  "readAll": "خواندن همه",
+  "nothingUnread": "اعلان خوانده‌نشده‌ای نیست",
+  "markRead": "خواندم",
+  "unread": "خوانده‌نشده",
+  "empty": "اعلانی ندارید",
+  "emptyBody": "هشدارهای موجودی، سقف هزینه، پرداخت و اشتراک اینجا نمایش داده می‌شوند.",
+  "unknownKind": "اعلان جدید ({kind})",
+  "scopes": {
+    "workspace": "فضای کاری",
+    "member": "عضو",
+    "api_key": "کلید API"
+  },
+  "kinds": {
+    "wallet": {
+      "low_balance": "موجودی کیف پول رو به پایان است: {thresholdPercent}٪ اعتبار مصرف شده ({usedUsd} از {totalUsd}) و {remainingUsd} باقی مانده است."
+    },
+    "budget": {
+      "threshold": "مصرف سقف هزینهٔ {scope} به {thresholdPercent}٪ رسید: {usedUsd} از {totalUsd}."
+    },
+    "payment": {
+      "approved": "پرداخت فاکتور {invoiceNumber} تأیید شد ({creditUsd}).",
+      "rejected": "پرداخت فاکتور {invoiceNumber} رد شد ({creditUsd})."
+    },
+    "subscription": {
+      "renewal_due": "پیش‌فاکتور تمدید اشتراک به مبلغ {valueUsd} صادر شد.",
+      "activated": "اشتراک فعال شد.",
+      "expired": "اشتراک به پایان رسید."
+    }
+  },
+  "noCredit": {
+    "payment": {
+      "approved": "پرداخت فاکتور {invoiceNumber} تأیید شد.",
+      "rejected": "پرداخت فاکتور {invoiceNumber} رد شد."
+    }
+  }
+}

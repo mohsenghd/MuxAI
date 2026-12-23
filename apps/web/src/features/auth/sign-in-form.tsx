@@ -102,11 +102,16 @@ export function SignInForm() {
                 {failure}
               </p>
             )}
-            <Button type="submit" size="lg" loading={login.isPending}>
+            <Button type="submit" data-testid="sign-in-submit" size="lg" loading={login.isPending}>
               {t('submit')}
             </Button>
           </form>
-          <p className="mt-4 text-xs text-fg-muted">{t('noSelfSignup')}</p>
+          <p className="mt-3">
+            <Link href="/forgot-password" className="text-accent underline-offset-4 hover:underline">
+              {t('forgot')}
+            </Link>
+          </p>
+          <p className="mt-3 text-xs text-fg-muted">{t('noSelfSignup')}</p>
         </Card>
       </main>
     </div>

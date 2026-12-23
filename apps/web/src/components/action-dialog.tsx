@@ -1,0 +1,274 @@
+'use client';
+
+// One dialog for every "fill a few fields and send" action. The body built from the fields is
+// validated with the contract's request schema before it is sent.
+import { formatNanoUsd, usdDecimalToNano } from '@muxai/contracts';
+import {
+  Button,
+  Checkbox,
+  Dialog,
+  DialogContent,
+  Field,
+  Input,
+  normalizeDigits,
+  Select,
+  Textarea,
+  toast,
+  type ButtonProps,
+} from '@muxai/ui';
+import { useQueryClient } from '@tanstack/react-query';
+import { useTranslations } from 'next-intl';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import type { z } from 'zod';
+import { useErrorMessage } from '@/lib/errors';
+import { priceViolations, PriceViolations, type PriceViolation } from './price-violations.tsx';
+
+export type FieldValue = string | boolean | string[];
+export type Values = Record<string, FieldValue>;
+
+export interface FieldDef {
+  name: string;
+  label: string;
+  type?: 'text' | 'email' | 'password' | 'number' | 'money' | 'textarea' | 'select' | 'checkbox' | 'date' | 'datetime-local' | 'multi';
+  options?: { value: string; label: string }[];
+  hint?: string;
+  /** Latin content (URLs, IDs, references) typed left to right. */
+  ltr?: boolean;
+  visible?: (values: Values) => boolean;
+  /** Shown instead of the generic text when the value is rejected. */
+  invalidMessage?: string;
+}
+
+/** Typed text of a field, with Persian digits converted. */
+export const text = (values: Values, name: string): string => String(values[name] ?? '').trim();
+export const digits = (values: Values, name: string): string => normalizeDigits(text(values, name));
+
+/** A typed USD amount as the nine-digit wire string; invalid input is passed on so the schema rejects it. */
+export function money(values: Values, name: string): string {
+  const input = digits(values, name);
+  try {
+    return formatNanoUsd(usdDecimalToNano(input));
+  } catch {
+    return input;
+  }
+}
+
+/** Whole number for an integer field, or null when left empty. */
+export function integer(values: Values, name: string): number | null {
+  const input = digits(values, name);
+  return input === '' ? null : Number(input);
+}
+
+/** Percent typed by a person ("9.25") to basis points without floating point; NaN when invalid. */
+export function bps(values: Values, name: string): number | null {
+  const input = digits(values, name);
+  if (input === '') return null;
+  const match = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(input);
+  return match ? Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0')) : Number.NaN;
+}
+
+export function isoOrNull(values: Values, name: string): string | null {
+  const input = text(values, name);
+  if (!input) return null;
+  const date = new Date(input.length === 10 ? `${input}T23:59:59` : input);
+  return Number.isNaN(date.getTime()) ? input : date.toISOString();
+}
+
+export interface ActionDialogProps<R> {
+  trigger: ReactNode;
+  testId?: string;
+  triggerProps?: Omit<ButtonProps, 'onClick' | 'children'>;
+  title: string;
+  description?: ReactNode;
+  fields: FieldDef[];
+  initial?: Values;
+  /** `idempotencyKey` is created once per opened dialog, so a repeated submit is safe. */
+  toBody: (values: Values, idempotencyKey: string) => unknown;
+  schema?: z.ZodType;
+  submit: (body: never) => Promise<R>;
+  submitLabel: string;
+  danger?: boolean;
+  success?: string;
+  /** When given, the response stays on screen (one-time links and secrets) instead of closing. */
+  result?: (response: R) => ReactNode;
+  onDone?: (response: R) => void;
+  /** False when nothing on screen may be fetched again, e.g. the submit spends a one-time token. */
+  refresh?: boolean;
+}
+
+function initialValues(fields: FieldDef[], initial: Values = {}): Values {
+  return Object.fromEntries(
+    fields.map((f) => [f.name, initial[f.name] ?? (f.type === 'checkbox' ? false : f.type === 'multi' ? [] : '')]),
+  );
+}
+
+export function ActionDialog<R>(props: ActionDialogProps<R>) {
+  const t = useTranslations('common');
+  const [open, setOpen] = useState(false);
+  const [session, setSession] = useState(0);
+  return (
+    <>
+      <Button
+        {...props.triggerProps}
+        data-testid={props.testId}
+        onClick={() => {
+          setSession((n) => n + 1);
+          setOpen(true);
+        }}
+      >
+        {props.trigger}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        {open && (
+          <DialogContent
+            title={props.title}
+            description={props.description}
+            closeLabel={t('close')}
+            onInteractOutside={(event) => event.preventDefault()}
+          >
+            <ActionForm key={session} {...props} close={() => setOpen(false)} />
+          </DialogContent>
+        )}
+      </Dialog>
+    </>
+  );
+}
+
+function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () => void }) {
+  const t = useTranslations('common');
+  const message = useErrorMessage();
+  const client = useQueryClient();
+  const prefix = useId();
+  const [values, setValues] = useState(() => initialValues(props.fields, props.initial));
+  const [key] = useState(() => crypto.randomUUID());
+  const [invalid, setInvalid] = useState<string[]>([]);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [violations, setViolations] = useState<PriceViolation[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [response, setResponse] = useState<{ value: R } | null>(null);
+  const set = (name: string, value: FieldValue) => setValues((v) => ({ ...v, [name]: value }));
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setFailure(null);
+    setViolations([]);
+    setInvalid([]);
+    const body = props.toBody(values, key);
+    const parsed = props.schema?.safeParse(body);
+    if (parsed && !parsed.success) {
+      const names = parsed.error.issues.map((i) => i.path.join('.'));
+      const known = props.fields.map((f) => f.name).filter((n) => names.some((p) => p === n || p.endsWith(`.${n}`)));
+      setInvalid(known);
+      if (known.length === 0) setFailure(t('invalidInput'));
+      return;
+    }
+    setBusy(true);
+    try {
+      // The secret or link in a response is held only in this component's state.
+      const value = await props.submit(body as never);
+      if (props.refresh !== false) await client.invalidateQueries();
+      props.onDone?.(value);
+      if (props.success) toast.success(props.success);
+      if (props.result) setResponse({ value });
+      else close();
+    } catch (error) {
+      setFailure(message(error));
+      setViolations(priceViolations(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (response && props.result) {
+    return (
+      <div className="grid gap-4">
+        {props.result(response.value)}
+        <Button onClick={close}>{t('done')}</Button>
+      </div>
+    );
+  }
+
+  return (
+    <form className="grid gap-4" noValidate onSubmit={submit}>
+      {props.fields
+        .filter((f) => f.visible?.(values) ?? true)
+        .map((field) => {
+          const id = `${prefix}-${field.name}`;
+          const error = invalid.includes(field.name) ? (field.invalidMessage ?? t('invalidField')) : undefined;
+          const common = { id, name: field.name, 'aria-invalid': error ? true : undefined };
+          const value = values[field.name]!;
+          if (field.type === 'checkbox') {
+            return (
+              <label key={field.name} className="flex items-start gap-2">
+                <Checkbox {...common} className="mt-1" checked={value === true} onChange={(e) => set(field.name, e.target.checked)} />
+                <span>
+                  {field.label}
+                  {field.hint && <span className="block text-xs text-fg-muted">{field.hint}</span>}
+                  {error && <span role="alert" className="block text-xs text-danger">{error}</span>}
+                </span>
+              </label>
+            );
+          }
+          if (field.type === 'multi') {
+            const selected = value as string[];
+            return (
+              <fieldset key={field.name}>
+                <legend className="mb-1 font-medium">{field.label}</legend>
+                <div className="max-h-40 overflow-y-auto rounded-md border border-border p-2">
+                  {field.options?.map((o) => (
+                    <label key={o.value} className="flex items-center gap-2 py-1">
+                      <Checkbox
+                        checked={selected.includes(o.value)}
+                        onChange={(e) =>
+                          set(field.name, e.target.checked ? [...selected, o.value] : selected.filter((x) => x !== o.value))
+                        }
+                      />
+                      <bdi>{o.label}</bdi>
+                    </label>
+                  ))}
+                  {!field.options?.length && <p className="text-fg-muted">{t('noOptions')}</p>}
+                </div>
+                {field.hint && <p className="text-xs text-fg-muted">{field.hint}</p>}
+                {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+              </fieldset>
+            );
+          }
+          const onChange = (e: { target: { value: string } }) => set(field.name, e.target.value);
+          return (
+            <Field key={field.name} id={id} label={field.label} hint={field.hint} error={error}>
+              {field.type === 'select' ? (
+                <Select {...common} value={value as string} onChange={onChange}>
+                  {field.options?.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </Select>
+              ) : field.type === 'textarea' ? (
+                <Textarea {...common} value={value as string} onChange={onChange} />
+              ) : (
+                <Input
+                  {...common}
+                  type={field.type === 'money' || field.type === 'number' ? 'text' : (field.type ?? 'text')}
+                  inputMode={field.type === 'money' ? 'decimal' : field.type === 'number' ? 'numeric' : undefined}
+                  dir={field.ltr || ['money', 'number', 'email', 'password', 'date', 'datetime-local'].includes(field.type ?? '') ? 'ltr' : undefined}
+                  autoComplete={field.type === 'password' ? 'new-password' : 'off'}
+                  value={value as string}
+                  onChange={onChange}
+                />
+              )}
+            </Field>
+          );
+        })}
+      {failure && (
+        <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-danger">
+          {failure}
+        </p>
+      )}
+      <PriceViolations violations={violations} />
+      <Button type="submit" data-testid={props.testId && `${props.testId}-submit`} variant={props.danger ? 'danger' : 'primary'} loading={busy}>
+        {props.submitLabel}
+      </Button>
+    </form>
+  );
+}

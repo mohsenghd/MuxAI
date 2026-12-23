@@ -46,5 +46,21 @@
   "emptyTitle": "No keys yet",
   "emptyBody": "Create a key to call the API.",
   "howToTitle": "How to call the API",
-  "howToHint": "Put your key in the MUXAI_API_KEY environment variable."
+  "howToHint": "Put your key in the MUXAI_API_KEY environment variable.",
+  "owner": "Key owner",
+  "ownerHint": "Usage and member limits are attributed to the owner.",
+  "serviceKey": "Workspace service key",
+  "member": "Member",
+  "edit": "Edit",
+  "editNamed": "Edit key {name}",
+  "save": "Save",
+  "saved": "Saved.",
+  "rotate": "Rotate",
+  "rotateNamed": "Rotate key {name}",
+  "rotateBody": "A new secret is created and the old one stops working immediately.",
+  "rotatedOn": "Rotated {date}",
+  "dates": "Dates",
+  "limits": "Limit and models",
+  "adminOnlyTitle": "API keys are managed by a workspace admin",
+  "adminOnlyBody": "Ask your admin for a key. Your limits are shown below."
 }

@@ -29,6 +29,7 @@ import { setCsrfToken } from '@/lib/api/client';
 import { api } from '@/lib/api/endpoints';
 import { isUnauthenticated, ME_KEY, useActiveWorkspace, useMe } from '@/lib/api/queries';
 import { useErrorMessage } from '@/lib/errors';
+import { NotificationBell } from '@/features/notifications/bell';
 import { LanguageSwitcher } from './language-switcher.tsx';
 import { adminNav, customerNav, resellerNav, type NavItem } from './nav.ts';
 
@@ -93,12 +94,18 @@ function WorkspaceSwitcher({ me }: { me: MeResponse }) {
 
   if (me.memberships.length === 0) return <span className="text-fg-muted">{t('noWorkspace')}</span>;
   if (me.memberships.length === 1) {
-    return <span className="truncate font-medium">{me.memberships[0]!.workspaceName}</span>;
+    // bdi takes its direction from the name, so the ellipsis falls at the end of the text.
+    return (
+      <span className="flex min-w-0">
+        <bdi className="truncate font-medium">{me.memberships[0]!.workspaceName}</bdi>
+      </span>
+    );
   }
   return (
     <Select
       aria-label={t('workspace')}
-      className="h-8 w-full max-w-64"
+      className="h-8 w-full max-w-64 truncate"
+      dir="auto"
       value={me.activeWorkspaceId ?? ''}
       disabled={change.isPending}
       onChange={(event) => change.mutate(event.target.value)}
@@ -222,6 +229,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <WorkspaceSwitcher me={me.data} />
           </div>
           {me.data.mode === 'demo' && <DemoBadge />}
+          {me.data.activeWorkspaceId && <NotificationBell workspaceId={me.data.activeWorkspaceId} />}
           <LanguageSwitcher />
           <UserMenu me={me.data} />
         </header>

@@ -214,7 +214,7 @@
   },
   "knowledge": {
     "title": "Knowledge base",
-    "description": "PDF, TXT and Markdown files that assistants can search and cite. Indexing uses your subscription allowance.",
+    "description": "PDF, TXT and Markdown files that assistants can search and cite. Indexing uses your subscription allowance. The cost is in your usage records; it is not shown per document.",
     "upload": "Upload document",
     "shareOnUpload": "Share with the workspace",
     "empty": "No documents yet.",
@@ -293,6 +293,8 @@
     "sourceImageHint": "PNG, JPEG or WEBP, up to 5 MB. Without a picture a new image is generated.",
     "edit": "Edit image",
     "editUnavailable": "Editing is not available with the configured models.",
-    "editOtherModel": "This model cannot edit pictures. Choose another model to edit."
+    "editOtherModel": "This model cannot edit pictures. Choose another model to edit.",
+    "cancelledHold": "If the provider had started and could not report a cost, the reserved amount is held until it is reviewed.",
+    "timeoutHold": "The reserved amount is held until it is reviewed, because the provider may have charged for this."
   }
 }

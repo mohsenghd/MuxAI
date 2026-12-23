@@ -19,5 +19,12 @@
   "allUsage": "All usage",
   "noRequests": "No requests yet",
   "noRequestsBody": "Create an API key and send your first request.",
-  "createKey": "Create an API key"
+  "createKey": "Create an API key",
+  "mySpend30d": "Your spend, 30 days",
+  "myRequests30d": "Your requests, 30 days",
+  "myDailySpend": "Your daily spend",
+  "noBudget": "No spending cap is set for you.",
+  "allowance": "Subscription allowance",
+  "noAllowance": "You have no active subscription seat.",
+  "memberSubtitle": "Your usage, spending cap and allowance"
 }

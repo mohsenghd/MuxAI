@@ -58,7 +58,7 @@ export function TopUpDialog({ workspaceId, tomanPerUsd }: { workspaceId: string;
 
   return (
     <>
-      <Button onClick={() => setOpen(true)}>
+      <Button data-testid="request-topup" onClick={() => setOpen(true)}>
         <Plus aria-hidden="true" />
         {t('request')}
       </Button>
@@ -96,7 +96,7 @@ export function TopUpDialog({ workspaceId, tomanPerUsd }: { workspaceId: string;
                   {failure}
                 </p>
               )}
-              <Button type="submit" loading={form.formState.isSubmitting}>
+              <Button type="submit" data-testid="request-topup-submit" loading={form.formState.isSubmitting}>
                 {t('createInvoice')}
               </Button>
             </form>

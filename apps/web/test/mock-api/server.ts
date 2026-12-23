@@ -5,6 +5,17 @@ import {
   adminPaymentDtoSchema,
   apiKeyDtoSchema,
   billingOverviewDtoSchema,
+  budgetDtoSchema,
+  budgetsDtoSchema,
+  creditLotDtoSchema,
+  devMailDtoSchema,
+  invitationDtoSchema,
+  invoiceDtoSchema,
+  memberDtoSchema,
+  planDtoSchema,
+  sessionDtoSchema,
+  subscriptionDtoSchema,
+  workspaceDtoSchema,
   ledgerTransactionDtoSchema,
   meResponseSchema,
   modelDtoSchema,
@@ -14,6 +25,7 @@ import {
   type AdminPaymentDto,
   type ApiKeyDto,
 } from '@muxai/contracts';
+import { operatorFixture } from './operator.ts';
 
 const PORT = Number(process.env.MOCK_PORT ?? 3101);
 const ORIGIN = process.env.MOCK_ORIGIN ?? 'http://localhost:3100';
@@ -35,6 +47,8 @@ const wallet = walletDtoSchema.parse({ available: '9.999877000', reserved: '0.00
 
 const overview = billingOverviewDtoSchema.parse({
   wallet,
+  budget: null,
+  allowance: null,
   spend30d: '1.284310000',
   requests30d: 412,
   dailySpend: Array.from({ length: 30 }, (_, i) => ({
@@ -54,6 +68,7 @@ const models = ['demo-fast', 'demo-smart'].map((id, i) =>
     maxOutputTokens: 4096,
     prices: { input: '0.500000000', cachedInput: '0.100000000', cacheWrite: '0.000000000', output: '1.500000000' },
     demo: true,
+    media: null,
   }),
 );
 
@@ -74,6 +89,7 @@ const usage = Array.from({ length: 8 }, (_, i) =>
     reasoningTokens: 0,
     charged: '0.000123000',
     priceVersionId: 'pv1',
+    discountBps: 0,
     usageSource: i === 3 ? 'estimated' : 'provider',
   }),
 );
@@ -133,6 +149,40 @@ const keys: ApiKeyDto[] = [
 
 let signedIn = false;
 
+const members = [
+  memberDtoSchema.parse({ userId: 'u1', email: 'operator@mock.test', name: 'اپراتور آزمایشی', role: 'ADMIN', status: 'ACTIVE', allowedModels: null, joinedAt: ago(900) }),
+  memberDtoSchema.parse({ userId: 'u2', email: 'member.with.a.long.address@mock.test', name: 'Sara Member', role: 'MEMBER', status: 'ACTIVE', allowedModels: ['muxai/demo-fast'], joinedAt: ago(300) }),
+];
+const invitations = [
+  invitationDtoSchema.parse({ id: 'i1', email: 'new.person@mock.test', role: 'MEMBER', status: 'PENDING', createdAt: ago(3), expiresAt: ago(-70), invitedByName: 'اپراتور آزمایشی' }),
+];
+const workspace = workspaceDtoSchema.parse({ id: 'w1', name: 'شرکت نمونه آزمایشی', isReseller: true, resellerName: null, allowedModels: null, createdAt: ago(1000) });
+const sessions = [
+  sessionDtoSchema.parse({ id: 's1', current: true, createdAt: ago(1), lastSeenAt: ago(0), expiresAt: ago(-200), userAgent: 'Mozilla/5.0 (Windows NT 10.0) Edge/141', ip: '127.0.0.1' }),
+  sessionDtoSchema.parse({ id: 's2', current: false, createdAt: ago(30), lastSeenAt: ago(20), expiresAt: ago(-100), userAgent: 'curl/8.9', ip: '127.0.0.1' }),
+];
+const budget = (scope: string, scopeId: string, name: string | null) =>
+  budgetDtoSchema.parse({ scope, scopeId, name, limit: '50.000000000', consumed: '1.200000000', reserved: '0.000000000', remaining: '48.800000000', period: 'MONTHLY', resetAt: ago(-200), overLimit: '0.000000000' });
+const budgets = budgetsDtoSchema.parse({
+  workspace: budget('workspace', 'w1', null),
+  members: [budget('member', 'u2', 'Sara Member')],
+  apiKeys: [budget('api_key', 'k1', 'production-backend')],
+  allocation: { available: '9.999877000', allocated: '50.000000000', unallocated: '0.000000000', overAllocated: true },
+});
+const plan = planDtoSchema.parse({
+  id: 'pl1', versionId: 'plv1', name: 'Team', description: 'Shared chat for small teams', monthlyPrice: '40.000000000', annualPrice: '400.000000000', seatCount: 2,
+  allowancePerSeat: '10.000000000', allowedModels: null, rateLimits: [], tools: [], renewalRule: 'MANUAL', apiCreditGrant: '0.000000000',
+});
+const subscription = subscriptionDtoSchema.parse({
+  id: 'sub1', status: 'ACTIVE', plan, interval: 'MONTHLY', createdAt: ago(100), startsAt: ago(99), endsAt: ago(-600), cancelAtPeriodEnd: false, cancelledAt: null, openPaymentId: null,
+  seats: [
+    { id: 'seat1', position: 1, user: { id: 'u2', name: 'Sara Member', email: 'member.with.a.long.address@mock.test' }, assignedAt: ago(90), usage: { limit: '10.000000000', consumed: '2.500000000', reserved: '0.000000000', remaining: '7.500000000', resetAt: ago(-600) } },
+    { id: 'seat2', position: 2, user: null, assignedAt: null, usage: null },
+  ],
+});
+const lot = creditLotDtoSchema.parse({ id: 'lot1', kind: 'PAID', originalAmount: '10.000000000', remaining: '9.999877000', expiresAt: null, createdAt: ago(5) });
+const inviteUrl = 'http://localhost:3100/fa/invite#token=mock-invite';
+
 function reply(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(body));
@@ -151,7 +201,7 @@ createServer(async (req, res) => {
   res.setHeader('access-control-allow-origin', ORIGIN);
   res.setHeader('access-control-allow-credentials', 'true');
   res.setHeader('access-control-allow-headers', 'content-type, x-muxai-csrf');
-  res.setHeader('access-control-allow-methods', 'GET, POST');
+  res.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE');
   if (req.method === 'OPTIONS') return void res.writeHead(204).end();
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname;
@@ -164,10 +214,40 @@ createServer(async (req, res) => {
     res.setHeader('set-cookie', 'muxai_session=mock; Path=/; HttpOnly; SameSite=Lax');
     return data(res, me);
   }
+  if (path === '/api/public/access-requests') return data(res, { ok: true });
   if (!signedIn || !req.headers.cookie?.includes('muxai_session=mock')) return fail(res, 401, 'UNAUTHENTICATED');
   if (req.method === 'POST' && req.headers['x-muxai-csrf'] !== 'mock-csrf') return fail(res, 403, 'FORBIDDEN');
 
   if (path === '/api/me') return data(res, me);
+  const fixture = req.method === 'GET' ? operatorFixture(path) : null;
+  if (fixture) return reply(res, 200, fixture);
+  if (path === '/api/me/sessions') return data(res, sessions);
+  if (path === '/api/workspaces/current') return data(res, workspace);
+  if (path === '/api/workspaces/current/members') return data(res, members);
+  if (path === '/api/workspaces/current/invitations') {
+    if (req.method !== 'POST') return page(res, invitations);
+    await body(req);
+    return data(res, { invitation: invitations[0], inviteUrl });
+  }
+  if (path === '/api/dev/mailbox') return page(res, [devMailDtoSchema.parse({ id: 'm1', kind: 'INVITATION', to: 'new.person@mock.test', link: inviteUrl, createdAt: ago(1) })]);
+  if (path === '/api/billing/budgets') return data(res, budgets);
+  if (path === '/api/billing/budgets/me') return data(res, budgets.members[0]);
+  if (path === '/api/billing/lots') return data(res, [lot]);
+  if (path === '/api/subscriptions') return data(res, [subscription]);
+  if (path === '/api/subscriptions/plans') return data(res, [plan]);
+  if (path === '/api/subscriptions/allowance') return data(res, null);
+  const invoice = /^\/api\/(?:billing|admin)\/payments\/([^/]+)\/invoice$/.exec(path);
+  if (invoice) {
+    const found = payments.find((p) => p.id === invoice[1]);
+    if (!found) return fail(res, 404, 'NOT_FOUND');
+    return data(res, invoiceDtoSchema.parse({
+      kind: 'PRO_FORMA', payment: paymentDtoSchema.parse(found),
+      seller: { legalName: null, address: null, taxId: null },
+      payee: { bankName: 'Mock Bank', accountHolder: 'Mock Holder', accountNumber: '0000-0000', iban: 'IR000000000000000000000000' },
+      customer: { workspaceId: 'w1', name: found.workspaceName },
+      line: { purpose: 'TOPUP', planName: null, interval: null, seatCount: null },
+    }));
+  }
   if (path === '/api/auth/logout') {
     signedIn = false;
     return data(res, { ok: true });
@@ -191,6 +271,10 @@ createServer(async (req, res) => {
   }
   if (path === '/api/billing/wallet') return data(res, wallet);
   if (path === '/api/billing/overview') return data(res, overview);
+  if (path === '/api/notifications/unread-count') return data(res, { count: 0 });
+  if (path === '/api/notifications') return page(res, []);
+  if (path === '/api/billing/volume-discount')
+    return data(res, { tiers: [], monthlySpend: '0.000000000', currentDiscountBps: 0, resetAt: new Date(now + 86_400_000).toISOString() });
   if (path === '/api/billing/usage') return page(res, usage.slice(0, Number(url.searchParams.get('limit') ?? 25)));
   if (path === '/api/billing/transactions') return page(res, transactions);
   const asCustomer = (p: AdminPaymentDto) => paymentDtoSchema.parse(p);

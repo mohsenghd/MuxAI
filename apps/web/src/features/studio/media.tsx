@@ -398,6 +398,9 @@ function Job({
           {errors.has(job.errorCode) ? errors(job.errorCode) : describe({ code: job.errorCode })}
         </p>
       )}
+      {/* Whether a hold remains is billing's knowledge; these say what is known here. */}
+      {job.status === 'CANCELLED' && <p className="text-xs text-fg-muted">{t('cancelledHold')}</p>}
+      {job.errorCode === 'UPSTREAM_TIMEOUT' && <p className="text-xs text-fg-muted">{t('timeoutHold')}</p>}
       {job.text && (
         <p dir="auto" className="rounded-md bg-surface-muted p-2 break-words whitespace-pre-wrap">
           {job.text}
