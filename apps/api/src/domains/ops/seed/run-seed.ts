@@ -13,6 +13,7 @@ import {
   BUDGETS,
   DEMO_PAYEE,
   DEMO_PLAN,
+  DEMO_STARTER_PLAN,
   DEMO_SELLER,
   EMBEDDINGS,
   KEYED_WORKSPACES,
@@ -224,6 +225,7 @@ const subscription: Step = {
     const admin = member(workspaceId, 'admin');
     const seated = member(workspaceId, 'member');
     const plan = await billing.ensurePlan(operator(), DEMO_PLAN);
+    await billing.ensurePlan(operator(), DEMO_STARTER_PLAN);
     const find = async () => (await billing.listSubscriptions(admin)).find((s) => s.plan.id === plan.id);
 
     let current = await find();

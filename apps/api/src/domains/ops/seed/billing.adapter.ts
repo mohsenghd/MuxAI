@@ -84,7 +84,13 @@ export function billingAdapter(app: INestApplicationContext) {
 
     async ensurePlan(operator: SessionPrincipal, input: PlanInput) {
       const existing = (await plans.listForOperator()).find((plan) => plan.name === input.name);
-      return existing ?? plans.create(operator, input);
+      if (!existing) return plans.create(operator, input);
+      // Earlier seeds created the plan without tools. Only that untouched first version is
+      // upgraded (as a new version), so an operator's own edits are never overwritten.
+      if (existing.version === 1 && existing.tools.length === 0 && input.tools.length > 0) {
+        return plans.update(operator, existing.id, input);
+      }
+      return existing;
     },
     listSubscriptions: (principal: SessionPrincipal) => subscriptions.list(principal),
     async checkout(principal: SessionPrincipal, planId: string): Promise<void> {

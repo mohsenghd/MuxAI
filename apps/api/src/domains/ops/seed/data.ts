@@ -1,6 +1,6 @@
 // Synthetic demo data. Every name says "demo"; e-mail addresses use the reserved .test domain.
 // IDs and bank references are the natural keys that make the seed repeatable.
-import type { PlanInput, WorkspaceRole } from '@muxai/contracts';
+import { PLAN_TOOLS, type PlanInput, type WorkspaceRole } from '@muxai/contracts';
 
 export interface DemoPerson {
   email: string;
@@ -110,6 +110,21 @@ export const DEMO_PLAN = {
   annualPrice: '50.000000000',
   seatCount: 3,
   allowancePerSeat: '2.000000000',
+  allowedModels: null,
+  rateLimits: [],
+  tools: [...PLAN_TOOLS],
+  renewalRule: 'MANUAL',
+  apiCreditGrant: '0.000000000',
+} satisfies PlanInput;
+
+/** On sale and held by nobody: shows a plan without the Studio tools next to the full one. */
+export const DEMO_STARTER_PLAN = {
+  name: 'Demo - Starter plan',
+  description: 'Demo data: chat, playground and model comparison only, without the Studio tools.',
+  monthlyPrice: '2.000000000',
+  annualPrice: '20.000000000',
+  seatCount: 1,
+  allowancePerSeat: '1.000000000',
   allowedModels: null,
   rateLimits: [],
   tools: [],

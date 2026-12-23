@@ -125,6 +125,7 @@ Set a spending limit in the vendor's own console first. These steps were not run
 | [docs/financial-rules.md](docs/financial-rules.md) | How credit, holds, charges and subscriptions work |
 | [docs/operations.md](docs/operations.md) | Backup, key rotation, reconciliation, held requests, deployment checklist |
 | [docs/performance.md](docs/performance.md) | Load test and its results |
+| [docs/gateway-library-evaluation.md](docs/gateway-library-evaluation.md) | Why no gateway library is embedded |
 
 ## Developing
 

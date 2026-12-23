@@ -49,6 +49,8 @@ function translator(locale: UiLocale): Translate {
 
 export class Session {
   readonly page: Page;
+  /** Console errors a test provokes on purpose ("text (url)"); everything else still fails it. */
+  readonly provoked: RegExp[] = [];
   private readonly locale: UiLocale;
   private readonly shots: string;
   private readonly width: number;
@@ -140,15 +142,17 @@ export const test = base.extend<Fixtures>({
       });
       contexts.push(context);
       const page = await context.newPage();
+      const session = new Session(page, uiLocale, shots, width);
       page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
       page.on('console', (message) => {
         if (message.type() !== 'error') return;
         const url = message.location().url;
         // A signed-out visit asks "who am I" and is answered 401: expected, and Chrome logs it.
         if (url.endsWith('/api/me') && message.text().includes('401')) return;
-        problems.push(`console: ${message.text()} (${url.split('#')[0]})`);
+        const problem = `console: ${message.text()} (${url.split('#')[0]})`;
+        if (!session.provoked.some((expected) => expected.test(problem))) problems.push(problem);
       });
-      return new Session(page, uiLocale, shots, width);
+      return session;
     });
 
     for (const context of contexts) await context.close();

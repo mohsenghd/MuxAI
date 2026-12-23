@@ -143,6 +143,20 @@ an hour). If the worker stops between sending and recording, the same message ca
 **Tested** against a local SMTP sink only. No real mail server, no real STARTTLS upgrade and no
 `smtps://` connection has been tested from this build.
 
+## Behind a reverse proxy
+
+`TRUSTED_PROXY_HOPS` (0 to 5, default 0) is the number of reverse proxies in front of the API that are
+trusted to set `X-Forwarded-For`. The client address it yields is used for sign-in and other attempt
+limits and in the audit log.
+
+- **0:** the header is ignored and the address is that of the connection. Behind a proxy every client
+  then shares the proxy's address, so they share those limits.
+- **1 or more:** set it to the exact number of proxies. The API must then be reachable **only through
+  them**: a client that can connect directly can choose its own address and evade the limits.
+
+It does not affect the session cookie, whose Secure flag depends on `NODE_ENV` and `WEB_ORIGIN`.
+Tested in `apps/api/test/identity/trusted-proxy.test.ts`; not tried with a real proxy.
+
 ## Deployment checklist
 
 Nothing has been deployed. Before putting this in front of real users:
@@ -152,6 +166,8 @@ Nothing has been deployed. Before putting this in front of real users:
 - [ ] Generate new `API_KEY_PEPPER`, `CREDENTIALS_ENCRYPTION_KEY` and database password. The API
       refuses weak or placeholder values in production.
 - [ ] Serve web and API over HTTPS behind a reverse proxy; do not expose PostgreSQL or Redis.
+- [ ] Set `TRUSTED_PROXY_HOPS` to the number of proxies and close every other way to reach the API
+      (see **Behind a reverse proxy**).
 - [ ] Configure and test mail delivery (see **E-mail**), or decide how invitation and password links
       reach people without it.
 - [ ] Set the real seller and payee details, exchange rate and tax under **Platform settings**.

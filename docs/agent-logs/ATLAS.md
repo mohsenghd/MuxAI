@@ -102,3 +102,8 @@ Tests: `vitest run test/ops` 25 passed; verify.ps1 11/0/0; Playwright full run 5
 
 ## ATLAS report summary — held requests and model list (2026-12-23)
 - operations.md "Held requests" and financial-rules.md brought in line with holds.service.ts; api-examples shows the current model entry shape, marked as not captured (:4000 does not serve it yet).
+
+## ATLAS report summary — hardening round (2026-12-23)
+- Seed: demo plan has all PLAN_TOOLS (untouched old v1 upgraded to v2), "Demo - Starter plan" added without tools. Existing subscriptions keep their version.
+- README links, TRUSTED_PROXY_HOPS in operations.md and compose.yaml.
+- New e2e specs theme and held-credit. Full suite on a fresh private DB: 59 passed, 3 skipped (held-credit runs in desktop-en only).
