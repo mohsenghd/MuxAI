@@ -4,6 +4,7 @@ import {
   financialSummaryDtoSchema,
   ledgerCheckDtoSchema,
   reconciliationHoldDtoSchema,
+  supplyReconciliationSchema,
   reconciliationUsageDtoSchema,
   resolvedDtoSchema,
   resolveHoldRequestSchema,
@@ -27,6 +28,8 @@ import { RequireOperator } from '@/components/require';
 import { SectionTabs } from '@/components/section-tabs';
 import { Stats } from '@/components/stat';
 import { apiData, apiPage } from '@/lib/api/client';
+import { useAccountOptions } from './supply/shared.tsx';
+import { orUnavailable } from './supply/unavailable.tsx';
 import { ClosedWallets, FinancialReport } from './financial-report.tsx';
 import { Margin } from './margin.tsx';
 import { useUiLocale } from '@/lib/locale';
@@ -160,6 +163,57 @@ function RouteCosts() {
 
 const USAGE_FIELDS = ['inputTokens', 'cachedInputTokens', 'cacheWriteTokens', 'outputTokens', 'images', 'requests'] as const;
 
+/** The supplier-expense books against their sources. Late costs are explained, not differences. */
+function SupplyExpenses() {
+  const t = useTranslations('admin.supplyReconciliation');
+  const locale = useUiLocale();
+  const accounts = useAccountOptions();
+  const query = useQuery({
+    queryKey: ['admin', 'supply', 'expense-reconciliation'],
+    queryFn: () => apiData('/api/admin/supply/economics/reconciliation', supplyReconciliationSchema),
+    retry: false,
+  });
+  return orUnavailable(
+    query.error,
+    <Card data-testid="supply-reconciliation">
+      <CardHeader title={t('title')} description={t('hint')} />
+      <CardBody>
+        <QueryState query={query}>
+          {(data) => (
+            <div className="grid gap-2">
+              <p>
+                <Badge tone={data.ok ? 'success' : 'danger'}>{data.ok ? t('ok') : t('differences')}</Badge>{' '}
+                <span className="text-xs text-fg-muted">{formatDateTime(data.checkedAt, locale)}</span>
+              </p>
+              {data.differences.map((d) => (
+                <p key={`${d.check}:${d.subject}`} className="text-xs">
+                  {t(`checks.${d.check}`)} <Ltr className="break-all">{d.subject}</Ltr>: {t('expected')} <Ltr>{d.expected}</Ltr>، {t('actual')}{' '}
+                  <Ltr>{d.actual}</Ltr>
+                </p>
+              ))}
+              {data.lateCosts && data.lateCosts.length > 0 && (
+                <div className="grid gap-1 text-xs">
+                  <p className="font-medium">{t('lateTitle')}</p>
+                  <p className="text-fg-muted">{t('lateHint')}</p>
+                  {data.lateCosts.map((c) => (
+                    <p key={c.accountId}>
+                      {t.rich('late', {
+                        account: () => <bdi>{accounts.data?.find((a) => a.id === c.accountId)?.displayName ?? c.accountId}</bdi>,
+                        amount: () => <Ltr>{formatUsd(c.amount, locale, { precision: 'cost' })}</Ltr>,
+                        date: formatDateTime(c.closedUntil, locale),
+                      })}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </QueryState>
+      </CardBody>
+    </Card>,
+  );
+}
+
 function Reconciliation() {
   const t = useTranslations('admin.reconciliation');
   const locale = useUiLocale();
@@ -195,6 +249,7 @@ function Reconciliation() {
           </QueryState>
         </CardBody>
       </Card>
+      <SupplyExpenses />
       <Card>
         <CardHeader title={t('holds')} description={t('holdsHint')} />
         <PagedTable<ReconciliationHoldDto>

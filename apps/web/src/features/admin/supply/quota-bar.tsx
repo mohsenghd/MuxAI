@@ -19,7 +19,7 @@ export function QuotaBar({ window, compact = false }: { window: QuotaWindowDto; 
   const confidence = t(`values.confidence_${window.confidence}`);
   const amounts = `${formatInteger(window.consumed, locale)} / ${formatInteger(window.allowance, locale)} ${t(`values.${window.unit}`)}`;
   const held = BigInt(window.reserved) > 0n ? t('quota.reserved', { amount: formatInteger(window.reserved, locale) }) : null;
-  const detail = [amounts, held, source, confidence].filter(Boolean).join(' · ');
+  const detail = [t(`quota.scopes.${window.scope}`), amounts, held, source, confidence].filter(Boolean).join(' · ');
   return (
     <div className="grid min-w-16 gap-1 text-xs" data-testid="quota-bar" data-estimate={estimate} title={compact ? detail : undefined}>
       <div
@@ -46,6 +46,8 @@ export function QuotaBar({ window, compact = false }: { window: QuotaWindowDto; 
       </span>
       {!compact && <span>{amounts}</span>}
       {!compact && held && <span className="text-fg-muted">{held}</span>}
+      {/* Whose limit this is: a shared one does not say what this subscription used itself. */}
+      <span className={window.scope === 'ACCOUNT' ? 'text-fg-muted' : 'font-medium text-warning'}>{t(`quota.scopes.${window.scope}`)}</span>
       <span className="text-fg-muted">{compact ? source : `${source} · ${confidence}`}</span>
       {window.stale && <Badge tone="warning">{t('quota.stale')}</Badge>}
       {window.exhaustedUntil && (

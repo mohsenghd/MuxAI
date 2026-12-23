@@ -74,7 +74,12 @@ function List({ workspaceId, operator }: { workspaceId: string; operator: boolea
                         <p className={n.readAt ? 'break-words text-fg-muted' : 'font-medium break-words'}>{text(n)}</p>
                         <p className="text-xs text-fg-muted">
                           {formatDateTime(n.createdAt, locale)}
-                          {operator && n.kind.startsWith('billing.exchange_rate_') && (
+                          {operator && n.kind.startsWith('supply.margin_') && (
+                          <Link href="/admin/supply/economics" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
+                            {t('openEconomics')}
+                          </Link>
+                        )}
+                        {operator && n.kind.startsWith('billing.exchange_rate_') && (
                           <Link href="/admin/settings" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
                             {t('openRate')}
                           </Link>
@@ -92,7 +97,7 @@ function List({ workspaceId, operator }: { workspaceId: string; operator: boolea
                             {t('openProviders')}
                           </Link>
                         )}
-                        {operator && n.kind.startsWith('supply.') && (
+                        {operator && n.kind.startsWith('supply.expir') && (
                           <Link href="/admin/supply/renewals" className={buttonVariants({ size: 'sm', variant: 'secondary' })}>
                             {t('openRenewals')}
                           </Link>

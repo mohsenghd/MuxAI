@@ -6,6 +6,7 @@ import {
   supplyMarginBreachesSchema,
   supplyProcurementPlanQuerySchema,
   supplyProcurementPlanSchema,
+  type SupplyMarginBreachDto,
   type SupplyProcurementPlanDto,
 } from '@muxai/contracts';
 import { Badge, Button, Card, CardBody, CardHeader, Field, formatDateTime, formatInteger, formatPercent, formatUsd, Input, Ltr, normalizeDigits } from '@muxai/ui';
@@ -28,17 +29,14 @@ export function MarginBreaches() {
   const workspaces = useWorkspaces();
   const query = useQuery({ queryKey: ['admin', 'supply', 'margin-breaches'], queryFn: () => apiData(`${BASE}/margin/breaches`, supplyMarginBreachesSchema), retry: false });
   const usd = (value: string) => <Ltr>{formatUsd(value, locale, { precision: 'cost' })}</Ltr>;
-  return orUnavailable(
-    query.error,
-    <QueryState query={query}>
-      {(data) => (
+  const table = (title: string, hint: string, rows: SupplyMarginBreachDto[], empty: string) => (
         <Card>
-          <CardHeader title={t('title')} description={t('hint', { time: formatDateTime(data.checkedAt, locale) })} />
+          <CardHeader title={title} description={hint} />
           <DataTable
-            label={t('title')}
-            rows={data.breaches}
+            label={title}
+            rows={rows}
             rowKey={(b) => `${b.accountId}:${b.modelId}`}
-            empty={t('empty')}
+            empty={empty}
             columns={[
               { header: t('account'), cell: (b) => <bdi>{b.accountName ?? b.accountId}</bdi> },
               { header: t('model'), cell: (b) => <bdi>{models.data?.find((m) => m.id === b.modelId)?.displayName ?? b.modelId}</bdi> },
@@ -66,6 +64,15 @@ export function MarginBreaches() {
             ]}
           />
         </Card>
+  );
+  return orUnavailable(
+    query.error,
+    <QueryState query={query}>
+      {(data) => (
+        <div className="grid gap-4">
+          {table(t('title'), t('hint', { time: formatDateTime(data.checkedAt, locale) }), data.breaches, t('empty'))}
+          {data.warnings && table(t('warningsTitle'), t('warningsHint'), data.warnings, t('noWarnings'))}
+        </div>
       )}
     </QueryState>,
   );

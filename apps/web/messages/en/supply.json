@@ -123,7 +123,8 @@
     "HOLD_ALREADY_LIFTED": "The hold is already lifted.",
     "POOL_HAS_NO_ACCOUNTS": "The pool has no subscriptions.",
     "ALREADY_REVERSED": "This entry is already reversed.",
-    "IS_REVERSAL": "A reversal cannot be reversed."
+    "IS_REVERSAL": "A reversal cannot be reversed.",
+    "POOL_NOT_AVAILABLE": "The pool no longer exists or is archived."
   },
   "suppliers": {
     "title": "Suppliers",
@@ -334,7 +335,12 @@
     "exhaustedUntil": "Exhausted until {time}",
     "notAvailable": "Not available yet",
     "unreadable": "Could not be read",
-    "noWindow": "No quota defined"
+    "noWindow": "No quota defined",
+    "scopes": {
+      "ACCOUNT": "This subscription's limit",
+      "QUOTA_GROUP": "Shared: quota group limit",
+      "AGREEMENT": "Shared: agreement limit"
+    }
   },
   "drawer": {
     "title": "Supplier subscription",
@@ -808,7 +814,10 @@
       "PUBLIC": "Public price",
       "RESELLER": "Reseller price",
       "WORKSPACE": "Workspace price"
-    }
+    },
+    "warningsTitle": "Margin warnings",
+    "warningsHint": "Still used, but close to the target margin.",
+    "noWarnings": "No warnings."
   },
   "procurement": {
     "adviceOnly": "Advice only. The system never buys or renews anything.",

@@ -35,6 +35,9 @@ function Section({ title, hint, rows, edit }: { title: string; hint?: string; ro
   );
 }
 
+/** "80, 95" (either digit script) to whole percents; anything else becomes NaN and is refused. */
+export const percentList = (v: Values, name: string): number[] => digits(v, name).split(/[,،\s]+/).filter(Boolean).map(Number);
+
 function Sections({ settings }: { settings: BillingSettingsDto }) {
   const t = useTranslations('admin.platform');
   const locale = useUiLocale();
@@ -51,6 +54,7 @@ function Sections({ settings }: { settings: BillingSettingsDto }) {
     input === null ? <span className="text-fg-muted">{t('notConfigured')}</span> : ltr ? <Ltr className="break-all">{input}</Ltr> : <bdi>{input}</bdi>;
 
   const rate = settings.exchangeRate;
+  const percents = (list: number[]) => list.map((percent) => formatPercent(percent * 100, locale)).join('، ');
   return (
     <>
       {rate && (
@@ -135,6 +139,36 @@ function Sections({ settings }: { settings: BillingSettingsDto }) {
           />
         }
       />
+      {settings.alerts && (
+        <Section
+          title={t('alerts.title')}
+          hint={t('alerts.hint')}
+          rows={[
+            [t('alerts.wallet'), percents(settings.alerts.walletUsedPercents)],
+            [t('alerts.budget'), percents(settings.alerts.budgetUsedPercents)],
+            [t('alerts.margin'), settings.alerts.marginWarningBps === 0 ? t('alerts.off') : formatPercent(settings.alerts.marginWarningBps, locale)],
+          ]}
+          edit={
+            <ActionDialog
+              {...common}
+              title={t('alerts.title')}
+              initial={{
+                wallet: settings.alerts.walletUsedPercents.join(', '),
+                budget: settings.alerts.budgetUsedPercents.join(', '),
+                margin: bpsToPercent(settings.alerts.marginWarningBps),
+              }}
+              fields={[
+                { name: 'wallet', label: t('alerts.wallet'), hint: t('alerts.listHint'), ltr: true },
+                { name: 'budget', label: t('alerts.budget'), hint: t('alerts.listHint'), ltr: true },
+                { name: 'margin', label: t('alerts.margin'), type: 'money', hint: t('alerts.marginHint') },
+              ]}
+              toBody={(v) => ({
+                alerts: { walletUsedPercents: percentList(v, 'wallet'), budgetUsedPercents: percentList(v, 'budget'), marginWarningBps: bps(v, 'margin') },
+              })}
+            />
+          }
+        />
+      )}
       <Section
         title={t('seller')}
         hint={t('sellerHint')}

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { contentSecurityPolicy } from '../security-headers.ts';
 import nextConfig from '../next.config.ts';
-import { config as proxyConfig } from '../src/proxy.ts';
+import { NextRequest } from 'next/server';
+import proxy, { config as proxyConfig } from '../src/proxy.ts';
 import { API_URL } from '../src/lib/api/url.ts';
 
 describe('security headers', () => {
@@ -35,5 +36,14 @@ describe('security headers', () => {
     const matches = (path: string) => new RegExp(`^${proxyConfig.matcher[0]}$`).test(path);
     for (const path of ['/', '/fa/overview', '/nope.txt', '/fa/a/b.png']) expect(matches(path)).toBe(true);
     for (const path of ['/_next/static/chunks/a.js', '/icon.svg']) expect(matches(path)).toBe(false);
+  });
+
+  it('answers a missing dotted path with 404 and keeps the policy on real pages', () => {
+    for (const path of ['/x.txt', '/favicon.ico', '/foo.png', '/fa/a/b.png']) {
+      expect(proxy(new NextRequest(`http://127.0.0.1:3100${path}`)).status).toBe(404);
+    }
+    const page = proxy(new NextRequest('http://127.0.0.1:3100/fa/overview'));
+    expect(page.status).not.toBe(404);
+    expect(page.headers.get('content-security-policy')).toMatch(/script-src [^;]*'nonce-/);
   });
 });

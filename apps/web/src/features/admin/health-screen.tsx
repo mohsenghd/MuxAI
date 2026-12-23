@@ -1,7 +1,7 @@
 'use client';
 
-import { gatewayHealthDtoSchema, systemHealthSchema, type LatencyCounter } from '@muxai/contracts';
-import { Badge, Button, Card, CardHeader, EmptyState, formatDateTime, formatInteger, Ltr } from '@muxai/ui';
+import { gatewayHealthDtoSchema, systemHealthSchema, type LatencyCounter, type SupplyMetrics } from '@muxai/contracts';
+import { Badge, Button, Card, CardBody, CardHeader, EmptyState, formatDateTime, formatInteger, formatPercent, Ltr } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -46,6 +46,49 @@ function Counters({ title, rows }: { title: string; rows: LatencyCounter[] }) {
           { header: t('p95Ms'), cell: (r) => n(r.p95Ms) },
         ]}
       />
+    </Card>
+  );
+}
+
+/** Totals of supplier capacity. `null` anywhere means "could not be read", never zero. */
+function SupplyCard({ supply }: { supply: SupplyMetrics | null | undefined }) {
+  const t = useTranslations('admin.health.supply');
+  const locale = useUiLocale();
+  const n = (value: number | null) => (value === null ? t('unreadable') : formatInteger(value, locale));
+  if (!supply) {
+    return (
+      <Card>
+        <CardHeader title={t('title')} />
+        <EmptyState title={t('unavailable')} />
+      </Card>
+    );
+  }
+  const { capacity, holds, reconciliation } = supply;
+  const differences = (value: number | null) =>
+    value === null || value === 0 ? n(value) : <Badge tone="danger">{n(value)}</Badge>;
+  return (
+    <Card data-testid="health-supply">
+      <CardHeader title={t('title')} description={t('reconciled', { time: formatDateTime(supply.reconciledAt, locale) })} />
+      <CardBody>
+        <Stats
+          items={[
+            [t('admitting'), capacity ? t('of', { part: n(capacity.admitting), total: n(capacity.accounts) }) : t('unreadable')],
+            [
+              t('utilization'),
+              !capacity ? t('unreadable') : capacity.highestUtilizationBps === null ? '—' : formatPercent(capacity.highestUtilizationBps, locale),
+            ],
+            [t('inFlight'), n(supply.inFlight)],
+            [t('held'), n(holds?.held ?? null)],
+            [t('reconcile'), n(holds?.reconcile ?? null)],
+            [t('enforcement'), n(holds?.enforcement ?? null)],
+            [t('sweeperLag'), supply.sweeperLagSeconds === null ? t('unreadable') : t('seconds', { count: n(supply.sweeperLagSeconds) })],
+            [t('incidents'), n(supply.openIncidents)],
+            [t('ledgerDiff'), differences(reconciliation.ledger)],
+            [t('procurementDiff'), differences(reconciliation.procurement)],
+            [t('capacityDiff'), differences(reconciliation.capacity)],
+          ]}
+        />
+      </CardBody>
     </Card>
   );
 }
@@ -129,6 +172,7 @@ function Health() {
                 />
               )}
             </Card>
+            <SupplyCard supply={s.supply} />
             <Counters title={t('routes')} rows={s.routes} />
             <Counters title={t('operations')} rows={s.operations} />
           </>

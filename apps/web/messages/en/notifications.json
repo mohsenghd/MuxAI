@@ -40,7 +40,9 @@
     },
     "supply": {
       "expiring": "Supplier subscription {accountName} ends in {daysLeft} days ({expiresAt}).",
-      "expired": "Supplier subscription {accountName} ended on {expiredAt}."
+      "expired": "Supplier subscription {accountName} ended on {expiredAt}.",
+      "margin_breach": "Margin breach: {accountName} costs too much for model {modelId}; it is not used on the affected price lists.",
+      "margin_warning": "Margin warning: {accountName} is close to the target margin for model {modelId}."
     },
     "billing": {
       "exchange_rate_expiring": "The exchange rate expires on {expiresAt}.",
@@ -58,5 +60,6 @@
   "openProviders": "Open providers",
   "openRenewals": "Open renewals",
   "undatedRate": "The exchange rate has never been confirmed.",
-  "openRate": "Review exchange rate"
+  "openRate": "Review exchange rate",
+  "openEconomics": "Open economics"
 }

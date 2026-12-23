@@ -40,7 +40,9 @@
     },
     "supply": {
       "expiring": "اشتراک تأمین‌کننده «{accountName}» تا {daysLeft} روز دیگر پایان می‌یابد ({expiresAt}).",
-      "expired": "اشتراک تأمین‌کننده «{accountName}» در {expiredAt} پایان یافت."
+      "expired": "اشتراک تأمین‌کننده «{accountName}» در {expiredAt} پایان یافت.",
+      "margin_breach": "نقض حاشیه سود: هزینه {accountName} برای مدل {modelId} زیاد است و در فهرست قیمت‌های مربوط به کار نمی‌رود.",
+      "margin_warning": "هشدار حاشیه سود: {accountName} برای مدل {modelId} به حاشیه سود هدف نزدیک است."
     },
     "billing": {
       "exchange_rate_expiring": "اعتبار نرخ ارز در {expiresAt} تمام می‌شود.",
@@ -58,5 +60,6 @@
   "openProviders": "مشاهدهٔ تأمین‌کنندگان",
   "openRenewals": "مشاهده تمدیدها",
   "undatedRate": "نرخ ارز هرگز تأیید نشده است.",
-  "openRate": "بررسی نرخ ارز"
+  "openRate": "بررسی نرخ ارز",
+  "openEconomics": "بازکردن اقتصاد تأمین"
 }

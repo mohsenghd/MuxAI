@@ -138,3 +138,15 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - Quota form: anchor time, per-model multipliers (millionths), supplier key.
 - Exchange-rate notification texts, stale/expiring warning, confirm and validity editing.
 - Checks: web 74 tests, typecheck, eslint, build; production browser run against my mock only.
+
+## 2026-12-23 — Follow-up batch 2 (claude-sonnet-5-6)
+
+- A path with a dot is answered 404 (plain text, with the policy header) in `src/proxy.ts`.
+- Labels for `POOL_NOT_AVAILABLE`; `test/labels.test.ts` walks the published code lists.
+- System Health: supplier capacity block. Settings: alert thresholds. Reports: supplier expense
+  reconciliation with late costs. Margin warnings. Margin notification texts.
+- Quota bars say whose limit a figure is (subscription, quota group, agreement).
+- Step-up needed no new code: the client handles 403 SECOND_FACTOR_STEP_UP for every route.
+- Checks: web 87 tests, eslint; browser pass on a dev server against my mock. Typecheck and build
+  of the web app were failing at the end on an uncommitted contract change hitting SOL's
+  `supply-analytics/account-economics.tsx`.

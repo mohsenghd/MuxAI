@@ -8,6 +8,14 @@ const handle = createMiddleware(routing);
 export default function proxy(request: NextRequest): NextResponse {
   const nonce = btoa(crypto.randomUUID());
   const policy = contentSecurityPolicy(nonce);
+  // No route has a dot in it, so such a path is a missing file and is answered as one. Plain text:
+  // there is no script or style the policy could have to allow.
+  if (/\.[^/]*$/.test(request.nextUrl.pathname)) {
+    return new NextResponse('Not found', {
+      status: 404,
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'content-security-policy': policy },
+    });
+  }
   const headers = new Headers(request.headers);
   // Persian is the default language: without a saved choice the browser language is ignored.
   if (!request.cookies.has(LOCALE_COOKIE)) headers.delete('accept-language');
@@ -19,6 +27,6 @@ export default function proxy(request: NextRequest): NextResponse {
   return response;
 }
 
-// Paths with a dot are included: a missing "page.txt" must render per request too, or its 404 page
-// would meet the policy without a nonce. Only build assets and the one static file are left out.
+// Paths with a dot are included so that a missing one is answered here with 404 instead of by the
+// static not-found page, whose scripts carry no nonce. Build assets and the icon are left out.
 export const config = { matcher: ['/((?!_next/|icon\\.svg$).*)'] };

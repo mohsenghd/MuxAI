@@ -544,7 +544,26 @@
     "lastRun": "Last run",
     "neverRun": "Never run",
     "lastFailed": "Last final failure",
-    "noFailure": "None"
+    "noFailure": "None",
+    "supply": {
+      "title": "Supplier capacity",
+      "unavailable": "This API does not report supply figures, or they could not be read.",
+      "unreadable": "Unreadable",
+      "reconciled": "Reconciled {time}",
+      "admitting": "Subscriptions admitting requests",
+      "of": "{part} of {total}",
+      "utilization": "Fullest quota window",
+      "inFlight": "Requests in flight",
+      "held": "Open capacity holds",
+      "reconcile": "Awaiting reconciliation",
+      "enforcement": "Enforcement holds",
+      "sweeperLag": "Sweeper lag",
+      "seconds": "{count} s",
+      "incidents": "Open incidents",
+      "ledgerDiff": "Ledger differences",
+      "procurementDiff": "Procurement differences",
+      "capacityDiff": "Capacity differences"
+    }
   },
   "platform": {
     "title": "Platform settings",
@@ -585,6 +604,16 @@
       "noticeHours": "Warn before expiry (hours)",
       "confirm": "Confirm current rate",
       "confirmBody": "You confirm that {rate} per USD is correct now. It is used for new pro forma invoices."
+    },
+    "alerts": {
+      "title": "Alert thresholds",
+      "hint": "When alerts are sent.",
+      "wallet": "Wallet used (%)",
+      "budget": "Budget used (%)",
+      "margin": "Margin warning distance (%)",
+      "off": "Off",
+      "listHint": "Whole percents separated by commas, at most ten.",
+      "marginHint": "Warn when the margin is less than this above the target. 0 turns it off."
     }
   },
   "discounts": {
@@ -676,5 +705,25 @@
     "ok": "Healthy",
     "failed": "Failed",
     "unknown": "Unknown"
+  },
+  "supplyReconciliation": {
+    "title": "Supplier expense reconciliation",
+    "hint": "Recorded supplier expenses against their sources.",
+    "ok": "No differences",
+    "differences": "Differences found",
+    "expected": "expected",
+    "actual": "actual",
+    "lateTitle": "Late costs",
+    "lateHint": "Recorded after their month was closed; the next open month takes them over. These are not differences.",
+    "late": "<account></account>: <amount></amount>, books closed until {date}",
+    "checks": {
+      "expense_amount": "Expense amount",
+      "expense_reversal": "Expense reversal",
+      "idempotency_key": "Duplicate key",
+      "term_landed_cost": "Term landed cost",
+      "expense_request_reference": "Request reference of an expense",
+      "allocated_cost_as_expense": "Allocated cost booked as expense",
+      "period_allocation": "Period allocation"
+    }
   }
 }
