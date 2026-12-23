@@ -63,7 +63,9 @@ return 1
  * customer owns at least a /64 and could otherwise use a new address for every attempt.
  */
 export function clientNetwork(ip: string): string {
-  const address = ip.replace(/%.*$/, '').toLowerCase();
+  // Some proxies forward "address:port"; with the port every connection would count separately.
+  const bare = ip.replace(/^(\d+(?:\.\d+){3}|\[[^\]]+\]):\d+$/, '$1').replace(/^\[|\]$/g, '');
+  const address = bare.replace(/%.*$/, '').toLowerCase();
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(address);
   if (mapped?.[1]) return mapped[1];
   if (!isIPv6(address)) return address;

@@ -237,3 +237,10 @@ Implemented with a test (active, revoked, expired to the millisecond, other work
 ## ORION report — Feature inventory (read-only)
 
 Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test names; the table went to ASTRA in the report. No code changed, no test run. Gaps named: no re-encryption command for provider credentials, no pepper rotation, profile edits and workspace switches not audited, no direct test for a job envelope with a foreign workspace, mail verified against a local sink only.
+
+## ORION report — Trusted proxies done; operator notifications stopped for a schema decision
+
+- `TRUSTED_PROXY_HOPS` is wired in `configure-app.ts` as a function (`hop < hops`): this Fastify version ignores a numeric `trustProxy`. The attempt limiter also drops a port that a proxy appends. `test/identity/trusted-proxy.test.ts`: 5 tests.
+- The session cookie's Secure flag depends on NODE_ENV and WEB_ORIGIN only, not on forwarded headers.
+- Provider notifications: nothing coded. `notifications.workspace_id` is NOT NULL and operators (seed and create-operator) have no workspace. Proposal: make it nullable plus a partial unique index on (user_id, dedupe_key) where it is null.
+- `test/scaffold.test.ts test/identity test/isolation`: 23 files, 238 passed, 4 failed, all in `isolation/shared-resources.test.ts` (402 NO_ACTIVE_SUBSCRIPTION from the uncommitted plan-tools change in Studio). Tests not adjusted.

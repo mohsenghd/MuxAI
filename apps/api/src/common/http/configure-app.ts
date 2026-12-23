@@ -46,6 +46,15 @@ function isTooDeep(body: unknown): boolean {
   return true;
 }
 
+/**
+ * TRUSTED_PROXY_HOPS as Fastify wants it. A plain number would trust nobody: Fastify disables it,
+ * because a count cannot tell a proxy from a client that connects directly. That client could
+ * choose its own address, so with hops > 0 the API must be reachable through the proxies only.
+ */
+export function trustedProxies(hops: number): false | ((address: string, hop: number) => boolean) {
+  return hops > 0 && ((_address, hop) => hop < hops);
+}
+
 export interface HttpStack {
   adapter: FastifyAdapter;
   logger: Logger;
@@ -55,7 +64,7 @@ export function createHttpStack(env: Env, logDestination?: DestinationStream): H
   const logger = createLogger(env.LOG_LEVEL, logDestination);
   const adapter = new FastifyAdapter({
     loggerInstance: logger,
-    trustProxy: false,
+    trustProxy: trustedProxies(env.TRUSTED_PROXY_HOPS),
     bodyLimit: DEFAULT_BODY_LIMIT,
     logController: new LogController({ requestIdLogLabel: 'requestId' }),
     requestIdHeader: false,
