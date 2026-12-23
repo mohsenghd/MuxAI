@@ -6,30 +6,61 @@ import { z } from 'zod';
 
 const port = z.coerce.number().int().min(1).max(65535);
 
-export const envSchema = z.object({
-  MUXAI_MODE: z.enum(['demo', 'live']).default('demo'),
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  API_HOST: z.string().min(1).default('127.0.0.1'),
-  API_PORT: port.default(4000),
-  WEB_ORIGIN: z.string().url().default('http://localhost:3000'),
-  API_PUBLIC_URL: z.string().url().default('http://localhost:4000'),
-  DATABASE_URL: z.string().min(1),
-  REDIS_URL: z.string().min(1),
-  /** Prefix for every Redis key (engineers' test runs use "<name>:"). */
-  REDIS_KEY_PREFIX: z.string().default('muxai:'),
-  /** HMAC pepper for API key verifiers. */
-  API_KEY_PEPPER: z.string().min(32),
-  /** Base64 of 32 random bytes; AES-256-GCM key for provider credentials. */
-  CREDENTIALS_ENCRYPTION_KEY: z.string().min(40),
-  /** Decrypt-only keys kept during rotation: comma-separated base64, 32 bytes each. */
-  CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: z.string().optional(),
-  STORAGE_DIR: z.string().default('./storage'),
-  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-  SESSION_IDLE_MINUTES: z.coerce.number().int().positive().default(60 * 24),
-  SESSION_ABSOLUTE_HOURS: z.coerce.number().int().positive().default(24 * 14),
-  /** Queue driver. "pg" (pg-boss on PostgreSQL) is the local default; "bullmq" needs real Redis. */
-  QUEUE_DRIVER: z.enum(['pg', 'bullmq']).default('pg'),
-});
+export const envSchema = z
+  .object({
+    MUXAI_MODE: z.enum(['demo', 'live']).default('demo'),
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    API_HOST: z.string().min(1).default('127.0.0.1'),
+    API_PORT: port.default(4000),
+    WEB_ORIGIN: z.string().url().default('http://localhost:3000'),
+    API_PUBLIC_URL: z.string().url().default('http://localhost:4000'),
+    DATABASE_URL: z.string().min(1),
+    REDIS_URL: z.string().min(1),
+    /** Prefix for every Redis key (engineers' test runs use "<name>:"). */
+    REDIS_KEY_PREFIX: z.string().default('muxai:'),
+    /** HMAC pepper for API key verifiers. */
+    API_KEY_PEPPER: z.string().min(32),
+    /** Base64 of 32 random bytes; AES-256-GCM key for provider credentials. */
+    CREDENTIALS_ENCRYPTION_KEY: z.string().min(40),
+    /** Decrypt-only keys kept during rotation: comma-separated base64, 32 bytes each. */
+    CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: z.string().optional(),
+    STORAGE_DIR: z.string().default('./storage'),
+    LOG_LEVEL: z
+      .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+      .default('info'),
+    SESSION_IDLE_MINUTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(60 * 24),
+    SESSION_ABSOLUTE_HOURS: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(24 * 14),
+    /** Queue driver. "pg" (pg-boss on PostgreSQL) is the local default; "bullmq" needs real Redis. */
+    QUEUE_DRIVER: z.enum(['pg', 'bullmq']).default('pg'),
+    /** Outgoing mail. "none": links are handed to the inviter or operator (and the demo mailbox). */
+    MAIL_DRIVER: z.enum(['none', 'smtp']).default('none'),
+    /** smtp://user:password@host:587 or smtps://user:password@host:465. Required for MAIL_DRIVER=smtp. */
+    SMTP_URL: z.string().optional(),
+    /** Sender address, for example "MuxAI <no-reply@example.com>". Required for MAIL_DRIVER=smtp. */
+    MAIL_FROM: z.string().optional(),
+  })
+  .superRefine((env, ctx) => {
+    if (env.MAIL_DRIVER !== 'smtp') return;
+    for (const key of ['SMTP_URL', 'MAIL_FROM'] as const) {
+      if (!env[key])
+        ctx.addIssue({ code: 'custom', path: [key], message: 'required when MAIL_DRIVER=smtp' });
+    }
+    if (env.SMTP_URL && !/^smtps?:\/\//.test(env.SMTP_URL)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMTP_URL'],
+        message: 'must start with smtp:// or smtps://',
+      });
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 
