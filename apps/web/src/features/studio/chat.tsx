@@ -27,6 +27,8 @@ interface Live {
   answer: ShownMessage;
 }
 
+const IMAGE_NAME = /\.(png|jpe?g|webp)$/i;
+
 function apply(live: Live, event: StudioStreamEvent): Live {
   const answer = { ...live.answer };
   if (event.type === 'started') Object.assign(answer, { model: event.model, demo: event.demo, omittedMessages: event.omittedMessages });
@@ -93,6 +95,13 @@ export function Chat({
   const fallback = context.models[0]?.id ?? '';
   const model = assistant?.model ?? chosenModel ?? conversation?.model ?? fallback;
   const system = instructions ?? conversation?.systemInstructions ?? '';
+  const vision = context.models.find((m) => m.id === model)?.capabilities.vision ?? false;
+  // A conversation that began with an assistant cannot continue once the plan lacks assistants;
+  // the composer says so before anything is typed.
+  const locked =
+    !!assistantId &&
+    (!context.tools.includes('assistants') ||
+      (!!assistant?.tools.includes('knowledge_search') && !context.tools.includes('knowledge')));
 
   useEffect(() => () => stopper.current?.abort(), []);
   useEffect(() => {
@@ -134,8 +143,12 @@ export function Chat({
     setUploading(true);
     setRefusal(null);
     try {
+      const usable = [...list].filter((file) => vision || !IMAGE_NAME.test(file.name));
+      // Said before anything is uploaded: this model would refuse the picture when sending.
+      if (usable.length < list.length) setRefusal({ code: 'MODEL_LACKS_VISION' });
+      if (!usable.length) return;
       const id = await ensureConversation();
-      for (const file of list) {
+      for (const file of usable) {
         const stored = await studioApi.upload(id, file);
         setFiles((current) => [...current, stored]);
       }
@@ -149,6 +162,9 @@ export function Chat({
 
   // Files uploaded earlier and never sent come back with the conversation.
   const pending = files.length > 0 ? files : (conversation?.pendingAttachments ?? []);
+
+  // The model can be changed after a picture was attached.
+  const unreadable = !vision && pending.some((file) => file.status === 'IMAGE');
 
   const detach = async (file: AttachmentDto) => {
     try {
@@ -218,7 +234,7 @@ export function Chat({
 
   const send = () => {
     const value = text.trim();
-    if (busy || uploading || !model || (!value && pending.length === 0)) return;
+    if (busy || uploading || locked || unreadable || !model || (!value && pending.length === 0)) return;
     const user: ShownMessage = { role: 'user', text: value, attachments: pending };
     setText('');
     void run(async (id) => {
@@ -371,7 +387,7 @@ export function Chat({
                 <Message
                   key={i}
                   message={message}
-                  onRegenerate={i === lastIndex && message.role === 'assistant' && !busy ? regenerate : undefined}
+                  onRegenerate={i === lastIndex && message.role === 'assistant' && !busy && !locked ? regenerate : undefined}
                 />
               ))}
             </ol>
@@ -382,6 +398,18 @@ export function Chat({
         {refusal && (
           <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">
             {describe(refusal)}
+          </p>
+        )}
+        {locked && (
+          <p id="chat-locked" role="status" className="rounded-md border border-dashed border-border-strong px-3 py-2 text-sm">
+            {context.allowance
+              ? t(context.tools.includes('assistants') ? 'lockedKnowledge' : 'lockedAssistants')
+              : t('lockedNoSeat')}
+          </p>
+        )}
+        {unreadable && (
+          <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">
+            {describe({ code: 'MODEL_LACKS_VISION' })}
           </p>
         )}
         <div className="grid gap-2 border-t border-border pt-3">
@@ -396,6 +424,8 @@ export function Chat({
             dir="auto"
             aria-label={t('composer')}
             placeholder={t('composer')}
+            aria-describedby={locked ? 'chat-locked' : undefined}
+            disabled={locked}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
@@ -406,27 +436,29 @@ export function Chat({
               type="file"
               multiple
               hidden
-              accept={ATTACHMENT_EXTENSIONS.map((e) => `.${e}`).join(',')}
+              accept={ATTACHMENT_EXTENSIONS.filter((e) => vision || !IMAGE_NAME.test(`.${e}`))
+                .map((e) => `.${e}`)
+                .join(',')}
               onChange={(e) => void attach(e.target.files)}
             />
             <Button
               variant="secondary"
               size="sm"
               loading={uploading}
-              disabled={busy || temporary || pending.length >= MAX_ATTACHMENTS_PER_MESSAGE}
+              disabled={busy || temporary || locked || pending.length >= MAX_ATTACHMENTS_PER_MESSAGE}
               onClick={() => fileInput.current?.click()}
             >
               <Paperclip aria-hidden="true" />
               {t('attach')}
             </Button>
-            <span className="text-xs text-fg-muted">{temporary ? t('attachTemporary') : t('attachHint')}</span>
+            <span className="text-xs text-fg-muted">{t(temporary ? 'attachTemporary' : vision ? 'attachHint' : 'attachHintNoVision')}</span>
             {busy ? (
               <Button variant="secondary" className="ms-auto" onClick={() => stopper.current?.abort()}>
                 <Square aria-hidden="true" />
                 {t('stop')}
               </Button>
             ) : (
-              <Button className="ms-auto" disabled={uploading || (!text.trim() && pending.length === 0)} onClick={send}>
+              <Button className="ms-auto" disabled={uploading || locked || unreadable || (!text.trim() && pending.length === 0)} onClick={send}>
                 <SendHorizontal aria-hidden="true" className="rtl:-scale-x-100" />
                 {t('send')}
               </Button>

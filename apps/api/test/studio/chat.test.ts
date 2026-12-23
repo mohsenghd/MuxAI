@@ -462,33 +462,28 @@ describe('attachments', () => {
   });
 
   it('sends images only to vision models', async () => {
-    // No demo model reads pictures, so one is switched on for this test, as an operator would.
-    const large = await t.db.aiModel.findUniqueOrThrow({ where: { id: 'muxai-demo-large' } });
-    await t.db.aiModel.update({
-      where: { id: large.id },
-      data: { capabilities: { ...(large.capabilities as Record<string, boolean>), vision: true } },
+    // A real 1x1 picture.
+    const png = Buffer.from(
+      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+      'hex',
+    );
+    const id = await newConversation();
+    const image = await alice.upload(id, 'chart.png', png);
+    const attachmentIds = [image.json<{ data: { id: string } }>().data.id];
+    const refused = await send(id, 'what is this', alice, { attachmentIds });
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json()).toMatchObject({ error: { code: 'MODEL_LACKS_VISION' } });
+    expect(chat).not.toHaveBeenCalled();
+    const accepted = await send(id, 'what is this', alice, { attachmentIds, model: 'muxai-demo-large' });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    expect(chat.mock.calls[0]![0].messages.at(-1)!.content).toContainEqual({
+      type: 'image',
+      base64: png.toString('base64'),
+      mediaType: 'image/png',
     });
-    try {
-      // A real 1x1 picture.
-      const png = Buffer.from(
-        '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
-        'hex',
-      );
-      const id = await newConversation();
-      const image = await alice.upload(id, 'chart.png', png);
-      const attachmentIds = [image.json<{ data: { id: string } }>().data.id];
-      const refused = await send(id, 'what is this', alice, { attachmentIds });
-      expect(refused.json()).toMatchObject({ error: { code: 'MODEL_LACKS_VISION' } });
-      const accepted = await send(id, 'what is this', alice, { attachmentIds, model: large.id });
-      expect(accepted.statusCode, accepted.body).toBe(200);
-      expect(chat.mock.calls[0]![0].messages.at(-1)!.content).toContainEqual({
-        type: 'image',
-        base64: png.toString('base64'),
-        mediaType: 'image/png',
-      });
-    } finally {
-      await t.db.aiModel.update({ where: { id: large.id }, data: { capabilities: large.capabilities! } });
-    }
+    // The demo provider says how many pictures it was given and that it did not look.
+    const answer = await t.db.studioMessage.findFirstOrThrow({ where: { conversationId: id, role: 'ASSISTANT' } });
+    expect(JSON.stringify(answer.content)).toContain('Images in this request: 1 (image/png, 67 bytes)');
   });
 
   it('removes stored files with the conversation', async () => {

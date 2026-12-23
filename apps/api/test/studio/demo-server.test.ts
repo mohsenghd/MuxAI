@@ -4,7 +4,8 @@
 // STUDIO_DEMO_TOOLS=knowledge,audio limits what the fixture plan includes (default: every tool).
 // With STUDIO_DEMO_SEED=1 it applies the demo seed instead of creating a fixture user, so the
 // seeded members can be checked; credentials go to .local/demo-credentials-sol.txt.
-// Stop it with any request to http://127.0.0.1:4131.
+// http://127.0.0.1:4131/plan?tools=knowledge moves the fixture member to a plan with just those
+// tools. Stop it with any other request to http://127.0.0.1:4131.
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { Test } from '@nestjs/testing';
@@ -20,7 +21,8 @@ import { principalOf, setUpBilling } from './subscription.ts';
 
 export const DEMO_EMAIL = 'studio-fixture@example.test';
 
-async function createFixture(app: NestFastifyApplication): Promise<void> {
+/** Returns how to move the fixture member to a plan with other tools. */
+async function createFixture(app: NestFastifyApplication): Promise<(tools: string[]) => Promise<void>> {
   const identity = app.get(IdentityProvisioningService);
   const user = await identity.ensureUser({
     email: DEMO_EMAIL,
@@ -35,6 +37,11 @@ async function createFixture(app: NestFastifyApplication): Promise<void> {
     allowancePerSeat: '20.000000000',
     ...(tools ? { tools: planToolsOf(tools) } : {}),
   });
+  return async (next) => {
+    const admin = principalOf(user.id, workspace.id);
+    await billing.unassign(admin, user.id);
+    await billing.subscribe(admin, user.id, { allowancePerSeat: '20.000000000', tools: planToolsOf(next) });
+  };
 }
 
 describe.skipIf(!process.env.STUDIO_DEMO_SERVER)('studio demo server', () => {
@@ -49,14 +56,23 @@ describe.skipIf(!process.env.STUDIO_DEMO_SERVER)('studio demo server', () => {
       await configureApp(app, env, logger);
       await app.listen({ port: 4130, host: '127.0.0.1' });
 
+      let changePlan: ((tools: string[]) => Promise<void>) | null = null;
       if (process.env.STUDIO_DEMO_SEED) {
         await runSeed(app, { credentialsFile: path.join(findRepoRoot(), '.local', 'demo-credentials-sol.txt') });
       } else {
-        await createFixture(app);
+        changePlan = await createFixture(app);
       }
 
       await new Promise<void>((resolve) => {
-        const control = createServer((_request, response) => {
+        const control = createServer((request, response) => {
+          const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+          if (url.pathname === '/plan' && changePlan) {
+            void changePlan((url.searchParams.get('tools') ?? '').split(',')).then(
+              () => response.end('plan changed'),
+              (error: unknown) => response.writeHead(500).end(String(error)),
+            );
+            return;
+          }
           response.end('stopping');
           control.close();
           resolve();

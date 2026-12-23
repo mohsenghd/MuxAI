@@ -218,3 +218,12 @@ Also: apps/web/src and messages were edited by others after my browser runs, so 
 - Browser (en, fa): locked Video and Assistants tabs, allowed Knowledge tab.
 - Open: image attachment browser check waits for NOVA's vision demo model. TabsList shows a stray vertical
   scroll control in Studio (packages/ui, LUNA).
+
+## SOL report — image attachments end to end, locked composer (2026-12-23)
+- UI: a model without vision no longer offers or uploads pictures; a pending picture plus such a model disables Send
+  with the reason. An assistant conversation whose assistant the plan no longer covers has a disabled composer that says why.
+- chat.test.ts uses the real `muxai-demo-large` vision flag (no database edit) and checks refusal and the demo image line.
+- `vitest run test/studio test/isolation`: 120 passed, 1 skipped; web vitest 42 passed; web build, typecheck, lint pass.
+- Browser (fa/en, 375/1280, mixed combinations) on a fresh database: attach, answer, cost, tokens, reload, refusal, lock.
+- demo-server.test.ts: `127.0.0.1:4131/plan?tools=a,b` changes the fixture member's plan.
+- LUNA: `TabsList` scrolls 1px vertically (client 37px, scroll 38px; `overflow-x-auto` with `-mb-px` triggers).
