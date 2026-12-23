@@ -87,3 +87,15 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - A negative or "+" amount in fa put the unit on the wrong side inside `<bdi>` (Intl prefixes U+200E). `formatUsd` and
   `formatToman` now replace the mark with a LTR isolate; unsigned and English output unchanged.
 - Checks: ui 13/13; Edge, `/fa/admin` and `/fa/billing`, light/dark, 1440/375: 33 wrong per theme and width before, 0 after.
+
+## Phase 2: Supply section, inventory screens (Wave 1)
+
+- Built: Supply nav group (9 entries), suppliers, plans, agreements with approval record, supplier subscriptions
+  (table, filters, create/edit, write-only credential, terms, lifecycle actions), `AccountDetailDrawer`, capacity
+  pools with members. Overview, Routing, Renewals, Incidents are honest "not available" pages. Usage and Economics:
+  nav entries only (SOL).
+- SOL tab slot: `apps/web/src/features/admin/supply/account-drawer-tabs.ts` (`AccountDrawerTab`, `analyticsTabs`).
+- Checks: web tests 49/49, typecheck and eslint clean. Browser: Edge against a throwaway mock (not the real API),
+  fa/en at 1440 and 375, no horizontal page overflow. Forms and actions not exercised in the browser.
+- Next: Wave 2 routing/incidents/renewals/overview/bulk; run everything against the real API at S-G2.
+- `next dev` with `NEXT_DIST_DIR` rewrites `next-env.d.ts`; restore it after a run.

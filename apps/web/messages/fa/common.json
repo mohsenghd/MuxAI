@@ -51,7 +51,17 @@
     "payments": "پرداخت‌ها",
     "financialReports": "گزارش‌های مالی",
     "systemHealth": "سلامت سامانه",
-    "adminSettings": "تنظیمات سامانه"
+    "adminSettings": "تنظیمات سامانه",
+    "supply": "تأمین ظرفیت",
+    "supplyOverview": "نمای کلی تأمین",
+    "suppliers": "تأمین‌کنندگان",
+    "supplierSubscriptions": "اشتراک‌های تأمین‌کننده",
+    "capacityPools": "مخزن‌های ظرفیت",
+    "supplyRouting": "مسیریابی",
+    "supplyUsage": "پایش مصرف",
+    "supplyEconomics": "اقتصاد تأمین",
+    "renewals": "تمدیدها",
+    "incidents": "رخدادها"
   },
   "done": "تمام",
   "invalidInput": "اطلاعات واردشده معتبر نیست.",

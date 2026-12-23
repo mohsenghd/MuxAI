@@ -37,7 +37,7 @@ import { isUnauthenticated, ME_KEY, useActiveWorkspace, useMe } from '@/lib/api/
 import { useErrorMessage } from '@/lib/errors';
 import { NotificationBell } from '@/features/notifications/bell';
 import { LanguageSwitcher } from './language-switcher.tsx';
-import { adminNav, customerNav, resellerNav, type NavItem } from './nav.ts';
+import { adminNav, customerNav, resellerNav, supplyNav, type NavItem } from './nav.ts';
 
 function NavGroup({ title, items, onNavigate }: { title?: string; items: NavItem[]; onNavigate?: () => void }) {
   const t = useTranslations('common.nav');
@@ -46,8 +46,10 @@ function NavGroup({ title, items, onNavigate }: { title?: string; items: NavItem
     <div className="grid gap-0.5">
       {title && <p className="px-2 pt-4 pb-1 text-xs font-medium text-fg-muted">{title}</p>}
       {items.map(({ href, label, icon: Icon }) => {
-        const exact = href === '/admin' || href === '/reseller';
-        const active = pathname === href || (!exact && pathname.startsWith(`${href}/`));
+        const exact = href === '/admin' || href === '/reseller' || href === '/admin/supply';
+        const active = pathname === href || (!exact && pathname.startsWith(`${href}/`)) ||
+          // Agreements are reached from their supplier.
+          (href === '/admin/supply/suppliers' && pathname.startsWith('/admin/supply/agreements/'));
         return (
           <Link
             key={href}
@@ -79,6 +81,7 @@ function Navigation({ me, onNavigate }: { me: MeResponse; onNavigate?: () => voi
       {me.user.isPlatformOperator && (
         <NavGroup title={t('nav.administration')} items={adminNav} onNavigate={onNavigate} />
       )}
+      {me.user.isPlatformOperator && <NavGroup title={t('nav.supply')} items={supplyNav} onNavigate={onNavigate} />}
     </nav>
   );
 }

@@ -51,7 +51,17 @@
     "payments": "Payments",
     "financialReports": "Financial Reports",
     "systemHealth": "System Health",
-    "adminSettings": "Platform settings"
+    "adminSettings": "Platform settings",
+    "supply": "Supply",
+    "supplyOverview": "Supply overview",
+    "suppliers": "Suppliers",
+    "supplierSubscriptions": "Subscriptions",
+    "capacityPools": "Capacity Pools",
+    "supplyRouting": "Routing",
+    "supplyUsage": "Usage",
+    "supplyEconomics": "Economics",
+    "renewals": "Renewals",
+    "incidents": "Incidents"
   },
   "done": "Done",
   "invalidInput": "Some input is not valid.",

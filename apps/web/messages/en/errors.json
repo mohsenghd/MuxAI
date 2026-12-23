@@ -86,5 +86,22 @@
   "WORKSPACE_DELETED": "This workspace has been deleted.",
   "CONCURRENT_CHANGE": "The data changed meanwhile; try again.",
   "CONFIRMATION_MISMATCH": "The confirmation text does not match.",
-  "CREDIT_CHANGED": "The credit changed since it was shown. Check the new amounts and confirm again."
+  "CREDIT_CHANGED": "The credit changed since it was shown. Check the new amounts and confirm again.",
+  "SUPPLY_ACTION_REFUSED": "The server refused this action in the current state. Reload and try again.",
+  "UNKNOWN_REFERENCE": "A selected item no longer exists.",
+  "INVALID_PERIOD": "The period is not valid.",
+  "CREDENTIAL_NOT_PROGRAMMATIC": "Only a programmatic credential documented by the supplier is accepted.",
+  "QUOTA_GROUP_CYCLE": "Quota groups cannot contain themselves.",
+  "NAME_TAKEN": "This name is already used.",
+  "AGREEMENT_CHANGED": "The agreement changed since you read it. Review the new version.",
+  "AGREEMENT_IN_USE": "The agreement is in use.",
+  "TERM_OVERLAP": "This period overlaps a recorded term.",
+  "CAPACITY_HELD": "Requests are still holding capacity. Try again after they finish.",
+  "CREDENTIAL_SHARED": "Other accounts use this credential. Confirm replacing it for all of them.",
+  "CREDENTIAL_NOT_SHAREABLE": "This credential cannot be shared with this account.",
+  "CONNECTION_IN_USE": "The connection is in use.",
+  "POOL_CLOSED": "The pool is archived.",
+  "POOL_SUPPLIER": "The pool does not accept this supplier.",
+  "POOL_WORKSPACE": "The account is dedicated to another workspace.",
+  "supply_port_unavailable": "This function is not available on the server yet."
 }

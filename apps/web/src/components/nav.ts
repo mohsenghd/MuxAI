@@ -13,6 +13,14 @@ import {
   Users,
   Wallet,
   ArrowLeftRight,
+  Boxes,
+  CalendarClock,
+  Gauge,
+  Route,
+  Ticket,
+  TrendingUp,
+  TriangleAlert,
+  Truck,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -50,4 +58,17 @@ export const adminNav: NavItem[] = [
   { href: '/admin/reports', label: 'financialReports', icon: ChartColumn },
   { href: '/admin/health', label: 'systemHealth', icon: Activity },
   { href: '/admin/settings', label: 'adminSettings', icon: Settings },
+];
+
+/** Operator only: what MuxAI buys from suppliers. Never the customers' own subscriptions. */
+export const supplyNav: NavItem[] = [
+  { href: '/admin/supply', label: 'supplyOverview', icon: LayoutDashboard },
+  { href: '/admin/supply/suppliers', label: 'suppliers', icon: Truck },
+  { href: '/admin/supply/subscriptions', label: 'supplierSubscriptions', icon: Ticket },
+  { href: '/admin/supply/pools', label: 'capacityPools', icon: Boxes },
+  { href: '/admin/supply/routing', label: 'supplyRouting', icon: Route },
+  { href: '/admin/supply/usage', label: 'supplyUsage', icon: Gauge },
+  { href: '/admin/supply/economics', label: 'supplyEconomics', icon: TrendingUp },
+  { href: '/admin/supply/renewals', label: 'renewals', icon: CalendarClock },
+  { href: '/admin/supply/incidents', label: 'incidents', icon: TriangleAlert },
 ];
