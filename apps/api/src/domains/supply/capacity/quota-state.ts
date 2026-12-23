@@ -3,12 +3,7 @@
 // The row of a definition is the lock of everything below it (windows, buckets). Whoever changes
 // them first locks all definitions it needs in ascending ID order. Lock order of the engine:
 // reservation, definitions, scope states, enforcement holds.
-import type {
-  QuotaRef,
-  QuotaWindowView,
-  UsageConfidence,
-  UsageSource,
-} from '@muxai/contracts';
+import type { QuotaRef, QuotaWindowView, UsageConfidence, UsageSource } from '@muxai/contracts';
 import { USAGE_CONFIDENCE, USAGE_SOURCES } from '@muxai/contracts';
 import type {
   Prisma,
@@ -281,7 +276,13 @@ function freeAgainAt(state: QuotaState, amount: bigint): Date | null {
   return at && exhaustedUntil && exhaustedUntil > at ? exhaustedUntil : at;
 }
 
-export function viewOf(state: QuotaState, now: Date): QuotaWindowView {
+/** With the size of the window, which only the operator screens need. */
+export interface QuotaWindowDetail extends QuotaWindowView {
+  windowSeconds: number | null;
+  calendarUnit: SupplyQuotaDefinition['calendarUnit'];
+}
+
+export function viewOf(state: QuotaState, now: Date): QuotaWindowDetail {
   const { definition: d } = state;
   const rolling = d.windowKind === 'ROLLING';
   const [oldest] = state.buckets;
@@ -299,6 +300,8 @@ export function viewOf(state: QuotaState, now: Date): QuotaWindowView {
     scopeId: d.scopeId,
     unit: d.unit,
     windowKind: d.windowKind,
+    windowSeconds: d.windowSeconds,
+    calendarUnit: d.calendarUnit,
     modelIds: d.modelIds.length > 0 ? d.modelIds : null,
     label: d.label,
     allowance: d.allowance,
@@ -389,7 +392,10 @@ export async function count(
   if (amount > 0n) {
     await tx.supplyQuotaWindow.update({
       where: { id: row.id },
-      data: { consumed: { increment: amount }, usageSource: weakestSource(row.usageSource, source) },
+      data: {
+        consumed: { increment: amount },
+        usageSource: weakestSource(row.usageSource, source),
+      },
     });
   }
   return { windowId: row.id, bucketAt: null };

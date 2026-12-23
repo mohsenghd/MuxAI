@@ -1,0 +1,184 @@
+// What every state-changing route of operators, workspace admins and resellers does. The routes
+// come from the Nest route table; this list only says what each one means, and a route that is
+// missing here fails `second-factor.test.ts`, so a new one cannot go unclassified.
+import { listRoutes, type Route } from '../../isolation/route-map.ts';
+import type { TestApp } from '../../identity/helpers.ts';
+
+/** The first four need a recent proof of the second factor. */
+export const SENSITIVE = ['money', 'purchase', 'agreement', 'credential'] as const;
+export type RouteClass =
+  | (typeof SENSITIVE)[number]
+  /** Limits, pools and routing. */
+  | 'limits'
+  /** Takes something away (suspend, reject, remove): has to work at once. */
+  | 'protective'
+  | 'other';
+
+/** `[class, body]`: the body for which a route with a condition has to ask for the proof. */
+type Entry = RouteClass | [RouteClass, object];
+
+const ADMIN = '/api/admin';
+const SUPPLY = '/api/admin/supply';
+const WORKSPACE = '/api/workspaces/current';
+
+const CLASSES: Record<string, Entry> = {
+  // ---------- Operator: people and workspaces ----------
+  [`POST ${ADMIN}/access-requests/:id/handle`]: 'other',
+  [`POST ${ADMIN}/users/:id/delete`]: 'other',
+  [`POST ${ADMIN}/users/:id/operator`]: ['credential', { enabled: true }],
+  [`POST ${ADMIN}/users/:id/password-reset`]: 'credential',
+  [`POST ${ADMIN}/users/:id/second-factor/reset`]: 'credential',
+  [`POST ${ADMIN}/workspaces`]: 'other',
+  [`POST ${ADMIN}/workspaces/:id/admin-invitation`]: 'other',
+  [`POST ${ADMIN}/workspaces/:id/delete`]: 'other',
+  [`POST ${ADMIN}/workspaces/:id/link-reseller`]: 'other',
+  [`POST ${ADMIN}/workspaces/:id/reactivate`]: 'other',
+  [`POST ${ADMIN}/workspaces/:id/reseller`]: 'other',
+  [`POST ${ADMIN}/workspaces/:id/suspend`]: 'protective',
+  [`POST ${ADMIN}/workspaces/:id/unlink-reseller`]: 'other',
+  // ---------- Operator: billing ----------
+  [`PATCH ${ADMIN}/billing/settings`]: ['money', { payee: {} }],
+  [`POST ${ADMIN}/billing/adjustments`]: 'money',
+  [`POST ${ADMIN}/billing/grants`]: 'money',
+  // Both charge a customer or give held money back, and record what the supplier cost.
+  [`POST ${ADMIN}/billing/reconciliation/holds/:id/resolve`]: 'money',
+  [`POST ${ADMIN}/billing/reconciliation/usage/:id/resolve`]: 'money',
+  [`POST ${ADMIN}/billing/reversals`]: 'money',
+  [`POST ${ADMIN}/billing/usage/:id/refund`]: 'money',
+  [`POST ${ADMIN}/payments/:id/approve`]: 'money',
+  [`POST ${ADMIN}/payments/:id/refund`]: 'money',
+  [`POST ${ADMIN}/payments/:id/reject`]: 'protective',
+  [`POST ${ADMIN}/subscriptions/:id/cancel`]: 'protective',
+  [`POST ${ADMIN}/plans`]: 'other',
+  [`PUT ${ADMIN}/plans/:id`]: 'other',
+  [`POST ${ADMIN}/plans/:id/status`]: 'other',
+  [`POST ${ADMIN}/pricing`]: 'other',
+  [`POST ${ADMIN}/pricing/volume-discounts`]: 'other',
+  [`POST ${ADMIN}/pricing/withdraw`]: 'other',
+  [`PUT ${ADMIN}/pricing/models/:modelId/margin`]: 'other',
+  // ---------- Operator: providers and catalog ----------
+  // Creating stores no key, and a new address drops the stored one.
+  [`POST ${ADMIN}/providers`]: 'other',
+  [`PATCH ${ADMIN}/providers/:id`]: 'other',
+  [`POST ${ADMIN}/providers/:id/check`]: 'other',
+  [`PUT ${ADMIN}/providers/:id/credentials`]: 'credential',
+  [`DELETE ${ADMIN}/providers/:id/credentials`]: 'protective',
+  [`POST ${ADMIN}/providers/:id/credit-purchases`]: 'purchase',
+  // Books the difference to the recorded balance as a correction of what was bought.
+  [`POST ${ADMIN}/providers/:id/confirmed-balances`]: 'purchase',
+  [`POST ${ADMIN}/models`]: 'other',
+  [`PATCH ${ADMIN}/models/:id`]: 'other',
+  [`POST ${ADMIN}/routes`]: 'limits',
+  [`PATCH ${ADMIN}/routes/:id`]: 'limits',
+  [`POST ${ADMIN}/routes/:id/costs`]: 'other',
+  [`PUT ${ADMIN}/routing`]: 'limits',
+  [`POST ${ADMIN}/rate-limits`]: 'limits',
+  [`PATCH ${ADMIN}/rate-limits/:id`]: 'limits',
+  [`DELETE ${ADMIN}/rate-limits/:id`]: 'limits',
+  // ---------- Operator: supply ----------
+  [`POST ${SUPPLY}/suppliers`]: 'other',
+  [`PATCH ${SUPPLY}/suppliers/:id`]: 'other',
+  [`POST ${SUPPLY}/plans`]: 'other',
+  [`PATCH ${SUPPLY}/plans/:id`]: 'other',
+  // A draft or suspended agreement covers nothing before somebody approves exactly that version.
+  [`POST ${SUPPLY}/agreements`]: 'other',
+  [`PATCH ${SUPPLY}/agreements/:id`]: 'other',
+  [`POST ${SUPPLY}/agreements/:id/submit`]: 'other',
+  [`POST ${SUPPLY}/agreements/:id/approve`]: 'agreement',
+  [`POST ${SUPPLY}/agreements/:id/suspend`]: 'protective',
+  [`POST ${SUPPLY}/agreements/:id/terminate`]: 'protective',
+  [`POST ${SUPPLY}/accounts`]: 'other',
+  [`PATCH ${SUPPLY}/accounts/:id`]: 'limits',
+  [`POST ${SUPPLY}/accounts/:id/archive`]: 'protective',
+  [`POST ${SUPPLY}/accounts/:id/transition`]: 'limits',
+  [`POST ${SUPPLY}/accounts/:id/routing`]: 'limits',
+  [`POST ${SUPPLY}/accounts/:id/verify`]: 'other',
+  [`POST ${SUPPLY}/accounts/:id/refresh-quota`]: 'other',
+  [`POST ${SUPPLY}/accounts/:id/snapshots`]: 'limits',
+  [`POST ${SUPPLY}/accounts/:id/terms`]: 'purchase',
+  [`POST ${SUPPLY}/accounts/:id/renewals`]: 'purchase',
+  [`PUT ${SUPPLY}/accounts/:id/credential`]: 'credential',
+  [`POST ${SUPPLY}/accounts/:id/credential/link`]: 'credential',
+  [`DELETE ${SUPPLY}/accounts/:id/credential`]: 'protective',
+  [`POST ${SUPPLY}/accounts/bulk`]: 'limits',
+  [`POST ${SUPPLY}/accounts/import`]: 'purchase',
+  [`POST ${SUPPLY}/pools`]: 'limits',
+  [`PATCH ${SUPPLY}/pools/:id`]: 'limits',
+  [`PUT ${SUPPLY}/pools/:id/members/:accountId`]: 'limits',
+  [`DELETE ${SUPPLY}/pools/:id/members/:accountId`]: 'protective',
+  [`POST ${SUPPLY}/quota-groups`]: 'limits',
+  [`PATCH ${SUPPLY}/quota-groups/:id`]: 'limits',
+  [`POST ${SUPPLY}/quota-definitions`]: 'limits',
+  [`PATCH ${SUPPLY}/quota-definitions/:id`]: 'limits',
+  [`POST ${SUPPLY}/quota-definitions/:id/archive`]: 'limits',
+  [`POST ${SUPPLY}/capacity/reservations/:id/resolve`]: 'limits',
+  [`POST ${SUPPLY}/holds`]: 'protective',
+  [`POST ${SUPPLY}/holds/:id/lift`]: 'limits',
+  [`POST ${SUPPLY}/incidents/:id/acknowledge`]: 'other',
+  [`POST ${SUPPLY}/incidents/:id/resolve`]: 'other',
+  [`POST ${SUPPLY}/routing/policies`]: 'limits',
+  [`PATCH ${SUPPLY}/routing/policies/:id`]: 'limits',
+  [`POST ${SUPPLY}/routing/policies/:id/activate`]: 'limits',
+  [`POST ${SUPPLY}/routing/policies/:id/discard`]: 'limits',
+  [`POST ${SUPPLY}/routing/policies/:id/preview`]: 'other',
+  [`POST ${SUPPLY}/routing/simulate`]: 'other',
+  [`PUT ${SUPPLY}/renewals/settings`]: 'other',
+  [`PUT ${SUPPLY}/workspace-profiles/:workspaceId`]: 'other',
+  [`POST ${SUPPLY}/expenses`]: 'purchase',
+  [`POST ${SUPPLY}/expenses/:id/reverse`]: 'purchase',
+  [`POST ${SUPPLY}/cost-rates`]: 'purchase',
+  // ---------- Workspace admins and resellers ----------
+  'POST /api/reseller/credit/transfers': 'money',
+  'POST /api/reseller/customers': 'other',
+  'POST /api/reseller/customers/:id/admin-invitation': 'other',
+  // Paid from the wallet at once.
+  'POST /api/subscriptions': 'money',
+  'POST /api/subscriptions/:id/renew': 'money',
+  'POST /api/subscriptions/:id/cancel': 'protective',
+  'POST /api/subscriptions/:id/seats/:seatId/assign': 'other',
+  'POST /api/subscriptions/:id/seats/:seatId/unassign': 'other',
+  // Announces a bank transfer; an operator decides about it.
+  'POST /api/billing/payments': 'other',
+  'POST /api/billing/payments/:id/proof': 'other',
+  'POST /api/billing/payments/:id/submit': 'other',
+  'PUT /api/billing/budgets/workspace': 'limits',
+  'DELETE /api/billing/budgets/workspace': 'limits',
+  'PUT /api/billing/budgets/members/:userId': 'limits',
+  'DELETE /api/billing/budgets/members/:userId': 'limits',
+  // The secret that spends the wallet.
+  [`POST ${WORKSPACE}/api-keys`]: 'credential',
+  [`POST ${WORKSPACE}/api-keys/:id/rotate`]: 'credential',
+  [`POST ${WORKSPACE}/api-keys/:id/revoke`]: 'protective',
+  [`PATCH ${WORKSPACE}/api-keys/:id`]: 'limits',
+  [`POST ${WORKSPACE}/rate-limits`]: 'limits',
+  [`PATCH ${WORKSPACE}/rate-limits/:id`]: 'limits',
+  [`DELETE ${WORKSPACE}/rate-limits/:id`]: 'limits',
+  [`PATCH ${WORKSPACE}`]: 'other',
+  [`POST ${WORKSPACE}/deletion`]: 'other',
+  [`DELETE ${WORKSPACE}/deletion`]: 'other',
+  [`POST ${WORKSPACE}/invitations`]: 'other',
+  [`POST ${WORKSPACE}/invitations/:id/resend`]: 'other',
+  [`POST ${WORKSPACE}/invitations/:id/revoke`]: 'protective',
+  [`PATCH ${WORKSPACE}/members/:userId`]: 'other',
+  [`DELETE ${WORKSPACE}/members/:userId`]: 'protective',
+  [`POST ${WORKSPACE}/members/:userId/suspend`]: 'protective',
+  [`POST ${WORKSPACE}/members/:userId/reactivate`]: 'other',
+};
+
+export interface ClassifiedRoute extends Route {
+  class: RouteClass | null;
+  body: object;
+}
+
+/** Every route that changes something and belongs to an operator, an admin or a reseller. */
+export function privilegedRoutes(t: TestApp): ClassifiedRoute[] {
+  const surfaces = ['operator', 'admin', 'reseller'];
+  return listRoutes(t)
+    .filter((route) => route.method !== 'GET' && surfaces.includes(route.access))
+    .map((route) => {
+      const [name, body] = [CLASSES[route.name] ?? null].flat() as [RouteClass | null, object?];
+      return { ...route, class: name, body: body ?? {} };
+    });
+}
+
+export const classifiedNames = (): string[] => Object.keys(CLASSES);

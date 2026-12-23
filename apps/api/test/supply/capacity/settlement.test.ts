@@ -1,7 +1,10 @@
 // How an attempt ends: the settle table, crash recovery (C7, C8), late results, dry run.
 import { describe, expect, it } from 'vitest';
 import type { CapacitySettleInput, SupplyFailureClass } from '@muxai/contracts';
-import { CAPACITY_SWEEP_JOB } from '../../../src/domains/supply/jobs/capacity/capacity-jobs.ts';
+import {
+  CAPACITY_SWEEP_JOB,
+  QUOTA_SYNC_JOB,
+} from '../../../src/domains/supply/jobs/capacity/capacity-jobs.ts';
 import {
   define,
   HOUR,
@@ -143,7 +146,11 @@ describe('settle', () => {
     const id = held(await capacity.reserve(request(a.account)));
     await capacity.markDispatched(id);
     world.auditFails = true; // the hold is written last
-    const input = { ...success(id, null), definitiveError: true, failure: 'AUTHENTICATION' as const };
+    const input = {
+      ...success(id, null),
+      definitiveError: true,
+      failure: 'AUTHENTICATION' as const,
+    };
     await expect(capacity.settle(input)).rejects.toThrow('audit store is down');
     expect(await windowOf(capacity, a.account, a.tokens.id)).toMatchObject({
       consumed: 0n,
@@ -180,7 +187,9 @@ describe('release and dispatch', () => {
     const input = request(a.account);
     const id = held(await capacity.reserve(input));
     await capacity.release(id, 'x');
-    await expect(capacity.reserve(input)).rejects.toMatchObject({ code: 'CAPACITY_ATTEMPT_REUSED' });
+    await expect(capacity.reserve(input)).rejects.toMatchObject({
+      code: 'CAPACITY_ATTEMPT_REUSED',
+    });
     held(await capacity.reserve({ ...input, attempt: 1 }));
   });
 
@@ -337,7 +346,7 @@ describe('crash recovery', () => {
     expect(world.jobs.size).toBe(0);
     const worker = await startEngine(world, 'worker');
     await worker.app.close();
-    expect([...world.jobs.keys()]).toEqual([CAPACITY_SWEEP_JOB]);
+    expect([...world.jobs.keys()]).toEqual([CAPACITY_SWEEP_JOB, QUOTA_SYNC_JOB]);
   });
 });
 
@@ -386,7 +395,9 @@ describe('admission', () => {
     await define(db, { scopeId: account, modelIds: ['m1', 'm2'], allowance: 2n });
     await serve(capacity, account, usage(), { modelId: 'm1' });
     await serve(capacity, account, usage(), { modelId: 'm2' });
-    expect(await capacity.reserve(request(account, { modelId: 'm1' }))).toMatchObject({ ok: false });
+    expect(await capacity.reserve(request(account, { modelId: 'm1' }))).toMatchObject({
+      ok: false,
+    });
     await serve(capacity, account, usage(), { modelId: 'm3' });
   });
 

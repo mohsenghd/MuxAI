@@ -42,6 +42,9 @@ ALTER TABLE supply_capacity_reservations ADD CONSTRAINT supply_capacity_reservat
   AND (state = 'HELD') = (closed_at IS NULL)
   AND (state IN ('SETTLED', 'RECONCILE')) = (usage_source IS NOT NULL)
 );
+-- Counted by every reserve through a pool that has a concurrency limit.
+CREATE INDEX IF NOT EXISTS supply_capacity_reservations_pool_held
+  ON supply_capacity_reservations (pool_id) WHERE state = 'HELD';
 ALTER TABLE supply_capacity_reservation_holds DROP CONSTRAINT IF EXISTS supply_capacity_holds_non_negative;
 ALTER TABLE supply_capacity_reservation_holds ADD CONSTRAINT supply_capacity_holds_non_negative
   CHECK (amount >= 0 AND (consumed IS NULL OR consumed >= 0));

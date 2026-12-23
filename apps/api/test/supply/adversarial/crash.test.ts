@@ -1,0 +1,358 @@
+// Test 13: the API process is killed at every step between the customer's hold and the last write,
+// then a worker's recovery jobs run after the holds have expired. A gate in the database (a trigger
+// waiting for an advisory lock this test holds) stops the process at an exact statement, so the
+// steps do not depend on timing.
+import '../../gateway/harness.ts'; // Points DATABASE_URL at the private test database.
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import path from 'node:path';
+import { Client } from 'pg';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { SessionPrincipal } from '@muxai/contracts';
+import { ReservationsService } from '../../../src/domains/billing/charging/reservations.service.ts';
+import { GatewayJobsService } from '../../../src/domains/gateway/jobs/gateway-jobs.service.ts';
+import { InterruptedRequestsJob } from '../../../src/domains/gateway/jobs/interrupted-requests.job.ts';
+import { CapacityReservationsService } from '../../../src/domains/supply/capacity/capacity-reservations.service.ts';
+import { chatBody, World, type Customer } from './world.ts';
+
+const API_DIR = path.resolve(import.meta.dirname, '../../..');
+const DIST = 'dist-vega';
+const PORT = 4152;
+const API = `http://127.0.0.1:${PORT}`;
+/** Any number nothing else uses as an advisory lock. */
+const GATE = 415_200_013;
+
+let w: World;
+let customer: Customer;
+let accounts: string[];
+let gate: Client;
+let api: ChildProcess | null = null;
+
+const env = (): NodeJS.ProcessEnv => ({
+  ...process.env,
+  MUXAI_MODE: 'demo',
+  MUXAI_AGENT: 'vega',
+  API_HOST: '127.0.0.1',
+  API_PORT: String(PORT),
+  API_PUBLIC_URL: API,
+  DATABASE_URL: w.t.env.DATABASE_URL,
+  REDIS_KEY_PREFIX: w.t.env.REDIS_KEY_PREFIX,
+  SYNTHETIC_SUPPLIER_URL: w.supplier.url,
+  LOG_LEVEL: 'error',
+});
+
+async function until(what: string, check: () => Promise<unknown>, ms = 60_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (await check().catch(() => false)) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`not reached: ${what}`);
+}
+
+async function startApi(): Promise<void> {
+  const child = spawn(process.execPath, [path.join(DIST, 'main.js')], {
+    cwd: API_DIR,
+    env: env(),
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  api = child;
+  await until('API ready', async () => {
+    if (child.exitCode !== null) throw new Error(`the API exited with ${child.exitCode}`);
+    return (await fetch(`${API}/health/ready`)).status === 200;
+  });
+}
+
+/** Ends the process at once, with everything it had in memory, and what the database ran for it. */
+async function killApi(): Promise<void> {
+  const child = api;
+  api = null;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  child.kill('SIGKILL');
+  await exited;
+}
+
+const waiting = async (): Promise<number[]> => {
+  const { rows } = await gate.query<{ pid: number }>(
+    `SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+        AND objid = $1 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+    [GATE],
+  );
+  return rows.map((row) => row.pid);
+};
+
+/** Every statement that matches waits until the gate opens. */
+async function closeGate(table: string, event: string, when: string): Promise<void> {
+  await gate.query('SELECT pg_advisory_lock($1)', [GATE]);
+  await gate.query(
+    `CREATE TRIGGER vega_gate BEFORE ${event} ON ${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION vega_gate()`,
+  );
+  gated = table;
+}
+let gated: string | null = null;
+
+async function openGate(): Promise<void> {
+  if (gated === null) return;
+  await gate.query(`DROP TRIGGER vega_gate ON ${gated}`);
+  gated = null;
+  await gate.query('SELECT pg_advisory_unlock_all()');
+}
+
+beforeAll(async () => {
+  w = await World.start();
+  const swc = path.join(API_DIR, 'node_modules', '@swc', 'cli', 'bin', 'swc.js');
+  const build = spawnSync(
+    process.execPath,
+    [swc, 'src', '-d', DIST, '--strip-leading-paths', '--delete-dir-on-start'],
+    { cwd: API_DIR, encoding: 'utf8' },
+  );
+  expect(build.status, build.stderr).toBe(0);
+  gate = new Client({ connectionString: w.t.env.DATABASE_URL });
+  await gate.connect();
+  await gate.query(`CREATE OR REPLACE FUNCTION vega_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN PERFORM pg_advisory_xact_lock(${GATE}); RETURN NEW; END $$`);
+}, 180_000);
+
+afterEach(async () => {
+  await killApi();
+  await openGate();
+  await w.control.faults({});
+  w.t.clock.reset();
+});
+
+afterAll(async () => {
+  await gate.query('DROP FUNCTION IF EXISTS vega_gate() CASCADE');
+  await gate.end();
+  await w.stop();
+});
+
+const send = (extra: object = {}): Promise<Response> =>
+  fetch(`${API}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${customer.apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify(chatBody(extra)),
+  });
+
+type Order = 'capacity first' | 'billing first';
+
+/** What a worker does by itself once the holds have expired; twice, as schedules repeat. */
+async function recover(order: Order): Promise<void> {
+  const { app, clock } = w.t;
+  clock.advance(3 * 3_600_000);
+  const sweepers = [
+    () => app.get(CapacityReservationsService).sweepExpired(),
+    () => app.get(ReservationsService).sweepExpired(),
+  ];
+  if (order === 'billing first') sweepers.reverse();
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (const sweep of sweepers) await sweep();
+    await app.get(GatewayJobsService).confirmSettlements();
+    await app.get(InterruptedRequestsJob).run();
+  }
+}
+
+interface Step {
+  name: string;
+  /** Closes the gate for one table, or `null` when the supplier decides the moment. */
+  gate: [table: string, event: string, when: string] | null;
+  faults?: object;
+  request?: object;
+  /** Reached when there is no gate. */
+  moment?: () => Promise<unknown>;
+  supplierAccepts: 0 | 1;
+  capacity: ('RELEASED' | 'RECONCILE' | 'SETTLED')[];
+  customer: 'RECONCILE' | 'SETTLED' | 'RELEASED';
+  charges: 0 | 1;
+}
+
+const CAPACITY = 'supply_capacity_reservations';
+const STEPS: Step[] = [
+  {
+    name: 'before the customer hold is linked to the request',
+    gate: [
+      'gateway_requests',
+      'UPDATE',
+      'OLD.dispatched_at IS NULL AND NEW.dispatched_at IS NOT NULL',
+    ],
+    supplierAccepts: 0,
+    capacity: [],
+    customer: 'RELEASED',
+    charges: 0,
+  },
+  {
+    name: 'after the customer hold, before the capacity hold',
+    gate: [CAPACITY, 'INSERT', 'true'],
+    supplierAccepts: 0,
+    capacity: [],
+    customer: 'RECONCILE',
+    charges: 0,
+  },
+  {
+    name: 'after the capacity hold, before dispatch',
+    gate: [CAPACITY, 'UPDATE', 'OLD.dispatched_at IS NULL AND NEW.dispatched_at IS NOT NULL'],
+    supplierAccepts: 0,
+    capacity: ['RELEASED'],
+    customer: 'RECONCILE',
+    charges: 0,
+  },
+  {
+    name: 'after dispatch, before the first byte',
+    gate: null,
+    faults: { chunkDelayMs: 2_000 },
+    request: { stream: false },
+    moment: async () => (await w.accepted(accounts)) === 1,
+    supplierAccepts: 1,
+    capacity: ['RECONCILE'],
+    customer: 'RECONCILE',
+    charges: 0,
+  },
+  {
+    name: 'in the middle of the stream',
+    gate: null,
+    faults: { chunkDelayMs: 200 },
+    request: { stream: true },
+    supplierAccepts: 1,
+    capacity: ['RECONCILE'],
+    customer: 'RECONCILE',
+    charges: 0,
+  },
+  {
+    name: 'with the answer, before the capacity is settled',
+    gate: [CAPACITY, 'UPDATE', "NEW.state = 'SETTLED'"],
+    supplierAccepts: 1,
+    capacity: ['RECONCILE'],
+    customer: 'RECONCILE',
+    charges: 0,
+  },
+  {
+    name: 'after the capacity settlement, before the result is recorded',
+    gate: ['gateway_attempts', 'INSERT', 'true'],
+    supplierAccepts: 1,
+    capacity: ['SETTLED'],
+    customer: 'RECONCILE',
+    charges: 0,
+  },
+  {
+    name: 'after the result is recorded, before the customer is charged',
+    gate: ['reservations', 'UPDATE', "NEW.status = 'SETTLED'"],
+    supplierAccepts: 1,
+    capacity: ['SETTLED'],
+    customer: 'SETTLED',
+    charges: 1,
+  },
+  {
+    name: 'after the charge, before the request knows it',
+    gate: ['gateway_requests', 'UPDATE', "NEW.settlement = 'SETTLED'"],
+    supplierAccepts: 1,
+    capacity: ['SETTLED'],
+    customer: 'SETTLED',
+    charges: 1,
+  },
+];
+
+describe.each<Order>(['capacity first', 'billing first'])('recovery, %s', (order) => {
+  it.each(STEPS)(
+    'killed $name',
+    async (step) => {
+      const { db, app } = w.t;
+      customer = await w.customer();
+      const supply = await w.supply(customer, 1);
+      ({ accounts } = supply);
+      const [accountId = ''] = accounts;
+      await startApi();
+      if (step.faults) await w.control.faults(step.faults);
+      if (step.gate) await closeGate(...step.gate);
+
+      const answer = send(step.request).then(
+        (res) => res,
+        () => null,
+      );
+      if (step.gate) {
+        await until('the gate', async () => (await waiting()).length > 0);
+      } else if (step.moment) {
+        await until('the moment', step.moment);
+      } else {
+        const reader = (await answer)!.body!.getReader();
+        let text = '';
+        while (!/"content":"[^"]/.test(text)) {
+          const { done, value } = await reader.read();
+          expect(done, text).toBe(false);
+          text += new TextDecoder().decode(value);
+        }
+      }
+      const blocked = step.gate ? await waiting() : [];
+      await killApi();
+      // The server ends a session whose client is gone; here at the statement the gate stopped.
+      if (blocked.length > 0)
+        await gate.query('SELECT pg_terminate_backend(pid) FROM unnest($1::int[]) AS pid', [
+          blocked,
+        ]);
+      await until('no statement of the dead process', async () => (await waiting()).length === 0);
+      await openGate();
+      await answer;
+      await w.control.faults({});
+
+      await recover(order);
+
+      expect(await w.accepted(accounts)).toBe(step.supplierAccepts);
+      const reservations = await w.reservations(accounts);
+      expect(reservations.map((r) => r.state)).toEqual(step.capacity);
+      const [hold, ...others] = await db.reservation.findMany({
+        where: { workspaceId: customer.workspaceId },
+      });
+      expect(others).toEqual([]);
+      expect(hold?.status).toBe(step.customer);
+      await w.expectClosedBooks(customer, accounts);
+      const charges = () =>
+        db.usageRecord.count({
+          where: { workspaceId: customer.workspaceId, charged: { gt: 0n } },
+        });
+      expect(await charges()).toBe(step.charges);
+
+      // What the supplier counted, we counted: at least once, and with nothing left reserved.
+      const window = (await w.capacity.availability(accounts)).get(accountId)?.windows[0];
+      expect(window).toMatchObject({ consumed: BigInt(step.supplierAccepts), reserved: 0n });
+      const request = await db.gatewayRequest.findFirstOrThrow({
+        where: { workspaceId: customer.workspaceId },
+      });
+      expect(request.status).not.toBe('PENDING');
+
+      // An operator closes what a machine must not guess, and nothing is open any more.
+      for (const reservation of reservations.filter((r) => r.state === 'RECONCILE')) {
+        await w.ok('POST', `/capacity/reservations/${reservation.id}/resolve`, {
+          outcome: 'KEEP_ESTIMATE',
+          reason: 'the process was killed',
+        });
+      }
+      if (hold?.status === 'RECONCILE') {
+        const operator: SessionPrincipal = {
+          kind: 'session',
+          userId: w.operator.me.user.id,
+          sessionId: 'test',
+          workspaceId: customer.workspaceId,
+          role: 'ADMIN',
+          isPlatformOperator: true,
+          workspaceIsReseller: false,
+        };
+        await app.get(ReservationsService).resolveHold(operator, hold.id, {
+          action: 'release',
+          supplierCost: null,
+          reason: 'the process was killed',
+        });
+      }
+      expect((await w.reservations(accounts)).some((r) => r.state === 'RECONCILE')).toBe(false);
+      await w.expectClosedBooks(customer, accounts);
+
+      // The service comes back, and the capacity that is left serves the same customer.
+      w.t.clock.reset();
+      await startApi();
+      const again = await send();
+      expect(again.status, await again.text()).toBe(200);
+      expect(await charges()).toBe(step.charges + 1);
+      await w.expectClosedBooks(customer, accounts);
+      await w.retire(supply.poolId);
+    },
+    180_000,
+  );
+});

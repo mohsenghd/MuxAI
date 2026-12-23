@@ -66,7 +66,9 @@ describe('Test 6: parallel consumption', () => {
       const results = await inParallel(150, (i) => port(i).reserve(request(account)));
       const ids = admitted(results);
       expect(ids).toHaveLength(100);
-      expect(results.filter((r) => !r.ok).every((r) => !r.ok && r.reason === 'capacity')).toBe(true);
+      expect(results.filter((r) => !r.ok).every((r) => !r.ok && r.reason === 'capacity')).toBe(
+        true,
+      );
       expect(await windowOf(port(0), account, quota.id)).toMatchObject({
         reserved: 100n,
         available: 0n,
@@ -166,7 +168,9 @@ describe('Test 5: shared contractual quota', () => {
       );
       const ids = admitted(results);
       expect(ids).toHaveLength(10);
-      await inParallel(10, (i) => port(i).settle(success(ids[i] ?? '', usage({ inputTokens: 100 }))));
+      await inParallel(10, (i) =>
+        port(i).settle(success(ids[i] ?? '', usage({ inputTokens: 100 }))),
+      );
       for (const account of accounts) {
         expect(await windowOf(port(0), account, shared.id)).toMatchObject({
           consumed: 1_000n,
@@ -192,9 +196,7 @@ describe('Test 5: shared contractual quota', () => {
     await define(db, { scope: 'QUOTA_GROUP', scopeId: outer, allowance: 30n });
     const total = await define(db, { scope: 'AGREEMENT', scopeId: agreementId, allowance: 50n });
     const accounts = [a, b, c];
-    const results = await inParallel(200, (i) =>
-      port(i).reserve(request(accounts[i % 3] ?? '')),
-    );
+    const results = await inParallel(200, (i) => port(i).reserve(request(accounts[i % 3] ?? '')));
     expect(admitted(results)).toHaveLength(50);
     expect(await port(0).heldCount(a)).toBeLessThanOrEqual(20);
     expect((await port(0).heldCount(a)) + (await port(0).heldCount(b))).toBeLessThanOrEqual(30);

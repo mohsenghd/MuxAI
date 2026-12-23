@@ -12,8 +12,13 @@ import {
   viewOf,
   weakestConfidence,
   type QuotaState,
+  type QuotaWindowDetail,
 } from './quota-state.ts';
 import { readScopeStates } from './scope-state.ts';
+
+export interface AccountQuotaView extends AvailabilityView {
+  windows: QuotaWindowDetail[];
+}
 
 @Injectable()
 export class CapacityViewService {
@@ -27,7 +32,7 @@ export class CapacityViewService {
   async availability(
     accountIds: readonly string[],
     options: { modelId?: string; at?: Date } = {},
-  ): Promise<Map<string, AvailabilityView>> {
+  ): Promise<Map<string, AccountQuotaView>> {
     const views = await Promise.all(
       [...new Set(accountIds)].map((accountId) => this.viewAccount(accountId, options)),
     );
@@ -37,7 +42,7 @@ export class CapacityViewService {
   private async viewAccount(
     accountId: string,
     { modelId, at }: { modelId?: string; at?: Date },
-  ): Promise<AvailabilityView | null> {
+  ): Promise<AccountQuotaView | null> {
     const scopes = await this.scopes.of(accountId);
     if (!scopes) return null;
     const now = at ?? this.clock.now();
@@ -74,8 +79,7 @@ export class CapacityViewService {
         remaining: tightest.available,
         utilizationBps: Number(fullness(tightest)), // not money
       },
-      confidence:
-        states.length === 0 ? 'LOW' : weakestConfidence(states.map((s) => s.confidence)),
+      confidence: states.length === 0 ? 'LOW' : weakestConfidence(states.map((s) => s.confidence)),
       holds: holds.map(holdView),
     };
   }

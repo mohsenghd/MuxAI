@@ -4,13 +4,16 @@ import { Global, Module } from '@nestjs/common';
 import { SUPPLY_CAPACITY_PORT } from '@muxai/contracts';
 import { SupplyCapacityJobs } from '../jobs/capacity/capacity-jobs.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
+import { AccountStateService } from './account-state.service.ts';
 import { CapacityInvariantsService } from './capacity-invariants.service.ts';
 import { CapacityReservationsService } from './capacity-reservations.service.ts';
+import { CapacityUsageService } from './capacity-usage.service.ts';
 import { CapacityViewService } from './capacity-view.service.ts';
 import { SupplyCapacityController } from './capacity.controller.ts';
 import { CapacityService } from './capacity.service.ts';
 import { EnforcementHoldsService } from './enforcement-holds.service.ts';
 import { QuotaDefinitionsService } from './quota-definitions.service.ts';
+import { QuotaSyncService } from './quota-sync.service.ts';
 import { SupplierReportsService } from './supplier-reports.service.ts';
 
 @Global()
@@ -18,11 +21,14 @@ import { SupplierReportsService } from './supplier-reports.service.ts';
   controllers: [SupplyCapacityController],
   providers: [
     AccountScopesService,
+    AccountStateService,
     QuotaDefinitionsService,
     CapacityReservationsService,
     SupplierReportsService,
     EnforcementHoldsService,
     CapacityViewService,
+    CapacityUsageService,
+    QuotaSyncService,
     CapacityInvariantsService,
     SupplyCapacityJobs,
     CapacityService,

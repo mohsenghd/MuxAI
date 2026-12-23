@@ -15,6 +15,7 @@ import type {
 import type { SupplyQuotaSnapshotOutcome } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
+import { AccountStateService } from './account-state.service.ts';
 import { inTransaction, type Tx } from './database.ts';
 import {
   loadStates,
@@ -42,28 +43,32 @@ export class SupplierReportsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly scopes: AccountScopesService,
+    private readonly accountStates: AccountStateService,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
-  record(
+  async record(
     accountId: string,
     report: SupplierQuotaReport | ManualQuotaReport,
     principal: Principal | null = null,
   ): Promise<void> {
-    return report.source === 'manual'
+    const roomAgain = await (report.source === 'manual'
       ? this.recordManual(accountId, report, principal)
-      : this.recordSupplier(accountId, report);
+      : this.recordSupplier(accountId, report));
+    if (roomAgain) await this.accountStates.refresh();
   }
 
-  private async recordSupplier(accountId: string, report: SupplierQuotaReport): Promise<void> {
+  /** Whether a limit the supplier had called used up has room again. */
+  private async recordSupplier(accountId: string, report: SupplierQuotaReport): Promise<boolean> {
     const reportedAt = timeOf(report.reportedAt);
     const windows = report.windows.map((window) => {
       if (window.consumed < 0n || (window.allowance ?? 0n) < 0n) throw invalidReport();
       return { ...window, resetsAt: window.resetsAt === null ? null : timeOf(window.resetsAt) };
     });
     const scopes = await this.scopes.required(accountId);
-    await inTransaction(this.prisma.client, async (tx) => {
+    return inTransaction(this.prisma.client, async (tx) => {
+      let roomAgain = false;
       const definitions = await lockDefinitions(tx, scopes, null);
       const now = this.clock.now();
       const states = new Set(await loadStates(tx, definitions, now));
@@ -82,7 +87,7 @@ export class SupplierReportsService {
         let outcome: SupplyQuotaSnapshotOutcome = 'UNMATCHED';
         if (state) {
           states.delete(state);
-          outcome = await this.adopt(
+          const adoption = await this.adopt(
             tx,
             state,
             {
@@ -97,6 +102,8 @@ export class SupplierReportsService {
             },
             now,
           );
+          outcome = adoption.outcome;
+          roomAgain ||= adoption.roomAgain;
         }
         await tx.supplyQuotaSnapshot.create({
           data: {
@@ -117,6 +124,7 @@ export class SupplierReportsService {
           },
         });
       }
+      return roomAgain;
     });
   }
 
@@ -124,14 +132,17 @@ export class SupplierReportsService {
     accountId: string,
     report: ManualQuotaReport,
     principal: Principal | null,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const asOf = timeOf(report.asOf);
     if (report.consumed < 0n) throw invalidReport();
     if (report.operatorUserId === '' || report.reason.trim() === '') {
-      throw AppError.badRequest('VALIDATION_ERROR', 'A confirmation needs an operator and a reason');
+      throw AppError.badRequest(
+        'VALIDATION_ERROR',
+        'A confirmation needs an operator and a reason',
+      );
     }
     const scopes = await this.scopes.required(accountId);
-    await inTransaction(this.prisma.client, async (tx) => {
+    return inTransaction(this.prisma.client, async (tx) => {
       const definitions = await lockDefinitions(tx, scopes, null);
       const now = this.clock.now();
       if (asOf > now) throw AppError.badRequest('VALIDATION_ERROR', 'asOf is in the future');
@@ -151,7 +162,7 @@ export class SupplierReportsService {
         operatorUserId: report.operatorUserId,
         reason: report.reason,
       };
-      const outcome = await this.adopt(tx, state, figure, now);
+      const { outcome, roomAgain } = await this.adopt(tx, state, figure, now);
       const { definition } = state;
       const snapshot = await tx.supplyQuotaSnapshot.create({
         data: {
@@ -189,6 +200,7 @@ export class SupplierReportsService {
         },
         { transaction: tx },
       );
+      return roomAgain;
     });
   }
 
@@ -197,10 +209,11 @@ export class SupplierReportsService {
     state: QuotaState,
     figure: Figure,
     now: Date,
-  ): Promise<SupplyQuotaSnapshotOutcome> {
+  ): Promise<{ outcome: SupplyQuotaSnapshotOutcome; roomAgain: boolean }> {
     const { asOf } = figure;
-    if (state.lastSyncAt && asOf <= state.lastSyncAt) return 'OUTDATED';
-    if (asOf < state.startsAt && (await startsAtReset(tx, state))) return 'OUTDATED';
+    const outdated = { outcome: 'OUTDATED' as const, roomAgain: false };
+    if (state.lastSyncAt && asOf <= state.lastSyncAt) return outdated;
+    if (asOf < state.startsAt && (await startsAtReset(tx, state))) return outdated;
 
     const { definition } = state;
     const window = await openWindow(tx, state, now);
@@ -259,12 +272,15 @@ export class SupplierReportsService {
         data: { nextResetAt: endsAt, updatedAt: now },
       });
     }
-    return adopted ? 'ADOPTED' : 'KEPT_HIGHER';
+    return { outcome: adopted ? 'ADOPTED' : 'KEPT_HIGHER', roomAgain: hasRoom };
   }
 }
 
 /** A window that merely began with the first request has no usage of an earlier one to confuse. */
-async function startsAtReset(tx: Tx, { definition, ended, row, startsAt }: QuotaState): Promise<boolean> {
+async function startsAtReset(
+  tx: Tx,
+  { definition, ended, row, startsAt }: QuotaState,
+): Promise<boolean> {
   if (definition.windowKind === 'ROLLING') return false;
   if (definition.windowKind !== 'SUPPLIER_SCHEDULE' || ended) return true;
   if (!row) return false;

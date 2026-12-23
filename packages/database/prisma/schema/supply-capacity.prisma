@@ -289,6 +289,8 @@ model SupplyUsageEvent {
   audioMs           BigInt               @map("audio_ms")
   videoMs           BigInt               @map("video_ms")
   usageSource       SupplyUsageSource    @map("usage_source")
+  /// Nobody counted this attempt: the quantities are the most it may have used.
+  upperBound        Boolean              @default(false) @map("upper_bound")
   occurredAt        DateTime             @map("occurred_at") @db.Timestamptz(3)
 
   reservation SupplyCapacityReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
@@ -326,14 +328,14 @@ model SupplyQuotaSnapshot {
 }
 
 /// Append-only: every difference between what MuxAI had counted and a stronger figure. Reports are
-/// about the whole window; a LATE_SETTLEMENT is about the amounts of its one reservation.
+/// about the whole window; a row with a reservation is about the amounts of that one.
 model SupplyReconciliation {
   id                  String                   @id @default(cuid())
   kind                SupplyReconciliationKind
   definitionId        String                   @map("definition_id")
   windowId            String                   @map("window_id")
   accountId           String                   @map("account_id")
-  /// LATE_SETTLEMENT only.
+  /// LATE_SETTLEMENT, and MANUAL when an operator resolved one reservation.
   reservationId       String?                  @map("reservation_id")
   previousConsumed    BigInt                   @map("previous_consumed")
   previousUsageSource SupplyUsageSource        @map("previous_usage_source")

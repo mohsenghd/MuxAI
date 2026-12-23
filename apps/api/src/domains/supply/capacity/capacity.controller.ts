@@ -1,11 +1,16 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
 import {
   accountQuotaQuerySchema,
   AppError,
+  capacityReservationQuerySchema,
+  CLOCK,
   confirmQuotaSchema,
   createQuotaDefinitionSchema,
   createSupplyHoldSchema,
   liftSupplyHoldSchema,
+  quotaSummariesQuerySchema,
+  resolveCapacityReservationSchema,
+  supplyUsageQuerySchema,
   pageQuerySchema,
   quotaDefinitionQuerySchema,
   quotaReconciliationQuerySchema,
@@ -14,9 +19,13 @@ import {
 } from '@muxai/contracts';
 import type {
   AccountQuotaDto,
+  AccountQuotaSummaryDto,
   ApiData,
   ApiPage,
   CapacityInvariantDto,
+  CapacityReservationDto,
+  CapacityReservationQuery,
+  Clock,
   ConfirmQuota,
   CreateQuotaDefinition,
   CreateSupplyHold,
@@ -28,17 +37,32 @@ import type {
   QuotaReconciliationDto,
   QuotaReconciliationQuery,
   QuotaSnapshotDto,
+  QuotaSummariesQuery,
+  ResolveCapacityReservation,
   SupplyHoldDto,
   SupplyHoldQuery,
+  SupplyUsageDto,
+  SupplyUsageQuery,
   UpdateQuotaDefinition,
 } from '@muxai/contracts';
 import { asSession, CurrentPrincipal, RequireOperator } from '../../../common/auth/decorators.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { CapacityInvariantsService } from './capacity-invariants.service.ts';
+import { CapacityReservationsService } from './capacity-reservations.service.ts';
+import { CapacityUsageService } from './capacity-usage.service.ts';
 import { CapacityViewService } from './capacity-view.service.ts';
-import { definitionDto, holdDto, quotaDto, reconciliationDto, snapshotDto } from './capacity.dto.ts';
+import {
+  definitionDto,
+  holdDto,
+  quotaDto,
+  quotaSummaryDto,
+  reconciliationDto,
+  reservationDto,
+  snapshotDto,
+} from './capacity.dto.ts';
 import { EnforcementHoldsService } from './enforcement-holds.service.ts';
+import { OperatorTextPipe } from './operator-text.pipe.ts';
 import { QuotaDefinitionsService } from './quota-definitions.service.ts';
 import { SupplierReportsService } from './supplier-reports.service.ts';
 
@@ -54,7 +78,10 @@ function toPage<R extends { id: string }, D>(
   map: (row: R) => D,
 ): ApiPage<D> {
   const page = rows.slice(0, limit);
-  return { data: page.map(map), nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null };
+  return {
+    data: page.map(map),
+    nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
+  };
 }
 
 @RequireOperator()
@@ -67,6 +94,9 @@ export class SupplyCapacityController {
     private readonly reports: SupplierReportsService,
     private readonly holds: EnforcementHoldsService,
     private readonly invariants: CapacityInvariantsService,
+    private readonly reservations: CapacityReservationsService,
+    private readonly usage: CapacityUsageService,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
   @Get('quota-definitions')
@@ -88,7 +118,7 @@ export class SupplyCapacityController {
   @Post('quota-definitions')
   async createDefinition(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createQuotaDefinitionSchema)) input: CreateQuotaDefinition,
+    @Body(new OperatorTextPipe(createQuotaDefinitionSchema)) input: CreateQuotaDefinition,
   ): Promise<ApiData<QuotaDefinitionDto>> {
     return { data: definitionDto(await this.definitions.create(principal, input)) };
   }
@@ -102,7 +132,7 @@ export class SupplyCapacityController {
   async updateDefinition(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(updateQuotaDefinitionSchema)) input: UpdateQuotaDefinition,
+    @Body(new OperatorTextPipe(updateQuotaDefinitionSchema)) input: UpdateQuotaDefinition,
   ): Promise<ApiData<QuotaDefinitionDto>> {
     return { data: definitionDto(await this.definitions.update(principal, id, input)) };
   }
@@ -145,7 +175,7 @@ export class SupplyCapacityController {
   async confirmQuota(
     @CurrentPrincipal() principal: Principal,
     @Param('id') accountId: string,
-    @Body(new ZodPipe(confirmQuotaSchema)) input: ConfirmQuota,
+    @Body(new OperatorTextPipe(confirmQuotaSchema)) input: ConfirmQuota,
   ): Promise<ApiData<{ ok: true }>> {
     const operatorUserId = asSession(principal).userId;
     await this.reports.record(
@@ -186,14 +216,16 @@ export class SupplyCapacityController {
   @Post('holds')
   async createHold(
     @CurrentPrincipal() principal: Principal,
-    @Body(new ZodPipe(createSupplyHoldSchema)) input: CreateSupplyHold,
+    @Body(new OperatorTextPipe(createSupplyHoldSchema)) input: CreateSupplyHold,
   ): Promise<ApiData<SupplyHoldDto>> {
     await this.definitions.assertScope(input.scope, input.scopeId);
     const id = await this.holds.place(
       { ...input, cause: 'OPERATOR', originAccountId: null },
       principal,
     );
-    const hold = await this.prisma.client.supplyEnforcementHold.findUniqueOrThrow({ where: { id } });
+    const hold = await this.prisma.client.supplyEnforcementHold.findUniqueOrThrow({
+      where: { id },
+    });
     return { data: holdDto(hold) };
   }
 
@@ -202,7 +234,7 @@ export class SupplyCapacityController {
   async liftHold(
     @CurrentPrincipal() principal: Principal,
     @Param('id') id: string,
-    @Body(new ZodPipe(liftSupplyHoldSchema)) { reason }: LiftSupplyHold,
+    @Body(new OperatorTextPipe(liftSupplyHoldSchema)) { reason }: LiftSupplyHold,
   ): Promise<ApiData<SupplyHoldDto>> {
     const operatorUserId = asSession(principal).userId;
     return { data: holdDto(await this.holds.lift(id, { operatorUserId, reason }, principal)) };
@@ -211,5 +243,46 @@ export class SupplyCapacityController {
   @Get('capacity/invariants')
   async checkInvariants(): Promise<ApiData<CapacityInvariantDto[]>> {
     return { data: await this.invariants.check() };
+  }
+
+  @Get('quota-summaries')
+  async quotaSummaries(
+    @Query(new ZodPipe(quotaSummariesQuerySchema)) { accountIds }: QuotaSummariesQuery,
+  ): Promise<ApiData<AccountQuotaSummaryDto[]>> {
+    const views = await this.views.availability(accountIds);
+    return { data: [...views.values()].map(quotaSummaryDto) };
+  }
+
+  @Get('usage')
+  async usageReport(
+    @Query(new ZodPipe(supplyUsageQuerySchema)) query: SupplyUsageQuery,
+  ): Promise<ApiData<SupplyUsageDto>> {
+    return { data: await this.usage.report(query, this.clock.now()) };
+  }
+
+  @Get('capacity/reservations')
+  async listReservations(
+    @Query(new ZodPipe(capacityReservationQuerySchema)) query: CapacityReservationQuery,
+  ): Promise<ApiPage<CapacityReservationDto>> {
+    const rows = await this.prisma.client.supplyCapacityReservation.findMany({
+      where: {
+        ...(query.state ? { state: query.state } : {}),
+        ...(query.accountId ? { accountId: query.accountId } : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...paging(query),
+    });
+    return toPage(rows, query.limit, reservationDto);
+  }
+
+  @Post('capacity/reservations/:id/resolve')
+  @HttpCode(200)
+  async resolveReservation(
+    @CurrentPrincipal() principal: Principal,
+    @Param('id') id: string,
+    @Body(new OperatorTextPipe(resolveCapacityReservationSchema)) input: ResolveCapacityReservation,
+  ): Promise<ApiData<CapacityReservationDto>> {
+    const review = { operatorUserId: asSession(principal).userId, reason: input.reason };
+    return { data: reservationDto(await this.reservations.resolve(id, input, review, principal)) };
   }
 }

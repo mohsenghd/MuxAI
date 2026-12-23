@@ -17,7 +17,15 @@ export interface AdmissionFacts {
   holds: SupplyEnforcementHold[];
   scopeStates: SupplyCapacityScopeState[];
   demands: { state: QuotaState; amount: bigint }[];
+  /** The pool the request comes through, when that pool has a concurrency limit. */
+  pool?: PoolLoad | null;
   now: Date;
+}
+
+export interface PoolLoad {
+  poolId: string;
+  limit: number;
+  inFlight: number;
 }
 
 const NONE: QuotaRef = { kind: 'none' };
@@ -50,12 +58,13 @@ export function refusal(facts: AdmissionFacts): Refusal | null {
     ),
     ...demands.flatMap(({ state, amount }) => refusalOf(state, amount) ?? []),
   ];
-  return longest(refused) ?? concurrencyRefusal(scopes, scopeStates);
+  return longest(refused) ?? concurrencyRefusal(scopes, scopeStates, facts.pool ?? null);
 }
 
 function concurrencyRefusal(
   scopes: CapacityScopes,
   states: SupplyCapacityScopeState[],
+  pool: PoolLoad | null,
 ): Refusal | null {
   const limits = [
     { scope: 'ACCOUNT' as const, scopeId: scopes.accountId, limit: scopes.accountMaxConcurrency },
@@ -75,6 +84,14 @@ function concurrencyRefusal(
         resetsAt: null,
       };
     }
+  }
+  if (pool && pool.inFlight >= pool.limit) {
+    const { poolId: scopeId, limit } = pool;
+    return {
+      reason: 'concurrency',
+      limitedBy: { kind: 'concurrency', scope: 'POOL', scopeId, limit },
+      resetsAt: null,
+    };
   }
   return null;
 }

@@ -130,8 +130,12 @@ export type RowResult = z.infer<typeof rowResultSchema>;
 //   account    ACCOUNT_ARCHIVED, CREDENTIAL_MISSING, NO_CURRENT_TERM, AGREEMENT_NOT_APPROVED {status},
 //              DEDICATED_WORKSPACE_REQUIRED, ALREADY_ENABLED, ALREADY_DISABLED,
 //              TRANSITION_NOT_ALLOWED {from,to}, OPERATOR_REVIEW_REQUIRED {from,to}
+//   limits     ENFORCEMENT_HOLD, LIMIT_EXHAUSTED {until}, LIMIT_IN_USE {until?}, REQUESTS_IN_FLIGHT:
+//              the edit would take an account out from under a limit that applies now. Leaving a quota
+//              group (account `quotaGroupId`, group `parentGroupId`), or giving an account the key
+//              of another one whose limits it does not share.
 // Other codes: 400 UNKNOWN_REFERENCE {field}, INVALID_PERIOD, CREDENTIAL_NOT_PROGRAMMATIC,
-//   SECRET_NOT_ALLOWED {field}, CSV_* (see the import),
+//   SECRET_NOT_ALLOWED {field} for any text of a body, names included, CSV_* (see the import),
 //   QUOTA_GROUP_CYCLE; 409 NAME_TAKEN, AGREEMENT_CHANGED {version}, AGREEMENT_IN_USE, TERM_OVERLAP,
 //   CAPACITY_HELD {held}, CREDENTIAL_SHARED {accounts}, CREDENTIAL_NOT_SHAREABLE, PROVIDER_ORIGIN_CHANGED {origin},
 //   REFERENCE_TAKEN, NO_PREVIOUS_TERM, CONNECTION_IN_USE, POOL_CLOSED, POOL_SUPPLIER, POOL_WORKSPACE; 503 supply_port_unavailable {port}
@@ -903,7 +907,9 @@ export type SupplyWorkspaceProfileDto = z.infer<typeof supplyWorkspaceProfileSch
 //   POST   capacity/reservations/:id/resolve   resolveCapacityReservationSchema -> CapacityReservationDto
 //
 // Codes: 400 UNKNOWN_REFERENCE {field}, 409 QUOTA_ARCHIVED, HOLD_ALREADY_LIFTED,
-//   CAPACITY_NOT_IN_RECONCILE.
+//   CAPACITY_NOT_IN_RECONCILE, LIMIT_EXHAUSTED {until} (a limit is not archived while the supplier
+//   says that it is used up).
+// A new definition starts with what its scope already used in its first window.
 import { ENFORCEMENT_HOLD_CAUSES, QUOTA_SCOPES, QUOTA_UNITS as quotaUnits } from '../supply.ts';
 import { CAPACITY_RESERVATION_STATES, QUOTA_WINDOW_KINDS, STALE_POLICIES } from '../supply.ts';
 import { wholeAmountStringSchema as quotaFigureSchema } from '../money.ts';
@@ -1330,7 +1336,9 @@ export const supplyUsageSchema = z.object({
       ...supplyUsageFigures,
     }),
   ),
-  series: z.array(z.object({ at: isoDateTime, requests: quotaFigureSchema, tokens: quotaFigureSchema })),
+  series: z.array(
+    z.object({ at: isoDateTime, requests: quotaFigureSchema, tokens: quotaFigureSchema }),
+  ),
 });
 export type SupplyUsageDto = z.infer<typeof supplyUsageSchema>;
 
@@ -2054,10 +2062,10 @@ export const supplyAccountEconomicsSchema = z.object({
   asOf: z.string(),
   /** Recorded results up to `asOf`. */
   actual: z.object({
-    /** Purchases and renewals. */
-    purchaseCost: moneyStringSchema,
-    /** Purchases, taxes, verification and fees, less refunds and supplier credits. */
-    landedCost: moneyStringSchema,
+    /** Purchases and renewals. `null` = no term is recorded for the account: the cost is unknown. */
+    purchaseCost: moneyStringSchema.nullable(),
+    /** Purchases, taxes, verification and fees, less refunds and supplier credits. `null` as above. */
+    landedCost: moneyStringSchema.nullable(),
     /** Part of `landedCost` recognized as an expense by `asOf`. */
     recognizedExpense: moneyStringSchema,
     /** Per-use fees: invoiced ones and those metered on each request. */
@@ -2080,17 +2088,17 @@ export const supplyAccountEconomicsSchema = z.object({
     /** Input, cache and output tokens the account processed, failed attempts included. */
     consumedTokens: wholeAmountStringSchema,
     ...usageCertainty,
-    /** Recognized expense per 1M consumed tokens; `null` without tokens. */
+    /** Recognized expense per 1M consumed tokens; `null` without tokens or without a term. */
     costPerMillionTokens: moneyStringSchema.nullable(),
     /** Attributed net revenue per 1M consumed tokens; `null` without tokens. */
     revenuePerMillionTokens: moneyStringSchema.nullable(),
   }),
   /** Net revenue the recorded cost asks for. Not a forecast of what will come in. */
   targets: z.object({
-    /** Total landed cost. */
-    breakEvenRevenue: moneyStringSchema,
+    /** Total landed cost; `null` when it is unknown. */
+    breakEvenRevenue: moneyStringSchema.nullable(),
     targetMarginBps: z.number().int(),
-    /** `null` when refunds exceed the cost. */
+    /** `null` when refunds exceed the cost, or when it is unknown. */
     targetRevenue: moneyStringSchema.nullable(),
   }),
   /** Use of the term's allowance, from MuxAI's own metering. `null` without a term or rate card. */
@@ -2466,7 +2474,29 @@ export const supplyProcurementGroupSchema = z.object({
         /** Same days a year ago against the days before them; 10000 = no season. */
         factorBps: z.number().int().nullable(),
       }),
-      reliability: z.object({ status: planFactorStatus }),
+      /**
+       * What was measured on these accounts over the days of `comparison`. INFORMATION: shown for the
+       * operator's decision and part of no figure above. NOT_ENOUGH_DATA: none was ever attempted.
+       */
+      reliability: z.object({
+        status: z.enum(['INFORMATION', 'NOT_ENOUGH_DATA', 'NOT_AVAILABLE']),
+        /** An account that was never attempted and has no open incident is absent. */
+        accounts: z.array(
+          z.object({
+            accountId: z.string(),
+            attempts: z.number().int(),
+            failures: z.number().int(),
+            /** `null` = no traffic in these days. */
+            errorRateBps: z.number().int().nullable(),
+            /** Of successful attempts. */
+            averageLatencyMs: z.number().int().nullable(),
+            lastSuccessAt: isoDateTime.nullable(),
+            lastFailureClass: z.enum(SUPPLY_FAILURE_CLASSES).nullable(),
+            /** Now. */
+            openIncidents: z.number().int(),
+          }),
+        ),
+      }),
     }),
   }),
   /** The usage of the observed days at both prices. */

@@ -7,7 +7,15 @@ import { Test } from '@nestjs/testing';
 import type { FastifyRequest } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, expect } from 'vitest';
 import { loadEnv } from '@muxai/config';
-import { AUDIT_PORT, CLOCK, emptyUsage, JOB_REGISTRY, SUPPLY_DIRECTORY_PORT } from '@muxai/contracts';
+import {
+  AUDIT_PORT,
+  CLOCK,
+  emptyUsage,
+  EVENT_BUS,
+  JOB_REGISTRY,
+  SUPPLY_CONNECTION_PORT,
+  SUPPLY_DIRECTORY_PORT,
+} from '@muxai/contracts';
 import type {
   ApiKeyPrincipal,
   AuditEntry,
@@ -16,10 +24,14 @@ import type {
   CapacityReserveResult,
   CapacityScopes,
   CapacitySettleInput,
+  DomainEvent,
   JobEnvelope,
   NormalizedUsage,
   QuotaWindowView,
   SessionPrincipal,
+  SupplierQuotaReport,
+  Supported,
+  SupplyAccountState,
   SupplyCapacityPort,
   SupplyDirectoryPort,
 } from '@muxai/contracts';
@@ -55,6 +67,13 @@ export class World {
   readonly accounts = new Map<string, CapacityScopes>();
   readonly audits: AuditEntry[] = [];
   auditFails = false;
+  readonly events: DomainEvent[] = [];
+  readonly states = new Map<string, SupplyAccountState>();
+  readonly moves: string[] = [];
+  transitionFails = false;
+  /** What the supplier answers per account; missing = it does not answer. */
+  readonly supplierReports = new Map<string, Supported<SupplierQuotaReport>>();
+  readonly asked: string[] = [];
   readonly jobs = new Map<string, (job: JobEnvelope<unknown>) => Promise<void>>();
   readonly schedules = new Map<string, number>();
 
@@ -79,7 +98,42 @@ export class World {
     capacityScopes: async (id) => this.accounts.get(id) ?? null,
     agreement: async (id) =>
       [...this.accounts.values()].some((a) => a.agreementId === id) ? ({ id } as never) : null,
-    accountSummaries: async () => [...this.accounts.values()] as never,
+    quotaGroupExists: async (id) =>
+      id.startsWith('grp') || [...this.accounts.values()].some((a) => a.quotaGroupIds.includes(id)),
+    accountSummaries: async (ids) =>
+      [...this.accounts.values()]
+        .filter(({ accountId }) => !ids || ids.includes(accountId))
+        .map((scopes) => ({
+          ...scopes,
+          id: scopes.accountId,
+          displayName: `name of ${scopes.accountId}`,
+          supplierId: `sup_${scopes.agreementId}`,
+          supplierName: `supplier of ${scopes.agreementId}`,
+          state: this.stateOf(scopes.accountId),
+          currentTermId: scopes.termEndsAt === null ? null : 'term',
+          archivedAt: null,
+        })) as never,
+    transition: async (accountId, to, cause, options) => {
+      if (this.transitionFails) throw new Error('inventory is down');
+      const from = this.stateOf(accountId);
+      if (from === to || (options?.expectedFrom && !options.expectedFrom.includes(from))) {
+        return { changed: false, from };
+      }
+      this.states.set(accountId, to);
+      this.moves.push(`${from}>${to} ${cause.kind}`);
+      return { changed: true, from };
+    },
+  };
+  stateOf(accountId: string): SupplyAccountState {
+    return this.states.get(accountId) ?? 'ACTIVE';
+  }
+  readonly connection = {
+    fetchQuota: async (accountId: string) => {
+      this.asked.push(accountId);
+      const report = this.supplierReports.get(accountId);
+      if (!report) throw new Error('the usage endpoint is down');
+      return report;
+    },
   };
 
   /** Returns the account ID. */
@@ -91,6 +145,7 @@ export class World {
       quotaGroupIds: [],
       accountMaxConcurrency: null,
       groupMaxConcurrency: {},
+      poolMaxConcurrency: {},
       termEndsAt: '2030-01-01T00:00:00.000Z',
       ...over,
     });
@@ -122,6 +177,7 @@ export async function startEngine(world: World, role: ProcessRole = 'worker'): P
     { provide: PrincipalResolver, useClass: HeaderResolver },
     { provide: AUDIT_PORT, useValue: world.audit },
     { provide: SUPPLY_DIRECTORY_PORT, useValue: world.directory },
+    { provide: SUPPLY_CONNECTION_PORT, useValue: world.connection },
   ];
   @Global()
   @Module({ providers: ports, exports: ports.map((p) => p.provide) })
@@ -131,6 +187,11 @@ export async function startEngine(world: World, role: ProcessRole = 'worker'): P
   })
     .overrideProvider(CLOCK)
     .useValue(world.clock)
+    .overrideProvider(EVENT_BUS)
+    .useValue({
+      publish: (e: DomainEvent) => void world.events.push(e),
+      subscribe: () => undefined,
+    })
     .overrideProvider(JOB_REGISTRY)
     .useValue(world.jobRegistry)
     .overrideProvider(PROCESS_ROLE)
@@ -152,6 +213,9 @@ export async function startEngine(world: World, role: ProcessRole = 'worker'): P
 }
 
 export async function clear(db: PrismaClient): Promise<void> {
+  // Attempts of end-to-end suites in the same database belong to the reservations removed below;
+  // alone they would be differences, here and in every suite that runs afterwards.
+  await db.gatewayAttempt.deleteMany({ where: { costBasis: 'FIXED_CAPACITY' } });
   await db.$executeRawUnsafe(`TRUNCATE supply_quota_buckets, supply_quota_windows,
     supply_quota_definitions, supply_capacity_scope_states, supply_capacity_reservation_holds,
     supply_usage_events, supply_capacity_reservations, supply_quota_snapshots,
@@ -175,8 +239,9 @@ export function useEngine(): { world: World; engine: () => Engine } {
   beforeEach(async () => {
     world.now = START;
     world.auditFails = false;
-    world.audits.length = 0;
-    world.accounts.clear();
+    world.transitionFails = false;
+    for (const list of [world.audits, world.events, world.moves, world.asked]) list.length = 0;
+    for (const map of [world.accounts, world.states, world.supplierReports]) map.clear();
     await clear(get().db);
   });
   afterEach(async () => {

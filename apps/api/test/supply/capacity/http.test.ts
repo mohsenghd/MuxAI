@@ -69,6 +69,10 @@ const ROUTES: [Method, string][] = [
   ['POST', 'holds'],
   ['POST', 'holds/x/lift'],
   ['GET', 'capacity/invariants'],
+  ['GET', 'quota-summaries'],
+  ['GET', 'usage'],
+  ['GET', 'capacity/reservations'],
+  ['POST', 'capacity/reservations/x/resolve'],
 ];
 
 describe('access', () => {
@@ -103,10 +107,18 @@ describe('quota definitions', () => {
     expect((await call('PATCH', path, { unit: 'IMAGES' })).status).toBe(400);
     const quota = await call<AccountQuotaDto>('GET', `accounts/${account}/quota`);
     expect(accountQuotaSchema.parse(quota.data).windows).toMatchObject([
-      { allowance: '5', consumed: '1', available: '4', usageSource: 'MEASURED', confidence: 'HIGH' },
+      {
+        allowance: '5',
+        consumed: '1',
+        available: '4',
+        usageSource: 'MEASURED',
+        confidence: 'HIGH',
+      },
     ]);
 
-    expect((await call<QuotaDefinitionDto>('POST', `${path}/archive`)).data.archivedAt).not.toBeNull();
+    expect(
+      (await call<QuotaDefinitionDto>('POST', `${path}/archive`)).data.archivedAt,
+    ).not.toBeNull();
     expect(await call('PATCH', path, { allowance: '6' })).toMatchObject({
       status: 409,
       code: 'QUOTA_ARCHIVED',
@@ -142,14 +154,20 @@ describe('quota definitions', () => {
     ['an unknown group', { scope: 'QUOTA_GROUP', scopeId: 'nothing' }],
     ['an unknown time zone', { window: { kind: 'CALENDAR', unit: 'DAY', timeZone: 'Mars/Base' } }],
     ['weekday 8', { window: { kind: 'CALENDAR', unit: 'WEEK', timeZone: 'UTC', anchorDay: 8 } }],
-    ['a bucket longer than the window', { window: { kind: 'ROLLING', seconds: 5, bucketSeconds: 6 } }],
+    [
+      'a bucket longer than the window',
+      { window: { kind: 'ROLLING', seconds: 5, bucketSeconds: 6 } },
+    ],
     ['a negative allowance', { allowance: '-1' }],
     ['a fractional allowance', { allowance: '1.5' }],
     ['credits without coefficients', { unit: 'CREDITS' }],
     ['credits that cost nothing', { unit: 'CREDITS', coefficients: { requests: '0' } }],
     ['coefficients on requests', { coefficients: { requests: '1' } }],
     ['expected reports without an age limit', { syncExpected: true }],
-    ['a reset in the past', { window: { kind: 'SUPPLIER_SCHEDULE', nextResetAt: START.toISOString() } }],
+    [
+      'a reset in the past',
+      { window: { kind: 'SUPPLIER_SCHEDULE', nextResetAt: START.toISOString() } },
+    ],
     ['an unknown field', { colour: 'red' }],
   ])('refuses %s', async (_name, over) => {
     const account = world.account();
@@ -270,4 +288,3 @@ describe('invariants', () => {
     await db.supplyQuotaWindow.updateMany({ data: { reserved: 0n } });
   });
 });
-

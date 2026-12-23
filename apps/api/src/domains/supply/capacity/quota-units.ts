@@ -89,10 +89,18 @@ export function mapQuantities(q: Quantities, change: (n: bigint) => bigint): Qua
 export type UnitRule = Pick<SupplyQuotaDefinition, 'unit' | 'coefficients' | 'modelMultipliers'>;
 
 /** `estimated`: which part of the input is cached is unknown, so the dearest category counts. */
-export function amountIn(rule: UnitRule, q: Quantities, modelId: string, estimated: boolean): bigint {
+export function amountIn(
+  rule: UnitRule,
+  q: Quantities,
+  modelId: string,
+  estimated: boolean,
+): bigint {
   const base = baseAmount(rule, q, estimated);
   const multiplier = (rule.modelMultipliers as Record<string, string>)[modelId];
-  return divideUp(base * (multiplier === undefined ? MILLION : BigInt(multiplier)), MILLION * MILLION);
+  return divideUp(
+    base * (multiplier === undefined ? MILLION : BigInt(multiplier)),
+    MILLION * MILLION,
+  );
 }
 
 /** In millionths of the unit. */

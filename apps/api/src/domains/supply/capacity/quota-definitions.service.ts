@@ -12,6 +12,7 @@ import type { SupplyQuotaDefinition } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
 import { inTransaction, type Tx } from './database.ts';
+import { openWithEarlierUsage } from './opening-usage.ts';
 import { loadStates, lockDefinitions, openWindow } from './quota-state.ts';
 import { isTimeZone } from './window-bounds.ts';
 
@@ -55,7 +56,11 @@ export class QuotaDefinitionsService {
           updatedAt: now,
         },
       });
-      await this.note(tx, principal, 'created', created, { ...input });
+      const alreadyUsed = await openWithEarlierUsage(tx, created, now);
+      await this.note(tx, principal, 'created', created, {
+        ...input,
+        ...(alreadyUsed > 0n ? { alreadyUsed: alreadyUsed.toString() } : {}),
+      });
       return created;
     });
   }
@@ -103,13 +108,24 @@ export class QuotaDefinitionsService {
     });
   }
 
-  /** The limit stops applying. Its history and the holds on it stay. */
+  /**
+   * The limit stops applying. Its history and the holds on it stay. While the supplier says that it
+   * is used up, that word stands: a limit is not archived to get around it.
+   */
   async archive(principal: Principal, id: string): Promise<SupplyQuotaDefinition> {
     return inTransaction(this.prisma.client, async (tx) => {
       const [current] = await lockDefinitions(tx, null, null, [id]);
       if (!current) throw notFound();
       if (current.archivedAt) throw archived();
       const now = this.clock.now();
+      const [state] = await loadStates(tx, [current], now);
+      if (state?.exhaustedUntil) {
+        throw AppError.conflict(
+          'LIMIT_EXHAUSTED',
+          'The supplier says that this limit is used up; it can be archived after its reset',
+          { until: state.exhaustedUntil.toISOString() },
+        );
+      }
       const updated = await tx.supplyQuotaDefinition.update({
         where: { id },
         data: { archivedAt: now, updatedAt: now },
@@ -125,17 +141,11 @@ export class QuotaDefinitionsService {
     let known: boolean;
     if (scope === 'ACCOUNT') known = (await directory.capacityScopes(scopeId)) !== null;
     else if (scope === 'AGREEMENT') known = (await directory.agreement(scopeId)) !== null;
-    else {
-      known = (await directory.accountSummaries()).some((a) => a.quotaGroupIds.includes(scopeId));
-    }
+    else known = await directory.quotaGroupExists(scopeId);
     if (!known) {
-      throw AppError.badRequest(
-        'UNKNOWN_REFERENCE',
-        scope === 'QUOTA_GROUP'
-          ? 'No account belongs to this quota group yet'
-          : 'The scope of this limit does not exist',
-        { field: 'scopeId' },
-      );
+      throw AppError.badRequest('UNKNOWN_REFERENCE', 'The scope of this limit does not exist', {
+        field: 'scopeId',
+      });
     }
   }
 

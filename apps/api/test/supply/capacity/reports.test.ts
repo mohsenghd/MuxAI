@@ -26,7 +26,15 @@ const report = (
   source: 'supplier',
   reportedAt: world.now.toISOString(),
   windows: [
-    { key: 'day', unit: 'TOKENS_TOTAL', allowance: null, consumed, resetsAt: null, shared: false, ...over },
+    {
+      key: 'day',
+      unit: 'TOKENS_TOTAL',
+      allowance: null,
+      consumed,
+      resetsAt: null,
+      shared: false,
+      ...over,
+    },
   ],
 });
 
@@ -60,12 +68,19 @@ describe('stale information', () => {
       confidence: 'LOW',
     });
     const big = (inputTokens: number) =>
-      request(account, { estimate: { requests: 1, inputTokens, maxOutputTokens: 0 }, dryRun: true });
+      request(account, {
+        estimate: { requests: 1, inputTokens, maxOutputTokens: 0 },
+        dryRun: true,
+      });
     expect((await capacity.reserve(big(501))).ok).toBe(false);
     expect((await capacity.reserve(big(500))).ok).toBe(true);
 
     await capacity.recordSnapshot(account, report(300n));
-    expect(await window()).toMatchObject({ available: 700n, stale: false, confidence: 'CONFIRMED' });
+    expect(await window()).toMatchObject({
+      available: 700n,
+      stale: false,
+      confidence: 'CONFIRMED',
+    });
     world.advance(600 * SECOND);
     expect((await window()).stale).toBe(false);
     world.advance(1);
@@ -125,7 +140,10 @@ describe('reports', () => {
   it('believes a lower figure only when nothing was counted since', async () => {
     const { capacity, db } = engine();
     const { account, window } = await measured(300);
-    const early = { ...report(100n), reportedAt: new Date(world.now.getTime() - 2 * MINUTE).toISOString() };
+    const early = {
+      ...report(100n),
+      reportedAt: new Date(world.now.getTime() - 2 * MINUTE).toISOString(),
+    };
     await capacity.recordSnapshot(account, early);
     expect((await window()).consumed).toBe(300n);
     await capacity.recordSnapshot(account, report(100n));
@@ -162,7 +180,11 @@ describe('reports', () => {
     const { capacity } = engine();
     const { account, window } = await measured(0);
     await capacity.recordSnapshot(account, report(0n, { allowance: 600n }));
-    expect(await window()).toMatchObject({ allowance: 1_000n, usableAllowance: 600n, available: 600n });
+    expect(await window()).toMatchObject({
+      allowance: 1_000n,
+      usableAllowance: 600n,
+      available: 600n,
+    });
     world.advance(1);
     await capacity.recordSnapshot(account, report(0n, { allowance: 5_000n }));
     expect((await window()).available).toBe(1_000n);
@@ -191,7 +213,12 @@ describe('reports', () => {
 
   it('corrects a rolling window up and down, keeping the newest usage', async () => {
     const { capacity } = engine();
-    const rolling = { windowKind: 'ROLLING', windowSeconds: 3_600, bucketSeconds: 60, anchorAt: null };
+    const rolling = {
+      windowKind: 'ROLLING',
+      windowSeconds: 3_600,
+      bucketSeconds: 60,
+      anchorAt: null,
+    };
     const { account, window } = await measured(300, rolling);
     world.advance(10 * MINUTE);
     await serve(capacity, account, usage({ inputTokens: 200 }));
@@ -287,25 +314,33 @@ describe('enforcement holds', () => {
     });
   });
 
-  it.each([1, 2, 3])('a second authentication failure reaches the shared scope (round %i)', async () => {
-    const { capacity, db } = engine();
-    const agreementId = uid('agr');
-    const [a = '', b = '', c = ''] = await family(3, { agreementId, quotaGroupIds: ['near', 'far'] });
-    const [cousin = ''] = await family(1, { agreementId, quotaGroupIds: ['far'] });
-    const [relative = ''] = await family(1, { agreementId, quotaGroupIds: [] });
-    await Promise.all([fail(a, 'AUTHENTICATION'), fail(b, 'AUTHENTICATION')]);
-    expect(await reasonOf(c)).toBe('enforcement_hold');
-    expect(await reasonOf(cousin)).toBe('admitted');
-    await fail(relative, 'AUTHENTICATION');
-    expect(await reasonOf(cousin)).toBe('enforcement_hold');
-
-    for (const hold of await db.supplyEnforcementHold.findMany({ orderBy: { placedAt: 'asc' } })) {
+  it.each([1, 2, 3])(
+    'a second authentication failure reaches the shared scope (round %i)',
+    async () => {
+      const { capacity, db } = engine();
+      const agreementId = uid('agr');
+      const [a = '', b = '', c = ''] = await family(3, {
+        agreementId,
+        quotaGroupIds: ['near', 'far'],
+      });
+      const [cousin = ''] = await family(1, { agreementId, quotaGroupIds: ['far'] });
+      const [relative = ''] = await family(1, { agreementId, quotaGroupIds: [] });
+      await Promise.all([fail(a, 'AUTHENTICATION'), fail(b, 'AUTHENTICATION')]);
       expect(await reasonOf(c)).toBe('enforcement_hold');
-      await capacity.liftHold(hold.id, { operatorUserId: 'op', reason: 'key replaced' });
-      if ((await db.supplyEnforcementHold.count({ where: { liftedAt: null } })) === 0) break;
-      if (hold.scope !== 'ACCOUNT') break;
-    }
-  });
+      expect(await reasonOf(cousin)).toBe('admitted');
+      await fail(relative, 'AUTHENTICATION');
+      expect(await reasonOf(cousin)).toBe('enforcement_hold');
+
+      for (const hold of await db.supplyEnforcementHold.findMany({
+        orderBy: { placedAt: 'asc' },
+      })) {
+        expect(await reasonOf(c)).toBe('enforcement_hold');
+        await capacity.liftHold(hold.id, { operatorUserId: 'op', reason: 'key replaced' });
+        if ((await db.supplyEnforcementHold.count({ where: { liftedAt: null } })) === 0) break;
+        if (hold.scope !== 'ACCOUNT') break;
+      }
+    },
+  );
 
   it('sees two failures at the same moment when only the agreement is shared', async () => {
     const { capacity } = engine();

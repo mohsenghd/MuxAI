@@ -15,7 +15,11 @@ export class AccountScopesService {
     try {
       return this.moduleRef.get<SupplyDirectoryPort>(SUPPLY_DIRECTORY_PORT, { strict: false });
     } catch {
-      throw new AppError(503, 'SUPPLY_DIRECTORY_UNAVAILABLE', 'The supply directory is not available');
+      throw new AppError(
+        503,
+        'SUPPLY_DIRECTORY_UNAVAILABLE',
+        'The supply directory is not available',
+      );
     }
   }
 

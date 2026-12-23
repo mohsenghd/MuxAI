@@ -138,7 +138,10 @@ export class EnforcementHoldsService {
     principal: Principal | null = null,
   ): Promise<SupplyEnforcementHold> {
     if (review.reason.trim() === '' || review.operatorUserId === '') {
-      throw AppError.badRequest('VALIDATION_ERROR', 'Lifting a hold needs an operator and a reason');
+      throw AppError.badRequest(
+        'VALIDATION_ERROR',
+        'Lifting a hold needs an operator and a reason',
+      );
     }
     return inTransaction(this.prisma.client, async (tx) => {
       const { count } = await tx.supplyEnforcementHold.updateMany({
@@ -151,7 +154,8 @@ export class EnforcementHoldsService {
       });
       const hold = await tx.supplyEnforcementHold.findUnique({ where: { id: holdId } });
       if (!hold) throw AppError.notFound('Hold not found');
-      if (count === 0) throw AppError.conflict('HOLD_ALREADY_LIFTED', 'The hold was already lifted');
+      if (count === 0)
+        throw AppError.conflict('HOLD_ALREADY_LIFTED', 'The hold was already lifted');
       await this.audit.record(
         {
           principal,

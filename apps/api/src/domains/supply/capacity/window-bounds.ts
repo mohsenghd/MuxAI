@@ -128,7 +128,11 @@ export function isTimeZone(zone: string): boolean {
 }
 
 /** A bucket counts until all of it has left the window: late by up to one bucket, never early. */
-export function bucketFreeAt(bucketStart: Date, bucketSeconds: number, windowSeconds: number): Date {
+export function bucketFreeAt(
+  bucketStart: Date,
+  bucketSeconds: number,
+  windowSeconds: number,
+): Date {
   return new Date(bucketStart.getTime() + (bucketSeconds + windowSeconds) * 1_000);
 }
 

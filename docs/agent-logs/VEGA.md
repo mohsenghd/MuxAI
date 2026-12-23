@@ -26,3 +26,34 @@
 - Not done (Wave 2): `usage` endpoint, comparison with the synthetic supplier's counters, account state transitions and
   events on exhaustion, pool concurrency (no limit in `CapacityScopes`), resolving RECONCILE by an operator,
   adversarial suite.
+
+## VEGA report — Phase 2 Wave 2: supplier reports, recovery, adversarial suite
+
+- Engine: pool concurrency, account state `QUOTA_EXHAUSTED` both ways (`account-state.service.ts`), quota sync job
+  `supply.quota-sync`, operator resolution of RECONCILE, usage report, bulk quota summaries, refusal of secrets in
+  operator text (`operator-text.pipe.ts`). `supply-capacity.prisma` is final (new column `upper_bound`; index in
+  `sql/20-capacity.sql`).
+- Adversarial suite `apps/api/test/supply/adversarial/`: real app and real synthetic supplier (`world.ts`).
+  `limits` (Tests 4, 5, 6), `crash` (Test 13), `paths`, `enforcement`, `isolation` (Test 9, H13),
+  `expiry-and-reports` (Tests 8, 14), `books-and-secrets`, `defects` (open defects, red on purpose).
+- Last full run on a fresh database (adversarial, capacity, isolation, scaffold, routing slice): 279 passed, 3 failed
+  (D1, D2, D3). Afterwards one lenient enforcement test moved to `defects` as a second D2 case; those two files
+  again: 17 passed, 4 failed (D1, D2, D2, D3).
+- Open defects:
+  - D1 (gateway/supply/execution.ts, or invariant 4 in S05): a database error in `reserve` leaves a FIXED_CAPACITY
+    attempt without a reservation; invariant 4 reports it for ever. No money or capacity is wrong.
+  - D2 (inventory/accounts.service.ts `update`): clearing `quotaGroupId` takes an account out of a held or used-up group.
+  - D3 (inventory, economics, routing): reasons and notes are stored without the check for secrets.
+- Observation: an account the supplier declared exhausted stays out of routing until the sweep after its reset (up to
+  `SUPPLY_SWEEP_INTERVAL_SECONDS`), because the router does not route `QUOTA_EXHAUSTED`.
+- Material for `docs/QUOTA_MANAGEMENT.md` (all confirmed by ASTRA):
+  1. A hold that crosses a window boundary keeps limiting the new window until it is settled.
+  2. `markDispatched` is false when the reservation expired or a hold covers its scope: nothing is sent.
+  3. The attempt number of a closed reservation is never reserved again (409 CAPACITY_ATTEMPT_REUSED).
+  4. `settle` places the hold for AUTHENTICATION and POLICY_RESTRICTION itself; `placeHold` is idempotent.
+  5. A second authentication failure while the first is unreviewed holds the narrowest shared scope too.
+  6. Exhaustion blocks until the supplier's reset time, else until the window of the definition ends; with neither,
+     for at most one hour.
+- Traps: capacity suites remove reservations, so their harness also removes FIXED_CAPACITY attempts, or every later
+  invariants check in that database fails. A race test that only hopes to hit the moment proves nothing: the first
+  hold race let the mutant live; locking `supply_credentials` stops a request between reserve and dispatch.

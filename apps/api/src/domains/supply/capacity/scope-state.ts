@@ -1,6 +1,7 @@
 // In-flight counters and exhaustion of accounts, quota groups and agreements as a whole.
 import type { QuotaScope } from '@muxai/contracts';
 import type { SupplyCapacityScopeState } from '@muxai/database';
+import type { PoolLoad } from './admission.ts';
 import type { Tx } from './database.ts';
 import type { AccountScopes } from './quota-state.ts';
 
@@ -20,7 +21,10 @@ export function scopeKeys({ accountId, quotaGroupIds, agreementId }: AccountScop
 
 export const inScopes = (scopes: AccountScopes) => ({ OR: scopeKeys(scopes) });
 
-export function readScopeStates(tx: Tx, scopes: AccountScopes): Promise<SupplyCapacityScopeState[]> {
+export function readScopeStates(
+  tx: Tx,
+  scopes: AccountScopes,
+): Promise<SupplyCapacityScopeState[]> {
   return tx.supplyCapacityScopeState.findMany({ where: inScopes(scopes) });
 }
 
@@ -48,6 +52,26 @@ export async function lockCounters(tx: Tx, scopes: AccountScopes): Promise<void>
        FOR UPDATE`;
 }
 
+/**
+ * Requests in flight through a pool. Nobody else can add one until this transaction ends, provided
+ * the limit exists for both; requests taken before it was set are counted as well.
+ */
+export async function poolLoad(
+  tx: Tx,
+  poolId: string | null,
+  limits: Record<string, number | null>,
+  lock: boolean,
+): Promise<PoolLoad | null> {
+  const limit = poolId === null ? null : (limits[poolId] ?? null);
+  if (poolId === null || limit === null) return null;
+  if (lock) {
+    await tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended(${`supply.pool:${poolId}`}, 0))`;
+  }
+  const inFlight = await tx.supplyCapacityReservation.count({ where: { poolId, state: 'HELD' } });
+  return { poolId, limit, inFlight };
+}
+
 /** The counters must be locked. */
 export async function countInFlight(tx: Tx, scopes: AccountScopes, change: 1 | -1): Promise<void> {
   await tx.supplyCapacityScopeState.updateMany({
@@ -57,7 +81,11 @@ export async function countInFlight(tx: Tx, scopes: AccountScopes, change: 1 | -
 }
 
 /** Remembers a supplier-reported exhaustion for which there is no quota definition to mark. */
-export async function exhaustScope(tx: Tx, { scope, scopeId }: ScopeKey, until: Date): Promise<void> {
+export async function exhaustScope(
+  tx: Tx,
+  { scope, scopeId }: ScopeKey,
+  until: Date,
+): Promise<void> {
   await tx.$executeRaw`
     INSERT INTO supply_capacity_scope_states (scope, scope_id, exhausted_until)
     VALUES (${scope}::supply_quota_scope, ${scopeId}, ${until})

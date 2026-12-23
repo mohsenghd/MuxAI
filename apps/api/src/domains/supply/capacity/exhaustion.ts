@@ -13,6 +13,16 @@ export interface Demand {
   amount: bigint;
 }
 
+/** A limit the supplier called used up, for the domain event. */
+export interface Exhaustion {
+  scope: ScopeKey;
+  /** `null`: no quota definition stands for it. */
+  definitionId: string | null;
+  until: Date;
+  /** false: it was already known to be used up. */
+  isNew: boolean;
+}
+
 /** `demands` are the locked definitions that applied to the refused request. */
 export async function markExhausted(
   tx: Tx,
@@ -20,33 +30,40 @@ export async function markExhausted(
   demands: Demand[],
   signal: QuotaSignal | null,
   now: Date,
-): Promise<void> {
+): Promise<Exhaustion> {
   const reportedReset = futureTime(signal?.resetsAt ?? null, now);
   const limiting = limitingState(demands, signal);
   let windowId: string | null = null;
+  let exhaustion: Exhaustion;
   if (limiting) {
     const { definition } = limiting;
     const window = await openWindow(tx, limiting, now);
     windowId = window.id;
-    const until =
+    const stated =
       reportedReset ?? limiting.endsAt ?? new Date(now.getTime() + unknownReset(limiting));
+    const before = window.exhaustedUntil;
+    const until = before && before > stated ? before : stated;
     await tx.supplyQuotaWindow.update({
       where: { id: window.id },
       data: {
         exhaustedAt: now,
-        exhaustedUntil:
-          window.exhaustedUntil && window.exhaustedUntil > until ? window.exhaustedUntil : until,
+        exhaustedUntil: until,
         ...(definition.windowKind === 'SUPPLIER_SCHEDULE' && !window.endsAt && reportedReset
           ? { endsAt: reportedReset }
           : {}),
       },
     });
+    exhaustion = {
+      scope: { scope: definition.scope, scopeId: definition.scopeId },
+      definitionId: definition.id,
+      until,
+      isNew: before === null || before <= now,
+    };
   } else {
-    await exhaustScope(
-      tx,
-      unmarkedScope(scopes, signal),
-      reportedReset ?? new Date(now.getTime() + UNKNOWN_RESET_MS),
-    );
+    const scope = unmarkedScope(scopes, signal);
+    const until = reportedReset ?? new Date(now.getTime() + UNKNOWN_RESET_MS);
+    await exhaustScope(tx, scope, until);
+    exhaustion = { scope, definitionId: null, until, isNew: true };
   }
   await tx.supplyQuotaSnapshot.create({
     data: {
@@ -64,6 +81,7 @@ export async function markExhausted(
       outcome: 'EXHAUSTED',
     },
   });
+  return exhaustion;
 }
 
 /** The window the supplier names, else the fullest one of the scope it speaks about. */

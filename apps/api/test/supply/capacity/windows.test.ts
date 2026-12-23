@@ -80,7 +80,9 @@ describe('Test 7: resets', () => {
     });
     const available = async () => (await windowOf(capacity, account, quota.id)).available;
     expect(await available()).toBe(40n);
-    const big = request(account, { estimate: { requests: 1, inputTokens: 41, maxOutputTokens: 0 } });
+    const big = request(account, {
+      estimate: { requests: 1, inputTokens: 41, maxOutputTokens: 0 },
+    });
     expect(await capacity.reserve(big)).toMatchObject({
       ok: false,
       resetsAt: '2026-03-01T00:05:30.000Z',
@@ -119,7 +121,12 @@ describe('Test 7: resets', () => {
     const { capacity, db } = engine();
     const account = world.account();
     const calendar = { windowKind: 'CALENDAR' as const, timeZone: 'UTC', scopeId: account };
-    const week = await define(db, { ...calendar, calendarUnit: 'WEEK', anchorDay: 1, allowance: 2n });
+    const week = await define(db, {
+      ...calendar,
+      calendarUnit: 'WEEK',
+      anchorDay: 1,
+      allowance: 2n,
+    });
     const month = await define(db, { ...calendar, calendarUnit: 'MONTH', allowance: 3n });
     const consumed = async () => [
       (await windowOf(capacity, account, week.id)).consumed,
@@ -231,7 +238,12 @@ describe('calendar boundaries', () => {
     // C5: midnight on the first day of the next month in that zone.
     ['Asia/Tehran', '2026-03-31T20:29:59Z', '2026-02-28T20:30:00.000Z', '2026-03-31T20:30:00.000Z'],
     ['Asia/Tehran', '2026-03-31T20:30:00Z', '2026-03-31T20:30:00.000Z', '2026-04-30T20:30:00.000Z'],
-    ['America/New_York', '2026-03-15T00:00:00Z', '2026-03-01T05:00:00.000Z', '2026-04-01T04:00:00.000Z'],
+    [
+      'America/New_York',
+      '2026-03-15T00:00:00Z',
+      '2026-03-01T05:00:00.000Z',
+      '2026-04-01T04:00:00.000Z',
+    ],
     ['UTC', '2026-12-31T23:59:59Z', '2026-12-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z'],
   ])('month in %s at %s', (timeZone, now, start, end) => {
     expect(window({ timeZone }, now)).toEqual([start, end]);

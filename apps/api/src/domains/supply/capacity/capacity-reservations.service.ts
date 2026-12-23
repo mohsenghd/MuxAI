@@ -4,13 +4,14 @@
 //                   -> release -> RELEASED     nothing reached the supplier
 //                   -> sweeper -> RELEASED     expired, never dispatched
 //                              -> RECONCILE    expired after dispatch; the hold counts as an estimate
-//   RECONCILE -> settle -> SETTLED or RELEASED, once: the real result replaces the estimate
+//   RECONCILE -> settle, or an operator -> SETTLED or RELEASED, once: the result replaces the estimate
 //
 // Lock order: the reservation, then quota definitions by ID, then counters, then enforcement holds.
 // Every transition is one transaction, so a crash leaves either the old state or the new one.
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { AppError, CLOCK, isCapacitySupplyType } from '@muxai/contracts';
+import { AppError, AUDIT_PORT, CLOCK, isCapacitySupplyType } from '@muxai/contracts';
 import type {
+  AuditPort,
   CapacityEstimate,
   CapacityReserveInput,
   CapacityReserveResult,
@@ -18,6 +19,8 @@ import type {
   CapacitySettleInput,
   CapacitySettlement,
   Clock,
+  Principal,
+  ResolveCapacityReservation,
   SupplyFailureClass,
   UsageSource,
 } from '@muxai/contracts';
@@ -29,10 +32,11 @@ import type {
 import { describeError } from '../../../common/logging/redact.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
+import { AccountStateService } from './account-state.service.ts';
 import { refusal } from './admission.ts';
 import { inTransaction, isUniqueViolation, type Tx } from './database.ts';
 import { EnforcementHoldsService, openHolds } from './enforcement-holds.service.ts';
-import { markExhausted, type Demand } from './exhaustion.ts';
+import { markExhausted, type Demand, type Exhaustion } from './exhaustion.ts';
 import {
   appliesTo,
   confidenceOf,
@@ -51,7 +55,7 @@ import {
   refusedOf,
   type Quantities,
 } from './quota-units.ts';
-import { countInFlight, lockCounters, readScopeStates } from './scope-state.ts';
+import { countInFlight, lockCounters, poolLoad, readScopeStates } from './scope-state.ts';
 
 /** Beyond the route's total timeout, so the sweeper never takes a request that still runs. */
 const EXPIRY_MARGIN_MS = 60_000;
@@ -65,6 +69,14 @@ interface Finding {
   source: UsageSource;
   /** Taken from the estimate, which does not say which part of the input was cached. */
   fromEstimate: boolean;
+  /** Nobody counted the attempt: this is the most it may have used. */
+  upperBound?: boolean;
+}
+
+/** The operator who decided what became of a recovered attempt. */
+interface Review {
+  operatorUserId: string;
+  reason: string;
 }
 
 interface Closing {
@@ -81,6 +93,8 @@ export class CapacityReservationsService {
     private readonly prisma: PrismaService,
     private readonly scopes: AccountScopesService,
     private readonly enforcement: EnforcementHoldsService,
+    private readonly accountStates: AccountStateService,
+    @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -148,6 +162,7 @@ export class CapacityReservationsService {
         })
       : await lockDefinitions(tx, scopes, modelId);
     if (!dryRun) await lockCounters(tx, scopes);
+    const pool = await poolLoad(tx, input.source.poolId, scopes.poolMaxConcurrency, !dryRun);
     // Read the time only now: waiting for the locks may have taken a while.
     const now = this.clock.now();
     const expiresAt = new Date(now.getTime() + input.holdForMs + EXPIRY_MARGIN_MS);
@@ -161,6 +176,7 @@ export class CapacityReservationsService {
       holds: await openHolds(tx, scopes),
       scopeStates: await readScopeStates(tx, scopes),
       demands,
+      pool,
       now,
     });
     if (refused) {
@@ -216,22 +232,72 @@ export class CapacityReservationsService {
   // ---------------------------------------------------------------- settle and release
 
   async settle(input: CapacitySettleInput): Promise<CapacitySettlement> {
-    return inTransaction(this.prisma.client, async (tx) => {
+    const { settlement, exhausted } = await inTransaction<{
+      settlement: CapacitySettlement;
+      exhausted?: { accountId: string; exhaustion: Exhaustion };
+    }>(this.prisma.client, async (tx) => {
       const reservation = await this.lock(tx, input.reservationId);
       const { state } = reservation;
       if (state === 'SETTLED' || (state === 'RELEASED' && !input.reachedProvider)) {
-        return settlementOf(reservation);
+        return { settlement: settlementOf(reservation) };
       }
       if (state === 'HELD' && !input.reachedProvider) {
-        return this.free(tx, reservation, 'NOT_REACHED');
+        return { settlement: await this.free(tx, reservation, 'NOT_REACHED') };
       }
       const finding = input.reachedProvider ? findingOf(input, reservation) : null;
       const { closed, demands, now } =
         state === 'RECONCILE' || finding === null
           ? await this.replaceEstimate(tx, reservation, finding)
           : await this.close(tx, reservation, finding, input.failure ?? null);
-      if (finding) await this.heedSupplier(tx, reservation, input, demands, now);
-      return settlementOf(closed);
+      const exhaustion = finding
+        ? await this.heedSupplier(tx, reservation, input, demands, now)
+        : null;
+      return {
+        settlement: settlementOf(closed),
+        ...(exhaustion ? { exhausted: { accountId: reservation.accountId, exhaustion } } : {}),
+      };
+    });
+    // Only now that the block is stored; showing it can fail without weakening it.
+    if (exhausted) await this.accountStates.announce(exhausted.accountId, exhausted.exhaustion);
+    return settlement;
+  }
+
+  /** An operator closes a recovered attempt. The amounts it counted are corrected once. */
+  async resolve(
+    reservationId: string,
+    decision: ResolveCapacityReservation,
+    review: Review,
+    principal: Principal,
+  ): Promise<SupplyCapacityReservation> {
+    return inTransaction(this.prisma.client, async (tx) => {
+      const reservation = await this.lock(tx, reservationId);
+      if (reservation.state !== 'RECONCILE') {
+        throw AppError.conflict(
+          'CAPACITY_NOT_IN_RECONCILE',
+          'Only an attempt that waits for reconciliation can be resolved',
+          { state: reservation.state },
+        );
+      }
+      const finding = decidedBy(decision, reservation);
+      const { closed } = await this.replaceEstimate(tx, reservation, finding, review);
+      await this.audit.record(
+        {
+          principal,
+          workspaceId: null,
+          action: 'supply.capacity_resolved',
+          targetType: 'supply_capacity_reservation',
+          targetId: reservationId,
+          metadata: {
+            ...decision,
+            ...review,
+            accountId: reservation.accountId,
+            requestId: reservation.requestId,
+            attempt: reservation.attempt,
+          },
+        },
+        { transaction: tx },
+      );
+      return closed;
     });
   }
 
@@ -242,7 +308,7 @@ export class CapacityReservationsService {
     failure: SupplyFailureClass | null,
   ): Promise<Closing> {
     const { demands, now } = await this.consume(tx, reservation, finding);
-    await this.record(tx, reservation, 'USAGE', finding.quantities, finding.source, now);
+    await this.record(tx, reservation, 'USAGE', finding, now);
     const closed = await tx.supplyCapacityReservation.update({
       where: { id: reservation.id },
       data: {
@@ -263,10 +329,11 @@ export class CapacityReservationsService {
     { failure, quotaSignal }: CapacitySettleInput,
     demands: Demand[],
     now: Date,
-  ): Promise<void> {
-    if (failure === 'QUOTA_EXHAUSTED' || quotaSignal) {
-      await markExhausted(tx, reservation, demands, quotaSignal ?? null, now);
-    }
+  ): Promise<Exhaustion | null> {
+    const exhaustion =
+      failure === 'QUOTA_EXHAUSTED' || quotaSignal
+        ? await markExhausted(tx, reservation, demands, quotaSignal ?? null, now)
+        : null;
     if (failure === 'AUTHENTICATION' || failure === 'POLICY_RESTRICTION') {
       const { accountId, requestId, attempt } = reservation;
       await this.enforcement.placeIn(
@@ -280,6 +347,7 @@ export class CapacityReservationsService {
         },
       );
     }
+    return exhaustion;
   }
 
   async release(reservationId: string, reason: string): Promise<void> {
@@ -367,6 +435,7 @@ export class CapacityReservationsService {
     tx: Tx,
     reservation: Reservation,
     finding: Finding | null,
+    review?: Review,
   ): Promise<Closing> {
     const definitions = await lockDefinitions(
       tx,
@@ -427,7 +496,7 @@ export class CapacityReservationsService {
       }
       await tx.supplyReconciliation.create({
         data: {
-          kind: 'LATE_SETTLEMENT',
+          ...(review ? { kind: 'MANUAL', ...review } : { kind: 'LATE_SETTLEMENT' }),
           definitionId: definition.id,
           windowId: held.countedWindowId,
           accountId: reservation.accountId,
@@ -451,18 +520,22 @@ export class CapacityReservationsService {
       tx,
       reservation,
       'REVERSAL',
-      mapQuantities(recovered, (n) => -n),
-      'ESTIMATED',
+      {
+        quantities: mapQuantities(recovered, (n) => -n),
+        source: 'ESTIMATED',
+        fromEstimate: true,
+        upperBound: true,
+      },
       now,
     );
     if (finding) {
-      await this.record(tx, reservation, 'USAGE', finding.quantities, finding.source, now);
+      await this.record(tx, reservation, 'USAGE', finding, now);
     }
     const closed = await tx.supplyCapacityReservation.update({
       where: { id: reservation.id },
       data: {
         state: finding ? 'SETTLED' : 'RELEASED',
-        stateReason: 'SETTLED_LATE',
+        stateReason: review ? 'RESOLVED_BY_OPERATOR' : 'SETTLED_LATE',
         usageSource: finding?.source ?? null,
         closedAt: now,
       },
@@ -474,8 +547,7 @@ export class CapacityReservationsService {
     tx: Tx,
     r: Reservation,
     kind: SupplyUsageEventKind,
-    quantities: Quantities,
-    usageSource: UsageSource,
+    { quantities, source, upperBound = false }: Finding,
     occurredAt: Date,
   ): Promise<void> {
     await tx.supplyUsageEvent.create({
@@ -491,7 +563,8 @@ export class CapacityReservationsService {
         modelId: r.modelId,
         workspaceId: r.workspaceId,
         ...mapQuantities(quantities, (n) => n),
-        usageSource,
+        usageSource: source,
+        upperBound,
         occurredAt,
       },
     });
@@ -561,7 +634,7 @@ export class CapacityReservationsService {
       }
       const finding = wholeHold(reservation);
       const { now } = await this.consume(tx, reservation, finding);
-      await this.record(tx, reservation, 'RECOVERED', finding.quantities, finding.source, now);
+      await this.record(tx, reservation, 'RECOVERED', finding, now);
       await tx.supplyCapacityReservation.update({
         where: { id: reservation.id },
         data: {
@@ -584,7 +657,33 @@ function wholeHold(reservation: Reservation): Finding {
     quantities: maximumOf(estimateOf(reservation)),
     source: 'ESTIMATED',
     fromEstimate: true,
+    upperBound: true,
   };
+}
+
+/** `null`: the operator established that nothing reached the supplier. */
+function decidedBy(decision: ResolveCapacityReservation, reservation: Reservation): Finding | null {
+  switch (decision.outcome) {
+    case 'NOT_SENT':
+      return null;
+    case 'KEEP_ESTIMATE':
+      return wholeHold(reservation);
+    case 'CONFIRM_USAGE': {
+      const { requests, inputTokens, outputTokens, images, audioMs, videoMs } = decision;
+      return {
+        quantities: maximumOf({
+          requests,
+          inputTokens,
+          maxOutputTokens: outputTokens,
+          images,
+          audioMs,
+          videoMs,
+        }),
+        source: 'MANUALLY_CONFIRMED',
+        fromEstimate: true,
+      };
+    }
+  }
 }
 
 /** Reported usage always wins. Without it, an attempt counts as much as it may have used. */

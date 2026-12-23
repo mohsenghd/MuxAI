@@ -1,22 +1,24 @@
 import type {
   AccountQuotaDto,
-  AvailabilityView,
+  AccountQuotaSummaryDto,
+  CapacityReservationDto,
   QuotaDefinitionDto,
   QuotaReconciliationDto,
   QuotaRef,
   QuotaSnapshotDto,
   QuotaWindowDto,
-  QuotaWindowView,
   ReasonCode,
   SupplyHoldDto,
 } from '@muxai/contracts';
 import type {
+  SupplyCapacityReservation,
   SupplyEnforcementHold,
   SupplyQuotaDefinition,
   SupplyQuotaSnapshot,
   SupplyReconciliation,
 } from '@muxai/database';
-import { confidenceOf } from './quota-state.ts';
+import type { AccountQuotaView } from './capacity-view.service.ts';
+import { confidenceOf, type QuotaWindowDetail } from './quota-state.ts';
 
 const iso = (at: Date | null): string | null => at?.toISOString() ?? null;
 const text = (n: bigint | null): string | null => n?.toString() ?? null;
@@ -69,7 +71,7 @@ function windowRule(d: SupplyQuotaDefinition): QuotaDefinitionDto['window'] {
   }
 }
 
-export function quotaDto(view: AvailabilityView): AccountQuotaDto {
+export function quotaDto(view: AccountQuotaView): AccountQuotaDto {
   const { refusal, tightest, holds, windows, ...rest } = view;
   return {
     ...rest,
@@ -83,12 +85,53 @@ export function quotaDto(view: AvailabilityView): AccountQuotaDto {
   };
 }
 
+export function quotaSummaryDto(view: AccountQuotaView): AccountQuotaSummaryDto {
+  const { windows, tightest, ...rest } = quotaDto(view);
+  const window = windows.find((w) => w.definitionId === tightest?.definitionId);
+  return {
+    ...rest,
+    tightest: window && tightest ? { ...window, utilizationBps: tightest.utilizationBps } : null,
+  };
+}
+
+export function reservationDto(r: SupplyCapacityReservation): CapacityReservationDto {
+  const open = r.state === 'RECONCILE';
+  return {
+    id: r.id,
+    requestId: r.requestId,
+    attempt: r.attempt,
+    accountId: r.accountId,
+    agreementId: r.agreementId,
+    poolId: r.poolId,
+    modelId: r.modelId,
+    workspaceId: r.workspaceId,
+    state: r.state,
+    stateReason: r.stateReason,
+    estimate: r.estimate as CapacityReservationDto['estimate'],
+    usageSource: r.usageSource,
+    confidence: r.usageSource && confidenceOf(r.usageSource),
+    createdAt: r.createdAt.toISOString(),
+    dispatchedAt: iso(r.dispatchedAt),
+    expiresAt: r.expiresAt.toISOString(),
+    closedAt: iso(r.closedAt),
+    allowedActions: [
+      {
+        action: 'resolve',
+        allowed: open,
+        ...(open
+          ? {}
+          : { disabledReason: { code: 'CAPACITY_NOT_IN_RECONCILE', params: { state: r.state } } }),
+      },
+    ],
+  };
+}
+
 function reasonOf(code: string, limitedBy: QuotaRef): ReasonCode {
   const { kind, ...params } = limitedBy;
   return kind === 'none' ? { code } : { code, params };
 }
 
-function windowDto(w: QuotaWindowView): QuotaWindowDto {
+function windowDto(w: QuotaWindowDetail): QuotaWindowDto {
   return {
     ...w,
     allowance: w.allowance.toString(),
