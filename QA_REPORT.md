@@ -16,7 +16,7 @@ Implemented but unverified · Blocked · Deferred.
 | E | Concurrent spending 1.00 vs 2 × 0.80 | `test/billing` concurrency ×100 | 50×8 parallel: 1 ok, 399 × 402, never negative | pass (gate G2); re-run at final acceptance | 2026-12-23 01:00Z |
 | F | Subscriptions | `test/billing/subscriptions`, `test/studio` (real billing) | Studio chat over HTTP and in the browser as a seated member: allowance −31,800 nano = charged, wallet unchanged; seatless member 402 `ALLOWANCE_EXHAUSTED` | interim pass (gate G3) | 2026-12-23 01:20Z |
 | G | Reseller 100 / 30 / 4 → 70 / 26 / 96 | `test/billing/reseller` (exact vector) | transfer 1.00 twice with one idempotency key → moved once; above balance 409; non-customer 404; upward 403; customer spend leaves reseller unchanged; aggregates only | interim pass (gate G3) | 2026-12-23 01:15Z |
-| H | Gateway | `packages/gateway` + `test/gateway` (failover before first content, no failover after) | `[[demo:error]]` → 502, wallet delta 0, RELEASE; `[[demo:partial_error]]` → partial charge on estimated usage, reserved 0. Failover between two routes was not exercised by hand | interim pass, core only (gate G3) | 2026-12-23 01:15Z |
+| H | Gateway | `packages/gateway` + `test/gateway` (failover before first content, no failover after) | `[[demo:error]]` → 502, wallet delta 0, RELEASE; `[[demo:partial_error]]` → partial charge on estimated usage, reserved 0. Failover by hand at 01:37Z (see evidence): failure before content → second route answers, one charge; death after first content → no failover, partial charge | interim pass (gate G3 + failover check) | 2026-12-23 01:37Z |
 | I | Rate limits | `test/limits` | 5 req/1 min rule, 12 parallel over two keys → 5 ok, 7 × 429 with retry-after; `/api/limits` 5/5; revoked key 401 | interim pass (gate G3) | 2026-12-23 01:15Z |
 | J | Pricing 0.30 @ 40% → 0.50, history immutable | `packages/billing` pricing, `test/billing/pricing` | checked by hand at G2 | pass (gate G2); re-run at final acceptance | 2026-12-23 01:00Z |
 | K | Browser experience fa + en, desktop + mobile | ATLAS `tests/e2e/specs/workflows` (ATLAS's run: 46 of 54 passed; 4 invite failures open on a web defect) | ASTRA: fa desktop only so far | not run by ASTRA | |
@@ -225,3 +225,23 @@ Stack: `scripts/start.ps1 -SkipInstall` after migration `20261223011306_wave3` w
   links masked. Full Playwright run by ASTRA still due.
 - Decisions: plain members no longer see the workspace wallet balance (TERRA building); no `WORKSPACE_DELETED`
   billing code (closed wallet answers `WORKSPACE_SUSPENDED` with `details.deleted`).
+
+### Test H failover by hand (2026-12-23 01:37Z, ≈H1:51)
+
+`.local/h-failover-run.mjs` on the running stack (demo mode): a temporary model with two OpenAI-compatible
+routes on a local mock upstream (127.0.0.1:4090; route a cheaper and failing, route b healthy), public price
+2.000000000 per million for every unit.
+
+- A, upstream 500 before any content: the client got 200 with route b's answer; `gateway_attempts` shows
+  sequence 0 error on route a and sequence 1 success on route b; one usage record, charged 40,000 nano
+  (20 tokens × 2 USD/M), wallet −0.000040000, reserved 0.
+- B, route a sends the first content and then drops the connection: the client received that content
+  followed by an error event (`upstream_error`), no second attempt (route b was not called), outcome PARTIAL,
+  charged 34,000 nano on estimated usage, reserved 0.
+- In both cases `supplier_cost` is null with the known part kept in `known_supplier_cost`: a failed attempt
+  that reached the provider has an unknown supplier charge, and it is not booked as zero.
+- A demo model refuses a non-demo route and vice versa (409 `DEMO_FIXTURE`), so demo and real routes cannot mix.
+- Reconciliation afterwards: 0 differences. Cleanup: routes, providers and the model disabled, key revoked
+  (they remain in `muxai_dev` as disabled rows until the database is reset before final acceptance).
+- Observation sent to TERRA: `POST /api/admin/pricing` accepts money only with exactly nine fraction digits,
+  while the gateway admin endpoints accept one to nine.
