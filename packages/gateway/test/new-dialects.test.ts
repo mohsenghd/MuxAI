@@ -99,6 +99,14 @@ describe('Responses dialect', () => {
     expect(ignoredParameters).toEqual(['service_tier', 'store']);
   });
 
+  it('names settings without effect inside text and reasoning', () => {
+    const { ignoredParameters } = parse({
+      text: { format: { type: 'text' }, verbosity: 'low' },
+      reasoning: { effort: 'low', summary: 'auto' },
+    });
+    expect(ignoredParameters).toEqual(['text.verbosity', 'reasoning.summary']);
+  });
+
   it('refuses what needs stored state or built-in tools', () => {
     expect(refusal(() => parse({ previous_response_id: 'resp_1' }))).toEqual({
       code: 'invalid_request',
@@ -317,6 +325,18 @@ describe('Gemini dialect', () => {
       },
     });
     expect(ignoredParameters).toEqual(['safetySettings', 'topK']);
+  });
+
+  it('names thinking settings without effect', () => {
+    const { ignoredParameters } = parseGeminiRequest(
+      'm',
+      {
+        contents: [{ parts: [{ text: 'Hi' }] }],
+        generation_config: { thinking_config: { thinking_budget: 10, thinking_level: 'LOW' } },
+      },
+      false,
+    );
+    expect(ignoredParameters).toEqual(['thinkingConfig.thinkingBudget']);
   });
 
   it('refuses what cannot be served', () => {

@@ -142,7 +142,7 @@ export class OrchestratorService {
     principal: Principal,
     funding: Funding,
   ): Promise<NanoUsd> {
-    const { model, estimate } = await this.prepareChat(request, principal);
+    const { model, estimate } = await this.prepareChat(request, principal, 'openai_chat');
     try {
       return await this.billing.estimateCost({ principal, funding, modelId: model.id, estimate });
     } catch (error) {
@@ -159,7 +159,7 @@ export class OrchestratorService {
    */
   async *chat(run: ChatRun): AsyncGenerator<CanonicalStreamEvent, void, undefined> {
     const { request: original, onIgnored, ...call } = run;
-    const { request, ...prepared } = await this.prepareChat(original, run.principal);
+    const { request, ...prepared } = await this.prepareChat(original, run.principal, run.dialect);
     // Chat execution yields canonical events only.
     yield* this.run({
       ...call,
@@ -511,6 +511,7 @@ export class OrchestratorService {
   private async prepareChat(
     request: CanonicalChatRequest,
     principal: Principal,
+    dialect: CallDescription['dialect'],
   ): Promise<
     Pick<Plan, 'model' | 'required' | 'estimate' | 'contextTokens'> & {
       request: CanonicalChatRequest;
@@ -526,7 +527,7 @@ export class OrchestratorService {
       throw new GatewayError(
         'invalid_request',
         `The requested model produces at most ${limit} output tokens.`,
-        { param: 'max_completion_tokens' },
+        { param: dialect === 'openai_responses' ? 'max_output_tokens' : 'max_completion_tokens' },
       );
     }
     const prompt = approximateInputTokens(request);
@@ -536,7 +537,7 @@ export class OrchestratorService {
         'invalid_request',
         `The context window of this model is ${model.contextWindow} tokens; the prompt has about ${prompt}` +
           `${requested === undefined ? '' : ` and ${requested} output tokens were requested`}.`,
-        { param: 'messages' },
+        { param: dialect === 'openai_responses' ? 'input' : 'messages' },
       );
     }
     // Always sent upstream: the reservation is only an upper bound if the provider is held to it.

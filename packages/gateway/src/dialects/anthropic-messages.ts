@@ -79,6 +79,7 @@ const schema = z.looseObject({
     .nullish(),
 });
 const UNDERSTOOD = new Set(Object.keys(schema.shape));
+const UNDERSTOOD_OUTPUT = new Set(['effort', 'format']);
 
 export interface ParsedAnthropicMessages {
   request: CanonicalChatRequest;
@@ -150,7 +151,13 @@ export function parseAnthropicMessagesRequest(body: unknown): ParsedAnthropicMes
       strict: true,
     };
   }
-  return { request, ignoredParameters: unknownParameters(input, UNDERSTOOD) };
+  return {
+    request,
+    ignoredParameters: [
+      ...unknownParameters(input, UNDERSTOOD),
+      ...unknownParameters(input.output_config ?? {}, UNDERSTOOD_OUTPUT, 'output_config.'),
+    ],
+  };
 }
 
 function unsupported(message: string, param: string, capability: string): GatewayError {

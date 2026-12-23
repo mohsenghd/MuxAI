@@ -5,7 +5,7 @@
 //
 // Refused with 400: built-in tools, `fileData`, `cachedContent`, more than one candidate, image or audio
 // output. Without effect, named in the ignored-parameters header: `safetySettings`, `topK`,
-// `thinkingBudget` and other unknown fields. Thoughts are counted but not returned, and thought
+// `thinkingConfig.thinkingBudget` and other unknown fields. Thoughts are counted but not returned, and thought
 // signatures are dropped.
 import { z } from 'zod';
 import { emptyUsage, GatewayError } from '@muxai/contracts';
@@ -93,6 +93,7 @@ const schema = z.looseObject({
 });
 const UNDERSTOOD = new Set(Object.keys(schema.shape));
 const UNDERSTOOD_CONFIG = new Set(Object.keys(generationConfig.shape));
+const UNDERSTOOD_THINKING = new Set(['thinkingLevel']);
 
 export interface ParsedGemini {
   request: CanonicalChatRequest;
@@ -195,6 +196,7 @@ export function parseGeminiRequest(model: string, body: unknown, stream: boolean
     ignoredParameters: [
       ...unknownParameters(input, UNDERSTOOD),
       ...unknownParameters(config, UNDERSTOOD_CONFIG),
+      ...unknownParameters(config.thinkingConfig ?? {}, UNDERSTOOD_THINKING, 'thinkingConfig.'),
     ],
   };
 }

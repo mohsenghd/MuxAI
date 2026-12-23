@@ -30,10 +30,13 @@ export function parseBody<T>(schema: z.ZodType<T>, body: unknown): T {
 export function unknownParameters(
   input: Record<string, unknown>,
   understood: ReadonlySet<string>,
+  /** Of the object the parameters are in, e.g. `text.`. */
+  prefix = '',
 ): string[] {
   return Object.keys(input)
     .filter((key) => !understood.has(key) && input[key] !== null)
     .filter((key) => /^[a-zA-Z0-9_.-]{1,64}$/.test(key))
+    .map((key) => `${prefix}${key}`)
     .slice(0, 32);
 }
 

@@ -120,3 +120,23 @@ Decisions:
 - Vertex: `token_uri` of the key file is ignored; a failed token request is never the customer's error.
 
 Not verified against any real provider. Live video: no provider, demo only.
+
+## NOVA report — Customer API reference (docs/api-reference.md)
+
+Work completed:
+- `docs/api-reference.md`: authentication, every `/v1` and `/v1beta` endpoint, batches, charging and streaming,
+  tools, structured output, images, errors, limits, timeouts, compatibility gaps, SDK settings, what is hidden.
+  Examples were run on an own demo stack (port 4110, worker, `muxai_test_nova`, prefix `nova:`), all stopped.
+- Fixed while writing: `/v1/responses` named Chat Completions fields for output-limit and context errors (now
+  `max_output_tokens`, `input`); `text.*`, `reasoning.*`, `output_config.*` and `thinkingConfig.*` settings
+  without effect are now named in `x-muxai-ignored-parameters`; misleading refusal text for `max_tool_calls`
+  and `top_logprobs`.
+
+Tests: gateway 213 passed; API `test/gateway test/limits` 121 passed; typecheck gateway and api, ESLint clean.
+
+Known limitations (documented, not changed):
+- No capability or price information for API keys; no `x-ratelimit-*` headers; ignored parameters inside message
+  parts and in batch items are not reported.
+- A single request larger than a token limit still gets `retry-after`, so SDKs retry it for nothing.
+- Vision forms were run with the capability switched on for a demo model in the private database only.
+- Anthropic SDKs, Google SDKs, the OpenAI Python SDK and AI coding tools were not run.

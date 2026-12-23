@@ -89,13 +89,11 @@ const schema = z.looseObject({
   background: z.boolean().nullish(),
 });
 const UNDERSTOOD = new Set(Object.keys(schema.shape));
-const REFUSED = [
-  'previous_response_id',
-  'conversation',
-  'prompt',
-  'top_logprobs',
-  'max_tool_calls',
-];
+/** They stand for a conversation or prompt kept on the server. */
+const REFUSED_STATE = ['previous_response_id', 'conversation', 'prompt'];
+const REFUSED = ['top_logprobs', 'max_tool_calls'];
+const UNDERSTOOD_TEXT = new Set(['format']);
+const UNDERSTOOD_REASONING = new Set(['effort']);
 
 /** Request settings the response repeats. */
 export type ResponseEcho = Record<string, unknown>;
@@ -108,9 +106,13 @@ export interface ParsedOpenAiResponses {
 
 export function parseOpenAiResponsesRequest(body: unknown): ParsedOpenAiResponses {
   const input = parseBody(schema, body);
-  for (const name of REFUSED) {
+  for (const name of REFUSED_STATE) {
     if (input[name] !== undefined && input[name] !== null)
       throw invalid(`'${name}' is not supported; send the whole conversation in 'input'.`, name);
+  }
+  for (const name of REFUSED) {
+    if (input[name] !== undefined && input[name] !== null)
+      throw invalid(`'${name}' is not supported.`, name);
   }
   if (input.background) throw invalid("'background' is not supported.", 'background');
 
@@ -193,6 +195,8 @@ export function parseOpenAiResponsesRequest(body: unknown): ParsedOpenAiResponse
     },
     ignoredParameters: [
       ...unknownParameters(input, UNDERSTOOD),
+      ...unknownParameters(input.text ?? {}, UNDERSTOOD_TEXT, 'text.'),
+      ...unknownParameters(input.reasoning ?? {}, UNDERSTOOD_REASONING, 'reasoning.'),
       ...(input.store === true ? ['store'] : []),
     ],
   };

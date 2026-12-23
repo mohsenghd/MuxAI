@@ -63,6 +63,17 @@ describe('POST /v1/responses', () => {
     expect(h.billing.settled.map(({ outcome }) => outcome)).toEqual(['completed', 'partial']);
   });
 
+  it('names its own fields when the model limits are exceeded', async () => {
+    const param = async (extra: object) =>
+      (
+        (await post('/v1/responses', { model: MODEL, input: 'x', ...extra }, bearer)).json() as {
+          error: { param: string };
+        }
+      ).error.param;
+    expect(await param({ max_output_tokens: 8_193 })).toBe('max_output_tokens');
+    expect(await param({ input: 'word '.repeat(110_000) })).toBe('input');
+  });
+
   it('uses the OpenAI error envelope', async () => {
     const res = await post(
       '/v1/responses',
