@@ -344,6 +344,7 @@ function memberDto(
     accountState: row.account.state,
     routingEnabled: row.account.routingEnabled,
     weight: row.weight,
+    standby: row.weight === 0,
     priority: row.priority,
     enabled: row.enabled,
   };

@@ -15,6 +15,7 @@ import {
   type TermExpenseLine,
 } from '@muxai/contracts';
 import type { SupplyTerm } from '@muxai/database';
+import { bundleProviders, renewalRefusal } from './connection-facts.ts';
 import { ExpiryService } from './expiry.service.ts';
 import { lockAccount } from './lifecycle.service.ts';
 import { InventoryWork, operatorId, refused, requirePort, type Work } from './support.ts';
@@ -60,6 +61,13 @@ export class TermsService {
   ): Promise<SupplyTermDto> {
     return this.work.run(principal, async (work) => {
       await lockAccount(work.tx, accountId);
+      const { providerId } = await work.tx.supplyAccount.findUniqueOrThrow({
+        where: { id: accountId },
+        select: { providerId: true },
+      });
+      const [bundle] = await bundleProviders(work.tx, [providerId]);
+      const refusal = renewalRefusal(bundle ? { commercialMode: 'BUNDLE' } : null);
+      if (refusal) throw refused('renew', refusal);
       const last = await work.tx.supplyTerm.findFirst({
         where: { accountId },
         orderBy: { endsAt: 'desc' },
@@ -95,6 +103,7 @@ export class TermsService {
       throw refused('add_term', { code: 'ACCOUNT_ARCHIVED' });
     const account = await tx.supplyAccount.findUniqueOrThrow({ where: { id: accountId } });
     const terms = await tx.supplyTerm.findMany({ where: { accountId } });
+    const isBundle = (await bundleProviders(tx, [account.providerId])).size > 0;
     const clash = terms.find((term) => term.startsAt < endsAt && startsAt < term.endsAt);
     if (clash)
       throw AppError.conflict('TERM_OVERLAP', 'The period overlaps an existing term.', {
@@ -110,7 +119,7 @@ export class TermsService {
         termId: id,
         servicePeriodStart: startsAt.toISOString(),
         servicePeriodEnd: endsAt.toISOString(),
-        lines: expenseLines(id, sequence, input),
+        lines: expenseLines(id, sequence === 1 || isBundle ? 'PURCHASE' : 'RENEWAL', input),
         recordedByUserId: userId,
       },
       { transaction: tx },
@@ -153,7 +162,7 @@ export class TermsService {
 /** Zero amounts are no expense. Keys: `term:<id>:<kind>[:n]`. */
 function expenseLines(
   termId: string,
-  sequence: number,
+  kind: 'PURCHASE' | 'RENEWAL',
   input: CreateSupplyTerm,
 ): TermExpenseLine[] {
   const line = (kind: SupplyExpenseKind, originalAmount: string, suffix = ''): TermExpenseLine[] =>
@@ -172,7 +181,7 @@ function expenseLines(
         ]
       : [];
   return [
-    ...line(sequence === 1 ? 'PURCHASE' : 'RENEWAL', input.price),
+    ...line(kind, input.price),
     ...line('PROCUREMENT_TAX', input.procurementTax),
     ...line('VERIFICATION', input.initialVerification, ':1'),
     ...line('VERIFICATION', input.repeatedVerification, ':2'),

@@ -59,6 +59,32 @@ describe('supply directory, pools and quota groups', () => {
     expect(supply.filter((route) => route.access !== 'operator')).toEqual([]);
   });
 
+  it('takes a member with weight 0 as standby, which is not switched off', async () => {
+    const { id: agreementId } = await approved(i);
+    const { id: accountId } = await newAccount(i, agreementId);
+    const { id: poolId } = await pool();
+    const path = `/pools/${poolId}/members/${accountId}`;
+    expect(await i.ok('PUT', path, { weight: 0 })).toMatchObject({
+      weight: 0,
+      standby: true,
+      enabled: true,
+    });
+    for (const weight of [-1, 0.5, 10_001]) await i.fails(400, 'PUT', path, { weight });
+    expect(await i.ok('GET', `/pools/${poolId}/members`)).toMatchObject([
+      { accountId, weight: 0, standby: true },
+    ]);
+    expect(await i.ok('PUT', path, { weight: 1 })).toMatchObject({ weight: 1, standby: false });
+    const bulk = { action: 'add_to_pool', accountIds: [accountId], poolId };
+    await i.fails(400, 'POST', '/accounts/bulk', { ...bulk, weight: -1 });
+    expect(await i.ok('POST', '/accounts/bulk', { ...bulk, weight: 0 })).toMatchObject({
+      succeeded: 1,
+    });
+    await expect(
+      i.t.db.supplyPoolMember.updateMany({ where: { poolId }, data: { weight: -1 } }),
+    ).rejects.toThrow(/supply_pool_members_weight/);
+    expect(await i.ok('GET', `/pools/${poolId}/members`)).toMatchObject([{ standby: true }]);
+  });
+
   it('reports every membership with the facts routing needs', async () => {
     const agreement = await approved(i);
     const outer = await group(agreement.id, { maxConcurrency: 9 });
@@ -128,6 +154,7 @@ describe('supply directory, pools and quota groups', () => {
       groupMaxConcurrency: { [inner.id]: null, [outer.id]: 9 },
       poolMaxConcurrency: { [open.id]: null, [narrow.id]: 6 },
       termEndsAt: account.currentTerm?.endsAt,
+      overage: null, // no supplier profile
     });
     expect(await i.directory.capacityScopes('missing')).toBeNull();
 

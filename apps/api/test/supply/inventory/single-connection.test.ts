@@ -9,6 +9,7 @@ import {
   type SupplyAccountDto,
   type SupplyBulkResultDto,
   type SupplyCapacityPort,
+  type SupplyConnectionDto,
   type SupplyImportResultDto,
   type SupplyPlanDto,
   type SupplyPoolDto,
@@ -16,6 +17,7 @@ import {
 } from '@muxai/contracts';
 import type { InProcessEventBus } from '../../../src/common/events/in-process-event-bus.ts';
 import { AccountsService } from '../../../src/domains/supply/inventory/accounts.service.ts';
+import * as connections from '../../../src/domains/supply/inventory/connections.controller.ts';
 import * as controllers from '../../../src/domains/supply/inventory/inventory.controller.ts';
 import { SupplyExpiryJob } from '../../../src/domains/supply/jobs/inventory/expiry.job.ts';
 import { SupplyIdentityJob } from '../../../src/domains/supply/jobs/inventory/identity.job.ts';
@@ -133,17 +135,18 @@ describe('inventory on a single database connection', () => {
     const shared = (await group()).id;
     const [first, second] = [await active({ quotaGroupId: shared }), await active()];
     const reference = unique('ref');
-    // Both gave the reference up: one is archived, the other still serves.
+    // Both had the reference, gave it up and are archived.
     await patch(first.id, { supplierAccountReference: reference });
     await patch(first.id, { supplierAccountReference: null });
-    await patch(second.id, { quotaGroupId: shared, supplierAccountReference: reference });
-    await patch(second.id, { supplierAccountReference: null });
     const key = apiKey();
     await i.ok('PUT', `/accounts/${first.id}/credential`, key);
     const { credentialId } = await i.t.db.supplyAccount.findUniqueOrThrow({
       where: { id: first.id },
     });
     await i.ok('POST', `/accounts/${first.id}/archive`, { reason });
+    await patch(second.id, { quotaGroupId: shared, supplierAccountReference: reference });
+    await patch(second.id, { supplierAccountReference: null });
+    await i.ok('POST', `/accounts/${second.id}/archive`, { reason });
 
     const next = await newAccount(i, agreement.id, {
       providerId,
@@ -152,8 +155,8 @@ describe('inventory on a single database connection', () => {
     await i.ok('POST', `/accounts/${next.id}/credential/link`, { credentialId, takeOver });
     const other = await newAccount(i, agreement.id, { providerId });
     await patch(next.id, { supplierAccountReference: null });
-    await patch(other.id, { supplierAccountReference: reference });
     await i.ok('POST', `/accounts/${next.id}/archive`, { reason });
+    await patch(other.id, { supplierAccountReference: reference });
     await i.ok('PUT', `/accounts/${other.id}/credential`, { ...key, takeOver });
   });
 
@@ -298,7 +301,36 @@ describe('inventory on a single database connection', () => {
     await i.t.app.get<InProcessEventBus>(EVENT_BUS).drain();
   });
 
+  it('connections, with an account behind them', async () => {
+    const modelId = unique('synthetic-').replace(' ', '');
+    await i.t.db.aiModel.create({
+      data: { id: modelId, displayName: modelId, capabilities: {}, demo: true },
+    });
+    const { id: agreementId } = await approved(i, { overflowCap: '20' });
+    const { id } = await i.ok<SupplyConnectionDto>('POST', '/connections', {
+      name: unique('Connection'),
+      agreementId,
+      profileId: 'synthetic-contracted-bundle',
+      profileVersion: 1,
+      commercialMode: 'BUNDLE',
+      accessMethod: 'PROGRAMMATIC_CREDENTIAL',
+    });
+    await i.ok('PATCH', `/connections/${id}`, { commercialMode: 'HYBRID' });
+    await i.ok('PUT', `/connections/${id}/models`, {
+      models: [{ modelId, upstreamModel: 'synthetic-bundle-chat', enabled: true }],
+    });
+    const account = await activeAccount(i, agreementId, {
+      providerId: id,
+      supplierAccountReference: unique('org'),
+    });
+    await i.ok('POST', `/accounts/${account.id}/routing`, { enabled: true });
+    await i.ok('POST', `/connections/${id}/enabled`, { enabled: true });
+    await i.ok('POST', `/agreements/${agreementId}/suspend`, { reason });
+    await i.ok('GET', `/accounts/${account.id}/service`);
+    await i.ok('POST', `/connections/${id}/enabled`, { enabled: false });
+  });
+
   it('has covered every write the inventory offers', () => {
-    expect(unservedWrites(i.t, Object.keys(controllers))).toEqual([]);
+    expect(unservedWrites(i.t, Object.keys({ ...controllers, ...connections }))).toEqual([]);
   });
 });

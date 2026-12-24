@@ -12,6 +12,13 @@ import {
   type SupplyCredentialDto,
 } from '@muxai/contracts';
 import type { SupplyAccount, SupplyCredential } from '@muxai/database';
+import { refusedInteractiveKey } from '@muxai/gateway';
+import {
+  callRefusal,
+  ConnectionLookup,
+  credentialRefusal,
+  type ConnectionFacts,
+} from './connection-facts.ts';
 import { credentialBinding as binding, IdentityService } from './identity.service.ts';
 import { looksLikeBrowserSession, looksLikeSecret } from './secrets.ts';
 import { LifecycleService, lockAccount } from './lifecycle.service.ts';
@@ -25,7 +32,20 @@ import {
   type Work,
 } from './support.ts';
 
-const UNVERIFIED = { lastVerifiedAt: null, lastVerificationOk: null } as const;
+/** What was found out with one key says nothing about another. */
+const UNVERIFIED = {
+  lastVerifiedAt: null,
+  lastVerificationOk: null,
+  lastCheckStatus: null,
+  lastCheckDetail: null,
+  lastCheckFailureClass: null,
+  lastSyncErrorCode: null,
+  lastSyncErrorAt: null,
+  attestedAt: null,
+  attestedByUserId: null,
+  attestationEvidence: null,
+  attestationReference: null,
+} as const;
 
 @Injectable()
 export class CredentialsService {
@@ -33,6 +53,7 @@ export class CredentialsService {
     private readonly work: InventoryWork,
     private readonly lifecycle: LifecycleService,
     private readonly identity: IdentityService,
+    private readonly connections: ConnectionLookup,
     @Inject(CREDENTIAL_VAULT_PORT) private readonly vault: CredentialVaultPort,
   ) {}
 
@@ -45,13 +66,18 @@ export class CredentialsService {
     return account.credential && toDto(account.credential);
   }
 
-  /** Decrypted fields for the upstream call. Never log, return or export the result. */
+  /**
+   * Decrypted fields for the upstream call. Never log, return or export the result. Whatever is
+   * sent to a supplier needs this, so an address that is not approved any more gets no key.
+   */
   async open(accountId: string): Promise<Record<string, string>> {
     const account = await this.work.db.supplyAccount.findUnique({
       where: { id: accountId },
-      select: { credential: { select: { id: true, encryptedSecret: true } } },
+      select: { providerId: true, credential: { select: { id: true, encryptedSecret: true } } },
     });
     if (!account) throw AppError.notFound();
+    const refusal = callRefusal(await this.connections.one(this.work.db, account.providerId));
+    if (refusal) throw refused('open_credential', refusal);
     if (!account.credential) throw refused('open_credential', { code: 'CREDENTIAL_MISSING' });
     return this.vault.open(binding(account.credential.id), account.credential.encryptedSecret);
   }
@@ -70,6 +96,7 @@ export class CredentialsService {
       const account = await this.lockOpen(work.tx, accountId, 'set_credential');
       const origins = await lockProviders(work.tx, [account.providerId]);
       assertOrigin(expectedOrigin, origins.get(account.providerId) ?? null);
+      assertStorable(await this.connections.one(work.tx, account.providerId), kind, fields);
       await this.identity.claimCredential(work, accountId, fields, takeOver);
       // A row that another account still points to (archived, or of an older installation) is its.
       const shared =
@@ -129,6 +156,7 @@ export class CredentialsService {
       assertOrigin(expectedOrigin, origins.get(account.providerId) ?? null);
       if (account.credentialId !== credentialId) {
         const secret = this.vault.open(binding(credentialId), row.encryptedSecret);
+        assertStorable(await this.connections.one(work.tx, account.providerId), row.kind, secret);
         await this.identity.claimCredential(work, accountId, secret, takeOver);
         await this.detach(work.tx, account);
       }
@@ -206,6 +234,30 @@ export class CredentialsService {
 
 function toDto(row: Pick<SupplyCredential, 'kind' | 'last4' | 'updatedAt'>): SupplyCredentialDto {
   return { kind: row.kind, last4: row.last4, updatedAt: row.updatedAt.toISOString() };
+}
+
+/** What the connection takes. Nothing at all while the seller has issued a portal login only. */
+function assertStorable(
+  connection: ConnectionFacts | null,
+  kind: string,
+  fields: Record<string, string>,
+): void {
+  const refusal = credentialRefusal(connection);
+  if (refusal) throw refused('set_credential', refusal);
+  const profile = connection?.profile;
+  if (!profile) return;
+  if (!profile.credentialKinds.includes(kind))
+    throw AppError.badRequest(
+      'CREDENTIAL_KIND_NOT_OFFERED',
+      'This product does not take this kind of credential.',
+      { field: 'credential.kind', expected: [...profile.credentialKinds] },
+    );
+  if (Object.values(fields).some((value) => refusedInteractiveKey(profile, value) !== null))
+    throw AppError.badRequest(
+      'CREDENTIAL_INTERACTIVE_ONLY',
+      'This key belongs to a plan that its seller limits to interactive use.',
+      { field: 'credential.fields' },
+    );
 }
 
 /** Of the secret field, and only when four characters are a small part of it. */

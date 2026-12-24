@@ -7,16 +7,20 @@ import {
   SUPPLY_COST_PORT,
   formatNanoUsd,
   type ApiPage,
+  type AttestationEvidence,
+  type AvailabilityView,
   type CreateSupplyAccount,
   type PageQuery,
   type Principal,
   type ReasonCode,
+  type SupplierBalanceReport,
   type SupplyAccountDto,
   type SupplyAccountEventDto,
   type SupplyAccountQuery,
   type SupplyCapacityPort,
   type SupplyConnectionPort,
   type SupplyCostPort,
+  type SupplyFailureClass,
   type SupplyIdentityErrorCode,
   type SupplyQuotaRefreshDto,
   type SupplyVerificationDto,
@@ -24,19 +28,33 @@ import {
   type UpdateSupplyAccount,
 } from '@muxai/contracts';
 import type { Prisma } from '@muxai/database';
+import { classifyByStatus } from '@muxai/gateway';
 import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import { redactText } from '../../../common/logging/redact.ts';
+import { SUPPLY_BALANCE_PORT, type SupplyBalancePort } from '../economics/balance-port.ts';
 import {
   accountActions,
+  attestationRefusal,
   OPERATOR_TARGETS,
   operatorTransitionRefusal,
+  referenceRefusal,
   routingRefusal,
   type AccountFacts,
 } from './account-lifecycle.ts';
+import {
+  ConnectionLookup,
+  isPending,
+  renewalRefusal,
+  serviceRefusal,
+  type ConnectionFacts,
+} from './connection-facts.ts';
+import { isReference, normalizeReference } from './reference.ts';
+import { checkStatus, isPass } from './connection-check.ts';
 import { CredentialsService } from './credentials.service.ts';
 import { IdentityService } from './identity.service.ts';
 import { byOperator, LifecycleService, lockAccount } from './lifecycle.service.ts';
 import { LimitsInForceService, lockGroupLinks } from './limits-in-force.service.ts';
+import { OverageControlService } from './overage-control.service.ts';
 import { lockProviders, originsOf } from './provider-origin.ts';
 import { looksLikeSecret } from './secrets.ts';
 import {
@@ -68,7 +86,9 @@ const include = (now: Date) =>
   }) as const satisfies Prisma.SupplyAccountInclude;
 type Row = Prisma.SupplyAccountGetPayload<{ include: ReturnType<typeof include> }>;
 /** What the rules decide on; the part of an account that is read inside a transaction. */
-type RuleRow = Omit<Row, 'supplier' | 'plan' | 'memberships'>;
+type RuleRow = Omit<Row, 'supplier' | 'plan' | 'memberships'> & {
+  connection: ConnectionFacts | null;
+};
 
 @Injectable()
 export class AccountsService {
@@ -78,9 +98,12 @@ export class AccountsService {
     private readonly credentials: CredentialsService,
     private readonly limits: LimitsInForceService,
     private readonly identity: IdentityService,
+    private readonly connections: ConnectionLookup,
+    private readonly overage: OverageControlService,
     @Optional() @Inject(SUPPLY_CAPACITY_PORT) private readonly capacity?: SupplyCapacityPort,
     @Optional() @Inject(SUPPLY_CONNECTION_PORT) private readonly connection?: SupplyConnectionPort,
     @Optional() @Inject(SUPPLY_COST_PORT) private readonly costs?: SupplyCostPort,
+    @Optional() @Inject(SUPPLY_BALANCE_PORT) private readonly balances?: SupplyBalancePort,
   ) {}
 
   async list(query: SupplyAccountQuery): Promise<ApiPage<SupplyAccountDto>> {
@@ -150,14 +173,30 @@ export class AccountsService {
 
   /** What other areas know about these accounts: one question each for the whole page. */
   private async extras(rows: Row[]): Promise<Extras> {
-    const [costs, origins] = await Promise.all([
+    const ids = rows.map((row) => row.providerId);
+    const [costs, connections, balances, origins, quotaSyncs] = await Promise.all([
       this.termCosts(rows),
-      originsOf(
-        this.work.db,
-        rows.map((row) => row.providerId),
-      ),
+      this.connections.of(this.work.db, ids),
+      this.balances?.latest(rows.map((row) => row.id)) ?? new Map<string, SupplierBalanceReport>(),
+      originsOf(this.work.db, ids),
+      this.quotaSyncs(rows.map((row) => row.id)),
     ]);
-    return { costs, origins };
+    return { costs, connections, balances, origins, quotaSyncs };
+  }
+
+  /**
+   * The newest report or confirmation among the limits of each account. The synchronization job asks
+   * one member of a shared limit, and its answer counts for the others, too.
+   */
+  private async quotaSyncs(ids: string[]): Promise<Map<string, Date>> {
+    const views = (await this.capacity?.availability(ids)) ?? new Map<string, AvailabilityView>();
+    const newest = new Map<string, Date>();
+    for (const [id, { windows }] of views)
+      for (const { lastSyncAt } of windows) {
+        const at = later(newest.get(id) ?? null, lastSyncAt === null ? null : new Date(lastSyncAt));
+        if (at) newest.set(id, at);
+      }
+    return newest;
   }
 
   /** `null` while the economics area is not there. */
@@ -190,11 +229,16 @@ export class AccountsService {
     if (agreement.status === 'TERMINATED' || agreement.status === 'EXPIRED')
       throw refused('create', { code: 'AGREEMENT_STATUS', params: { status: agreement.status } });
     await assertReferences(tx, agreement.supplierId, agreementId, fields);
-    if (fields.supplierAccountReference)
+    // Against a change of the connection's mode, which is decided under the same lock.
+    if (fields.autoRenewal) await lockProviders(tx, [providerId]);
+    const connection = await this.connections.one(tx, providerId);
+    assertSameAgreement('create', connection, agreementId);
+    if (fields.autoRenewal) assertRenews(connection);
+    if (isReference(fields.supplierAccountReference ?? null))
       await this.identity.claimReference(
         tx,
-        { id: null, supplierId: agreement.supplierId, agreementId },
-        fields.supplierAccountReference,
+        { id: null, supplierId: agreement.supplierId, agreementId, providerId },
+        fields.supplierAccountReference ?? '',
       );
     const now = this.work.now();
     const row = await uniqueReference(
@@ -252,18 +296,33 @@ export class AccountsService {
         );
       // In the order of the locks, see `lockGroupLinks`.
       if (regrouped) await lockGroupLinks(work.tx, row.agreementId);
+      const renews = fields.autoRenewal ?? row.autoRenewal;
       if (moved) {
         // Serialized with a change of either address, like storing a credential.
         await lockProviders(work.tx, [row.providerId, providerId]);
+        const target = await this.connections.one(work.tx, providerId);
+        assertSameAgreement('edit', target, row.agreementId);
+        if (renews) assertRenews(target);
+        if (isPending(target) && row.state !== 'PENDING_SETUP')
+          throw refused('edit', { code: 'PENDING_TECHNICAL_ACCESS' });
         await this.credentials.detach(work.tx, row);
+      } else if (fields.autoRenewal) {
+        await lockProviders(work.tx, [row.providerId]);
+        assertRenews(await this.connections.one(work.tx, row.providerId));
       }
       const { supplierAccountReference: reference } = fields;
       const former = row.supplierAccountReference;
-      if (reference !== undefined && reference !== former) {
-        if (reference !== null)
-          await this.identity.claimReference(work.tx, row, reference, { regrouping: regrouped });
-        if (former !== null) await this.identity.rememberReference(work.tx, id, former);
-      }
+      const next = reference === undefined ? former : reference;
+      // Another connection may be one of another seller, with other accounts of this reference.
+      if (isReference(next) && (moved || next !== former))
+        await this.identity.claimReference(
+          work.tx,
+          { ...row, providerId: providerId ?? row.providerId },
+          next,
+          { regrouping: regrouped },
+        );
+      if (isReference(former) && normalizeReference(former) !== normalizeReference(next ?? ''))
+        await this.identity.rememberReference(work.tx, id, former);
       if (regrouped) await this.limits.assertMayChangeGroup(work.tx, row, quotaGroupId);
       await uniqueReference(
         work.tx.supplyAccount.update({
@@ -276,6 +335,9 @@ export class AccountsService {
         const refusal = routingRefusal(factsOf(after));
         // Only what this edit broke; a suspended agreement does not block other edits.
         if (refusal?.code === 'DEDICATED_WORKSPACE_REQUIRED') throw refused('edit', refusal);
+        // A move to another connection has taken the routing away already.
+        const nameless = reference === undefined ? null : referenceRefusal(factsOf(after));
+        if (nameless) throw refused('edit', nameless);
       }
       await work.note('supply.account.updated', 'supply_account', id, {
         changes: { ...withoutEmail(input) },
@@ -289,8 +351,12 @@ export class AccountsService {
       principal,
       id,
       enabled ? 'enable_routing' : 'disable_routing',
-      async ({ tx, note }) => {
-        if (enabled) await this.identity.assertSole(tx, id);
+      async ({ tx, note }, row) => {
+        if (enabled) {
+          const connection = await this.lockService(tx, 'enable_routing', row);
+          await this.identity.assertSole(tx, id);
+          await this.overage.assertControlled(tx, 'enable_routing', connection, [id]);
+        }
         await tx.supplyAccount.update({ where: { id }, data: { routingEnabled: enabled } });
         await note(
           enabled ? 'supply.account.routing_enabled' : 'supply.account.routing_disabled',
@@ -304,16 +370,39 @@ export class AccountsService {
   async transition(
     principal: Principal,
     id: string,
-    { to, reason }: TransitionAccount,
+    { to, reason, attestation }: TransitionAccount,
   ): Promise<SupplyAccountDto> {
     const action = `transition:${to}`;
     const target = OPERATOR_TARGETS.find((state) => state === to);
     // Measured states are set by the engine; archiving has its own endpoint and check.
     if (!target) throw refused(action, { code: 'TRANSITION_NOT_ALLOWED', params: { to } });
     return this.change(principal, id, null, async (work, row) => {
-      const refusal = operatorTransitionRefusal(factsOf(row), target);
-      if (refusal) throw refused(action, refusal);
-      await this.lifecycle.apply(work, id, target, byOperator(principal, reason));
+      const cause = byOperator(principal, reason);
+      const refusal = attestation
+        ? attestationRefusal(factsOf(row))
+        : operatorTransitionRefusal(factsOf(row), target);
+      if (refusal) throw refused(attestation ? 'attest' : action, refusal);
+      if (attestation) {
+        await work.tx.supplyAccount.update({
+          where: { id },
+          data: {
+            attestedAt: this.work.now(),
+            attestedByUserId: operatorId(principal),
+            attestationEvidence: attestation.evidence,
+            attestationReference: attestation.reference,
+          },
+        });
+        await work.note('supply.account.attested', 'supply_account', id, {
+          ...attestation,
+          reason,
+        });
+        cause.metadata = { attestation };
+      }
+      if (target === 'ACTIVE') {
+        const connection = await this.lockService(work.tx, action, row);
+        await this.overage.assertControlled(work.tx, action, connection, [id]);
+      }
+      await this.lifecycle.apply(work, id, target, cause);
     });
   }
 
@@ -333,13 +422,29 @@ export class AccountsService {
     });
   }
 
+  /** The connection as it is now, and it stays so until `tx` has ended. */
+  private async lockService(
+    tx: Tx,
+    action: string,
+    { providerId, connection }: RuleRow,
+  ): Promise<ConnectionFacts | null> {
+    if (!connection) return null;
+    await lockProviders(tx, [providerId]);
+    const now = await this.connections.one(tx, providerId);
+    const refusal = serviceRefusal(now);
+    if (refusal) throw refused(action, refusal);
+    return now;
+  }
+
   /** Connectivity only: a success never approves an agreement. */
   async verify(principal: Principal, id: string): Promise<SupplyVerificationDto> {
     const connection = requirePort(this.connection, 'SupplyConnectionPort');
     const before = await this.assertAction(id, 'verify');
     const stamp = await this.credentials.stamp(this.work.db, before.credentialId);
-    const result = await connection.validate(id);
+    const result = await connection.checkConnection(id);
     const detail = result.detail === undefined ? null : redactText(result.detail).slice(0, 500);
+    const ok = isPass(result);
+    const failureClass = result.failureClass ?? null;
     const account = await this.change(principal, id, 'verify', async (work, row) => {
       if (
         row.credentialId !== before.credentialId ||
@@ -348,13 +453,21 @@ export class AccountsService {
         throw AppError.conflict('CREDENTIAL_CHANGED', 'The credential was replaced meanwhile.');
       await work.tx.supplyAccount.update({
         where: { id },
-        data: { lastVerifiedAt: this.work.now(), lastVerificationOk: result.ok },
+        data: {
+          lastVerifiedAt: this.work.now(),
+          // Nothing was checked: neither a pass nor a failure.
+          lastVerificationOk: result.status === 'VERIFICATION_PENDING' ? null : ok,
+          lastCheckStatus: result.status,
+          lastCheckDetail: detail,
+          lastCheckFailureClass: failureClass,
+        },
       });
       await work.note('supply.account.verified', 'supply_account', id, {
-        ok: result.ok,
-        failureClass: result.failureClass ?? null,
+        ok,
+        status: result.status,
+        failureClass,
       });
-      if (result.ok)
+      if (ok)
         await this.lifecycle.apply(
           work,
           id,
@@ -363,24 +476,68 @@ export class AccountsService {
           ['PENDING_VERIFICATION'],
         );
     });
-    return { ok: result.ok, failureClass: result.failureClass ?? null, detail, account };
+    return { ok, status: result.status, failureClass, detail, account };
   }
 
   async refreshQuota(principal: Principal, id: string): Promise<SupplyQuotaRefreshDto> {
     const connection = requirePort(this.connection, 'SupplyConnectionPort');
     const capacity = requirePort(this.capacity, 'SupplyCapacityPort');
     await this.assertAction(id, 'refresh_quota');
-    const report = await connection.fetchQuota(id);
-    if (!report.supported)
-      return { supported: false, reason: report.reason, windows: 0, account: await this.get(id) };
+    const report = await connection.fetchQuota(id).catch(async (error: unknown) => {
+      await this.syncFailed(principal, id, error);
+      throw error;
+    });
+    if (!report.supported) {
+      const balance = await this.refreshBalance(principal, id, connection);
+      const account = await this.get(id);
+      return { supported: false, reason: report.reason, windows: 0, balance, account };
+    }
     await capacity.recordSnapshot(id, report.value);
     const windows = report.value.windows.length;
     // The report is stored and counts from now on.
     await this.work.runAfter(principal, `the quota refresh of ${id}`, async ({ tx, note }) => {
-      await tx.supplyAccount.update({ where: { id }, data: { lastQuotaSyncAt: this.work.now() } });
+      await tx.supplyAccount.update({
+        where: { id },
+        data: {
+          lastQuotaSyncAt: this.work.now(),
+          lastSyncErrorCode: null,
+          lastSyncErrorAt: null,
+        },
+      });
       await note('supply.account.quota_refreshed', 'supply_account', id, { windows });
     });
-    return { supported: true, reason: null, windows, account: await this.get(id) };
+    const balance = await this.refreshBalance(principal, id, connection);
+    return { supported: true, reason: null, windows, balance, account: await this.get(id) };
+  }
+
+  /** Never throws: the quota report before it is stored already. */
+  private async refreshBalance(
+    principal: Principal,
+    id: string,
+    connection: SupplyConnectionPort,
+  ): Promise<boolean> {
+    if (!this.balances) return false;
+    try {
+      const report = await connection.fetchBalance(id);
+      if (!report.supported) return false;
+      await this.balances.record(id, report.value);
+      return true;
+    } catch (error) {
+      await this.syncFailed(principal, id, error);
+      return false;
+    }
+  }
+
+  /** The class only: what the supplier answered is neither stored nor shown. */
+  private syncFailed(principal: Principal, id: string, error: unknown): Promise<void> {
+    const lastSyncErrorCode = classifyByStatus(error);
+    return this.work.runAfter(principal, `the failed refresh of ${id}`, async ({ tx }) => {
+      const lastSyncErrorAt = this.work.now();
+      await tx.supplyAccount.update({
+        where: { id },
+        data: { lastSyncErrorCode, lastSyncErrorAt },
+      });
+    });
   }
 
   async events(id: string, page: PageQuery): Promise<ApiPage<SupplyAccountEventDto>> {
@@ -425,7 +582,8 @@ export class AccountsService {
 
   private async assertAction(id: string, action: string): Promise<Row> {
     const row = await this.find(id);
-    assertAllowed(row, action);
+    const connection = await this.connections.one(this.work.db, row.providerId);
+    assertAllowed({ ...row, connection }, action);
     return row;
   }
 
@@ -442,7 +600,8 @@ export class AccountsService {
     });
     const { where, select } = currentTerm(this.work.now());
     const terms = await tx.supplyTerm.findMany({ where: { accountId: id, ...where }, select });
-    return { ...account, agreement, terms };
+    const connection = await this.connections.one(tx, account.providerId);
+    return { ...account, agreement, terms, connection };
   }
 
   /**
@@ -497,13 +656,43 @@ function factsOf(row: RuleRow): AccountFacts {
     supplyType: row.supplyType,
     capacitySharing: row.agreement.capacitySharing,
     dedicatedWorkspaceId: row.dedicatedWorkspaceId,
+    hasReference: isReference(row.supplierAccountReference),
+    connection: row.connection,
+    verified: row.lastVerificationOk,
+    attested: row.attestedAt !== null,
   };
+}
+
+/** A connection is one product under one agreement; its address may come from that agreement. */
+function assertSameAgreement(
+  action: string,
+  connection: ConnectionFacts | null,
+  agreementId: string,
+): void {
+  if (connection?.unrecorded) throw refused(action, { code: 'CONNECTION_NOT_RECORDED' });
+  if (connection && connection.agreementId !== agreementId)
+    throw AppError.conflict(
+      'CONNECTION_OF_OTHER_AGREEMENT',
+      'This connection belongs to another agreement.',
+      { field: 'providerId' },
+    );
+}
+
+function assertRenews(connection: ConnectionFacts | null): void {
+  const refusal = renewalRefusal(connection);
+  if (refusal)
+    throw AppError.badRequest(refusal.code, 'A usage bundle is bought again, never renewed.', {
+      field: 'autoRenewal',
+    });
 }
 
 function columns(input: UpdateSupplyAccount) {
   const { accountEmail, supportedModelIds, renewalDate, warningDays, ...rest } = input;
+  const { supplierAccountReference: reference } = rest;
   return defined({
     ...rest,
+    // Nothing but invisible characters is no reference.
+    supplierAccountReference: reference && !isReference(reference) ? null : reference,
     maskedEmail: accountEmail ? maskEmail(accountEmail) : accountEmail,
     modelsRestricted: supportedModelIds === undefined ? undefined : supportedModelIds !== null,
     supportedModelIds: supportedModelIds === null ? [] : supportedModelIds,
@@ -560,11 +749,22 @@ function afterName(cursor: string | undefined): Prisma.SupplyAccountWhereInput {
 
 interface Extras {
   costs: Map<string, bigint> | null;
+  connections: Map<string, ConnectionFacts>;
+  balances: Map<string, SupplierBalanceReport>;
   origins: Map<string, string>;
+  quotaSyncs: Map<string, Date>;
 }
 
-function toDto(row: Row, { costs, origins }: Extras): SupplyAccountDto {
+function toDto(
+  row: Row,
+  { costs, connections, balances, origins, quotaSyncs }: Extras,
+): SupplyAccountDto {
   const [term] = row.terms;
+  const connection = connections.get(row.providerId) ?? null;
+  const recorded = connection?.unrecorded ? null : connection;
+  const balance = balances.get(row.id);
+  // The column knows only what an operator has asked for, the capacity engine only current windows.
+  const quotaSync = later(row.lastQuotaSyncAt, quotaSyncs.get(row.id) ?? null);
   return {
     id: row.id,
     displayName: row.displayName,
@@ -604,11 +804,67 @@ function toDto(row: Row, { costs, origins }: Extras): SupplyAccountDto {
     activatedAt: iso(row.activatedAt),
     lastVerifiedAt: iso(row.lastVerifiedAt),
     lastVerificationOk: row.lastVerificationOk,
-    lastQuotaSyncAt: iso(row.lastQuotaSyncAt),
+    lastQuotaSyncAt: iso(quotaSync),
+    accessMethod: recorded?.accessMethod ?? 'PROGRAMMATIC_CREDENTIAL',
+    commercialMode: recorded?.commercialMode ?? null,
+    lastCheck: lastCheckOf(row),
+    attestation:
+      row.attestedAt && row.attestedByUserId && row.attestationReference
+        ? {
+            at: row.attestedAt.toISOString(),
+            byUserId: row.attestedByUserId,
+            evidence: row.attestationEvidence as AttestationEvidence,
+            reference: row.attestationReference,
+          }
+        : null,
+    lastSyncAt: iso(later(quotaSync, balance ? new Date(balance.reportedAt) : null)),
+    lastError: lastErrorOf(row),
+    balance: balance ?? null,
     notes: row.notes,
     archivedAt: iso(row.archivedAt),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-    allowedActions: accountActions(factsOf(row)),
+    allowedActions: accountActions(factsOf({ ...row, connection })),
   };
 }
+
+type CheckColumns = Pick<
+  Row,
+  | 'lastVerifiedAt'
+  | 'lastVerificationOk'
+  | 'lastCheckStatus'
+  | 'lastCheckDetail'
+  | 'lastCheckFailureClass'
+  | 'lastSyncErrorCode'
+  | 'lastSyncErrorAt'
+>;
+
+function lastCheckOf(row: CheckColumns): SupplyAccountDto['lastCheck'] {
+  if (!row.lastVerifiedAt) return null;
+  return {
+    ok: row.lastVerificationOk === true,
+    status: checkStatus(row.lastCheckStatus, row.lastVerificationOk),
+    detail: row.lastCheckDetail,
+    failureClass: row.lastCheckFailureClass as SupplyFailureClass | null,
+    checkedAt: row.lastVerifiedAt.toISOString(),
+  };
+}
+
+function lastErrorOf(row: CheckColumns): SupplyAccountDto['lastError'] {
+  const check = lastCheckOf(row);
+  const failed =
+    check && !check.ok && check.status !== 'VERIFICATION_PENDING' && row.lastVerifiedAt;
+  if (row.lastSyncErrorCode && row.lastSyncErrorAt && !(failed && failed > row.lastSyncErrorAt))
+    return {
+      source: 'SYNC',
+      code: row.lastSyncErrorCode,
+      detail: null,
+      at: row.lastSyncErrorAt.toISOString(),
+    };
+  return failed
+    ? { source: 'CHECK', code: check.status, detail: check.detail, at: check.checkedAt }
+    : null;
+}
+
+const later = (a: Date | null, b: Date | null): Date | null =>
+  a && b ? (a > b ? a : b) : (a ?? b);

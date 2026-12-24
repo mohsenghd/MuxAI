@@ -87,6 +87,7 @@ export async function startInventory({
   };
   const fakeCapacity = {
     heldCount: () => Promise.resolve(others.held),
+    availability: () => Promise.resolve(new Map()),
     recordSnapshot: (_id: string, report: unknown) => {
       others.snapshots.push(report);
       return Promise.resolve();
@@ -95,8 +96,14 @@ export async function startInventory({
   Object.assign(t.app.get(AccountsService), {
     ...(singleConnection ? {} : { capacity: fakeCapacity }),
     connection: {
-      validate: () => Promise.resolve(others.validation),
+      checkConnection: () =>
+        Promise.resolve({
+          ...others.validation,
+          status: others.validation.ok ? 'VERIFIED' : 'INVALID_SECRET',
+          checkedAt: t.clock.now().toISOString(),
+        }),
       fetchQuota: () => Promise.resolve({ supported: false, reason: 'no report' }),
+      fetchBalance: () => Promise.resolve({ supported: false, reason: 'no report' }),
     },
   });
   const fakeCosts = {

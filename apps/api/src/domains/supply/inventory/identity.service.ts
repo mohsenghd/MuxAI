@@ -4,17 +4,22 @@
 // or archived. The secret itself is never kept here, logged or reported.
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   AppError,
   CREDENTIAL_VAULT_PORT,
+  PROVIDER_CREDENTIAL_PORT,
   type CredentialVaultPort,
   type InventoryRefusalCode,
+  type ProviderCredentialPort,
   type SupplyIdentityErrorCode,
 } from '@muxai/contracts';
 import type { SupplyAccount } from '@muxai/database';
 import { describeError } from '../../../common/logging/redact.ts';
+import { ConnectionLookup, sellerOf } from './connection-facts.ts';
 import { LimitsInForceService } from './limits-in-force.service.ts';
-import { InventoryWork, refused, type Tx, type Work } from './support.ts';
+import { normalizeReference, referenceScopes } from './reference.ts';
+import { InventoryWork, refused, requirePort, type Tx, type Work } from './support.ts';
 
 export const credentialBinding = (id: string) => `supply-credential:${id}`;
 /** A binding of its own: the key does not open as a credential, and no credential as the key. */
@@ -31,7 +36,7 @@ export interface IdentityDifference {
   actual: string;
 }
 type Fields = Record<string, string>;
-type Owner = Pick<SupplyAccount, 'id' | 'supplierId' | 'agreementId'>;
+type Holder = Pick<SupplyAccount, 'supplierId' | 'agreementId' | 'providerId'>;
 
 @Injectable()
 export class IdentityService implements OnApplicationBootstrap {
@@ -40,7 +45,9 @@ export class IdentityService implements OnApplicationBootstrap {
   constructor(
     private readonly work: InventoryWork,
     private readonly limits: LimitsInForceService,
+    private readonly connections: ConnectionLookup,
     @Inject(CREDENTIAL_VAULT_PORT) private readonly vault: CredentialVaultPort,
+    private readonly modules: ModuleRef,
   ) {}
 
   /** A restored database without its encryption key must not look like "no duplicates". */
@@ -56,7 +63,8 @@ export class IdentityService implements OnApplicationBootstrap {
   /**
    * Refuses a key that belongs, or ever belonged, to another account; otherwise records it for this
    * one. The key of an archived account may be taken over with a reason while nothing stands
-   * against that account. The caller holds the row lock of the account.
+   * against that account. Never a key of an ordinary provider: what was bought under an agreement
+   * and what is metered stay apart. The caller holds the row lock of the account.
    */
   async claimCredential(
     { tx, note }: Work,
@@ -65,6 +73,7 @@ export class IdentityService implements OnApplicationBootstrap {
     takeOver: { reason: string } | undefined,
   ): Promise<void> {
     const key = await this.recordStored(tx);
+    await lockSecrets(tx, key, fields);
     const value = fingerprint(key, fields);
     const holders = await tx.supplyAccountIdentity.findMany({
       where: { kind: 'CREDENTIAL', value },
@@ -85,58 +94,67 @@ export class IdentityService implements OnApplicationBootstrap {
           reason: takeOver?.reason,
         });
     }
+    // After the lock: a provider that was storing this key has committed by now, or waits for us.
+    const providers = requirePort(this.providerCredentials(), 'ProviderCredentialPort');
+    if (await providers.credentialInProviders(proofOf(fields), { transaction: tx }))
+      throw refused('set_credential', {
+        code: 'CREDENTIAL_OF_PROVIDER' satisfies InventoryRefusalCode,
+      });
     await this.record(tx, key, [{ accountId, value }]);
   }
 
+  /** Looked up on use: the gateway in turn depends on the inventory. */
+  private providerCredentials(): ProviderCredentialPort | undefined {
+    try {
+      return this.modules.get<ProviderCredentialPort>(PROVIDER_CREDENTIAL_PORT, { strict: false });
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
-   * One live account per supplier and reference, whatever the agreement. `account.id` is null for a
-   * new one. References are compared exactly, after the trim of the request schema: whether a
-   * supplier ignores case is not known here. `regrouping`: the same edit goes on to change the
-   * group of the account.
+   * One live account per reference at the supplier and at the seller behind the connection, whatever
+   * the agreement and however the reference is written. A former reference of a live account stays
+   * its own: the seller knows the account by it. Of an archived account it is free again under
+   * another agreement when nothing stands against that account any more; the use of a bundle always
+   * does. `account.id` is null for a new one, `providerId` the connection it is going to have.
+   * `regrouping`: the same edit goes on to change the group of the account.
    */
   async claimReference(
     tx: Tx,
-    account: Omit<Owner, 'id'> & { id: string | null },
+    account: Holder & { id: string | null },
     reference: string,
     { regrouping = false } = {},
   ): Promise<void> {
     await lock(tx);
-    const { supplierId, agreementId } = account;
-    const others = account.id === null ? {} : { id: { not: account.id } };
-    const live = await tx.supplyAccount.findFirst({
-      // Inside one agreement the unique index answers, archived accounts included.
-      where: {
-        supplierId,
-        supplierAccountReference: reference,
-        archivedAt: null,
-        agreementId: { not: agreementId },
-        ...others,
-      },
-      select: { id: true },
-    });
-    if (live)
+    const wanted = normalizeReference(reference);
+    const holders = (await referencesOf(tx)).filter(
+      (holder) => holder.id !== account.id && normalizeReference(holder.reference) === wanted,
+    );
+    if (holders.length === 0) return;
+    const connections = await this.connections.of(
+      tx,
+      [account, ...holders].map(({ providerId }) => providerId),
+    );
+    const scopes = ({ supplierId, providerId }: Holder) =>
+      referenceScopes(supplierId, sellerOf(connections.get(providerId)));
+    const own = scopes(account);
+    const same = holders.filter((holder) => scopes(holder).some((scope) => own.includes(scope)));
+    const taken =
+      same.find(({ archivedAt, former }) => archivedAt === null && !former) ??
+      same.find(({ archivedAt }) => archivedAt === null) ??
+      same.find(({ agreementId, former }) => agreementId === account.agreementId && !former);
+    if (taken)
       throw AppError.conflict(
         'REFERENCE_TAKEN' satisfies SupplyIdentityErrorCode,
-        'The supplier already has an account with this reference.',
-        { field: 'supplierAccountReference', accountId: live.id },
+        'The seller account with this reference is, or was, another account here.',
+        { field: 'supplierAccountReference', accountId: taken.id },
       );
-    const former = await tx.supplyAccount.findMany({
-      where: {
-        supplierId,
-        ...others,
-        OR: [
-          { supplierAccountReference: reference, archivedAt: { not: null } },
-          { identities: { some: { kind: 'REFERENCE', value: reference } } },
-        ],
-      },
-      select: { id: true },
-      orderBy: { id: 'asc' },
-    });
     await this.limits.assertNothingStands(
       tx,
       account.id === null ? 'create' : 'edit',
       account.id,
-      former.map(({ id }) => id),
+      [...new Set(same.map(({ id }) => id))],
       { regrouping },
     );
   }
@@ -147,6 +165,22 @@ export class IdentityService implements OnApplicationBootstrap {
       data: [{ accountId, kind: 'REFERENCE', value: reference, recordedAt: this.work.now() }],
       skipDuplicates: true,
     });
+  }
+
+  /**
+   * Whether one of these values is, or ever was, the credential of a supply account. Every value is
+   * compared on its own, whatever its field is called: another area names its fields differently.
+   * Takes the lock of the comparisons, so a key that is being stored right now is seen, too, and a
+   * lock on every value: until `tx` ends the inventory does not store it either.
+   */
+  async isKnown(tx: Tx, credentials: Readonly<Fields>): Promise<boolean> {
+    const key = await this.recordStored(tx);
+    const values = await lockSecrets(tx, key, credentials);
+    if (values.length === 0) return false;
+    const found = await tx.supplyAccountIdentity.count({
+      where: { kind: 'CREDENTIAL', value: { in: values } },
+    });
+    return found > 0;
   }
 
   /** Before a stored key is destroyed. */
@@ -161,7 +195,11 @@ export class IdentityService implements OnApplicationBootstrap {
     if (!known) await this.recordStored(tx);
   }
 
-  /** Two live accounts of an older installation may have one key; neither gets routing (again). */
+  /**
+   * Two live accounts of an older installation may have one key or one reference; neither gets
+   * routing (again). A common quota group is no exception: the second account would add a term, a
+   * concurrency and a hold of its own to what the seller has as one account.
+   */
   async assertSole(tx: Tx, accountId: string): Promise<void> {
     await lock(tx);
     const group = (await this.duplicates(tx)).groups.find(({ ids }) => ids.includes(accountId));
@@ -207,7 +245,7 @@ export class IdentityService implements OnApplicationBootstrap {
   ): Promise<{ groups: { code: DuplicateCode; ids: string[] }[]; unreadable: string[] }> {
     const accounts = await tx.supplyAccount.findMany({
       where: { archivedAt: null },
-      select: { id: true, supplierId: true, supplierAccountReference: true, credentialId: true },
+      select: { id: true, credentialId: true },
       orderBy: { id: 'asc' },
     });
     const secrets = new Map<string, string>();
@@ -225,16 +263,31 @@ export class IdentityService implements OnApplicationBootstrap {
     const add = (code: DuplicateCode, by: string[], id: string) => {
       const name = JSON.stringify([code, ...by]);
       const group = groups.get(name) ?? { code, ids: [] };
-      groups.set(name, { code, ids: [...group.ids, id] });
+      if (!group.ids.includes(id)) groups.set(name, { code, ids: [...group.ids, id] });
     };
-    for (const { id, supplierId, supplierAccountReference, credentialId } of accounts) {
+    for (const { id, credentialId } of accounts) {
       const secret = credentialId === null ? undefined : secrets.get(credentialId);
       if (credentialId !== null && secret === undefined) unreadable.push(id);
       if (secret !== undefined) add('CREDENTIAL_OF_OTHER_ACCOUNT', [secret], id);
-      if (supplierAccountReference !== null)
-        add('REFERENCE_OF_OTHER_ACCOUNT', [supplierId, supplierAccountReference.trim()], id);
     }
-    return { groups: [...groups.values()].filter(({ ids }) => ids.length > 1), unreadable };
+    const live = (await referencesOf(tx)).filter(({ archivedAt }) => archivedAt === null);
+    const connections = await this.connections.of(
+      tx,
+      live.map(({ providerId }) => providerId),
+    );
+    for (const { id, supplierId, providerId, reference } of live) {
+      const value = normalizeReference(reference);
+      if (value === '') continue;
+      for (const scope of referenceScopes(supplierId, sellerOf(connections.get(providerId))))
+        add('REFERENCE_OF_OTHER_ACCOUNT', [scope, value], id);
+    }
+    // The same accounts can have one supplier and one seller, or several references, in common.
+    const found = new Map(
+      [...groups.values()]
+        .filter(({ ids }) => ids.length > 1)
+        .map((group) => [JSON.stringify([group.code, ...group.ids]), group]),
+    );
+    return { groups: [...found.values()], unreadable };
   }
 
   /**
@@ -323,10 +376,63 @@ const unrecorded = (keyId: string) =>
 const latestKey = (db: Pick<Tx, 'supplyIdentityKey'>) =>
   db.supplyIdentityKey.findFirst({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
 
+/** Every reference an account has or had, by account. */
+async function referencesOf(tx: Tx) {
+  const select = {
+    id: true,
+    supplierId: true,
+    agreementId: true,
+    providerId: true,
+    archivedAt: true,
+  } as const;
+  const current = await tx.supplyAccount.findMany({
+    where: { supplierAccountReference: { not: null } },
+    select: { ...select, supplierAccountReference: true },
+  });
+  const former = await tx.supplyAccountIdentity.findMany({
+    where: { kind: 'REFERENCE' },
+    select: { value: true, account: { select } },
+  });
+  return [
+    ...current.map(({ supplierAccountReference, ...account }) => ({
+      ...account,
+      reference: supplierAccountReference ?? '',
+      former: false,
+    })),
+    ...former.map(({ value, account }) => ({ ...account, reference: value, former: true })),
+  ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
 /** Every comparison and what follows from it: one at a time in the whole installation. */
 async function lock(tx: Tx): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('muxai:supply-identity', 0))`;
 }
+
+/**
+ * Of two transactions that are about to store one secret, here or under Providers, the second waits.
+ * Always after `lock`, and in one order. Returns the fingerprint of every value on its own.
+ */
+async function lockSecrets(
+  tx: Tx,
+  key: IdentityKey,
+  credentials: Readonly<Fields>,
+): Promise<string[]> {
+  const values = Object.values(credentials)
+    .filter((value) => value.trim() !== '')
+    .flatMap((value) => [
+      fingerprint(key, { apiKey: value }),
+      fingerprint(key, { serviceAccountKey: value }),
+    ]);
+  const sorted = [...new Set(values)].sort();
+  for (const value of sorted)
+    await tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(hashtextextended(${`muxai:supply-secret:${value}`}, 0))`;
+  return sorted;
+}
+
+/** Without the name of the client, which several secrets may have in common. */
+const proofOf = (fields: Fields): Fields =>
+  Object.fromEntries(Object.entries(fields).filter(([field]) => field !== 'clientId'));
 
 /** The part that proves the identity to the supplier, whatever kind it was entered as. */
 function secretOf(fields: Fields): string {

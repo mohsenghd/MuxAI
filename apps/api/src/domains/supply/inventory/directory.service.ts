@@ -3,9 +3,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   AUDIT_PORT,
+  type AccountOverageFacts,
   type AgreementView,
   type AuditPort,
   type CapacityScopes,
+  type CommercialMode,
   type SupplyAccountState,
   type SupplyAccountSummary,
   type SupplyDirectoryPort,
@@ -17,7 +19,9 @@ import {
   type TransitionOptions,
 } from '@muxai/contracts';
 import { agreementView, AgreementsService } from './agreements.service.ts';
+import { CONTRACTED_KIND, ConnectionLookup } from './connection-facts.ts';
 import { CredentialsService } from './credentials.service.ts';
+import { IdentityService } from './identity.service.ts';
 import { LifecycleService, type TransitionResult } from './lifecycle.service.ts';
 import { PoolsService } from './pools.service.ts';
 import { chainOf } from './quota-group-chain.ts';
@@ -28,6 +32,18 @@ const termAt = (at: Date) => ({
   select: { id: true, startsAt: true, endsAt: true },
 });
 
+/** Passes no gate: a prepaid mode, and no unit in which any limit could bound it. */
+const NOTHING_KNOWN: AccountOverageFacts = {
+  commercialMode: 'BUNDLE',
+  overage: 'UNKNOWN',
+  supplierHardStopAvailable: false,
+  quotaReport: false,
+  chargeUnits: [],
+  modelIds: [],
+  exclusiveUse: false,
+  overflowCap: null,
+};
+
 @Injectable()
 export class SupplyDirectoryService implements SupplyDirectoryPort {
   constructor(
@@ -36,6 +52,8 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
     private readonly credentials: CredentialsService,
     private readonly lifecycle: LifecycleService,
     private readonly poolsService: PoolsService,
+    private readonly identity: IdentityService,
+    private readonly connections: ConnectionLookup,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
   ) {}
 
@@ -132,28 +150,103 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
     return this.poolsService.profile(workspaceId);
   }
 
+  /** Asked for every request on supply capacity: account, term and connection in one query. */
   async capacityScopes(accountId: string): Promise<CapacityScopes | null> {
-    // Not findUnique: see AccountsService.find.
-    const account = await this.work.db.supplyAccount.findFirst({
-      where: { id: accountId },
-      include: {
-        terms: termAt(this.work.now()),
-        memberships: { select: { pool: { select: { id: true, maxConcurrency: true } } } },
-      },
-    });
+    const now = this.work.now();
+    const [account] = await this.work.db.$queryRaw<
+      {
+        agreementId: string;
+        quotaGroupId: string | null;
+        maxConcurrency: number | null;
+        termEndsAt: Date | null;
+        hasProfile: boolean;
+      }[]
+    >`
+      SELECT a.agreement_id AS "agreementId", a.quota_group_id AS "quotaGroupId",
+             a.max_concurrency AS "maxConcurrency", 
+             (c.provider_id IS NOT NULL OR p.id IS NOT NULL) AS "hasProfile",
+             (SELECT t.ends_at FROM supply_terms t
+               WHERE t.account_id = a.id AND t.starts_at <= ${now} AND t.ends_at > ${now}
+               LIMIT 1) AS "termEndsAt"
+      FROM supply_accounts a LEFT JOIN supply_connections c ON c.provider_id = a.provider_id
+      LEFT JOIN gateway_providers p ON p.id = a.provider_id AND p.kind = ${CONTRACTED_KIND}
+      WHERE a.id = ${accountId}`;
     if (!account) return null;
+    const pools = await this.work.db.supplyPool.findMany({
+      where: { members: { some: { accountId } } },
+      select: { id: true, maxConcurrency: true },
+    });
     const groups = (await this.groupChains([account.agreementId]))(account.quotaGroupId);
+    const overage = account.hasProfile
+      ? ((await this.overageFacts([accountId])).get(accountId) ?? null)
+      : null;
     return {
       accountId,
       agreementId: account.agreementId,
       quotaGroupIds: groups.map((group) => group.id),
       accountMaxConcurrency: account.maxConcurrency,
       groupMaxConcurrency: Object.fromEntries(groups.map((g) => [g.id, g.maxConcurrency])),
-      poolMaxConcurrency: Object.fromEntries(
-        account.memberships.map(({ pool }) => [pool.id, pool.maxConcurrency]),
-      ),
-      termEndsAt: iso(account.terms[0]?.endsAt ?? null),
+      poolMaxConcurrency: Object.fromEntries(pools.map((pool) => [pool.id, pool.maxConcurrency])),
+      termEndsAt: iso(account.termEndsAt),
+      overage,
     };
+  }
+
+  /** One query after the other: inside a transaction there is a single connection. */
+  async overageFacts(
+    accountIds: readonly string[],
+    options: { transaction?: unknown } = {},
+  ): Promise<Map<string, AccountOverageFacts>> {
+    const db = (options.transaction as Tx | undefined) ?? this.work.db;
+    const facts = new Map<string, AccountOverageFacts>();
+    if (accountIds.length === 0) return facts;
+    // Most accounts have no profile: one query says so.
+    const accounts = await db.$queryRaw<{ id: string; providerId: string }[]>`
+      SELECT a.id, a.provider_id AS "providerId"
+      FROM supply_accounts a LEFT JOIN supply_connections c ON c.provider_id = a.provider_id
+      LEFT JOIN gateway_providers p ON p.id = a.provider_id AND p.kind = ${CONTRACTED_KIND}
+      WHERE a.id = ANY (${[...accountIds]}) AND (c.provider_id IS NOT NULL OR p.id IS NOT NULL)`;
+    if (accounts.length === 0) return facts;
+    const connections = await this.connections.of(
+      db,
+      accounts.map(({ providerId }) => providerId),
+    );
+    const agreements = await db.supplierAgreement.findMany({
+      where: { id: { in: [...connections.values()].map(({ agreementId }) => agreementId) } },
+      select: { id: true, status: true, exclusiveUse: true, overflowCap: true },
+    });
+    const routes = await db.providerRoute.findMany({
+      where: { providerId: { in: [...connections.keys()] }, enabled: true },
+      select: { providerId: true, modelId: true },
+      orderBy: { modelId: 'asc' },
+    });
+    for (const { id, providerId } of accounts) {
+      const connection = connections.get(providerId);
+      // Never left out: an account without facts counts as one without a profile.
+      if (!connection || connection.unrecorded) {
+        facts.set(id, NOTHING_KNOWN);
+        continue;
+      }
+      const { profile, commercialMode, agreementId } = connection;
+      // What is not approved states nothing.
+      const terms = agreements.find((row) => row.id === agreementId && row.status === 'APPROVED');
+      facts.set(id, {
+        commercialMode,
+        // A profile that is not in this build says nothing either: still under the gate.
+        overage: profile?.overage ?? 'UNKNOWN',
+        supplierHardStopAvailable: profile?.supplierHardStopAvailable ?? false,
+        quotaReport: profile !== null && profile.quota !== null,
+        chargeUnits: profile?.chargeUnits ?? [],
+        modelIds: [
+          ...new Set(
+            routes.filter((row) => row.providerId === providerId).map(({ modelId }) => modelId),
+          ),
+        ],
+        exclusiveUse: terms?.exclusiveUse ?? false,
+        overflowCap: terms?.overflowCap ?? null,
+      });
+    }
+    return facts;
   }
 
   async pools(poolIds?: readonly string[]): Promise<SupplyPoolSummary[]> {
@@ -187,8 +280,14 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
       orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
     });
     const chains = await this.groupChains(rows.map((row) => row.agreementId));
+    const connections = await this.work.db.supplyConnection.findMany({
+      where: { providerId: { in: [...new Set(rows.map((row) => row.providerId))] } },
+      select: { providerId: true, commercialMode: true },
+    });
+    const modes = new Map(connections.map((row) => [row.providerId, row.commercialMode]));
     return rows.map((row) => {
       const [term] = row.terms;
+      const commercialMode = modes.get(row.providerId) as CommercialMode | undefined;
       return {
         id: row.id,
         displayName: row.displayName,
@@ -208,6 +307,7 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
         poolIds: row.memberships.map((member) => member.poolId),
         quotaGroupIds: chains(row.quotaGroupId).map((group) => group.id),
         archivedAt: iso(row.archivedAt),
+        ...(commercialMode ? { commercialMode } : {}),
       };
     });
   }
@@ -222,6 +322,17 @@ export class SupplyDirectoryService implements SupplyDirectoryPort {
     const accounts = await db.supplyAccount.count({ where: { providerId, archivedAt: null } });
     const credentials = await db.supplyCredential.count({ where: { providerId } });
     return { accounts, credentials };
+  }
+
+  /** The answer and the log name no account: the caller serves the ordinary Providers screens. */
+  credentialInInventory(
+    credentials: Readonly<Record<string, string>>,
+    options: { transaction?: unknown } = {},
+  ): Promise<boolean> {
+    const tx = options.transaction as Tx | undefined;
+    return tx
+      ? this.identity.isKnown(tx, credentials)
+      : this.work.run(null, (work) => this.identity.isKnown(work.tx, credentials));
   }
 
   /**

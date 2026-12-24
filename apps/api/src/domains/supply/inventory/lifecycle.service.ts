@@ -4,6 +4,7 @@ import { AppError } from '@muxai/contracts';
 import type { Principal, SupplyAccountState, TransitionCause } from '@muxai/contracts';
 import type { Prisma } from '@muxai/database';
 import { transitionRefusal } from './account-lifecycle.ts';
+import { WITHOUT_ACCESS } from './connection-facts.ts';
 import { InventoryWork, refused, type Tx, type Work } from './support.ts';
 
 export interface TransitionResult {
@@ -29,6 +30,19 @@ export class LifecycleService {
       throw new Error('an operator transition needs its operator');
     const refusal = transitionRefusal(from, to, cause.kind);
     if (refusal) throw refused(`transition:${to}`, refusal);
+    // Whoever asks: with a portal login only, an account never leaves its setup.
+    if (!WITHOUT_ACCESS.includes(to)) {
+      const { providerId, lastVerificationOk } = await tx.supplyAccount.findUniqueOrThrow({
+        where: { id: accountId },
+        select: { providerId: true, lastVerificationOk: true },
+      });
+      const connection = await tx.supplyConnection.findUnique({ where: { providerId } });
+      if (connection?.accessMethod === 'PORTAL_LOGIN_ONLY')
+        throw refused(`transition:${to}`, { code: 'PENDING_TECHNICAL_ACCESS' });
+      // Only a person may vouch for what was not checked.
+      if (connection && to === 'READY' && cause.kind !== 'operator' && lastVerificationOk !== true)
+        throw refused(`transition:${to}`, { code: 'CONNECTION_NOT_VERIFIED' });
+    }
 
     const now = this.work.now();
     await tx.supplyAccount.update({

@@ -18,7 +18,9 @@ import {
 } from '@muxai/contracts';
 import type { ZodType } from 'zod';
 import { AccountsService } from './accounts.service.ts';
+import { ConnectionLookup, sellerOf } from './connection-facts.ts';
 import { parseCsv, readCell, writeCsv } from './csv.ts';
+import { normalizeReference, referenceScopes } from './reference.ts';
 import { isSecretColumn, looksLikeSecretCell } from './secrets.ts';
 import { InventoryWork, rowFailure } from './support.ts';
 import { TermsService } from './terms.service.ts';
@@ -58,6 +60,7 @@ export class ImportService {
     private readonly work: InventoryWork,
     private readonly accounts: AccountsService,
     private readonly terms: TermsService,
+    private readonly connections: ConnectionLookup,
   ) {}
 
   async run(principal: Principal, { csv, dryRun }: SupplyImport): Promise<SupplyImportResultDto> {
@@ -68,17 +71,25 @@ export class ImportService {
       select: { id: true, supplierId: true },
     });
     const suppliers = new Map(agreements.map(({ id, supplierId }) => [id, supplierId]));
+    const connections = await this.connections.of(
+      this.work.db,
+      table.flatMap((cells) => cells.providerId ?? []),
+    );
     const rows: RowResult[] = [];
     for (const [index, cells] of table.entries()) {
       const row = index + 1;
       try {
         const { account, term } = readRow(cells);
-        const key = JSON.stringify([
+        const reference = normalizeReference(account.supplierAccountReference ?? '');
+        // Without a reference a second import could not tell what is there already.
+        if (reference === '') throw new RowError('VALIDATION_ERROR', 'supplierAccountReference');
+        const keys = referenceScopes(
           suppliers.get(account.agreementId) ?? account.agreementId,
-          account.supplierAccountReference,
-        ]);
-        if (seen.has(key)) throw new RowError('DUPLICATE_ROW', 'supplierAccountReference');
-        seen.add(key);
+          sellerOf(connections.get(account.providerId)),
+        ).map((scope) => JSON.stringify([scope, reference]));
+        if (keys.some((key) => seen.has(key)))
+          throw new RowError('DUPLICATE_ROW', 'supplierAccountReference');
+        for (const key of keys) seen.add(key);
         rows.push({ row, ok: true, ...(await this.store(principal, account, term, dryRun)) });
       } catch (error) {
         rows.push({
@@ -129,13 +140,13 @@ export class ImportService {
     term: CreateSupplyTerm | null,
     dryRun: boolean,
   ): Promise<{ id?: string; code?: string }> {
-    const existing = await this.work.db.supplyAccount.findFirst({
-      where: {
-        agreementId: account.agreementId,
-        supplierAccountReference: account.supplierAccountReference ?? null,
-      },
-      select: { id: true },
-    });
+    const reference = normalizeReference(account.supplierAccountReference ?? '');
+    const existing = (
+      await this.work.db.supplyAccount.findMany({
+        where: { agreementId: account.agreementId, supplierAccountReference: { not: null } },
+        select: { id: true, supplierAccountReference: true },
+      })
+    ).find((row) => normalizeReference(row.supplierAccountReference ?? '') === reference);
     if (existing) return { id: existing.id, code: 'ALREADY_EXISTS' };
     await this.accounts.assertWorkspace(account);
     try {

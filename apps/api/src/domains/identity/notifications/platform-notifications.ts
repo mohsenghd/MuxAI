@@ -26,6 +26,7 @@ const RATES_AFTER_TERM = {
 /**
  * Tells every active operator about a provider that ran low, failed or recovered, about supplier
  * subscriptions that end soon or have ended, about supply that costs more than its price allows,
+ * about a seller's usage count or balance that needs a look,
  * about what a new term did to the cost rates of its account, about an exchange rate that expires,
  * and once a day about held credit and held supplier capacity that wait for an operator. The rows
  * have no workspace; NotificationController shows them only while the user is an operator.
@@ -74,6 +75,21 @@ export class PlatformNotifications implements OnModuleInit {
         accountName: await this.accountName(accountId),
       }),
     );
+    // The seller and MuxAI count differently, by more than the definition tolerates.
+    this.events.subscribe(
+      'supply.usage_difference',
+      async ({ accountId, reconciliationId, definitionId, adopted }) =>
+        this.notifyOperators('supply.usage_difference', `${reconciliationId}:${definitionId}`, {
+          accountName: await this.accountName(accountId),
+          adopted,
+        }),
+    );
+    this.events.subscribe('supply.balance_low', async ({ accountId, currency, occurredAt }) =>
+      this.notifyOperators('supply.balance_low', `${accountId}:${currency}:${occurredAt}`, {
+        accountName: await this.accountName(accountId),
+        currency,
+      }),
+    );
     // Repeated by the billing job until the operator confirms or changes the rate.
     this.events.subscribe('billing.exchange_rate_expiring', ({ expiresAt, expired }) =>
       this.notifyOperators(
@@ -110,7 +126,7 @@ export class PlatformNotifications implements OnModuleInit {
   private async notifyOperators(
     kind: string,
     episode: string,
-    params: Record<string, string | number>,
+    params: Record<string, string | number | boolean>,
   ): Promise<void> {
     const operators = await this.prisma.client.user.findMany({
       where: { isPlatformOperator: true, status: 'ACTIVE' },

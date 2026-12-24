@@ -2,11 +2,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  SUPPLY_CONNECTION_PORT,
   SUPPLY_COST_PORT,
   type SupplyAccountDto,
+  type SupplyConnectionPort,
   type SupplyCostPort,
   type SupplyTermDto,
 } from '@muxai/contracts';
+import { QuotaSyncService } from '../../../src/domains/supply/capacity/quota-sync.service.ts';
 import {
   createUser,
   login,
@@ -69,5 +72,81 @@ describe('inventory with the real ports', () => {
     });
     expect(archived.state).toBe('ARCHIVED');
     expect((await costs.termLandedCosts([term.id])).get(term.id)).toBe(26_400_000_000n);
+  });
+
+  it('shows a synchronization that the job has made, alone and in the list', async () => {
+    const supplier = await ok<{ id: string }>('POST', '/suppliers', {
+      name: `Synced ${randomUUID()}`,
+      billingCurrency: 'EUR',
+    });
+    const agreement = await ok<{ id: string }>('POST', '/agreements', {
+      supplierId: supplier.id,
+      name: 'Synced',
+    });
+    const group = await ok<{ id: string }>('POST', '/quota-groups', {
+      agreementId: agreement.id,
+      name: 'Shared',
+    });
+    const account = (extra: object = {}) =>
+      ok<SupplyAccountDto>('POST', '/accounts', {
+        displayName: `Synced ${randomUUID()}`,
+        agreementId: agreement.id,
+        providerId: `provider-${randomUUID()}`,
+        supplyType: 'SUBSCRIPTION_CAPACITY',
+        ...extra,
+      });
+    const { id } = await account({ quotaGroupId: group.id });
+    const { id: sibling } = await account({ quotaGroupId: group.id });
+    const { id: apart } = await account();
+    await t.db.supplyAccount.update({ where: { id }, data: { state: 'ACTIVE' } });
+    await ok('POST', '/quota-definitions', {
+      scope: 'QUOTA_GROUP',
+      scopeId: group.id,
+      unit: 'REQUESTS',
+      window: { kind: 'FIXED', seconds: 86_400 * 365 },
+      allowance: '1000',
+      supplierKey: 'shared',
+      syncExpected: true,
+      staleAfterSeconds: 3_600,
+    });
+    const syncs = async (accountId: string) => {
+      const one = await ok<SupplyAccountDto>('GET', `/accounts/${accountId}`);
+      const list = await ok<SupplyAccountDto[]>('GET', `/accounts?agreementId=${agreement.id}`);
+      const listed = list.find((entry) => entry.id === accountId);
+      expect(listed?.lastSyncAt).toBe(one.lastSyncAt);
+      return [one.lastQuotaSyncAt, one.lastSyncAt];
+    };
+    expect(await syncs(id)).toEqual([null, null]);
+
+    const reportedAt = t.clock.now().toISOString();
+    Object.assign(t.app.get<SupplyConnectionPort>(SUPPLY_CONNECTION_PORT), {
+      fetchQuota: (asked: string) =>
+        Promise.resolve(
+          asked === id
+            ? {
+                supported: true,
+                value: {
+                  source: 'supplier',
+                  reportedAt,
+                  windows: [
+                    {
+                      key: 'shared',
+                      unit: 'REQUESTS',
+                      shared: true,
+                      consumed: 3n,
+                      allowance: 1_000n,
+                      resetsAt: null,
+                    },
+                  ],
+                },
+              }
+            : { supported: false, reason: 'no report' },
+        ),
+    });
+    await t.app.get(QuotaSyncService).run();
+    expect(await syncs(id)).toEqual([reportedAt, reportedAt]);
+    // The limit is shared, and so is what is known about it.
+    expect(await syncs(sibling)).toEqual([reportedAt, reportedAt]);
+    expect(await syncs(apart)).toEqual([null, null]);
   });
 });

@@ -1,6 +1,7 @@
 // Supplier agreements: the only place where an agreement changes status, dates or scope.
+import { isIP } from 'node:net';
 import { Injectable } from '@nestjs/common';
-import { AppError } from '@muxai/contracts';
+import { AppError, formatNanoUsd, parseNanoUsd } from '@muxai/contracts';
 import type {
   AgreementQuery,
   AgreementStatus,
@@ -15,8 +16,11 @@ import type {
   UpdateAgreement,
 } from '@muxai/contracts';
 import type { Prisma, SupplierAgreement, SupplierAgreementApproval } from '@muxai/database';
+import { isPrivateAddress } from '@muxai/gateway';
 import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import { agreementActions, agreementRefusal, type AgreementAction } from './agreement-status.ts';
+import { ConnectionLookup, serviceRefusal } from './connection-facts.ts';
+import { lockProviders } from './provider-origin.ts';
 import {
   defined,
   InventoryWork,
@@ -38,7 +42,10 @@ type Row = Prisma.SupplierAgreementGetPayload<{ include: typeof INCLUDE }>;
 
 @Injectable()
 export class AgreementsService {
-  constructor(private readonly work: InventoryWork) {}
+  constructor(
+    private readonly work: InventoryWork,
+    private readonly connections: ConnectionLookup,
+  ) {}
 
   async list(query: AgreementQuery): Promise<ApiPage<SupplierAgreementDto>> {
     const rows = await this.work.db.supplierAgreement.findMany({
@@ -82,6 +89,7 @@ export class AgreementsService {
     if (!(await this.work.db.supplier.findUnique({ where: { id: input.supplierId } })))
       throw unknownReference('supplierId');
     await this.work.assertWorkspaces('permittedWorkspaceIds', input.permittedWorkspaceIds ?? []);
+    assertPublic(input.approvedOrigins);
     const { supplierId, name, ...fields } = input;
     const data = { supplierId, name, ...columns(fields) };
     assertPeriod(data.validFrom ?? null, data.validTo ?? null);
@@ -98,6 +106,7 @@ export class AgreementsService {
     id: string,
     input: UpdateAgreement,
   ): Promise<SupplierAgreementDto> {
+    assertPublic(input.approvedOrigins);
     await this.work.assertWorkspaces('permittedWorkspaceIds', input.permittedWorkspaceIds ?? []);
     return this.change(principal, id, 'edit', async ({ tx, note }, current) => {
       const data = columns(input);
@@ -154,7 +163,31 @@ export class AgreementsService {
         { approvalId: approval.id, documentRef: input.documentRef, version: current.version },
         { currentApprovalId: approval.id, documentRef: input.documentRef },
       );
+      await this.stopUncovered(work, id);
     });
+  }
+
+  /**
+   * The terms approved now may name other addresses, or no overflow any more: what they do not
+   * cover is switched off with the approval. Agreement first, then providers, as everywhere.
+   */
+  private async stopUncovered({ tx, note }: Work, agreementId: string): Promise<void> {
+    const rows = await tx.supplyConnection.findMany({
+      where: { agreementId },
+      select: { providerId: true },
+    });
+    if (rows.length === 0) return;
+    const ids = rows.map((row) => row.providerId);
+    await lockProviders(tx, ids);
+    for (const connection of (await this.connections.of(tx, ids)).values()) {
+      const refusal = connection.enabled ? serviceRefusal(connection) : null;
+      if (!refusal) continue;
+      await tx.gatewayProvider.update({ where: { id: connection.id }, data: { enabled: false } });
+      await note('supply.connection.disabled', 'supply_connection', connection.id, {
+        reason: refusal.code,
+        agreementId,
+      });
+    }
   }
 
   /** The approval ends with the suspension: going back needs a new approval record. */
@@ -265,6 +298,10 @@ export class AgreementsService {
       geographicAvailability: row.geographicAvailability,
       documentRef: row.documentRef,
       notes: row.notes,
+      productReference: row.productReference,
+      approvedOrigins: row.approvedOrigins,
+      exclusiveUse: row.exclusiveUse,
+      overflowCap: row.overflowCap === null ? null : formatNanoUsd(row.overflowCap),
       approval: row.currentApproval && approvalDto(row.currentApproval),
       accountCount: row._count.accounts,
       createdAt: row.createdAt.toISOString(),
@@ -281,8 +318,13 @@ async function lockAgreement(tx: Tx, id: string): Promise<SupplierAgreement> {
   return row;
 }
 
-function columns({ validFrom, validTo, ...rest }: UpdateAgreement) {
-  return defined({ ...rest, validFrom: toDate(validFrom), validTo: toDate(validTo) });
+function columns({ validFrom, validTo, overflowCap, ...rest }: UpdateAgreement) {
+  return defined({
+    ...rest,
+    validFrom: toDate(validFrom),
+    validTo: toDate(validTo),
+    overflowCap: typeof overflowCap === 'string' ? parseNanoUsd(overflowCap) : overflowCap,
+  });
 }
 
 function assertPeriod(from: Date | null, to: Date | null): void {
@@ -306,7 +348,31 @@ function termsOf(row: SupplierAgreement): Prisma.InputJsonObject {
     authorizedUseCases: row.authorizedUseCases,
     permittedRoutingStrategies: row.permittedRoutingStrategies,
     geographicAvailability: row.geographicAvailability,
+    productReference: row.productReference,
+    approvedOrigins: row.approvedOrigins,
+    exclusiveUse: row.exclusiveUse,
+    overflowCap: row.overflowCap === null ? null : formatNanoUsd(row.overflowCap),
   };
+}
+
+/** Names that never leave this computer or its network, the key service of a cloud among them. */
+const INSIDE = /(^|\.)(localhost|local|internal)$/;
+
+/**
+ * A seller is not on this computer, in its network or at the key service of a cloud machine. `URL`
+ * has turned every spelling of an IPv4 address into the ordinary one. No name is looked up: what
+ * a name leads to is checked with every call.
+ */
+function assertPublic(origins: readonly string[] | undefined): void {
+  for (const origin of origins ?? []) {
+    const host = new URL(origin).hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (INSIDE.test(host) || (isIP(host) !== 0 && isPrivateAddress(host)))
+      throw AppError.badRequest(
+        'ADDRESS_NOT_ALLOWED',
+        'An address of this computer, a private network or a cloud key service is no seller.',
+        { field: 'approvedOrigins' },
+      );
+  }
 }
 
 function approvalDto(row: SupplierAgreementApproval): SupplierAgreementApprovalDto {
@@ -345,5 +411,9 @@ export function agreementView(
     documentRef: row.currentApproval?.documentRef ?? null,
     approvedBy: row.currentApproval?.approvedByUserId ?? null,
     approvedAt: iso(row.currentApproval?.approvedAt ?? null),
+    productReference: row.productReference,
+    approvedOrigins: row.approvedOrigins,
+    exclusiveUse: row.exclusiveUse,
+    overflowCap: row.overflowCap,
   };
 }

@@ -252,6 +252,44 @@ describe('platform notifications', () => {
     expect(await api.db.notification.count({ where: { userId: customer.userId } })).toBe(0);
   });
 
+  it('tells operators about a usage difference and a low balance of a seller, each once', async () => {
+    const { userId } = await createUser(api, { isPlatformOperator: true });
+    const accountId = `account-${randomUUID()}`;
+    const [first, later] = ['2031-05-03T00:00:00.000Z', '2031-05-09T00:00:00.000Z'] as const;
+    const send = async (event: DomainEvent) => {
+      for (const t of [api, watcher, api]) bus(t).publish(event);
+      await Promise.all([bus(api).drain(), bus(watcher).drain()]);
+    };
+    const difference = (reconciliationId: string, adopted: boolean) =>
+      send({
+        type: 'supply.usage_difference',
+        accountId,
+        definitionId: 'definition',
+        reconciliationId,
+        adopted,
+        occurredAt: first,
+      });
+    const low = (currency: string, occurredAt: string) =>
+      send({ type: 'supply.balance_low', accountId, currency, occurredAt });
+    await difference(`${accountId}-1`, true);
+    await difference(`${accountId}-2`, false);
+    await low('CNY', first);
+    await low('USD', first);
+    await low('CNY', later);
+    const rows = await api.db.notification.findMany({ where: { userId, kind: { startsWith: 'supply.' } } });
+    expect(rows).toHaveLength(5);
+    expect(rows.map(({ kind, params }) => [kind, params])).toEqual(
+      expect.arrayContaining([
+        ['supply.usage_difference', { accountName: accountId, adopted: true }],
+        ['supply.usage_difference', { accountName: accountId, adopted: false }],
+        ['supply.balance_low', { accountName: accountId, currency: 'CNY' }],
+        ['supply.balance_low', { accountName: accountId, currency: 'USD' }],
+      ]),
+    );
+    // A second episode is a second row; a replay is not.
+    expect(rows.filter(({ dedupeKey }) => dedupeKey?.includes(':CNY:'))).toHaveLength(2);
+  });
+
   it('announces an exchange rate once per expiry, before and after it', async () => {
     const start = Date.now() + Math.floor(Math.random() * 1e12);
     const [day, next] = [start, start + 86_400_000].map((ms) => new Date(ms).toISOString()) as [string, string];

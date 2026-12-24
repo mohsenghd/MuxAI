@@ -52,6 +52,15 @@ describe('planExpiry', () => {
     expect(planExpiry(again, now)).toEqual({ to: null, notice: null });
   });
 
+  it('does not ask to renew a usage bundle, but says when it has ended', () => {
+    const bundle = { renews: false };
+    expect(planExpiry(facts([[-10, 14]], bundle), now)).toEqual({ to: 'EXPIRING', notice: null });
+    expect(planExpiry(facts([[-10, 0]], bundle), now)).toMatchObject({
+      to: 'EXPIRED',
+      notice: { termId: 't0', threshold: 0 },
+    });
+  });
+
   it('sends one message, not a pile, after a pause', () => {
     const { notice } = planExpiry(facts([[-10, 2.5]]), now);
     expect(notice).toMatchObject({ threshold: 3, daysLeft: 3 });

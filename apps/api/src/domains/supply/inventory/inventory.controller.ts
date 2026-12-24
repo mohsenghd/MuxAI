@@ -87,6 +87,7 @@ import type {
   SupplyAccountDto,
   SupplyAccountEventDto,
   SupplyAccountQuery,
+  SupplyAccountServiceDto,
   SupplyCredentialDto,
   SupplyPlanDto,
   SupplyPlanQuery,
@@ -123,9 +124,13 @@ import { ExpiryService } from './expiry.service.ts';
 import { ImportService } from './import.service.ts';
 import { PoolsService } from './pools.service.ts';
 import { RenewalsService } from './renewals.service.ts';
+import { ServiceStatusService } from './service-status.service.ts';
 import { SuppliersService } from './suppliers.service.ts';
 import { TermsService } from './terms.service.ts';
 
+/** Vouching for a credential that was not checked lets it into service. */
+const attests = (body: unknown): boolean =>
+  typeof body === 'object' && body !== null && 'attestation' in body;
 /** A transition to ACTIVE, of one account or as a bulk action. */
 const activates = (body: unknown): boolean =>
   (body as { to?: unknown } | undefined)?.to === 'ACTIVE';
@@ -303,6 +308,7 @@ export class SupplyAccountsController {
     private readonly credentials: CredentialsService,
     private readonly bulk: BulkService,
     private readonly files: ImportService,
+    private readonly serviceStatus: ServiceStatusService,
   ) {}
 
   @Get()
@@ -359,6 +365,12 @@ export class SupplyAccountsController {
     return { data: await this.accounts.get(id) };
   }
 
+  /** Why it serves nothing now, and what to do about it. */
+  @Get(':id/service')
+  async service(@Param('id') id: string): Promise<ApiData<SupplyAccountServiceDto>> {
+    return { data: await this.serviceStatus.of(id) };
+  }
+
   // Hands the account to one workspace, or opens it to the others.
   @RequireSecondFactor((body) => 'dedicatedWorkspaceId' in Object(body))
   @Patch(':id')
@@ -383,7 +395,7 @@ export class SupplyAccountsController {
   }
 
   // With routing enabled this puts the capacity back into use. Stopping has to work at once.
-  @RequireSecondFactor(activates)
+  @RequireSecondFactor((body) => activates(body) || attests(body))
   @Post(':id/transition')
   @HttpCode(200)
   async transition(

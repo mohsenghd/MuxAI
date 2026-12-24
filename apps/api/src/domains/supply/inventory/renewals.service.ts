@@ -1,4 +1,5 @@
-// Renewal planning data: what ends soon, what it is likely to cost, what was renewed before.
+// Renewal planning data: what ends soon, what it is likely to cost, what was renewed before. Usage
+// bundles are not in it: they are bought again when they are used up, never renewed.
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   AppError,
@@ -16,6 +17,7 @@ import {
 } from '@muxai/contracts';
 import { Prisma } from '@muxai/database';
 import { afterCursor, toPage } from '../../../common/http/keyset.ts';
+import { bundleProviders } from './connection-facts.ts';
 import { InventoryWork } from './support.ts';
 import { TermsService } from './terms.service.ts';
 
@@ -55,9 +57,11 @@ export class RenewalsService {
   }
 
   async history(query: SupplyRenewalHistoryQuery): Promise<ApiPage<SupplyTermDto>> {
+    const bundles = await bundleProviders(this.work.db);
     const rows = await this.work.db.supplyTerm.findMany({
       where: {
         sequence: { gt: 1 },
+        account: { providerId: { notIn: [...bundles] } },
         ...(query.accountId ? { accountId: query.accountId } : {}),
         ...afterCursor('createdAt', query.cursor),
       },
@@ -86,6 +90,9 @@ export class RenewalsService {
       WHERE a.archived_at IS NULL AND t.ends_at <= ${horizon}
         AND NOT EXISTS (
           SELECT 1 FROM supply_terms n WHERE n.account_id = t.account_id AND n.ends_at > t.ends_at)
+        AND NOT EXISTS (
+          SELECT 1 FROM supply_connections c
+          WHERE c.provider_id = a.provider_id AND c.commercial_mode = 'BUNDLE')
         ${supplierId ? Prisma.sql`AND a.supplier_id = ${supplierId}` : Prisma.empty}
         ${afterEnd(cursor)}
       ORDER BY t.ends_at, t.id

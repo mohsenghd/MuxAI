@@ -1,6 +1,6 @@
 // D6-D8: one account at the supplier is one MuxAI account, by its key and by its reference.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CREDENTIAL_VAULT_PORT,
   SUPPLY_CAPACITY_PORT,
@@ -200,6 +200,52 @@ describe('identity at the supplier', () => {
     await put(next.id, key);
   });
 
+  it('tells another area whether a key is or was one of ours, and names no account', async () => {
+    const first = apiKey().credential;
+    const second = apiKey().credential;
+    const { id } = await newAccount(i, agreementId);
+    await put(id, { credential: first });
+    await put(id, { credential: second });
+    const known = (credentials: Record<string, string>) =>
+      i.directory.credentialInInventory(credentials);
+    const written: string[] = [];
+    const capture = (stream: NodeJS.WriteStream) =>
+      vi.spyOn(stream, 'write').mockImplementation((chunk) => {
+        written.push(String(chunk));
+        return true;
+      });
+    const spies = [capture(process.stdout), capture(process.stderr)];
+    const answers = [
+      await known({ apiKey: second.fields.apiKey }),
+      await known({ apiKey: first.fields.apiKey }),
+      // Whatever the other area calls the field, and beside other fields.
+      await known({ region: 'eu-west-1', secretAccessKey: ` ${first.fields.apiKey}\n` }),
+      await known({ apiKey: apiKey().credential.fields.apiKey }),
+      await known({ apiKey: ' ' }),
+      await known({}),
+    ];
+    for (const spy of spies) spy.mockRestore();
+    expect(answers).toEqual([true, true, true, false, false, false]);
+    expect(written.join('')).not.toContain(id);
+
+    await i.ok('DELETE', `/accounts/${id}/credential`);
+    await archive(id);
+    expect(await known({ apiKey: second.fields.apiKey })).toBe(true);
+    // In the transaction of the caller, on its connection.
+    const inside = await i.t.db.$transaction((tx) =>
+      i.directory.credentialInInventory({ apiKey: second.fields.apiKey }, { transaction: tx }),
+    );
+    expect(inside).toBe(true);
+
+    const document = JSON.stringify({ client_email: 'a@b.test', private_key: 'K1\nK2' });
+    const service = await newAccount(i, agreementId);
+    await put(service.id, {
+      credential: { kind: 'SERVICE_ACCOUNT', fields: { serviceAccountKey: document } },
+    });
+    const pretty = JSON.stringify(JSON.parse(document), null, 2);
+    expect(await known({ serviceAccountJson: pretty })).toBe(true);
+  });
+
   it('lets one of two accounts have a key that both ask for at once', async () => {
     const accounts = [await newAccount(i, agreementId), await newAccount(i, agreementId)];
     const key = apiKey();
@@ -209,6 +255,97 @@ describe('identity at the supplier', () => {
       ),
     );
     expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 409]);
+  });
+
+  describe('a key of an ordinary provider', () => {
+    /** Answers for the gateway: what it compares is its own business. */
+    let ordinary: Set<string>;
+    let asked: { credentials: object; transaction?: unknown }[];
+    let port: object | undefined;
+    const identity = () => i.t.app.get(IdentityService);
+    let own: PropertyDescriptor | undefined;
+    beforeAll(() => {
+      own = Object.getOwnPropertyDescriptor(identity(), 'providerCredentials');
+      Object.assign(identity(), { providerCredentials: () => port });
+    });
+    afterAll(() => {
+      if (own) Object.defineProperty(identity(), 'providerCredentials', own);
+      else Reflect.deleteProperty(identity(), 'providerCredentials');
+    });
+    beforeEach(() => {
+      ordinary = new Set();
+      asked = [];
+      port = {
+        credentialInProviders: (
+          credentials: Record<string, string>,
+          options?: { transaction?: unknown },
+        ) => {
+          asked.push({ credentials, transaction: options?.transaction });
+          return Promise.resolve(Object.values(credentials).some((value) => ordinary.has(value)));
+        },
+      };
+    });
+    const known = { code: 'CREDENTIAL_OF_PROVIDER' };
+
+    it('is not stored, replaced or linked, and leaves nothing behind', async () => {
+      const { id } = await newAccount(i, agreementId);
+      const [kept, key] = [apiKey(), apiKey()];
+      await put(id, kept);
+      ordinary.add(key.credential.fields.apiKey);
+      expect(await refusal(id, key)).toEqual(known);
+      expect(await i.directory.credentialsOf(id)).toEqual(kept.credential.fields);
+      // Refused is not known: it can still be entered where it belongs.
+      expect(await i.directory.credentialInInventory(key.credential.fields)).toBe(false);
+      expect(asked.at(-1)?.transaction).toBeDefined();
+
+      const { credentialId, providerId } = await i.ok<SupplyAccountDto>('GET', `/accounts/${id}`);
+      await archive(id);
+      const next = await newAccount(i, agreementId, { providerId });
+      ordinary.add(kept.credential.fields.apiKey);
+      const link = { credentialId, takeOver };
+      expect(
+        (await i.fails(409, 'POST', `/accounts/${next.id}/credential/link`, link)).details?.reason,
+      ).toEqual(known);
+    });
+
+    it('is asked for by its secret, not by the name of its client', async () => {
+      const { id } = await newAccount(i, agreementId);
+      const fields = { clientId: `client-${randomUUID()}`, clientSecret: `s-${randomUUID()}` };
+      await put(id, { credential: { kind: 'OAUTH_CLIENT', fields } });
+      expect(asked.map(({ credentials }) => credentials)).toEqual([
+        { clientSecret: fields.clientSecret },
+      ]);
+    });
+
+    it('is waited for while the other side stores it', async () => {
+      const { id } = await newAccount(i, agreementId);
+      const key = apiKey();
+      let answer: Promise<unknown> | undefined;
+      await i.t.db.$transaction(async (tx) => {
+        const { fields } = key.credential;
+        expect(await i.directory.credentialInInventory(fields, { transaction: tx })).toBe(false);
+        const locks = await tx.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_locks
+          WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()`;
+        // Of the comparison and of the value.
+        expect(locks[0]?.n).toBe(2);
+        answer = refusal(id, key);
+        await new Promise((done) => setTimeout(done, 200));
+        expect(asked).toEqual([]);
+        ordinary.add(fields.apiKey);
+      });
+      expect(await answer).toEqual(known);
+    });
+
+    it('cannot be excluded without the gateway, so nothing is stored', async () => {
+      port = undefined;
+      const { id } = await newAccount(i, agreementId);
+      expect(await i.fails(503, 'PUT', `/accounts/${id}/credential`, apiKey())).toMatchObject({
+        code: 'supply_port_unavailable',
+        details: { port: 'ProviderCredentialPort' },
+      });
+      expect((await i.ok<SupplyAccountDto>('GET', `/accounts/${id}`)).credentialId).toBeNull();
+    });
   });
 
   it('compares with keys stored before there were fingerprints', async () => {
@@ -339,16 +476,111 @@ describe('identity at the supplier', () => {
     const strange = await approved(i);
     await newAccount(i, strange.id, change);
 
-    // Giving the reference up, or archiving, does not free it while the account is held.
+    // Giving the reference up does not free it, and archiving does not while the account is held.
     const { id: holdId } = await hold(first.id);
     await i.ok('PATCH', `/accounts/${first.id}`, { supplierAccountReference: null });
     const standing = { details: { action: 'create', reason: { code: 'ENFORCEMENT_HOLD' } } };
-    expect(await i.fails(409, 'POST', '/accounts', body())).toMatchObject(standing);
+    expect(await i.fails(409, 'POST', '/accounts', body())).toMatchObject(taken);
     await i.ok('PATCH', `/accounts/${first.id}`, change);
     await archive(first.id);
     expect(await i.fails(409, 'POST', '/accounts', body())).toMatchObject(standing);
     await lift(holdId);
     await i.ok<SupplyAccountDto>('POST', '/accounts', body());
+  });
+
+  it('knows a reference in every spelling, and keeps it as it was entered', async () => {
+    const id = randomUUID().slice(0, 8);
+    const entered = `Org  ${id} \u00c5`;
+    const { id: accountId } = await newAccount(i, agreementId, {
+      supplierAccountReference: entered,
+    });
+    expect(
+      (await i.ok<SupplyAccountDto>('GET', `/accounts/${accountId}`)).supplierAccountReference,
+    ).toBe(entered);
+    const other = await secondAgreement();
+    const create = (agreement: string, supplierAccountReference: string) => ({
+      displayName: 'Again',
+      agreementId: agreement,
+      providerId: 'provider-x',
+      supplyType: 'SUBSCRIPTION_CAPACITY',
+      supplierAccountReference,
+    });
+    const invisible = '\u200b\u200c\u200d\u2060\ufeff\u00ad\u200e\u200f\u202e\u2066\u0007\u034f';
+    for (const spelled of [
+      `org ${id} \u00e5`,
+      `ORG ${id.toUpperCase()} A\u030a`,
+      `\u00a0Org\t\u3000${id}\n\u212b `,
+      `\uff2f\uff52\uff47 ${id} \u00c5`,
+      `Org ${[...id].join(invisible)} ${invisible}\u00c5`,
+    ])
+      for (const agreement of [agreementId, other])
+        expect(
+          await i.fails(409, 'POST', '/accounts', create(agreement, spelled)),
+          JSON.stringify(spelled),
+        ).toMatchObject({ code: 'REFERENCE_TAKEN', details: { accountId } });
+    // Its own reference written another way is no change of it, and so not a former one.
+    const respelled = { supplierAccountReference: `ORG ${id} \u00c5` };
+    await i.ok('PATCH', `/accounts/${accountId}`, respelled);
+    expect(await i.t.db.supplyAccountIdentity.count({ where: { accountId } })).toBe(0);
+    // Nothing that can be seen is nothing.
+    const blank = await newAccount(i, agreementId, { supplierAccountReference: invisible });
+    expect(blank.supplierAccountReference).toBeNull();
+    const row = (reference: string) =>
+      `${reference},Row,${agreementId},provider-x,SUBSCRIPTION_CAPACITY`;
+    const csv = [
+      'supplierAccountReference,displayName,agreementId,providerId,supplyType',
+      row(`org ${id} \u00e5`),
+      row(`new ${id}`),
+      row(` New\u200b  ${id} `),
+      row('\u200b'),
+    ].join('\n');
+    const load = async (dryRun: boolean) =>
+      (await i.ok<SupplyImportResultDto>('POST', '/accounts/import', { csv, dryRun })).rows;
+    const [known, created, ...bad] = [
+      { ok: true, code: 'ALREADY_EXISTS', id: accountId },
+      { ok: true },
+      { ok: false, code: 'DUPLICATE_ROW' },
+      { ok: false, code: 'VALIDATION_ERROR', field: 'supplierAccountReference' },
+    ];
+    for (const dryRun of [true, false])
+      expect(await load(dryRun)).toMatchObject([known, created, ...bad]);
+    expect(await load(false)).toMatchObject([known, { ok: true, code: 'ALREADY_EXISTS' }, ...bad]);
+  });
+
+  it('lets one of two new accounts have a reference that both ask for at once', async () => {
+    const reference = `both-${randomUUID().slice(0, 8)}`;
+    const agreements = [agreementId, await secondAgreement(), await secondAgreement()];
+    const answers = await Promise.all(
+      agreements.map((agreement, n) =>
+        i.operator.request('POST', '/api/admin/supply/accounts', {
+          displayName: 'At once',
+          agreementId: agreement,
+          providerId: 'provider-x',
+          supplyType: 'SUBSCRIPTION_CAPACITY',
+          supplierAccountReference: n === 1 ? reference.toUpperCase() : reference,
+        }),
+      ),
+    );
+    expect(answers.map((res) => res.statusCode).sort()).toEqual([201, 409, 409]);
+  });
+
+  it('keeps a former reference with its account until that is archived', async () => {
+    const [first, second] = [randomUUID(), randomUUID()].map((id) => ({
+      supplierAccountReference: `former-${id}`,
+    }));
+    const { id } = await newAccount(i, agreementId, first);
+    const other = await newAccount(i, agreementId);
+    const take = `/accounts/${other.id}`;
+    await i.ok('PATCH', `/accounts/${id}`, second);
+    expect(await i.fails(409, 'PATCH', take, first)).toMatchObject({
+      code: 'REFERENCE_TAKEN',
+      details: { accountId: id },
+    });
+    // Its own former reference it may have back.
+    await i.ok('PATCH', `/accounts/${id}`, first);
+    await i.ok('PATCH', `/accounts/${id}`, second);
+    await archive(id);
+    await i.ok('PATCH', take, first);
   });
 
   it('finds the same reference twice in one file, also in a dry run', async () => {

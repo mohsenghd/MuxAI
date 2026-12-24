@@ -11,6 +11,7 @@ import {
 } from '@muxai/contracts';
 import { InProcessEventBus } from '../../../common/events/in-process-event-bus.ts';
 import { describeError } from '../../../common/logging/redact.ts';
+import { bundleProviders } from './connection-facts.ts';
 import { EXPIRABLE, LifecycleService, lockAccount } from './lifecycle.service.ts';
 import { InventoryWork, operatorId, type Tx, type Work } from './support.ts';
 
@@ -22,6 +23,8 @@ const DELIVERY_LIMITS = { noticeMs: 10_000, runMs: 30_000 };
 export interface ExpiryFacts {
   state: SupplyAccountState;
   warningDays: readonly number[];
+  /** `false` = a usage bundle: nobody is reminded to renew it, only told when it has ended. */
+  renews?: boolean;
   terms: readonly { id: string; startsAt: Date; endsAt: Date; notices: readonly number[] }[];
 }
 export interface ExpiryPlan {
@@ -36,7 +39,10 @@ export interface ExpiryPlan {
 }
 
 /** What has to happen now. Pure; repeating it after its result was stored gives nothing to do. */
-export function planExpiry({ state, warningDays, terms }: ExpiryFacts, now: Date): ExpiryPlan {
+export function planExpiry(
+  { state, warningDays, terms, renews = true }: ExpiryFacts,
+  now: Date,
+): ExpiryPlan {
   const none: ExpiryPlan = { to: null, notice: null };
   const ordered = [...terms].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
   const last = ordered.at(-1);
@@ -67,14 +73,15 @@ export function planExpiry({ state, warningDays, terms }: ExpiryFacts, now: Date
   return {
     // DEGRADED keeps its state: hiding it would let the account into pools that exclude it.
     to: state === 'ACTIVE' || state === 'LIMITED' ? 'EXPIRING' : null,
-    notice: known.includes(nearest)
-      ? null
-      : {
-          termId: cover.id,
-          threshold: nearest,
-          passed: reached.filter((days) => days !== nearest && !known.includes(days)),
-          daysLeft: Math.ceil(left / DAY),
-        },
+    notice:
+      !renews || known.includes(nearest)
+        ? null
+        : {
+            termId: cover.id,
+            threshold: nearest,
+            passed: reached.filter((days) => days !== nearest && !known.includes(days)),
+            daysLeft: Math.ceil(left / DAY),
+          },
   };
 }
 
@@ -97,9 +104,10 @@ export class ExpiryService {
       where: { archivedAt: null, terms: { some: {} } },
       select: FACTS,
     });
+    const bundles = await bundleProviders(this.work.db);
     let changed = 0;
     for (const account of accounts) {
-      const plan = planExpiry(factsOf(account, general), this.work.now());
+      const plan = planExpiry(factsOf(account, general, bundles), this.work.now());
       if (!plan.to && !plan.notice) continue;
       try {
         await this.work.run(null, (work) => this.applyIn(work, account.id));
@@ -172,7 +180,9 @@ export class ExpiryService {
       select: FACTS,
     });
     const now = this.work.now();
-    const { to, notice } = planExpiry(factsOf(account, await this.generalDays(tx)), now);
+    const general = await this.generalDays(tx);
+    const bundles = await bundleProviders(tx, [account.providerId]);
+    const { to, notice } = planExpiry(factsOf(account, general, bundles), now);
     if (to)
       await this.lifecycle.apply(work, accountId, to, {
         kind: 'expiry',
@@ -246,6 +256,7 @@ async function within<T>(ms: number, work: Promise<T>): Promise<T | 'timeout'> {
 
 const FACTS = {
   id: true,
+  providerId: true,
   state: true,
   ownWarningDays: true,
   warningDays: true,
@@ -261,6 +272,7 @@ const FACTS = {
 
 function factsOf(
   row: {
+    providerId: string;
     state: SupplyAccountState;
     ownWarningDays: boolean;
     warningDays: number[];
@@ -272,10 +284,12 @@ function factsOf(
     }[];
   },
   general: number[],
+  bundles: ReadonlySet<string>,
 ): ExpiryFacts {
   return {
     state: row.state,
     warningDays: row.ownWarningDays ? row.warningDays : general,
+    renews: !bundles.has(row.providerId),
     terms: row.terms.map(({ expiryNotices, ...term }) => ({
       ...term,
       notices: expiryNotices.map((entry) => entry.thresholdDays),
