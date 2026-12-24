@@ -70,6 +70,13 @@ enum UsageCostBasis {
   FIXED_CAPACITY
 }
 
+/// Values of OVERAGE_SPLITS in @muxai/contracts.
+enum UsageOverflowSplit {
+  NONE
+  KNOWN
+  UNKNOWN
+}
+
 enum ReconciliationStatus {
   NONE
   PENDING
@@ -207,17 +214,17 @@ model LedgerLeg {
 /// Cache of the two wallet account balances. Changed only together with ledger legs, under
 /// SELECT ... FOR UPDATE on this row.
 model WalletBalance {
-  workspaceId String   @id @map("workspace_id")
-  available   BigInt   @default(0)
-  reserved    BigInt   @default(0)
+  workspaceId   String    @id @map("workspace_id")
+  available     BigInt    @default(0)
+  reserved      BigInt    @default(0)
   /// Credit in the wallet right after the last funding; low-balance percentages refer to it.
-  alertBaseline BigInt? @map("alert_baseline")
+  alertBaseline BigInt?   @map("alert_baseline")
   /// Highest threshold (percent used) announced since then.
-  alertLevel  Int      @default(0) @map("alert_level")
+  alertLevel    Int       @default(0) @map("alert_level")
   /// The workspace was deleted: no new holds, funding or transfers. What is left stays owed.
-  closedAt    DateTime? @map("closed_at") @db.Timestamptz(3)
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("wallet_balances")
 }
@@ -366,28 +373,43 @@ model UsageRecord {
 
 /// Supplier cost of every upstream attempt, including failed ones. Operator-only.
 model UsageAttempt {
-  id              String         @id @default(cuid())
-  usageRecordId   String         @map("usage_record_id")
-  position        Int
-  routeId         String         @map("route_id")
-  providerId      String         @map("provider_id")
-  upstreamModel   String         @map("upstream_model")
-  result          String
-  reachedProvider Boolean        @map("reached_provider")
-  costVersionId   String?        @map("cost_version_id")
+  id                    String              @id @default(cuid())
+  usageRecordId         String              @map("usage_record_id")
+  position              Int
+  routeId               String              @map("route_id")
+  providerId            String              @map("provider_id")
+  upstreamModel         String              @map("upstream_model")
+  result                String
+  reachedProvider       Boolean             @map("reached_provider")
+  costVersionId         String?             @map("cost_version_id")
   /// Snapshot of the landed unit costs, money as digit strings (nano-USD).
-  landedUnitCosts Json?          @map("landed_unit_costs")
+  landedUnitCosts       Json?               @map("landed_unit_costs")
   /// Normalized usage reported by the provider.
-  usage           Json?
+  usage                 Json?
   /// Null = unknown. For FIXED_CAPACITY only the per-use fees; the fixed price is in supply_expenses.
-  supplierCost    BigInt?        @map("supplier_cost")
+  supplierCost          BigInt?             @map("supplier_cost")
   /// Supply account that served the attempt. Null = provider-level supply.
-  supplyAccountId String?        @map("supply_account_id")
-  costBasis       UsageCostBasis @default(METERED) @map("cost_basis")
+  supplyAccountId       String?             @map("supply_account_id")
+  costBasis             UsageCostBasis      @default(METERED) @map("cost_basis")
   /// FIXED_CAPACITY only: usage x planning rate. Analytic, never an expense and never summed into one.
-  allocatedCost   BigInt?        @map("allocated_cost")
+  allocatedCost         BigInt?             @map("allocated_cost")
   /// Version of the planning rate behind `allocatedCost`.
-  costRateId      String?        @map("cost_rate_id")
+  costRateId            String?             @map("cost_rate_id")
+  /// The hold of the capacity engine behind this attempt.
+  capacityReservationId String?             @map("capacity_reservation_id")
+  /// FIXED_CAPACITY with authorized overflow only; null = all of it was prepaid. KNOWN: `overflowUsage`
+  /// was metered. UNKNOWN: the split is not known, so no cost is booked until an operator states it.
+  overflowSplit         UsageOverflowSplit? @map("overflow_split")
+  /// Normalized usage beyond the prepaid amount, a part of `usage`. KNOWN only.
+  overflowUsage         Json?               @map("overflow_usage")
+  /// Snapshot of the metered rate, money as digit strings (nano-USD).
+  overflowUnitCosts     Json?               @map("overflow_unit_costs")
+  /// `overflowUsage` at that rate. Contained in `supplierCost`, never added to it. KNOWN only.
+  overflowCost          BigInt?             @map("overflow_cost")
+  /// UNKNOWN only: the most it may have cost. Exposure, in no total.
+  overflowExposure      BigInt?             @map("overflow_exposure")
+  /// UNKNOWN only: what an operator established in the end; closes the exposure.
+  overflowResolvedCost  BigInt?             @map("overflow_resolved_cost")
 
   usageRecord UsageRecord @relation(fields: [usageRecordId], references: [id], onDelete: Restrict)
 
@@ -395,6 +417,7 @@ model UsageAttempt {
   @@index([routeId])
   @@index([providerId])
   @@index([supplyAccountId])
+  @@index([supplyAccountId, overflowSplit])
   @@map("usage_attempts")
 }
 
@@ -464,33 +487,33 @@ model VolumeDiscountVersion {
 
 /// Single row, id = "default" (CHECK).
 model BillingSettings {
-  id                     String   @id @default("default")
-  tomanPerUsd            BigInt   @default(300000) @map("toman_per_usd")
+  id                     String    @id @default("default")
+  tomanPerUsd            BigInt    @default(300000) @map("toman_per_usd")
   /// When an operator last set or confirmed the rate. Null = never: the default was never confirmed.
   exchangeSetAt          DateTime? @map("toman_rate_set_at") @db.Timestamptz(3)
   /// The rate is stale this many hours after it was set.
-  exchangeValidHours     Int      @default(24) @map("toman_rate_valid_hours")
+  exchangeValidHours     Int       @default(24) @map("toman_rate_valid_hours")
   /// Operators are told this many hours before the rate expires. 0 = only when it has.
-  exchangeNoticeHours    Int      @default(4) @map("toman_rate_notice_hours")
+  exchangeNoticeHours    Int       @default(4) @map("toman_rate_notice_hours")
   /// Percent of the funded credit / of a budget that is used when an alert is sent.
-  walletAlertPercents    Int[]    @default([70, 90, 100]) @map("wallet_alert_percents")
-  budgetAlertPercents    Int[]    @default([70, 90, 100]) @map("budget_alert_percents")
+  walletAlertPercents    Int[]     @default([70, 90, 100]) @map("wallet_alert_percents")
+  budgetAlertPercents    Int[]     @default([70, 90, 100]) @map("budget_alert_percents")
   /// A supply source is announced when its margin is less than this above the target. 0 = at the breach.
-  marginWarningBps       Int      @default(0) @map("margin_warning_bps")
+  marginWarningBps       Int       @default(0) @map("margin_warning_bps")
   /// Tax presentation on invoices. Never part of the credit.
-  taxBps                 Int      @default(0) @map("tax_bps")
-  defaultTargetMarginBps Int      @default(4000) @map("default_target_margin_bps")
-  reservationTtlSeconds  Int      @default(900) @map("reservation_ttl_seconds")
+  taxBps                 Int       @default(0) @map("tax_bps")
+  defaultTargetMarginBps Int       @default(4000) @map("default_target_margin_bps")
+  reservationTtlSeconds  Int       @default(900) @map("reservation_ttl_seconds")
   /// Seller and payee printed on invoices. Null = not configured; never invented.
-  sellerLegalName        String?  @map("seller_legal_name")
-  sellerAddress          String?  @map("seller_address")
-  sellerTaxId            String?  @map("seller_tax_id")
-  payeeBankName          String?  @map("payee_bank_name")
-  payeeAccountHolder     String?  @map("payee_account_holder")
-  payeeAccountNumber     String?  @map("payee_account_number")
-  payeeIban              String?  @map("payee_iban")
-  updatedAt              DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  updatedByUserId        String?  @map("updated_by_user_id")
+  sellerLegalName        String?   @map("seller_legal_name")
+  sellerAddress          String?   @map("seller_address")
+  sellerTaxId            String?   @map("seller_tax_id")
+  payeeBankName          String?   @map("payee_bank_name")
+  payeeAccountHolder     String?   @map("payee_account_holder")
+  payeeAccountNumber     String?   @map("payee_account_number")
+  payeeIban              String?   @map("payee_iban")
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  updatedByUserId        String?   @map("updated_by_user_id")
 
   @@map("billing_settings")
 }

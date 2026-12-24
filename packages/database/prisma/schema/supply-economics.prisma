@@ -69,44 +69,54 @@ model SupplyExpense {
 /// together and are the account's complete rate card from `validFrom` on: one row per model, and
 /// one with `modelId` null for every other model. nUSD per 1M tokens, or per image, second, request.
 model SupplyCostRate {
-  id                   String   @id @default(cuid())
-  versionId            String   @map("version_id")
+  id                     String   @id @default(cuid())
+  versionId              String   @map("version_id")
   /// Publication order; breaks ties between equal `validFrom`.
-  sequence             BigInt   @unique @default(autoincrement())
-  accountId            String   @map("account_id")
-  modelId              String?  @map("model_id")
+  sequence               BigInt   @unique @default(autoincrement())
+  accountId              String   @map("account_id")
+  modelId                String?  @map("model_id")
   /// Landed cost / expected usable units. Analytic: eligibility, ranking, allocation.
-  input                BigInt
-  cachedInput          BigInt   @map("cached_input")
-  cacheWrite           BigInt   @map("cache_write")
-  output               BigInt
-  perImage             BigInt?  @map("per_image")
-  perAudioSecond       BigInt?  @map("per_audio_second")
-  perVideoSecond       BigInt?  @map("per_video_second")
-  perRequest           BigInt?  @map("per_request")
+  input                  BigInt
+  cachedInput            BigInt   @map("cached_input")
+  cacheWrite             BigInt   @map("cache_write")
+  output                 BigInt
+  perImage               BigInt?  @map("per_image")
+  perAudioSecond         BigInt?  @map("per_audio_second")
+  perVideoSecond         BigInt?  @map("per_video_second")
+  perRequest             BigInt?  @map("per_request")
   /// Fees the supplier really charges per use on top of the fixed price. Null = no such fee.
-  feeInput             BigInt   @default(0) @map("fee_input")
-  feeCachedInput       BigInt   @default(0) @map("fee_cached_input")
-  feeCacheWrite        BigInt   @default(0) @map("fee_cache_write")
-  feeOutput            BigInt   @default(0) @map("fee_output")
-  feePerImage          BigInt?  @map("fee_per_image")
-  feePerAudioSecond    BigInt?  @map("fee_per_audio_second")
-  feePerVideoSecond    BigInt?  @map("fee_per_video_second")
-  feePerRequest        BigInt?  @map("fee_per_request")
+  feeInput               BigInt   @default(0) @map("fee_input")
+  feeCachedInput         BigInt   @default(0) @map("fee_cached_input")
+  feeCacheWrite          BigInt   @default(0) @map("fee_cache_write")
+  feeOutput              BigInt   @default(0) @map("fee_output")
+  feePerImage            BigInt?  @map("fee_per_image")
+  feePerAudioSecond      BigInt?  @map("fee_per_audio_second")
+  feePerVideoSecond      BigInt?  @map("fee_per_video_second")
+  feePerRequest          BigInt?  @map("fee_per_request")
+  /// Metered rate of the seller beyond the prepaid amount, instead of the fees above. The first four
+  /// are set together; all null = no such rate, so nothing may overflow.
+  overflowInput          BigInt?  @map("overflow_input")
+  overflowCachedInput    BigInt?  @map("overflow_cached_input")
+  overflowCacheWrite     BigInt?  @map("overflow_cache_write")
+  overflowOutput         BigInt?  @map("overflow_output")
+  overflowPerImage       BigInt?  @map("overflow_per_image")
+  overflowPerAudioSecond BigInt?  @map("overflow_per_audio_second")
+  overflowPerVideoSecond BigInt?  @map("overflow_per_video_second")
+  overflowPerRequest     BigInt?  @map("overflow_per_request")
   /// The rate was stated by the operator for this model instead of derived from the inputs.
-  overridden           Boolean  @default(false)
+  overridden             Boolean  @default(false)
   // Inputs of the derivation, as they were at publication.
-  termId               String   @map("term_id")
+  termId                 String   @map("term_id")
   /// nUSD, from the expense rows of the term.
-  landedCost           BigInt   @map("landed_cost")
+  landedCost             BigInt   @map("landed_cost")
   /// Units the supplier allows over the whole term, in `allowanceUnit` (QUOTA_UNITS).
-  allowance            BigInt
-  allowanceUnit        String   @map("allowance_unit")
-  targetUtilizationBps Int      @map("target_utilization_bps")
-  validFrom            DateTime @map("valid_from") @db.Timestamptz(3)
-  note                 String?
-  createdByUserId      String   @map("created_by_user_id")
-  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  allowance              BigInt
+  allowanceUnit          String   @map("allowance_unit")
+  targetUtilizationBps   Int      @map("target_utilization_bps")
+  validFrom              DateTime @map("valid_from") @db.Timestamptz(3)
+  note                   String?
+  createdByUserId        String   @map("created_by_user_id")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@unique([versionId, modelId])
   @@index([accountId, validFrom(sort: Desc), sequence(sort: Desc)])
@@ -144,4 +154,37 @@ model SupplyRevenueAllocation {
 
   @@index([accountId, periodStart])
   @@map("supply_revenue_allocations")
+}
+
+/// What a seller said about the balance of an account (append-only, trigger). Not a quota, not an
+/// expense, and in no total: shown, and compared with what MuxAI counted.
+model SupplyBalanceSnapshot {
+  id         String   @id @default(cuid())
+  accountId  String   @map("account_id")
+  /// The report's own time. One report of a moment is stored once.
+  reportedAt DateTime @map("reported_at") @db.Timestamptz(3)
+  receivedAt DateTime @map("received_at") @db.Timestamptz(3)
+  /// The seller's own "can call the API" flag; null = it gives none.
+  available  Boolean?
+
+  lines SupplyBalanceLine[]
+
+  @@unique([accountId, reportedAt])
+  @@map("supply_balance_snapshots")
+}
+
+/// One currency of a report. Exact decimal digits as the seller sent them. Text, because it is not
+/// nano-USD and nothing converts it.
+model SupplyBalanceLine {
+  snapshotId String  @map("snapshot_id")
+  /// ISO 4217, as reported.
+  currency   String
+  total      String
+  granted    String?
+  toppedUp   String? @map("topped_up")
+
+  snapshot SupplyBalanceSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Restrict)
+
+  @@id([snapshotId, currency])
+  @@map("supply_balance_lines")
 }

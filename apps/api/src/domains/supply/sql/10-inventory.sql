@@ -9,6 +9,33 @@ ALTER TABLE supplier_agreements DROP CONSTRAINT IF EXISTS supplier_agreements_pe
 ALTER TABLE supplier_agreements ADD CONSTRAINT supplier_agreements_period
   CHECK (valid_to IS NULL OR valid_from IS NULL OR valid_to > valid_from);
 
+ALTER TABLE supplier_agreements DROP CONSTRAINT IF EXISTS supplier_agreements_overflow_cap;
+ALTER TABLE supplier_agreements ADD CONSTRAINT supplier_agreements_overflow_cap
+  CHECK (overflow_cap IS NULL OR overflow_cap > 0);
+-- https only, without a path.
+ALTER TABLE supplier_agreements DROP CONSTRAINT IF EXISTS supplier_agreements_approved_origins;
+ALTER TABLE supplier_agreements ADD CONSTRAINT supplier_agreements_approved_origins
+  CHECK (array_to_string(approved_origins, ' ', '?') ~ '^(https://[^/ @?#]+( |$))*$');
+
+ALTER TABLE supply_connections DROP CONSTRAINT IF EXISTS supply_connections_vocabulary;
+ALTER TABLE supply_connections ADD CONSTRAINT supply_connections_vocabulary
+  CHECK (commercial_mode IN ('BUNDLE', 'FIXED', 'HYBRID')
+         AND access_method IN ('PROGRAMMATIC_CREDENTIAL', 'PORTAL_LOGIN_ONLY'));
+-- No secret is ever stored for a portal login.
+CREATE OR REPLACE FUNCTION supply_credential_needs_programmatic_access() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM supply_connections
+              WHERE provider_id = NEW.provider_id AND access_method = 'PORTAL_LOGIN_ONLY') THEN
+    RAISE EXCEPTION 'connection % has a portal login only: no credential is stored', NEW.provider_id;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER supply_credentials_programmatic_access
+  BEFORE INSERT OR UPDATE ON supply_credentials
+  FOR EACH ROW EXECUTE FUNCTION supply_credential_needs_programmatic_access();
+
 ALTER TABLE supplier_agreement_approvals DROP CONSTRAINT IF EXISTS supplier_agreement_approvals_complete;
 ALTER TABLE supplier_agreement_approvals ADD CONSTRAINT supplier_agreement_approvals_complete
   CHECK (btrim(document_ref) <> '' AND btrim(attestation) <> '' AND btrim(approved_by_user_id) <> ''
@@ -32,6 +59,12 @@ ALTER TABLE supply_accounts ADD CONSTRAINT supply_accounts_archived_consistent
 ALTER TABLE supply_accounts DROP CONSTRAINT IF EXISTS supply_accounts_limits;
 ALTER TABLE supply_accounts ADD CONSTRAINT supply_accounts_limits
   CHECK (max_concurrency IS NULL OR max_concurrency > 0);
+ALTER TABLE supply_accounts DROP CONSTRAINT IF EXISTS supply_accounts_attestation;
+ALTER TABLE supply_accounts ADD CONSTRAINT supply_accounts_attestation
+  CHECK (num_nulls(attested_at, attested_by_user_id, attestation_evidence, attestation_reference) IN (0, 4)
+         AND (attested_at IS NULL
+              OR (attestation_evidence IN ('LIVE_SMOKE_RUN', 'SELLER_CONFIRMATION')
+                  AND btrim(attestation_reference) <> '')));
 -- The full address is never stored.
 ALTER TABLE supply_accounts DROP CONSTRAINT IF EXISTS supply_accounts_email_masked;
 ALTER TABLE supply_accounts ADD CONSTRAINT supply_accounts_email_masked
@@ -97,6 +130,9 @@ CREATE OR REPLACE TRIGGER supply_account_events_no_truncate
   FOR EACH STATEMENT EXECUTE FUNCTION supply_inventory_reject_mutation();
 CREATE OR REPLACE TRIGGER supply_accounts_no_delete
   BEFORE DELETE ON supply_accounts
+  FOR EACH ROW EXECUTE FUNCTION supply_inventory_reject_mutation();
+CREATE OR REPLACE TRIGGER supply_connections_no_delete
+  BEFORE DELETE ON supply_connections
   FOR EACH ROW EXECUTE FUNCTION supply_inventory_reject_mutation();
 CREATE OR REPLACE TRIGGER supplier_agreements_no_delete
   BEFORE DELETE ON supplier_agreements

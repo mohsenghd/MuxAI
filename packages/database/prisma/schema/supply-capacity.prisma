@@ -110,6 +110,25 @@ enum SupplyEnforcementHoldCause {
   @@map("supply_enforcement_hold_cause")
 }
 
+/// How the usage of one request divides between prepaid capacity and metered overflow.
+enum SupplyOverageSplit {
+  NONE
+  KNOWN
+  UNKNOWN
+
+  @@map("supply_overage_split")
+}
+
+/// What an operator confirmed about a seller that charges beyond the prepaid amount by itself.
+enum SupplyOverageControlKind {
+  /// The seller's documented setting that refuses use beyond the prepaid amount is switched on.
+  HARD_STOP_ENABLED
+  /// The cash balance the seller could take money from.
+  SELLER_BALANCE
+
+  @@map("supply_overage_control_kind")
+}
+
 /// One contractual limit. Limits are data: nothing here is specific to a supplier. What decides how
 /// usage is counted (scope, unit, models, window, coefficients) never changes; replace the
 /// definition instead.
@@ -129,6 +148,8 @@ model SupplyQuotaDefinition {
   bucketSeconds     Int?                     @map("bucket_seconds")
   /// FIXED: a moment at which a window starts.
   anchorAt          DateTime?                @map("anchor_at") @db.Timestamptz(3)
+  /// false (FIXED only): a bundle. One window from anchorAt for windowSeconds, never a second one.
+  renews            Boolean                  @default(true)
   calendarUnit      SupplyQuotaCalendarUnit? @map("calendar_unit")
   /// CALENDAR: IANA name.
   timeZone          String?                  @map("time_zone")
@@ -147,6 +168,11 @@ model SupplyQuotaDefinition {
   staleAfterSeconds Int?                     @map("stale_after_seconds")
   stalePolicy       SupplyQuotaStalePolicy   @default(REDUCE_WHEN_STALE) @map("stale_policy")
   safetyMarginBps   Int                      @default(2000) @map("safety_margin_bps")
+  /// The seller goes on beyond this limit and charges for it. Only such a limit may be passed by
+  /// an authorized overflow; every other one still refuses.
+  overflowMetered   Boolean                  @default(false) @map("overflow_metered")
+  /// How far a report may differ from MuxAI's count before somebody has to look at it.
+  reportToleranceBps Int                     @default(100) @map("report_tolerance_bps")
   createdByUserId   String?                  @map("created_by_user_id")
   createdAt         DateTime                 @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime                 @map("updated_at") @db.Timestamptz(3)
@@ -236,8 +262,9 @@ model SupplyCapacityReservation {
   expiresAt     DateTime            @map("expires_at") @db.Timestamptz(3)
   closedAt      DateTime?           @map("closed_at") @db.Timestamptz(3)
 
-  holds  SupplyCapacityReservationHold[]
-  events SupplyUsageEvent[]
+  holds    SupplyCapacityReservationHold[]
+  events   SupplyUsageEvent[]
+  overflow SupplyOverflowUsage?
 
   @@unique([requestId, attempt])
   @@index([state, expiresAt])
@@ -253,6 +280,9 @@ model SupplyCapacityReservationHold {
   windowId        String             @map("window_id")
   amount          BigInt
   consumed        BigInt?
+  /// The part of the worst case that did not fit the prepaid amount, and what was metered in the end.
+  overflowAmount   BigInt            @default(0) @map("overflow_amount")
+  overflowConsumed BigInt?           @map("overflow_consumed")
   usageSource     SupplyUsageSource? @map("usage_source")
   /// The window (and rolling bucket) current when the usage was counted.
   countedWindowId String?            @map("counted_window_id")
@@ -344,6 +374,8 @@ model SupplyReconciliation {
   /// What the window counts afterwards.
   resultingConsumed   BigInt                   @map("resulting_consumed")
   adopted             Boolean
+  /// The difference is larger than the definition tolerates: somebody has to look at it.
+  beyondTolerance     Boolean                  @default(false) @map("beyond_tolerance")
   asOf                DateTime                 @map("as_of") @db.Timestamptz(3)
   operatorUserId      String?                  @map("operator_user_id")
   reason              String?
@@ -374,4 +406,109 @@ model SupplyEnforcementHold {
   @@index([scope, scopeId])
   @@index([placedAt, id])
   @@map("supply_enforcement_holds")
+}
+
+/// Metered use beyond prepaid capacity, in supplier-cost nano-USD. The approved agreement authorizes
+/// it with one figure for its whole life; an account or a group can be given a narrower one. Every
+/// cap that applies must admit, and without the agreement's figure there is no overflow at all.
+/// held + spent + open is the exposure. A hold never takes it above the cap.
+model SupplyOverflowCap {
+  id              String           @id @default(cuid())
+  scope           SupplyQuotaScope
+  /// Account, quota group or agreement ID.
+  scopeId         String           @map("scope_id")
+  /// NULL on the AGREEMENT row only: the figure is the agreement's own, this row counts against it.
+  capCost         BigInt?          @map("cap_cost")
+  /// Worst cases of requests in flight.
+  heldCost        BigInt           @default(0) @map("held_cost")
+  /// Metered cost handed to billing.
+  spentCost       BigInt           @default(0) @map("spent_cost")
+  /// Upper bounds of requests whose split is not known yet.
+  openCost        BigInt           @default(0) @map("open_cost")
+  validFrom       DateTime         @map("valid_from") @db.Timestamptz(3)
+  /// ACCOUNT and QUOTA_GROUP: the end of the period. Afterwards the cap admits nothing until it is
+  /// replaced; it never falls away by itself. NULL on the AGREEMENT row: its whole life.
+  validTo         DateTime?        @map("valid_to") @db.Timestamptz(3)
+  /// NULL on the AGREEMENT row, which the first overflow creates.
+  reason          String?
+  createdByUserId String?          @map("created_by_user_id")
+  createdAt       DateTime         @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime         @map("updated_at") @db.Timestamptz(3)
+  archivedAt      DateTime?        @map("archived_at") @db.Timestamptz(3)
+
+  @@index([scope, scopeId])
+  @@index([createdAt, id])
+  @@map("supply_overflow_caps")
+}
+
+/// The overflow of one reservation. The same amounts stand on every cap in capIds.
+model SupplyOverflowUsage {
+  reservationId    String              @id @map("reservation_id")
+  accountId        String              @map("account_id")
+  capIds           String[]            @map("cap_ids")
+  /// Worst-case metered cost of the whole request, held before dispatch.
+  heldCost         BigInt              @map("held_cost")
+  /// UnitPrices used, integer strings; the rate can change while the request runs.
+  unitCosts        Json                @map("unit_costs")
+  costRateId       String              @map("cost_rate_id")
+  /// NULL while the reservation is HELD.
+  split            SupplyOverageSplit?
+  /// The metered part (NormalizedUsage) when the split is KNOWN.
+  overflowUsage    Json?               @map("overflow_usage")
+  /// Counted as spent: 0 for NONE, the metered cost for KNOWN, NULL while UNKNOWN is open.
+  cost             BigInt?
+  /// UNKNOWN: the most it can have cost; kept as the figure that was open.
+  openCost         BigInt?             @map("open_cost")
+  createdAt        DateTime            @map("created_at") @db.Timestamptz(3)
+  closedAt         DateTime?           @map("closed_at") @db.Timestamptz(3)
+  /// UNKNOWN, once somebody established the cost from the seller's bill.
+  resolvedAt       DateTime?           @map("resolved_at") @db.Timestamptz(3)
+  resolvedByUserId String?             @map("resolved_by_user_id")
+  resolutionReason String?             @map("resolution_reason")
+
+  reservation SupplyCapacityReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+
+  @@index([accountId, createdAt])
+  @@index([split, resolvedAt])
+  @@map("supply_overflow_usages")
+}
+
+/// Append-only: what an operator confirmed about the seller's side. The newest row of a kind
+/// counts, until validUntil. A withdrawal is a newer row with inForce = false.
+model SupplyOverageControl {
+  id              String                   @id @default(cuid())
+  accountId       String                   @map("account_id")
+  kind            SupplyOverageControlKind
+  inForce         Boolean                  @map("in_force")
+  /// SELLER_BALANCE: SupplierBalanceLine[] as read by the operator.
+  balances        Json?
+  /// SELLER_BALANCE: the most the seller can take, stated by the operator in nano-USD.
+  exposureCost    BigInt?                  @map("exposure_cost")
+  /// SELLER_BALANCE: the account does not refill itself and may not go below zero.
+  noAutoRecharge  Boolean                  @default(false) @map("no_auto_recharge")
+  noCreditLine    Boolean                  @default(false) @map("no_credit_line")
+  asOf            DateTime                 @map("as_of") @db.Timestamptz(3)
+  validUntil      DateTime                 @map("valid_until") @db.Timestamptz(3)
+  reason          String
+  createdByUserId String                   @map("created_by_user_id")
+  createdAt       DateTime                 @map("created_at") @db.Timestamptz(3)
+
+  @@index([accountId, kind, createdAt])
+  @@map("supply_overage_controls")
+}
+
+/// Warn when the reported balance in one currency falls below a figure. It stops nothing.
+model SupplyBalanceThreshold {
+  accountId       String    @map("account_id")
+  /// ISO 4217, as the seller reports it.
+  currency        String
+  /// Decimal string in that currency.
+  threshold       String
+  /// Set when the warning was given; cleared when the balance is above the figure again.
+  alertedAt       DateTime? @map("alerted_at") @db.Timestamptz(3)
+  updatedByUserId String    @map("updated_by_user_id")
+  updatedAt       DateTime  @map("updated_at") @db.Timestamptz(3)
+
+  @@id([accountId, currency])
+  @@map("supply_balance_thresholds")
 }

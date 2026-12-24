@@ -127,6 +127,15 @@ model SupplierAgreement {
   geographicAvailability     String?                 @map("geographic_availability")
   documentRef                String?                 @map("document_ref")
   notes                      String?
+  /// The seller's own product or SKU name on the contract.
+  productReference           String?                 @map("product_reference")
+  /// https origins a negotiated connection may call. Part of what is approved.
+  approvedOrigins            String[]                @default([]) @map("approved_origins")
+  /// Attested: the credentials are used through MuxAI and nowhere else.
+  exclusiveUse               Boolean                 @default(false) @map("exclusive_use")
+  /// nUSD of supplier cost beyond prepaid capacity, over all accounts and the whole life of the
+  /// agreement. NULL = metered overflow is not authorized.
+  overflowCap                BigInt?                 @map("overflow_cap")
   /// The approval in force; null unless APPROVED.
   currentApprovalId          String?                 @unique @map("current_approval_id")
   createdAt                  DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -137,6 +146,7 @@ model SupplierAgreement {
   approvals       SupplierAgreementApproval[] @relation("AgreementApprovals")
   accounts        SupplyAccount[]
   quotaGroups     SupplyQuotaGroup[]
+  connections     SupplyConnection[]
 
   @@unique([id, supplierId])
   @@index([supplierId])
@@ -224,7 +234,20 @@ model SupplyAccount {
   activatedAt              DateTime?          @map("activated_at") @db.Timestamptz(3)
   lastVerifiedAt           DateTime?          @map("last_verified_at") @db.Timestamptz(3)
   lastVerificationOk       Boolean?           @map("last_verification_ok")
+  /// ConnectionCheckStatus of that check, with sanitized detail and SupplyFailureClass.
+  lastCheckStatus          String?            @map("last_check_status")
+  lastCheckDetail          String?            @map("last_check_detail")
+  lastCheckFailureClass    String?            @map("last_check_failure_class")
+  /// Where the seller has no free check: an operator vouches for the stored credential. Never a
+  /// passed check. One of ATTESTATION_EVIDENCE, with the reference to that evidence.
+  attestedAt               DateTime?          @map("attested_at") @db.Timestamptz(3)
+  attestedByUserId         String?            @map("attested_by_user_id")
+  attestationEvidence      String?            @map("attestation_evidence")
+  attestationReference     String?            @map("attestation_reference")
   lastQuotaSyncAt          DateTime?          @map("last_quota_sync_at") @db.Timestamptz(3)
+  /// SupplyFailureClass of the last synchronization, while no later one has succeeded.
+  lastSyncErrorCode        String?            @map("last_sync_error_code")
+  lastSyncErrorAt          DateTime?          @map("last_sync_error_at") @db.Timestamptz(3)
   /// false = the general expiry warning days; true = warning_days, which may be empty.
   ownWarningDays           Boolean            @default(false) @map("own_warning_days")
   warningDays              Int[]              @default([]) @map("warning_days")
@@ -256,6 +279,28 @@ model SupplyAccount {
   @@index([state])
   @@index([createdAt, id])
   @@map("supply_accounts")
+}
+
+/// What the inventory knows about a provider row of kind `contracted_supplier`: one product of one
+/// seller under one agreement. Address, switch and profile reference are on the provider row.
+model SupplyConnection {
+  /// GatewayProvider ID.
+  providerId      String   @id @map("provider_id")
+  agreementId     String   @map("agreement_id")
+  supplierId      String   @map("supplier_id")
+  /// BUNDLE, FIXED or HYBRID. METERED belongs to the ordinary providers.
+  commercialMode  String   @map("commercial_mode")
+  /// PORTAL_LOGIN_ONLY: pending technical access. No credential, no address, never in service.
+  accessMethod    String   @map("access_method")
+  createdByUserId String   @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  agreement SupplierAgreement @relation(fields: [agreementId, supplierId], references: [id, supplierId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([agreementId])
+  @@index([createdAt, providerId])
+  @@map("supply_connections")
 }
 
 /// Immutable: one paid service period. Its expenses are rows of the economics area.

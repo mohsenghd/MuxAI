@@ -371,6 +371,9 @@ model GatewayAttempt {
   incrementalUnitCosts  Json?                @map("incremental_unit_costs")
   planningUnitCosts     Json?                @map("planning_unit_costs")
   costRateId            String?              @map("cost_rate_id")
+  /// The part beyond the prepaid amount, as the capacity engine settled it, with its metered rate
+  /// (RouteAttempt.overage; nUSD as decimal strings). Null = all prepaid, or not capacity supply.
+  overage               Json?
 
   request GatewayRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
 
