@@ -46,6 +46,7 @@
 //   `details.billingCode`, `details.resetAt`, `details.retryAfterSeconds` where they apply).
 //   Stop: the client aborts the request; the server keeps what was generated as PARTIAL.
 import { z } from 'zod';
+import type { ListedModel } from '../gateway.ts';
 import type { PlanTool } from '../billing.ts';
 import { positiveUsdAmountInputSchema } from '../money.ts';
 import type { ModelDto } from './gateway.ts';
@@ -145,6 +146,8 @@ export interface MediaModelDto {
   /** An image model that can change an uploaded picture. */
   imageEdit: boolean;
   demo: boolean;
+  /** Set when no source may or can serve the model in Studio now. */
+  unavailable?: ListedModel['unavailable'];
 }
 
 export type MediaJobStatus = 'QUEUED' | 'RUNNING' | 'COMPLETE' | 'FAILED' | 'CANCELLED';
@@ -371,7 +374,8 @@ export interface ConversationDetailDto extends ConversationDto {
 export type StudioModelDto = Pick<
   ModelDto,
   'id' | 'displayName' | 'capabilities' | 'contextWindow' | 'maxOutputTokens' | 'prices' | 'demo'
->;
+> &
+  Pick<ListedModel, 'unavailable'>;
 
 export interface StudioAllowanceDto {
   planName: string;

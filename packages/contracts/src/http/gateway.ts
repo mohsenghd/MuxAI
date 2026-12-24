@@ -32,6 +32,8 @@
 //   PUT    /api/admin/providers/:id/credentials         setCredentialsSchema -> ProviderDto (write-only secret)
 //   DELETE /api/admin/providers/:id/credentials         -> ProviderDto (also disables it)
 //   POST   /api/admin/providers/:id/check               -> ProviderCheckDto (calls the provider's model list now)
+//   POST   /api/admin/providers/:id/supplier-balance    -> SupplierBalanceReadDto. Asks the provider now,
+//          through its documented free call; stores nothing. deepseek and moonshot only.
 //   GET    /api/admin/providers/:id/health-history?hours=24  -> ProviderHealthHistoryDto (up to 168 hours)
 //   GET    /api/admin/providers/:id/credit-entries      page of ProviderCreditEntryDto
 //   POST   /api/admin/providers/:id/credit-purchases    createCreditPurchaseSchema -> ProviderDto
@@ -53,6 +55,7 @@
 //   GET    /api/admin/gateway/route-usage?days=30       -> RouteUsageDto[] (cost side of route profitability)
 //
 // Error codes (besides VALIDATION_ERROR, NOT_FOUND, FORBIDDEN)
+//   400 INTERACTIVE_PLAN_ADDRESS (create, change of address, credentials, enabling),
 //   400 PROVIDER_KIND_UNAVAILABLE, DESTINATION_NOT_ALLOWED (details.reason), UNKNOWN_CREDENTIAL_FIELD,
 //       UNKNOWN_LIMIT_TARGET, AGREEMENT_PER_ACCOUNT (capacity types take the account's agreement)
 //   409 PROVIDER_NOT_CONFIGURED (enable without credentials), PROVIDER_NAME_TAKEN, MODEL_EXISTS,
@@ -283,6 +286,43 @@ export const providerBalanceDtoSchema = z.object({
   low: z.boolean(),
 });
 export type ProviderBalanceDto = z.infer<typeof providerBalanceDtoSchema>;
+
+/** Reported by the supplier, in its own currencies. Never converted, never a quota, never stored. */
+export const supplierBalanceReadDtoSchema = z.object({
+  report: z
+    .object({
+      source: z.literal('supplier'),
+      reportedAt: isoDateTime,
+      /** The supplier's own "can call the API" flag, when it gives one. */
+      available: z.boolean().nullable(),
+      /** Decimal strings exactly as sent; negative where the supplier allows debt. */
+      balances: z.array(
+        z.object({
+          currency: z.string(),
+          total: z.string(),
+          granted: z.string().nullable(),
+          toppedUp: z.string().nullable(),
+        }),
+      ),
+    })
+    .nullable(),
+  /** Why there is no report. */
+  reason: z
+    .enum([
+      /** This kind has no documented free balance call. */
+      'NOT_DOCUMENTED',
+      'NOT_CONFIGURED',
+      /** Not an address of the supplier's documentation. */
+      'ADDRESS_NOT_DOCUMENTED',
+      /** Demo mode calls this computer only. */
+      'NOT_CALLED_IN_DEMO_MODE',
+      'REFUSED_BY_SUPPLIER',
+      'UNAVAILABLE',
+      'UNREADABLE_ANSWER',
+    ])
+    .nullable(),
+});
+export type SupplierBalanceReadDto = z.infer<typeof supplierBalanceReadDtoSchema>;
 
 export const providerDtoSchema = z.object({
   id: z.string(),

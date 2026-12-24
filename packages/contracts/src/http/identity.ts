@@ -65,7 +65,8 @@
 // absent when the rate was never dated; provider.low_balance, provider.unhealthy, provider.recovered; params: providerName;
 // supply.expiring: accountName, daysLeft, expiresAt; supply.expired: accountName, expiredAt;
 // supply.margin_breach, supply.margin_warning: accountName, modelId;
-// supply.rates_republished, supply.stated_rate_kept, supply.no_rate_after_term: accountName),
+// supply.rates_republished, supply.stated_rate_kept, supply.no_rate_after_term: accountName;
+// supply.usage_difference: accountName, adopted (boolean); supply.balance_low: accountName, currency),
 // with or without an active workspace. Everybody else without one: 403 NO_ACTIVE_WORKSPACE.
 //   GET    /api/notifications?unread=true              page of NotificationDto
 //   GET    /api/notifications/unread-count             -> { count: number }
@@ -477,7 +478,7 @@ export const notificationDtoSchema = z.object({
   id: z.string(),
   /** Message key, e.g. "wallet.low_balance"; `params` fill the localized text. */
   kind: z.string(),
-  params: z.record(z.string(), z.union([z.string(), z.number()])),
+  params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
   createdAt: isoDateTime,
   readAt: isoDateTime.nullable(),
 });
