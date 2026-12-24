@@ -385,7 +385,7 @@
     "SYNC_OR_CONFIRM_USAGE": "Synchronize or confirm the usage.",
     "WAIT_FOR_RESET": "Wait for the reset. A second key does not add capacity.",
     "WAIT_FOR_RUNNING_REQUESTS": "Wait for running requests to finish.",
-    "account_reserve": "The account keeps this share back for its dedicated workspace or for nobody. Lower the reserve, or wait for the reset.",
+    "account_reserve": "The pool policy keeps this share of the account free. Lower the reserve, or wait for the reset.",
     "overflow_cap": "Wait for open requests to settle, or raise the cap (second factor), never above the agreement’s ceiling."
   },
   "attest": {
@@ -520,7 +520,9 @@
       "ROUTING_DISABLED": "routing is off",
       "ACCOUNT_STATE": "account status",
       "NO_ACTIVE_POOL": "no active pool",
-      "HOLD": "enforcement hold"
+      "HOLD": "enforcement hold",
+      "CONNECTION_DISABLED": "connection is off",
+      "NO_ACTIVE_MODEL": "no active model on the connection"
     },
     "pause": "Pause",
     "resume": "Resume",

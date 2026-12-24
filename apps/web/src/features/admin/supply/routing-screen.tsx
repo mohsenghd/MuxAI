@@ -76,7 +76,7 @@ export function policyConfig(v: Values): RoutingPolicyConfig {
   return config as RoutingPolicyConfig;
 }
 
-function PolicyDialog({ scope, scopeId, policy }: { scope: RoutingPolicyScope; scopeId: string; policy?: RoutingPolicyDto }) {
+export function PolicyDialog({ scope, scopeId, policy }: { scope: RoutingPolicyScope; scopeId: string; policy?: RoutingPolicyDto }) {
   const t = useTranslations('supply.policies');
   const tc = useTranslations('supply.common');
   const label = useValueLabel();
@@ -104,7 +104,7 @@ function PolicyDialog({ scope, scopeId, policy }: { scope: RoutingPolicyScope; s
     { name: 'tolerance', label: t('tolerance'), type: 'number', hint: t('toleranceHint'), visible: (v) => scored(v.strategy) },
     { name: 'allowFallback', label: t('allowFallback'), type: 'checkbox', visible: (v) => fallback(v.strategy) },
     ...CONSTRAINTS.filter((c) => scope === 'POOL' || c !== 'capacityReserveBps').map(
-      (c): FieldDef => ({ name: c, label: t(`constraints.${c}`), type: 'number', hint: t('notLimited') }),
+      (c): FieldDef => ({ name: c, label: t(`constraints.${c}`), type: 'number', hint: t(c === 'capacityReserveBps' ? 'capacityReserveHint' : 'notLimited') }),
     ),
     ...reserveFields,
     { name: 'note', label: t('note'), type: 'textarea' },

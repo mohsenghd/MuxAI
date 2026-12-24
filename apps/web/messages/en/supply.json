@@ -827,7 +827,8 @@
     "discardBody": "The draft is discarded.",
     "tabActivity": "Activity",
     "tabHealth": "Source health",
-    "tabDecisions": "Decisions"
+    "tabDecisions": "Decisions",
+    "capacityReserveHint": "The capacity engine keeps this share of every account in the pool free, also when requests arrive together. It applies to every workspace, a dedicated one included. Empty = none."
   },
   "simulator": {
     "title": "Routing simulator",

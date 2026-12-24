@@ -3,6 +3,7 @@
 // message that is missing or lacks a value: a key read from a variable is not seen by static checks.
 import {
   accountDrainSchema,
+  ACCOUNT_STOP_CAUSES,
   accountQuotaSchema,
   balanceThresholdSchema,
   distributionPreviewSchema,
@@ -33,6 +34,7 @@ import { useErrorMessage } from '../src/lib/errors.ts';
 import { RowResults } from '../src/features/admin/supply/row-results.tsx';
 import { aboveBound, useCostBoundHint } from '../src/features/admin/cost-bound.tsx';
 import { SupplierBalance } from '../src/features/admin/supplier-balance.tsx';
+import { PolicyDialog } from '../src/features/admin/supply/routing-screen.tsx';
 import { ProvidersScreen } from '../src/features/admin/providers-screen.tsx';
 import { EditAgreement } from '../src/features/admin/supply/agreement-screen.tsx';
 import { AccountActions } from '../src/features/admin/supply/account-actions.tsx';
@@ -196,6 +198,7 @@ function serve(exposureAnswer: Answer = 'ok', all: Answer = 'ok', other: { quota
     [/\/accounts$/, [account]],
     [/\/accounts\/acc$/, account],
     [/\/routing\/pools\/pool\/shares$/, shares],
+    [/\/pools\/pool\/members$/, []],
     [/\/supplier-balance$/, { reason: null, report: account.balance }],
     [/\/(agreements|plans|reservations|quota-definitions|workspaces|providers|models|quota-groups|cost-rates)$/, []],
   ];
@@ -453,6 +456,20 @@ describe.each(['en', 'fa'] as const)('every Phase 3 supply screen (%s)', (locale
     expect(field.getAttribute('aria-invalid')).toBe('true');
     expect(field.getAttribute('aria-describedby')).toContain(sentence.id);
     expect(screen.getAllByText(messages[locale].errors.INTERACTIVE_PLAN_ADDRESS)).toHaveLength(1);
+  });
+
+  it('every cause that stops an account, and what a pool keeps free', async () => {
+    serve();
+    view(
+      locale,
+      <>
+        <DrainText drain={accountDrainSchema.parse({ accountId: 'a', accountName: 'A', selectable: false, stoppedBy: [...ACCOUNT_STOP_CAUSES], inFlight: 0, drained: true, measuredAt: at })} />
+        <PolicyDialog scope="POOL" scopeId="pool" />
+      </>,
+    );
+    for (const cause of ACCOUNT_STOP_CAUSES) expect(screen.getByTestId('drain').textContent).toContain(messages[locale]['supply-connections'].distribution.stoppedBy[cause]);
+    fireEvent.click(await screen.findByTestId('policy-create'));
+    expect(screen.getByRole('dialog').textContent).toContain(messages[locale].supply.policies.capacityReserveHint);
   });
 
   it('distribution, three-way, seller balance and the cost dialogs', async () => {
