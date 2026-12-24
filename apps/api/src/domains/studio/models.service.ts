@@ -80,7 +80,7 @@ export class StudioModelsService {
       this.logger.error(`allowance unavailable: ${error instanceof Error ? error.message : 'error'}`);
       allowanceUnavailable = 'ALLOWANCE_UNAVAILABLE';
     }
-    const models = (await this.gateway.listModels(principal))
+    const models = (await this.gateway.listModels(principal, { surface: 'studio' }))
       // Chat-capable models only (embedding models have no streaming chat).
       .filter((m) => !m.capabilities.embeddings && m.capabilities.streaming)
       .filter((m) => !planModels || planModels.includes(m.id))

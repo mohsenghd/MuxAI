@@ -248,9 +248,11 @@ export class ChatService {
     // Estimating does not apply the plan's seat or model rules, which running does.
     const context = await this.models.context(principal);
     for (const model of models) {
+      const listed = context.models.find((m) => m.id === model);
+      // A model that no source serves in Studio gets no price: the turn would be refused.
       const refused =
         context.allowanceUnavailable ??
-        (context.models.some((m) => m.id === model) ? null : 'MODEL_NOT_IN_PLAN');
+        (!listed ? 'MODEL_NOT_IN_PLAN' : listed.unavailable ? 'NO_ELIGIBLE_ROUTE' : null);
       if (refused) {
         rows.push({ model, maxCost: null, errorCode: refused });
         continue;

@@ -76,7 +76,7 @@ export class MediaService {
   /** Models with a media adapter that the member's plan allows. None means: not available. */
   async available(principal: SessionPrincipal): Promise<MediaModelDto[]> {
     const [all, allowed, tools] = await Promise.all([
-      this.gateway.listModels(principal),
+      this.gateway.listModels(principal, { surface: 'studio' }),
       this.models.planModels(principal),
       this.models.tools(principal),
     ]);
@@ -95,6 +95,7 @@ export class MediaService {
               maxDurationSeconds: model.media.maxDurationSeconds ?? null,
               imageEdit: model.media.imageEdit ?? false,
               demo: model.demo,
+              ...(model.unavailable ? { unavailable: model.unavailable } : {}),
             },
           ]
         : [];
