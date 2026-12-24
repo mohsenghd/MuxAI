@@ -761,6 +761,8 @@ export interface QuotaWindowView {
   windowEnd: string | null;
   /** False = a usage bundle that is used up once and never refills (0.3.4). */
   renews: boolean;
+  /** True = use beyond this limit may be metered (HYBRID); false = the limit is the end (0.3.8). */
+  overflowMetered: boolean;
   nextResetAt: string | null;
   lastSyncAt: string | null;
   usageSource: UsageSource;

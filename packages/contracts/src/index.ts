@@ -66,6 +66,7 @@
 // 0.3.6  GatewayClient.listModels takes a surface and marks models no route may serve there
 //        (ListedModel.unavailable; SOL's proposal).
 // 0.3.7  SupplyConnectionPort.checkConnection (ORION's request).
+// 0.3.8  QuotaWindowView.overflowMetered (NOVA's request).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
