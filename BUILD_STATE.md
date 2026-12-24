@@ -22,6 +22,12 @@ Requirements: `docs/PHASE3_SPEC.md` (owner's file, copied verbatim on 2026-12-24
 | T-G4 console journeys fa and en | | |
 | T-G5 full gate, regression, final acceptance | | |
 
+STATUS 00:25Z (P3 H0:18) — newest.
+Wave 1 RUNNING since 00:15Z, six engineers continued with SendMessage: NOVA a0ae42d4aa5358183 (registry, contracted adapter, GLM, wiring), ORION a6db7d4c2fb2ca010 (credentialInInventory, DTOs first, agreement additions, pending technical access, activation gate, the one migration), VEGA a209f425a8db23d06 (bundle on the quota engine, overage gate, capped overflow, sync, group cap 120), TERRA a834325522ca6c3fc (bundle and overflow accounting, three-way reconciliation, exposure, $120/$230 vector), SOL a58759d165d7394e9 (DeepSeek, Qwen, Kimi profiles and parsers), ATLAS a237a86d734fe6009 (contracted mode of the fixture, live smoke command). LUNA a6c0fe1a4548b597c waits for ORION's DTO hand-back.
+HEAD c40f6ee. The API typecheck is RED on purpose until ORION implements SupplyDirectoryPort.credentialInInventory.
+Facts read by ASTRA from vendor pages on 2026-12-24 (sent to NOVA, VEGA, SOL): Z.ai general API https://api.z.ai/api/paas/v4, bearer key; API usage bundle is used first and then calls are billed pay-as-you-go automatically, no documented switch, no usage or balance endpoint; error body {error:{code,message}} with most refusals as HTTP 429 (1113 = insufficient balance or no resource package). DeepSeek GET /user/balance returns string amounts per currency (CNY, USD). Kimi GET https://api.moonshot.ai/v1/users/me/balance returns JSON numbers in USD. Qwen keys are region-bound; a key of another region answers 401 invalid_api_key; Token Plan keys start with sk-sp- and are interactive-only. Kimi Code is interactive-only; its page gives no endpoint or key format.
+Design direction given to VEGA: exposure to automatic overage of a Z.ai bundle account is bounded by the seller-side cash balance (operator-confirmed, since no endpoint exists); zero and fresh = the seller's own refusal is the hard stop.
+Next (ASTRA): on ORION's DTO hand-back start LUNA (wizard, account panel, distribution preview); on VEGA / TERRA contract proposals publish contracts 0.3.1; tell ORION to create the migration when the schema owners have reported; read NOVA's adapter code myself; gate T-G2 (GLM bundle slice against the fixture).
 STATUS 00:13Z (P3 H0:06): Wave 0 done by ASTRA. Launching Wave 1: NOVA, ORION, VEGA, TERRA (opus), SOL, ATLAS (sonnet). LUNA (sonnet) starts when ORION's DTOs exist and a slot is free.
 
 ---
