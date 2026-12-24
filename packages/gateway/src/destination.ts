@@ -48,6 +48,10 @@ export function isPrivateAddress(address: string): boolean {
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
+export function isLoopbackUrl(value: string): boolean {
+  return URL.canParse(value) && LOOPBACK_HOSTS.has(new URL(value).hostname);
+}
+
 /** Static checks. Returns the parsed URL or throws an Error with an operator-readable reason. */
 export function parseUpstreamUrl(value: string, mode: GatewayMode): URL {
   let url: URL;

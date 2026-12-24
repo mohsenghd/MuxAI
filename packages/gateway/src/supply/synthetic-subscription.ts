@@ -1,13 +1,9 @@
 // Adapter of the local synthetic subscription supplier (tests/fixtures/synthetic-supplier). No model
 // and no real provider is behind it. Protocol: docs/planning/phase2/S04-contracts.md section 6.
 // It is registered in demo mode only, like the demo adapter, and refuses to be created otherwise.
-import { QUOTA_UNITS } from '@muxai/contracts';
 import type {
-  QuotaSignal,
-  QuotaUnit,
   Supported,
   SupplierQuotaReport,
-  SupplierQuotaWindowReport,
   SupplyFailureClass,
   SupplySourceAdapter,
   UpstreamContext,
@@ -16,18 +12,19 @@ import {
   apiKeyOf,
   checkHealth,
   classify,
-  count,
-  isRecord,
-  malformed,
   MAX_JSON_BODY,
   openCall,
   parseJson,
   readLimited,
 } from '../adapters/http.ts';
-import type { HttpAdapterConfig } from '../adapters/http.ts';
+import type { ErrorAnswer, HttpAdapterConfig } from '../adapters/http.ts';
 import { createOpenAiCompatibleAdapter } from '../adapters/openai-compatible.ts';
 import { toUpstreamError, UpstreamError } from '../errors.ts';
-import { carriesSecret } from '../secrets.ts';
+import {
+  parseSyntheticAccount,
+  parseSyntheticQuota,
+  syntheticQuotaSignal,
+} from './parsers/synthetic.ts';
 import { classifyByStatus } from './supply-adapter.ts';
 import type { ConnectionCheck } from './supply-adapter.ts';
 
@@ -75,12 +72,11 @@ const authorization = (ctx: UpstreamContext): Record<string, string> => ({
 });
 
 /** The error code decides; the quota headers say how far a refusal reaches. */
-function readError(response: Response, error: UpstreamError): UpstreamError {
+function readError({ status, headers }: ErrorAnswer, error: UpstreamError): UpstreamError {
   const code = error.detail?.split(' ').at(-1) ?? '';
-  const quotaSignal = signalOf(response.headers);
+  const quotaSignal = syntheticQuotaSignal(headers);
   // A 429 about a quota with a code we do not know is still a statement about the quota.
-  const fallback =
-    response.status === 429 && quotaSignal ? 'QUOTA_EXHAUSTED' : classifyByStatus(error);
+  const fallback = status === 429 && quotaSignal ? 'QUOTA_EXHAUSTED' : classifyByStatus(error);
   return new UpstreamError(error.code, error.message, {
     attemptResult: error.attemptResult,
     reachedProvider: error.reachedProvider,
@@ -88,38 +84,13 @@ function readError(response: Response, error: UpstreamError): UpstreamError {
     affectsHealth: error.affectsHealth,
     stoppedByUs: error.stoppedByUs,
     failureClass: FAILURES.get(code) ?? fallback,
-    answeredStatus: response.status,
+    ...(status === null ? {} : { answeredStatus: status }),
     ...(error.detail === undefined ? {} : { detail: error.detail }),
     ...(error.details.retryAfterSeconds === undefined
       ? {}
       : { retryAfterSeconds: error.details.retryAfterSeconds }),
     ...(quotaSignal ? { quotaSignal } : {}),
   });
-}
-
-function signalOf(headers: Headers): QuotaSignal | null {
-  const scope = headers.get('x-quota-scope');
-  if (scope !== 'account' && scope !== 'group') return null;
-  const key = decoded(headers.get('x-quota-key'));
-  return {
-    scope,
-    resetsAt: isoOrNull(headers.get('x-quota-reset')),
-    ...(key ? { key } : {}),
-  };
-}
-
-function decoded(value: string | null): string | null {
-  try {
-    return value === null ? null : decodeURIComponent(value);
-  } catch {
-    return null;
-  }
-}
-
-function isoOrNull(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const time = Date.parse(value);
-  return Number.isNaN(time) ? null : new Date(time).toISOString();
 }
 
 async function getJson(
@@ -141,14 +112,11 @@ async function validateConnection(
   config: HttpAdapterConfig,
 ): Promise<ConnectionCheck> {
   try {
-    const account = await getJson(ctx, config, '/account');
-    const state = isRecord(account) ? account.state : null;
+    const state = parseSyntheticAccount(await getJson(ctx, config, '/account'));
     if (state === 'active') return { ok: true };
     if (state === 'expired')
       return { ok: false, detail: 'subscription expired', failureClass: 'SUBSCRIPTION_EXPIRED' };
-    if (state === 'restricted')
-      return { ok: false, detail: 'account restricted', failureClass: 'POLICY_RESTRICTION' };
-    throw malformed('account without a known state');
+    return { ok: false, detail: 'account restricted', failureClass: 'POLICY_RESTRICTION' };
   } catch (error) {
     const failure = toUpstreamError(error);
     return {
@@ -172,47 +140,5 @@ async function quotaSnapshot(
       return { supported: false, reason: 'usage_report_unavailable' };
     throw error;
   }
-  const reportedAt = isRecord(body) ? isoOrNull(body.reportedAt) : null;
-  if (!isRecord(body) || !Array.isArray(body.windows) || reportedAt === null)
-    throw malformed('usage report without windows');
-  return {
-    supported: true,
-    value: {
-      source: 'supplier',
-      reportedAt,
-      windows: (body.windows as unknown[]).map((raw) => windowOf(raw, ctx)),
-    },
-  };
-}
-
-/** A report that cannot be read exactly is refused as a whole: half a quota would mislead. */
-function windowOf(raw: unknown, ctx: UpstreamContext): SupplierQuotaWindowReport {
-  if (!isRecord(raw) || typeof raw.key !== 'string' || !isUnit(raw.unit))
-    throw malformed('usage window without key or unit');
-  const model = typeof raw.model === 'string' ? raw.model : null;
-  const secrets = Object.values(ctx.credentials);
-  if (carriesSecret(raw.key, secrets) || (model !== null && carriesSecret(model, secrets)))
-    throw malformed('usage window named like a credential');
-  const consumed = amountOf(raw.consumed);
-  const allowance = raw.allowance === null ? null : amountOf(raw.allowance);
-  if (consumed === null || (allowance === null && raw.allowance !== null))
-    throw malformed('usage window without amounts');
-  return {
-    key: raw.key,
-    unit: raw.unit,
-    allowance,
-    consumed,
-    resetsAt: isoOrNull(raw.resetsAt),
-    shared: raw.shared === true,
-    ...(model === null ? {} : { model }),
-  };
-}
-
-const isUnit = (value: unknown): value is QuotaUnit =>
-  (QUOTA_UNITS as readonly unknown[]).includes(value);
-
-function amountOf(value: unknown): bigint | null {
-  if (typeof value === 'string' && /^\d{1,30}$/.test(value)) return BigInt(value);
-  const whole = count(value);
-  return whole === null ? null : BigInt(whole);
+  return { supported: true, value: parseSyntheticQuota(body, Object.values(ctx.credentials)) };
 }

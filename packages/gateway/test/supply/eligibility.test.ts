@@ -1,7 +1,18 @@
 import type { ProviderAdapter, SupplyWorkspaceProfile } from '@muxai/contracts';
 import { describe, expect, it } from 'vitest';
-import { createDemoAdapter, selectRoutes, supplyRejection } from '../../src/index.ts';
-import type { RouteCandidate, SupplyCriteria } from '../../src/index.ts';
+import {
+  createDemoAdapter,
+  findProfile,
+  guardedUnitCosts,
+  selectRoutes,
+  supplyRejection,
+} from '../../src/index.ts';
+import type {
+  RouteCandidate,
+  SupplierConnection,
+  SupplyCriteria,
+  SupplyFacts,
+} from '../../src/index.ts';
 import { COSTS, route } from '../helpers.ts';
 import { agreement, criteria, NOW, source, view, workspace, ZERO } from './fixtures.ts';
 import type { ViewOptions } from './fixtures.ts';
@@ -40,6 +51,37 @@ describe('supply eligibility', () => {
         criteria(),
       )?.reason,
     ).toBe('agreement_inactive');
+  });
+
+  it('asks for the approved address of a negotiated seller on every request', () => {
+    const { source: ref, supply } = source('a');
+    const facts = supply as SupplyFacts;
+    const bundle = findProfile({ profileId: 'zai-api-bundle', profileVersion: 1 }, 'live')!;
+    const negotiated = { ...bundle, channel: 'NEGOTIATED_CAPACITY' as const, regions: [] };
+    const baseUrl = 'https://capacity.seller.test';
+    const reason = (origins: string[] | undefined, more: Partial<SupplierConnection> = {}) =>
+      supplyRejection(
+        ref,
+        {
+          ...facts,
+          agreement: agreement(origins && { approvedOrigins: origins }),
+          connection: { profile: negotiated, region: null, baseUrl, mode: 'live', ...more },
+        },
+        criteria(),
+      )?.reason ?? 'ok';
+    expect(reason([baseUrl])).toBe('ok');
+    expect(reason(undefined)).toBe('agreement_scope');
+    expect(reason(['https://other.test'])).toBe('agreement_scope');
+    expect(reason([baseUrl], { baseUrl: `${baseUrl}.evil.test` })).toBe('agreement_scope');
+    // The same approved connection in demo mode, and a public seller there.
+    expect(reason([baseUrl], { mode: 'demo' })).toBe('agreement_scope');
+    const official = {
+      profile: bundle,
+      region: 'international',
+      baseUrl: 'https://api.z.ai/api/paas/v4',
+    };
+    expect(reason(undefined, official)).toBe('ok');
+    expect(reason(undefined, { ...official, mode: 'demo' })).toBe('agreement_scope');
   });
 
   it('gates metered supply that has an agreement attached', () => {
@@ -155,6 +197,25 @@ describe('selection of capacity sources', () => {
         clause: 'api_distribution',
       },
     ]);
+  });
+
+  it('guards the margin at the metered rate when a request may go beyond the bundle', () => {
+    const at = (output: bigint, fees = 0n) =>
+      source(
+        'a',
+        {},
+        {
+          planningUnitCosts: ZERO,
+          landedUnitCosts: { ...ZERO, output: fees },
+          overflow: { unitCosts: { ...ZERO, output }, costRateId: 'card' },
+        },
+      );
+    expect(select([at(COSTS.output)]).eligible).toHaveLength(1);
+    expect(select([at(COSTS.output + 1n)]).rejected).toMatchObject([{ reason: 'margin' }]);
+    // A lower metered rate hides nothing of the cost inside the bundle.
+    expect(select([at(0n, COSTS.output + 1n)]).rejected).toMatchObject([{ reason: 'margin' }]);
+    // The expected cost, which ranks the sources, stays the planning rate.
+    expect(guardedUnitCosts(at(COSTS.output))?.output).toBe(0n);
   });
 
   it('guards the margin on planning rate plus incremental fees', () => {

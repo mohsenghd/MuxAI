@@ -2,7 +2,7 @@
 // Pure. Eligibility is decided before; nothing here makes a refused source usable.
 import type { HybridPolicy, UnitPrices } from '@muxai/contracts';
 import type { RouteCandidate, RouteRejection } from '../router.ts';
-import { guardedUnitCosts, UNIT_KEYS } from '../router.ts';
+import { marginUnitCosts, UNIT_KEYS } from '../router.ts';
 import { compositeScores, failureShare, NO_FACTS } from './strategies.ts';
 import type { CompositeWeights, MemberFacts } from './strategies.ts';
 
@@ -105,7 +105,7 @@ export function constraintRejection(
   const facts = source.facts ?? NO_FACTS;
   const { minMarginBps, maxErrorRatePct, maxLatencyMs, capacityReserveBps } = constraints;
   if (minMarginBps && unitPrices) {
-    const costs = guardedUnitCosts(source.route);
+    const costs = marginUnitCosts(source.route);
     if (!costs) return 'cost_unknown';
     const keeps = UNIT_KEYS.every(
       (key) =>

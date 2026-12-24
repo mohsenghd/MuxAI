@@ -2,6 +2,7 @@
 // retries with backoff, and failover before the first content event only.
 import { GatewayError, isCapacitySupplyType } from '@muxai/contracts';
 import type {
+  CapacityReserveInput,
   AgreementClause,
   CanonicalChatRequest,
   CanonicalEmbeddingRequest,
@@ -29,6 +30,7 @@ import { supplyRejection } from './supply/eligibility.ts';
 import type { AttachedSupply, SupplyCriteria, SupplyRejection } from './supply/eligibility.ts';
 import {
   admitSource,
+  overageOf,
   RefusedScopes,
   refusedUsage,
   settleCapacity,
@@ -72,6 +74,8 @@ export interface RouteCandidate {
    */
   planningUnitCosts?: UnitPrices | null;
   costRateId?: string | null;
+  /** Authorized metered use beyond the bundle, at this rate; absent = nothing may overflow. */
+  overflow?: CapacityReserveInput['overflow'];
 }
 
 /** Breaker, pauses and in-flight count belong to a source: the route, or the route on one account. */
@@ -86,13 +90,29 @@ function capacitySource(route: RouteCandidate): CapacitySource | null {
     : null;
 }
 
-/** Cost per unit for the margin guard: for fixed capacity the planning rate plus the fees. */
+/** Expected cost per unit, used for ranking: for fixed capacity the planning rate plus the fees. */
 export function guardedUnitCosts(route: RouteCandidate): UnitPrices | null {
   if (route.source?.costBasis !== 'FIXED_CAPACITY') return route.landedUnitCosts;
   const { planningUnitCosts: planning, landedUnitCosts: fees } = route;
   if (!planning || !fees) return null;
   return Object.fromEntries(
     UNIT_KEYS.map((key) => [key, (planning[key] ?? 0n) + (fees[key] ?? 0n)]),
+  ) as unknown as UnitPrices;
+}
+
+/**
+ * Cost per unit for the margin guard. A request that may go beyond the bundle can cost the metered
+ * rate for any of its units, so every unit is taken at the dearer of the two.
+ */
+export function marginUnitCosts(route: RouteCandidate): UnitPrices | null {
+  const costs = guardedUnitCosts(route);
+  const beyond = route.overflow?.unitCosts;
+  if (!costs || !beyond) return costs;
+  return Object.fromEntries(
+    UNIT_KEYS.map((key) => {
+      const [inside, outside] = [costs[key] ?? 0n, beyond[key] ?? 0n];
+      return [key, inside > outside ? inside : outside];
+    }),
   ) as unknown as UnitPrices;
 }
 
@@ -198,7 +218,7 @@ function rejectionReason(
   if (route.contextWindow !== null && (criteria.contextTokens ?? 0) > route.contextWindow) {
     return 'context_window';
   }
-  const costs = guardedUnitCosts(route);
+  const costs = marginUnitCosts(route);
   if (criteria.maxLandedUnitCosts) {
     // An unknown cost cannot be shown to respect the minimum margin.
     if (!costs) return 'cost_unknown';
@@ -444,6 +464,7 @@ async function* run(
               capacityReservationId: admission.reservationId,
               failureClass: admission.failureClass,
             };
+            delete attempt.overage;
             attempts.push(attempt);
             attemptRoutes.set(attempt, route);
             refused.record(route, admission.failureClass, null);
@@ -607,7 +628,7 @@ async function* run(
             finish !== null ||
             (contentStarted && failure !== null && !signal?.aborted && !failure.stoppedByUs);
           if (endedBySupplier) attempt.usage ??= supply.countedUsage();
-          await settleCapacity(route, supply, {
+          const settlement = await settleCapacity(route, supply, {
             reservationId,
             reachedProvider: attempt.reachedProvider,
             definitiveError,
@@ -618,6 +639,9 @@ async function* run(
               ? { quotaSignal: failure.quotaSignal }
               : {}),
           });
+          const overage = overageOf(route, settlement);
+          if (overage) attempt.overage = overage;
+          else delete attempt.overage;
           // A customer who left still pays for what it received.
           if (contentStarted && !failureClass) attempt.usage ??= supply.countedUsage();
           if (definitiveError && attempt.reachedProvider)
@@ -678,6 +702,8 @@ async function* run(
 
 /** Pessimistic until the outcome is known: "aborted, may have reached the provider". */
 function attemptOn(route: RouteCandidate): RouteAttempt {
+  // The same until the engine has answered: not known to be prepaid.
+  const overage = overageOf(route, null);
   return {
     routeId: route.routeId,
     providerId: route.providerId,
@@ -699,6 +725,7 @@ function attemptOn(route: RouteCandidate): RouteAttempt {
           costRateId: route.costRateId ?? null,
           capacityReservationId: null,
           failureClass: null,
+          ...(overage ? { overage } : {}),
         }
       : {}),
   };

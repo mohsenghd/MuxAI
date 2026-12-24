@@ -34,6 +34,15 @@ import type { HttpAdapterConfig } from './http.ts';
 import { omittedParameters, OPENAI_OPTIONAL_PARAMETERS, SAMPLING_PARAMETERS } from './ignored.ts';
 import { openAiMedia } from './openai-media.ts';
 
+/** What differs between sellers of this protocol and is fixed in code, never set by an operator. */
+export interface OpenAiAdapterConfig extends HttpAdapterConfig {
+  /** Below the base address; default `/chat/completions`. */
+  chatPath?: string;
+  headers?: (ctx: UpstreamContext) => Record<string, string>;
+  /** Default `normalizeOpenAiUsage`. */
+  readUsage?: (raw: unknown) => NormalizedUsage | null;
+}
+
 const MAX_EMBEDDING_BODY = 128 * 1024 * 1024;
 
 /**
@@ -45,10 +54,13 @@ const MAX_EMBEDDING_BODY = 128 * 1024 * 1024;
  * - `omitParameters`: optional request parameters the server does not support
  * - `jsonSchema`: false for servers without JSON schema output; such requests are refused, because
  *   dropping the schema would answer with something else than what was asked for
+ * - `toolChoice`: 'auto_only' for servers that take no other value, 'not_forced' for servers that
+ *   take auto and none; other requests are refused
+ * - `maxStopSequences`: requests with more are refused
  *
  * Azure OpenAI (v1 API) differs in its key header only; the model name is the deployment name.
  */
-export function createOpenAiCompatibleAdapter(config: HttpAdapterConfig): ProviderAdapter {
+export function createOpenAiCompatibleAdapter(config: OpenAiAdapterConfig): ProviderAdapter {
   const kind = config.kind ?? 'openai_compatible';
   return {
     kind,
@@ -76,18 +88,18 @@ function azureHeadersFor(ctx: UpstreamContext): Record<string, string> {
   const apiKey = apiKeyOf(ctx);
   return apiKey ? { 'api-key': apiKey } : {};
 }
-const authOf = (config: HttpAdapterConfig): typeof headersFor =>
-  config.kind === 'azure_openai' ? azureHeadersFor : headersFor;
+const authOf = (config: OpenAiAdapterConfig): typeof headersFor =>
+  config.headers ?? (config.kind === 'azure_openai' ? azureHeadersFor : headersFor);
 
 async function* chat(
   req: CanonicalChatRequest,
   ctx: UpstreamContext,
-  config: HttpAdapterConfig,
+  config: OpenAiAdapterConfig,
 ): AsyncGenerator<CanonicalStreamEvent, void, undefined> {
   const call = openCall(ctx, config);
   try {
     const response = await call.send(
-      '/chat/completions',
+      config.chatPath ?? '/chat/completions',
       jsonPost({ ...authOf(config)(ctx), accept: 'text/event-stream' }, toUpstreamBody(req, ctx)),
     );
     if (!response.body) throw malformed('empty response body');
@@ -95,10 +107,10 @@ async function* chat(
     const type = response.headers.get('content-type') ?? '';
     if (type.includes('application/json')) {
       // Some compatible servers ignore `stream: true`.
-      yield* eventsFromCompletion(parseJson(await readLimited(response, MAX_JSON_BODY)));
+      yield* eventsFromCompletion(parseJson(await readLimited(response, MAX_JSON_BODY)), config);
       return;
     }
-    yield* eventsFromSse(response.body);
+    yield* eventsFromSse(response.body, config);
   } catch (error) {
     yield { type: 'error', error: classify(error, call) };
   }
@@ -111,7 +123,7 @@ async function* chat(
 async function embed(
   req: CanonicalEmbeddingRequest,
   ctx: UpstreamContext,
-  config: HttpAdapterConfig,
+  config: OpenAiAdapterConfig,
 ): Promise<CanonicalEmbeddingResult> {
   const call = openCall(ctx, config);
   try {
@@ -171,6 +183,16 @@ function toUpstreamBody(req: CanonicalChatRequest, ctx: UpstreamContext): Record
       },
     }));
     if (req.toolChoice !== undefined) {
+      const { toolChoice } = req;
+      const refused =
+        (ctx.options.toolChoice === 'auto_only' && toolChoice !== 'auto') ||
+        (ctx.options.toolChoice === 'not_forced' && toolChoice !== 'auto' && toolChoice !== 'none');
+      if (refused) {
+        throw notOffered(
+          'This model chooses its tools itself; this tool_choice is not supported.',
+          'tool_choice not supported',
+        );
+      }
       body.tool_choice =
         typeof req.toolChoice === 'string'
           ? req.toolChoice
@@ -197,7 +219,16 @@ function toUpstreamBody(req: CanonicalChatRequest, ctx: UpstreamContext): Record
           }
         : { type: format.type };
   }
-  if (req.stop) body.stop = req.stop;
+  if (req.stop) {
+    const most = ctx.options.maxStopSequences;
+    if (typeof most === 'number' && req.stop.length > most) {
+      throw notOffered(
+        `This model takes at most ${most} stop sequence${most === 1 ? '' : 's'}.`,
+        `at most ${most} stop sequences`,
+      );
+    }
+    body.stop = req.stop;
+  }
   const omitted = omittedParameters(ctx.options);
   for (const [name, read] of [...SAMPLING_PARAMETERS, ...OPENAI_OPTIONAL_PARAMETERS]) {
     const value = read(req);
@@ -297,8 +328,15 @@ export function normalizeOpenAiUsage(raw: unknown): NormalizedUsage | null {
   // xAI reports reasoning beside the completion instead of inside it; its total gives that away.
   const beside = reasoning > 0 && count(raw.total_tokens) === prompt + completion + reasoning;
   const output = beside ? completion + reasoning : completion;
-  const cached = Math.min(count(promptDetails.cached_tokens) ?? 0, prompt);
-  const written = Math.min(count(promptDetails.cache_write_tokens) ?? 0, prompt - cached);
+  // Moonshot documents the cached part in both places.
+  const cached = Math.min(
+    count(promptDetails.cached_tokens) ?? count(raw.cached_tokens) ?? 0,
+    prompt,
+  );
+  // Alibaba's name for it: https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions
+  const creation =
+    count(promptDetails.cache_write_tokens) ?? count(promptDetails.cache_creation_input_tokens);
+  const written = Math.min(creation ?? 0, prompt - cached);
   return {
     inputTokens: prompt - cached - written,
     cachedInputTokens: cached,
@@ -320,9 +358,13 @@ function toFinishReason(value: unknown): FinishReason | null {
     case '':
       return null;
     case 'model_length': // Mistral
+    case 'model_context_window_exceeded': // Z.ai
       return 'length';
+    case 'sensitive': // Z.ai
+      return 'content_filter';
     case 'error': // Mistral, OpenRouter
     case 'aborted': // DeepSeek
+    case 'network_error': // Z.ai
     case 'insufficient_system_resource': // DeepSeek
       return 'error';
     case 'length':
@@ -338,11 +380,12 @@ function toFinishReason(value: unknown): FinishReason | null {
 
 async function* eventsFromSse(
   body: AsyncIterable<Uint8Array>,
+  config: OpenAiAdapterConfig,
 ): AsyncGenerator<CanonicalStreamEvent, void, undefined> {
   let finished = false;
   for await (const data of sseMessages(body)) {
     if (data === '[DONE]') return;
-    for (const event of eventsFromChunk(parseJson(data))) {
+    for (const event of eventsFromChunk(parseJson(data), config)) {
       if (event.type === 'finish') finished = true;
       yield event;
     }
@@ -350,16 +393,19 @@ async function* eventsFromSse(
   if (!finished) throw endedEarly();
 }
 
-function* eventsFromChunk(chunk: unknown): Generator<CanonicalStreamEvent, void, undefined> {
+function* eventsFromChunk(
+  chunk: unknown,
+  config: OpenAiAdapterConfig,
+): Generator<CanonicalStreamEvent, void, undefined> {
   if (!isRecord(chunk)) throw malformed('chunk is not an object');
   if (chunk.error) {
-    throw new UpstreamError('upstream_error', 'The model provider returned an error.', {
-      detail: ['error inside stream', upstreamCode(JSON.stringify(chunk))]
-        .filter(Boolean)
-        .join(' '),
+    const body = JSON.stringify(chunk);
+    const error = new UpstreamError('upstream_error', 'The model provider returned an error.', {
+      detail: ['error inside stream', upstreamCode(body)].filter(Boolean).join(' '),
     });
+    throw config.readError?.({ status: null, headers: new Headers(), body }, error) ?? error;
   }
-  const usage = normalizeOpenAiUsage(chunk.usage);
+  const usage = (config.readUsage ?? normalizeOpenAiUsage)(chunk.usage);
   if (usage) yield { type: 'usage', usage };
   const choice: unknown = Array.isArray(chunk.choices) ? chunk.choices[0] : undefined;
   if (!isRecord(choice)) return;
@@ -388,12 +434,20 @@ function* eventsFromMessage(
       index: count(call.index) ?? position,
       ...(typeof call.id === 'string' && call.id ? { id: call.id } : {}),
       ...(typeof fn.name === 'string' && fn.name ? { name: fn.name } : {}),
-      ...(typeof fn.arguments === 'string' ? { argumentsDelta: fn.arguments } : {}),
+      ...(typeof fn.arguments === 'string'
+        ? { argumentsDelta: fn.arguments }
+        : // Z.ai's reference types them as an object.
+          isRecord(fn.arguments)
+          ? { argumentsDelta: JSON.stringify(fn.arguments) }
+          : {}),
     };
   }
 }
 
-function* eventsFromCompletion(body: unknown): Generator<CanonicalStreamEvent, void, undefined> {
+function* eventsFromCompletion(
+  body: unknown,
+  config: OpenAiAdapterConfig,
+): Generator<CanonicalStreamEvent, void, undefined> {
   if (!isRecord(body)) throw malformed('completion is not an object');
   const choice: unknown = Array.isArray(body.choices) ? body.choices[0] : undefined;
   if (body.error || !isRecord(choice) || !isRecord(choice.message)) {
@@ -402,7 +456,7 @@ function* eventsFromCompletion(body: unknown): Generator<CanonicalStreamEvent, v
     );
   }
   yield* eventsFromMessage(choice.message);
-  const usage = normalizeOpenAiUsage(body.usage);
+  const usage = (config.readUsage ?? normalizeOpenAiUsage)(body.usage);
   if (usage) yield { type: 'usage', usage };
   yield { type: 'finish', reason: toFinishReason(choice.finish_reason) ?? 'stop' };
 }

@@ -33,4 +33,15 @@ export type { CapacitySource, SupplyExecution } from './supply/execution.ts';
 export * from './supply/supply-adapter.ts';
 export * from './supply/synthetic-subscription.ts';
 export * from './supply/synthetic-catalog.ts';
+export * from './supply/profiles/index.ts';
+export {
+  createContractedSupplierAdapter,
+  hasProfileFunctions,
+} from './supply/contracted/adapter.ts';
+export type { ContractedSupplierAdapter } from './supply/contracted/adapter.ts';
+export { connectionOf, connectionRefused, staysUncalled } from './supply/contracted/connection.ts';
+export type { SupplierConnection } from './supply/contracted/connection.ts';
+export { createMeteredVendorAdapter } from './supply/metered.ts';
+export { isInteractivePlanKey, wireOptions } from './supply/contracted/wire.ts';
+export { refusedInteractiveKey } from './supply/parsers/region.ts';
 export { createSupplyAdapterTemplate } from './supply/adapter-template.ts';

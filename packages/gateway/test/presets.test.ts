@@ -68,6 +68,14 @@ const PRESETS: Preset[] = [
     maxTokens: 'max_completion_tokens',
     dropped: [],
   },
+  {
+    ...common,
+    kind: 'zai',
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    usageOption: false,
+    jsonSchema: false,
+    dropped: ALL,
+  },
 ];
 
 describe.each(PRESETS)('$kind preset', (preset) => {

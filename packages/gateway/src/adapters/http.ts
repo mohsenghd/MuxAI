@@ -14,8 +14,16 @@ export interface HttpAdapterConfig {
   kind?: ProviderKind;
   /** Test seam for DNS. */
   lookup?: HostLookup;
-  /** Reads what a supplier's error answer says beyond its status, for example quota headers. */
-  readError?: (response: Response, error: UpstreamError) => UpstreamError;
+  /** Reads what a supplier's error answer says beyond its status: its own codes, quota headers. */
+  readError?: (answer: ErrorAnswer, error: UpstreamError) => UpstreamError;
+}
+
+/** A supplier's own error answer. The body is for parsers only and never leaves the adapter. */
+export interface ErrorAnswer {
+  /** `null` for an error inside a stream that had begun with 200. */
+  status: number | null;
+  headers: Headers;
+  body: string;
 }
 
 const MAX_ERROR_BODY = 16 * 1024;
@@ -77,8 +85,10 @@ export function openCall(ctx: UpstreamContext, config: HttpAdapterConfig): Upstr
       if (authorization) secrets.push(authorization.replace(/^\S+ /, ''));
       const response = await upstreamFetch(url, { ...request, signal }, config);
       if (!response.ok) {
-        const error = await errorFromResponse(response);
-        throw config.readError?.(response, error) ?? error;
+        const body = await readLimited(response, MAX_ERROR_BODY).catch(() => '');
+        const error = errorFromAnswer(response, body);
+        const { status, headers } = response;
+        throw config.readError?.({ status, headers, body }, error) ?? error;
       }
       return response;
     },
@@ -180,9 +190,8 @@ export async function readLimited(response: Response, limit: number): Promise<st
   return text;
 }
 
-export async function errorFromResponse(response: Response): Promise<UpstreamError> {
+function errorFromAnswer(response: Response, body: string): UpstreamError {
   const { status } = response;
-  const body = await readLimited(response, MAX_ERROR_BODY).catch(() => '');
   // Provider messages can echo keys, organization IDs or prompt text: keep only the short
   // machine-readable code.
   const code = upstreamCode(body) || awsErrorType(response, body);

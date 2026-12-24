@@ -1,0 +1,14 @@
+{
+  "id": "chatcmpl-fixture",
+  "object": "chat.completion",
+  "model": "qwen4-max",
+  "choices": [
+    { "index": 0, "message": { "role": "assistant", "content": "Hello" }, "finish_reason": "stop" }
+  ],
+  "usage": {
+    "prompt_tokens": 3019,
+    "completion_tokens": 104,
+    "total_tokens": 3123,
+    "prompt_tokens_details": { "cached_tokens": 2048 }
+  }
+}

@@ -82,6 +82,10 @@ describe('constraints', () => {
     expect(constraintRejection(capacity('a'), { minMarginBps: 5_000 }, prices)).toBeNull();
     expect(constraintRejection(capacity('a'), { minMarginBps: 5_001 }, prices)).toBe('margin');
     expect(constraintRejection(capacity('a'), { minMarginBps: 5_001 }, null)).toBeNull();
+    // Twice the planning rate beyond the bundle: nothing of the price would remain.
+    const overflow = { unitCosts: prices, costRateId: 'card' };
+    const hybrid = { route: source('a', {}, { overflow }), facts: NO_FACTS };
+    expect(constraintRejection(hybrid, { minMarginBps: 1 }, prices)).toBe('margin');
     const unknown = { route: source('a', {}, { planningUnitCosts: null }), facts: NO_FACTS };
     expect(constraintRejection(unknown, { minMarginBps: 1 }, prices)).toBe('cost_unknown');
   });

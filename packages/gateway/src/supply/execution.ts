@@ -4,7 +4,9 @@
 import type {
   CapacityEstimate,
   CapacitySettleInput,
+  CapacitySettlement,
   NormalizedUsage,
+  RouteAttempt,
   SupplyCapacityPort,
   SupplyFailureClass,
   SupplySourceRef,
@@ -86,6 +88,7 @@ export async function admitSource(
       workspaceId: supply.workspaceId,
       estimate: supply.estimate,
       holdForMs: route.totalTimeoutMs,
+      ...(route.overflow ? { overflow: route.overflow } : {}),
     });
     if (!reserved.ok) {
       supply.onRefused?.(route, reserved.reason);
@@ -138,34 +141,34 @@ export const refusedUsage = ({ inputTokens }: CapacityEstimate): NormalizedUsage
 /** Both calls are idempotent in the engine, so a transient failure is repeated. */
 const RETRY_DELAYS_MS = [100, 400];
 
-async function insist(
+async function insist<T>(
   route: RouteCandidate,
   supply: SupplyExecution,
   what: string,
   reservationId: string,
-  action: () => Promise<unknown>,
-): Promise<void> {
+  action: () => Promise<T>,
+): Promise<T | null> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await action();
-      return;
+      return await action();
     } catch (error) {
       const delay = RETRY_DELAYS_MS[attempt];
       if (delay === undefined) {
         // The reservation expires; the engine's sweeper then releases or reconciles it.
         supply.onError?.(route, what, error, reservationId);
-        return;
+        return null;
       }
       await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
 }
 
+/** `null` = the engine gave no answer; the reservation is then reconciled. */
 export const settleCapacity = (
   route: RouteCandidate,
   supply: SupplyExecution,
   input: CapacitySettleInput,
-): Promise<void> =>
+): Promise<CapacitySettlement | null> =>
   insist(route, supply, 'settle capacity', input.reservationId, () =>
     supply.capacity.settle(input),
   );
@@ -175,10 +178,24 @@ const releaseCapacity = (
   supply: SupplyExecution,
   reservationId: string,
   reason: string,
-): Promise<void> =>
+): Promise<unknown> =>
   insist(route, supply, 'release capacity', reservationId, () =>
     supply.capacity.release(reservationId, reason),
   );
+
+/**
+ * The part of the attempt beyond the prepaid amount, at the rate it was reserved with. Without an
+ * answer from the engine it is unknown for a request that could overflow, and never silently
+ * taken as prepaid.
+ */
+export function overageOf(
+  route: RouteCandidate,
+  settlement: CapacitySettlement | null,
+): NonNullable<RouteAttempt['overage']> | null {
+  const unitCosts = route.overflow?.unitCosts ?? null;
+  if (settlement) return settlement.overage ? { ...settlement.overage, unitCosts } : null;
+  return unitCosts && { split: 'UNKNOWN', usage: null, heldCost: 0n, unitCosts };
+}
 
 /** Classes that may pass within a second; the others are never tried again within a request. */
 const REPEATABLE: readonly SupplyFailureClass[] = ['TEMPORARY_UPSTREAM', 'NETWORK_TIMEOUT'];

@@ -1,6 +1,8 @@
 // Optional request parameters that a provider does not take. They are dropped and reported to the
 // caller in a header instead of failing the request.
 import type { CanonicalChatRequest, ProviderKind } from '@muxai/contracts';
+import { wireOptions } from '../supply/contracted/wire.ts';
+import { findProfile, profileRefOf } from '../supply/profiles/index.ts';
 
 type Reader = readonly [string, (req: CanonicalChatRequest) => unknown];
 
@@ -34,12 +36,19 @@ export const anthropicVersion = (options: Record<string, unknown>): string =>
 export const ANTHROPIC_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 export const GEMINI_THINKING_LEVELS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh']);
 
+/** The stored options of such a connection only name its profile. */
+function ofProfile(options: Record<string, unknown>): Record<string, unknown> {
+  const ref = profileRefOf(options);
+  const profile = ref && findProfile(ref, 'demo');
+  return profile ? wireOptions(profile) : {};
+}
+
 function dropped(
   req: CanonicalChatRequest,
   kind: ProviderKind,
   options: Record<string, unknown>,
 ): Set<unknown> {
-  const names = omittedParameters(options);
+  const names = omittedParameters(kind === 'contracted_supplier' ? ofProfile(options) : options);
   const add = (...more: string[]): void => more.forEach((name) => names.add(name));
   switch (kind) {
     case 'demo':

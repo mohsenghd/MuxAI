@@ -627,3 +627,77 @@ it('records no attempt when the caller leaves while it asks', async () => {
   expect(await drain(execution.events)).toEqual([]);
   expect([execution.attempts, bench.accounts()]).toEqual([[], []]);
 });
+
+describe('use beyond the prepaid amount', () => {
+  const rate = { input: 1n, cachedInput: 1n, cacheWrite: 1n, output: 2n };
+  const beyond = { split: 'KNOWN' as const, usage, heldCost: 5n };
+  /** What the engine answers; `null` = it never does. */
+  const settledWith = async (
+    answers: { overage?: typeof beyond } | null,
+    overflow: { unitCosts: typeof rate; costRateId: string } | null = {
+      unitCosts: rate,
+      costRateId: 'card',
+    },
+  ) => {
+    const bench = new Bench();
+    const plain = bench.execution();
+    const target = { ...source('a'), overflow };
+    const execution = bench.start([target], undefined, {
+      ...plain,
+      capacity: {
+        ...plain.capacity,
+        settle: async () => {
+          if (!answers) throw new Error('no answer');
+          return { state: 'SETTLED', usageSource: null, confidence: null, ...answers };
+        },
+      },
+    });
+    await drain(execution.events);
+    expect(bench.reserves[0]?.overflow).toEqual(overflow ?? undefined);
+    return execution.attempts[0];
+  };
+
+  it('takes the split of the engine with the metered rate on file', async () => {
+    expect((await settledWith({ overage: beyond }))?.overage).toEqual({
+      ...beyond,
+      unitCosts: rate,
+    });
+    expect((await settledWith({ overage: beyond }, null))?.overage).toMatchObject({
+      unitCosts: null,
+    });
+    expect(await settledWith({})).not.toHaveProperty('overage');
+  });
+
+  it('is unknown until the engine has answered, for whoever reads the attempt meanwhile', async () => {
+    const bench = new Bench();
+    const plain = bench.execution();
+    let during: unknown;
+    const execution = bench.start(
+      [{ ...source('a'), overflow: { unitCosts: rate, costRateId: 'card' } }],
+      undefined,
+      {
+        ...plain,
+        capacity: {
+          ...plain.capacity,
+          settle: async (input) => {
+            during = structuredClone(execution.attempts[0]?.overage);
+            return plain.capacity.settle(input);
+          },
+        },
+      },
+    );
+    await drain(execution.events);
+    expect(during).toMatchObject({ split: 'UNKNOWN', unitCosts: rate });
+    expect(execution.attempts[0]).not.toHaveProperty('overage');
+  });
+
+  it('is unknown, not prepaid, when the engine gave no answer', async () => {
+    expect((await settledWith(null))?.overage).toEqual({
+      split: 'UNKNOWN',
+      usage: null,
+      heldCost: 0n,
+      unitCosts: rate,
+    });
+    expect(await settledWith(null, null)).not.toHaveProperty('overage');
+  });
+});

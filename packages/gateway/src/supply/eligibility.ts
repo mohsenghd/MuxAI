@@ -12,6 +12,8 @@ import type {
   SupplyWorkspaceProfile,
 } from '@muxai/contracts';
 import { AgreementGate } from './agreement-gate.ts';
+import { connectionRefused, staysUncalled } from './contracted/connection.ts';
+import type { SupplierConnection } from './contracted/connection.ts';
 
 /** Of a pool without a policy. */
 export const DEFAULT_STRATEGY: RoutingStrategy = 'ROUND_ROBIN';
@@ -25,6 +27,8 @@ export interface SupplyFacts {
   strategy?: RoutingStrategy;
   /** An unresolved incident says this account cannot serve this model. */
   blockedBy?: 'INVALID_CONFIGURATION' | 'UNSUPPORTED_MODEL';
+  /** Of a profile-driven provider; absent = the provider has no supplier profile. */
+  connection?: SupplierConnection;
 }
 
 export interface SupplyCriteria {
@@ -72,6 +76,10 @@ export function supplyRejection(
     poolAuthorizedWorkspaceIds: view?.pool.authorizedWorkspaceIds ?? null,
   });
   if (!verdict.ok) return { reason: verdict.reason, clause: verdict.clause };
+  // The product or the address is not what the agreement and the profile allow.
+  const { connection } = supply;
+  if (connection && (connectionRefused(connection, agreement) || staysUncalled(connection)))
+    return { reason: 'agreement_scope' };
   if (view === null) return null;
   const permitted = agreement.permittedRoutingStrategies;
   // Not even the default is applied to sources whose agreement does not name it.

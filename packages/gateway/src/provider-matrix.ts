@@ -7,9 +7,10 @@ export interface ProviderFacts {
   label: string;
   /**
    * live_unverified: adapter exists, never run against the real service. demo: local fixture.
-   * planned: no adapter in this build.
+   * planned: no adapter in this build. by_profile: every fact is in a supplier profile, with its
+   * own sources; not offered as an ordinary provider.
    */
-  status: 'live_unverified' | 'demo' | 'planned';
+  status: 'live_unverified' | 'demo' | 'planned' | 'by_profile';
   /** `null` = differs per customer or not confirmed; the operator has to enter it. */
   baseUrl: string | null;
   /** Used unless the provider or route sets the same option. */
@@ -22,6 +23,8 @@ export interface ProviderFacts {
 }
 
 const CHECKED = '2026-12-23';
+const CHECKED_PHASE3 = '2026-12-24';
+
 export const PROVIDER_MATRIX: Record<ProviderKind, ProviderFacts> = {
   demo: {
     label: 'Local demo provider',
@@ -89,13 +92,18 @@ export const PROVIDER_MATRIX: Record<ProviderKind, ProviderFacts> = {
     options: {
       omitParameters: ['seed', 'parallel_tool_calls', 'frequency_penalty', 'presence_penalty'],
       jsonSchema: false,
+      maxStopSequences: 16,
+      toolChoice: 'not_forced',
     },
     sources: [
       'https://api-docs.deepseek.com/',
       'https://api-docs.deepseek.com/api/create-chat-completion',
     ],
     checkedOn: CHECKED,
-    notes: ['Documents JSON mode, but no JSON schema output: requests with a schema are refused.'],
+    notes: [
+      'Documents JSON mode, but no JSON schema output: requests with a schema are refused.',
+      'In thinking mode, the default, a required or named tool_choice is answered with 400, so such requests are refused unsent.',
+    ],
   },
   xai: {
     label: 'xAI',
@@ -218,33 +226,76 @@ export const PROVIDER_MATRIX: Record<ProviderKind, ProviderFacts> = {
       'The health check needs the permission aiplatform.endpoints.list, or set healthCheck to false.',
     ],
   },
-  // Added by ASTRA with contracts 0.3.0 as placeholders; NOVA fills them from the vendors' pages.
   zai: {
     label: 'Z.ai (GLM)',
-    status: 'planned',
+    status: 'live_unverified',
     baseUrl: 'https://api.z.ai/api/paas/v4',
-    options: {},
-    sources: ['https://docs.z.ai/api-reference/introduction'],
-    checkedOn: '2026-12-24',
-    notes: ['General API only. The GLM Coding Plan is a different product with its own endpoint and is not routed.'],
+    options: {
+      // Usage comes in the last chunk without being asked for.
+      includeUsage: false,
+      jsonSchema: false,
+      toolChoice: 'auto_only',
+      maxStopSequences: 1,
+      healthCheck: false,
+      omitParameters: ['seed', 'frequency_penalty', 'presence_penalty', 'parallel_tool_calls'],
+    },
+    sources: [
+      'https://docs.z.ai/api-reference/introduction',
+      'https://docs.z.ai/api-reference/llm/chat-completion',
+      'https://docs.z.ai/api-reference/api-code',
+      'https://docs.z.ai/guides/capabilities/streaming',
+      'https://docs.z.ai/guides/capabilities/cache',
+    ],
+    checkedOn: CHECKED_PHASE3,
+    notes: [
+      'General API only. The GLM Coding Plan is a different product with its own address and is not routed.',
+      'Usage bundles of the account are used before its balance, whatever connection asks: capacity bought as a bundle is registered under Admin > Supply instead.',
+      'Documents JSON mode, but no JSON schema output, one stop sequence and no tool_choice besides auto: other requests are refused.',
+      'temperature is documented from 0 to 1 only.',
+      'No free call is documented, so there is no active health check; health comes from live traffic.',
+    ],
   },
   moonshot: {
     label: 'Moonshot AI (Kimi)',
-    status: 'planned',
+    status: 'live_unverified',
     baseUrl: 'https://api.moonshot.ai/v1',
-    options: {},
-    sources: ['https://platform.kimi.ai/docs/api/balance'],
-    checkedOn: '2026-12-24',
-    notes: ['Kimi Platform API only. Kimi Code is a different product and is not routed.'],
+    options: {
+      maxTokensParam: 'max_completion_tokens',
+      healthPath: '/models',
+      omitParameters: [
+        // Fixed on the K3 series: other values are errors.
+        'temperature',
+        'top_p',
+        'presence_penalty',
+        'frequency_penalty',
+        // Not in the reference of the chat endpoint.
+        'seed',
+        'parallel_tool_calls',
+      ],
+    },
+    sources: [
+      'https://platform.kimi.ai/docs/api/chat.md',
+      'https://platform.kimi.ai/docs/api/errors.md',
+      'https://platform.kimi.ai/docs/api/models-overview.md',
+      'https://platform.kimi.ai/docs/api/balance',
+    ],
+    checkedOn: CHECKED_PHASE3,
+    notes: [
+      'Kimi Platform API only. Kimi Code is a different product and is not routed.',
+      'Keys of platform.kimi.com do not work here.',
+      'Sampling parameters are fixed on the K3 models and are dropped.',
+    ],
   },
   contracted_supplier: {
     label: 'Contracted capacity supplier (profile)',
-    status: 'planned',
+    status: 'by_profile',
     baseUrl: null,
     options: {},
     sources: [],
     checkedOn: null,
-    notes: ['Created through Admin > Supply only. The address and everything else come from the supplier profile of the connection.'],
+    notes: [
+      'Created through Admin > Supply only. The address and everything else come from the supplier profile of the connection.',
+    ],
   },
   // Added by ASTRA with contracts 0.2.0; the adapter is NOVA's (packages/gateway/src/supply).
   synthetic_subscription: {
