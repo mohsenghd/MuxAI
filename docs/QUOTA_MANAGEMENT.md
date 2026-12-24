@@ -3,7 +3,7 @@
 Supplier capacity: limits, windows, reservations. It is never customer money. Rules and test
 vectors: [S05](planning/phase2/S05-capacity-rules.md). Code:
 `apps/api/src/domains/supply/capacity`. Only the synthetic supplier reports usage; no real
-supplier's quota behaviour has been observed.
+supplier's quota or balance behaviour has been observed.
 
 ## Limits
 
@@ -94,11 +94,16 @@ never shown as confirmed.
 
 - A supplier report replaces what MuxAI counted up to the report's moment; later usage is added. A
   lower figure is believed only when nothing was counted since. A report never raises the allowance
-  above the contract.
+  above the contract. A report no newer than the last one taken changes nothing.
+- A bundle that does not renew is stricter: a supplier report never lowers its count. Only an
+  operator's dated confirmation can, and only when nothing was counted since its date. A report that
+  is not taken is recorded as `KEPT_HIGHER`.
 - The worker job `supply.quota-sync` (every 60 s) asks for reports for the limits that expect them, once
   the last report has used up half of its freshness period; for a shared limit it tries up to three
   members until one answers. An account under an enforcement hold is not called. A supplier that does
   not answer leaves the limit to go stale.
+- A supplier whose profile documents no free usage call is never asked for usage: its figures stay
+  estimated, or are confirmed by an operator.
 - An operator may confirm a figure read at the supplier (`POST accounts/:id/snapshots`, with reason,
   audited).
 - Stale data: `REDUCE_WHEN_STALE` (default) keeps a safety margin of 20 % of the allowance;
@@ -108,6 +113,34 @@ never shown as confirmed.
   in service when a limit that stops every request is used up (not for one model's or for image quota),
   and taken back by the next sweep after the reset (`SUPPLY_SWEEP_INTERVAL_SECONDS`), unless a hold
   exists or there is no current term.
+
+## Where a figure came from
+
+Every window carries the time of the last figure from outside (`lastSyncAt`) and who gave it
+(`lastSyncSource`: `SUPPLIER_REPORTED` or `MANUALLY_CONFIRMED`; both empty when there was none). Its
+`consumed` includes what MuxAI counted after that moment, and `usageSource` is about that total.
+There is no separate figure for the part counted since.
+
+## Differences
+
+Each figure from outside that is not equal to MuxAI's count is written as a reconciliation record:
+both figures, the one that now counts, whether it was taken, and whether they are further apart than
+the limit's `reportToleranceBps` (default 100, which is 1 %). For a supplier report beyond the
+tolerance, operators are told with `supply.usage_difference`. While the reports keep disagreeing
+and keep being refused, they are told once for that run of disagreement, not with every report. A
+manual confirmation raises nothing: the operator has just seen both figures.
+
+## Seller balances
+
+A balance is money at the seller, not a quota: it is never turned into allowance.
+
+- The worker job `supply.balance-sync` (every 600 s, worker process only) asks for the balance of
+  every account in use. It skips an account under an enforcement hold, and only a profile with a
+  documented free `GET` for the balance gives an answer. One account that fails does not stop the
+  others.
+- An operator may set a threshold per account and currency (`PUT accounts/:id/balance-thresholds`).
+  `supply.balance_low` is raised once when the reported balance falls below it, and again only after
+  it has been above it. It stops nothing. A currency the seller did not report is unknown, not zero.
 
 ## Holds by enforcement
 

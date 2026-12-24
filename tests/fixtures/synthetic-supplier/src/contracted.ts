@@ -57,6 +57,7 @@ export type ContractedAdmission =
 export type FaultKind =
   | 'invalidKey'
   | 'regionMismatch'
+  | 'policyRestriction'
   | 'rateLimit'
   | 'sharedQuotaExhausted'
   | 'serverError'
@@ -241,6 +242,7 @@ export class ContractedState {
     const order: FaultKind[] = [
       'invalidKey',
       'regionMismatch',
+      'policyRestriction',
       'rateLimit',
       'serverError',
       'sharedQuotaExhausted',

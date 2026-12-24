@@ -1,6 +1,6 @@
 # Provider matrix
 
-State of 2026-12-24, during Phase 3. Sources: the profile registry
+State of 2026-12-24. Sources: the profile registry
 (`packages/gateway/src/supply/profiles/`) and the provider matrix
 (`packages/gateway/src/provider-matrix.ts`). Facts about a seller were read on its public pages on
 the dates shown; nothing is taken from memory.
@@ -28,28 +28,32 @@ Providers path does not check an agreement: whoever switches such a provider on 
 having the right to use it for customers.
 
 In the "tested" column, "gateway suite" is `pnpm --filter @muxai/gateway test`, against mocks and
-samples written from the sellers' documentation. The lead ran it on the committed gateway package
-(6dc09c6): 31 files, 540 passed. "Bundle slice" is
-`apps/api/test/supply/routing/contracted.test.ts` (7 passed, run by the lead): the GLM bundle path
-end to end **on the synthetic fixture**. Its limits: a `FIXED` quota window stands in for a
-non-renewing bundle, the connection row is written directly to the database instead of through its
-API, and hybrid overflow is exercised only against a fake engine. It proves nothing about Z.ai.
+samples written from the sellers' documentation. "Bundle slice" is
+`apps/api/test/supply/routing/contracted.test.ts`: connection, account, non-renewing bundle and the
+hybrid case through the application's routes, **on the synthetic fixture**; hybrid cost with the
+capacity engine that the application runs is in
+`apps/api/test/supply/economics/engine-overflow.test.ts`. Neither proves anything about a
+seller.
 
 ## 1. Direct official API
 
 | Seller and product | Commercial backend | Code implemented | Tested locally | Verified live | Usage source | Beyond the prepaid amount | Contract | Missing |
 |---|---|---|---|---|---|---|---|---|
-| Z.ai, GLM general API (metered; kind `zai`) | The operator's responsibility; see the Z.ai bundle row for the terms | Kind and error rules in the gateway; registration in the API not committed yet | Gateway suite: `glm/glm.test.ts`, `presets.test.ts`, mock | | In the answer and the last stream chunk; no usage or balance call | Pay as you go from the account; bundles of the account are used first, whatever asks | None entered | Free health check (none documented); JSON schema output |
-| Z.ai, API usage bundle (profile `zai-api-bundle`; modes BUNDLE, HYBRID) | Only with a written agreement or consent of Z.ai (use inside an application is allowed; sub-licensing only with written consent) | Profile, error rules and contracted adapter in the gateway: yes. Connections API: not committed yet | Gateway suite: `glm/glm.test.ts`, mock. The bundle slice ran on the synthetic fixture, not on this profile's seller | | In the answer and the stream; **no balance, usage or bundle call and no free check: "Verification pending"** | **Automatic metered: the bundle is consumed first, then calls are billed pay as you go; no documented way to switch that off. Bundle-only is never safe from the seller's side: it needs an operator's confirmation that a stop setting is on, or a fresh one of zero cash balance, no automatic recharge and no credit line (see below)** | None entered | **Unit, amount, validity and eligible models are not documented publicly: they come from the order.** Reset rule. Z.ai's plan codes (1308 to 1311, 1314, 1316 to 1321) conclude nothing about a bundle or a term |
-| DeepSeek, API (profile `deepseek-api`; kind `deepseek`) | Capacity: only with a written agreement that covers resale (the platform terms could not be opened) | Metered kind: yes. Profile and balance parser: yes. Reading the balance in the product: in progress | Gateway suite: balance, usage and profile samples; metered path against a mock | | In the answer and the stream; balance call (**a balance is not a quota**) | Hard stop: refused when the balance is empty (402). No documented switch needed or offered | None entered | No quota report, identity call or reset rule. No page calls the balance call free (treated as free: not on the price list). That keys share one balance is assumed |
+| Z.ai, GLM general API (metered; kind `zai`) | The operator's responsibility; see the Z.ai bundle row for the terms | Kind, error rules and registration as a Providers kind | Gateway suite: `glm/glm.test.ts`, `presets.test.ts`, mock | | In the answer and the last stream chunk; no usage or balance call | Pay as you go from the account; bundles of the account are used first, whatever asks | None entered | Free health check (none documented); JSON schema output |
+| Z.ai, API usage bundle (profile `zai-api-bundle`; modes BUNDLE, HYBRID) | Only with a written agreement or consent of Z.ai (use inside an application is allowed; sub-licensing only with written consent) | Profile, error rules, contracted adapter and connections API: yes | Gateway suite: `glm/glm.test.ts`, mock. The bundle slice ran on the synthetic fixture, not on this profile's seller | | In the answer and the stream; **no balance, usage or bundle call and no free check: "Verification pending"** | **Automatic metered: the bundle is consumed first, then calls are billed pay as you go; no documented way to switch that off. Bundle-only is never safe from the seller's side: it needs an operator's confirmation that a stop setting is on, or a fresh one of zero cash balance, no automatic recharge and no credit line (see below)** | None entered | **Unit, amount, validity and eligible models are not documented publicly: they come from the order.** Reset rule. Z.ai's plan codes (1308 to 1311, 1314, 1316 to 1321) conclude nothing about a bundle or a term |
+| DeepSeek, API (profile `deepseek-api`; kind `deepseek`) | Capacity: only with a written agreement that covers resale (the platform terms could not be opened) | Metered kind, profile, balance parser and balance read in the product: yes | Gateway suite: balance, usage and profile samples; metered path against a mock | | In the answer and the stream; balance call (**a balance is not a quota**) | Hard stop: refused when the balance is empty (402). No documented switch needed or offered | None entered | No quota report, identity call or reset rule. No page calls the balance call free (treated as free: not on the price list). That keys share one balance is assumed |
 | Alibaba Cloud, Model Studio API (profile `alibaba-model-studio-api`; kind `qwen`) | Capacity: only with a written agreement (the product terms were not read) | Metered kind: yes. Profile and region diagnosis: yes | Gateway suite: regions, refused plan keys, profile; metered path against a mock | | In the answer and the stream; none else | Not documented: treated as automatic metered, so bundle-only would need the same confirmations. No documented switch | None entered | No free connection check, balance, quota report, identity call or reset rule. **Keys are bound to regions.** Model availability per region not documented |
-| Moonshot AI, Kimi Platform API (profile `moonshot-api`; kind `moonshot`) | Only with a written authorization (terms 3.2(6) and 3.4(9): no sub-licensing, no transfer of keys) | Profile, balance parser and metered kind in the gateway: yes; registration in the API not committed yet. Reading the balance in the product: in progress | Gateway suite: balance, refused Kimi Code key, profile; `metered-vendors.test.ts`, mock | | In the answer and the stream; balance call (**a balance is not a quota**) | Hard stop when the balance is empty. No documented switch needed or offered | None entered | No quota report, identity call or reset rule. Balance call free by inference only. The mainland China platform is not offered (currency of its balance not confirmed) |
+| Moonshot AI, Kimi Platform API (profile `moonshot-api`; kind `moonshot`) | Only with a written authorization (terms 3.2(6) and 3.4(9): no sub-licensing, no transfer of keys) | Metered kind, profile, balance parser and balance read in the product: yes | Gateway suite: balance, refused Kimi Code key, profile; `metered-vendors.test.ts`, mock | | In the answer and the stream; balance call (**a balance is not a quota**) | Hard stop when the balance is empty. No documented switch needed or offered | None entered | No quota report, identity call or reset rule. Balance call free by inference only. The mainland China platform is not offered (currency of its balance not confirmed) |
 
-**Automatic overage and bundle-only use (D-P3-6, in progress).** Where the behaviour is automatic
+**Automatic overage and bundle-only use (D-P3-6).** Where the behaviour is automatic
 metered or undocumented, only the seller can stop the charges. A bundle-only connection then needs
 an operator's dated confirmation (seller's stop setting on, or zero cash balance with no automatic
-recharge and no credit line; expires after 24 hours by default, 7 days at most). A positive balance
-needs the separate overflow authorization and a cap. The public Z.ai API usage bundle cannot be
+recharge, no credit line and no use outside MuxAI; expires after 24 hours by default, 7 days at
+most). A positive balance needs the separate overflow authorization and a cap. On every profile
+whose keys share one allowance, routing also needs the seller account reference
+(`REFERENCE_MISSING`). Where a seller documents no free check, an operator can put the account in
+service only by attestation (D-P3-16): it stays "Verification pending" and is never shown as
+verified. The public Z.ai API usage bundle cannot be
 activated bundle-only without such a confirmation. Details:
 [SUPPLIER_INTEGRATION.md](SUPPLIER_INTEGRATION.md#bundles-and-use-beyond-them).
 
@@ -57,7 +61,7 @@ activated bundle-only without such a confirmation. Details:
 
 | Seller and product | Commercial backend | Code implemented | Tested locally | Verified live | Usage source | Beyond the prepaid amount | Contract | Missing |
 |---|---|---|---|---|---|---|---|---|
-| None. No negotiated seller of any family has documented a product, so no profile exists | Would need the written agreement | Generic path: profile-driven adapter in the gateway; connections API not committed yet | Gateway suite: `profiles.test.ts` (an address only from the approved agreement) | | | | None entered | Everything a seller must provide: [SUPPLIER_INTEGRATION.md](SUPPLIER_INTEGRATION.md) |
+| None. No negotiated seller of any family has documented a product, so no profile exists | Would need the written agreement | Generic path: profile-driven adapter and connections API | Gateway suite: `profiles.test.ts` (an address only from the approved agreement) | | | | None entered | Everything a seller must provide: [SUPPLIER_INTEGRATION.md](SUPPLIER_INTEGRATION.md) |
 
 ## 3. Interactive-only products: never routed
 
@@ -80,7 +84,7 @@ call (gateway suite, `contracted.test.ts`).
 | Fixture | Code implemented | Tested locally | Usage source | Beyond the prepaid amount |
 |---|---|---|---|---|
 | Subscription supplier (kind `synthetic_subscription`, Phase 2) | Yes | Phase 2 suites and browser journeys ([SUPPLY_QA_REPORT.md](SUPPLY_QA_REPORT.md)) | Answer and quota report | Windows that reset; refused when used up |
-| Contracted mode: prepaid bundle and group cap (`tests/fixtures/synthetic-supplier`; profile `synthetic-contracted-bundle`) | Yes: fixture, profile and adapter | 34 tests of the fixture; gateway suite `contracted.test.ts` (adapter against it); bundle slice | Answer, stream, quota report, balance | Hard stop, or counted overflow when switched on for an account. The profile states automatic metered, the case that needs protection |
+| Contracted mode: prepaid bundle and group cap (`tests/fixtures/synthetic-supplier`; profile `synthetic-contracted-bundle`) | Yes: fixture, profile and adapter | Tests of the fixture; gateway suite `contracted.test.ts` (adapter against it); bundle slice | Answer, stream, quota report, balance | Hard stop, or counted overflow when switched on for an account. The profile states automatic metered, the case that needs protection |
 
 ## 5. Other provider kinds (metered, Providers section)
 

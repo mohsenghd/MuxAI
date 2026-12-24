@@ -208,6 +208,8 @@ async function contractedSupplier(
     return fail(res, fault.serverError ?? 503, 'temporarily_unavailable', 'injected failure');
   }
   const expired = contracted.isExpired(owner, state.now());
+  const restricted = () =>
+    fail(res, 403, 'policy_restricted', 'the account is restricted by supplier policy');
 
   if (getRoute) {
     // Accepted and never answered; the server's close ends it.
@@ -220,12 +222,13 @@ async function contractedSupplier(
         id: owner.id,
         plan: owner.spec.plan ?? 'synthetic-bundle',
         expiresAt: owner.spec.expiresAt ?? null,
-        state: expired ? 'expired' : 'active',
+        state: kind === 'policyRestriction' ? 'restricted' : expired ? 'expired' : 'active',
         models: owner.spec.models ?? null,
         cost: null,
       });
     }
     if (route === '/account/usage') {
+      if (kind === 'policyRestriction') return restricted();
       if (owner.spec.usageReport === false) {
         return fail(res, 404, 'usage_report_unavailable', 'no usage report for this account');
       }
@@ -243,6 +246,7 @@ async function contractedSupplier(
       : fail(res, 404, 'balance_unavailable', 'no balance answer for this account');
   }
 
+  if (kind === 'policyRestriction') return restricted();
   if (expired) {
     owner.refusals.expired += 1;
     return fail(res, 402, 'subscription_expired', 'the term has ended');

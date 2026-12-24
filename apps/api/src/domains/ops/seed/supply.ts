@@ -12,15 +12,18 @@ import {
   createAgreementSchema,
   createQuotaDefinitionSchema,
   createQuotaGroupSchema,
+  createSupplyConnectionSchema,
   createSupplierSchema,
   createSupplyAccountSchema,
   createSupplyCostRateSchema,
   createSupplyPlanSchema,
   createSupplyPoolSchema,
   createSupplyTermSchema,
+  setConnectionModelsSchema,
   setPoolMemberSchema,
   setSupplyCredentialSchema,
   setWorkspaceProfileSchema,
+  updateSupplyConnectionSchema,
   SUPPLY_DIRECTORY_PORT,
   type Principal,
   type SessionPrincipal,
@@ -35,6 +38,7 @@ import { QuotaDefinitionsService } from '../../supply/capacity/quota-definitions
 import { CostRatesService } from '../../supply/economics/cost-rates.service.ts';
 import { AccountsService } from '../../supply/inventory/accounts.service.ts';
 import { AgreementsService } from '../../supply/inventory/agreements.service.ts';
+import { ConnectionsService } from '../../supply/inventory/connections.service.ts';
 import { CredentialsService } from '../../supply/inventory/credentials.service.ts';
 import { PoolsService } from '../../supply/inventory/pools.service.ts';
 import { SuppliersService } from '../../supply/inventory/suppliers.service.ts';
@@ -53,6 +57,7 @@ export const SUPPLY_NAMES = {
   sharedPool: 'Synthetic demo shared pool',
   dedicatedPool: 'Synthetic demo dedicated pool',
   quotaGroup: 'Synthetic demo shared quota group',
+  bundleConnection: 'Synthetic bundle connection (local fixture, switched off)',
 } as const;
 
 /** The workspace whose capacity is reserved for it, with fallback to the shared pool. */
@@ -299,6 +304,7 @@ export async function seedSupply(context: SupplySeedContext): Promise<SupplySeed
     await setUpAccount(demo, ids.get(demo.supplierId) as string);
   }
   await agreementLimit();
+  await bundleConnection(agreementId);
   return {
     status: 'ready',
     accounts: ids.size,
@@ -499,6 +505,64 @@ export async function seedSupply(context: SupplySeedContext): Promise<SupplySeed
         label,
         // Only what the supplier reports has its name.
         supplierKey: scope === 'AGREEMENT' ? null : window.key,
+      }),
+    );
+  }
+
+  /**
+   * One connection of the contracted path, on the fixture's prepaid-bundle mode. It is left as the
+   * connections service creates it: switched off, without a credential or an account. Putting it
+   * in service is an operator's work, through the same gates as any other.
+   */
+  async function bundleConnection(agreement: string): Promise<void> {
+    // A database without the connections table: the rest of the demo data still counts.
+    const [present] = await db.$queryRaw<{ present: boolean }[]>`
+      SELECT to_regclass('supply_connections') IS NOT NULL AS present`;
+    if (!present?.present) return;
+    const connections = get(ConnectionsService);
+    // The server takes the fixture's address from SYNTHETIC_SUPPLIER_URL; none may be given.
+    const existing = await db.gatewayProvider.findFirst({
+      where: { kind: 'contracted_supplier', name: SUPPLY_NAMES.bundleConnection },
+    });
+    if (existing) {
+      // The fixture may listen on another port than at the last start: the region is chosen again.
+      const origin = new URL(env.SYNTHETIC_SUPPLIER_URL).origin;
+      const moved = !existing.baseUrl?.startsWith(`${origin}/`);
+      const untouched =
+        !existing.enabled &&
+        (await db.supplyAccount.count({ where: { providerId: existing.id } })) === 0;
+      if (moved && untouched) {
+        await connections.update(
+          operator,
+          existing.id,
+          updateSupplyConnectionSchema.parse({ region: 'local' }),
+        );
+      }
+      return;
+    }
+    const made = await connections.create(
+      operator,
+      createSupplyConnectionSchema.parse({
+        name: SUPPLY_NAMES.bundleConnection,
+        agreementId: agreement,
+        profileId: 'synthetic-contracted-bundle',
+        profileVersion: 1,
+        commercialMode: 'BUNDLE',
+        accessMethod: 'PROGRAMMATIC_CREDENTIAL',
+        region: 'local',
+      }),
+    );
+    await connections.setModels(
+      operator,
+      made.id,
+      setConnectionModelsSchema.parse({
+        models: [
+          {
+            modelId: 'synthetic-chat-small',
+            upstreamModel: 'synthetic-bundle-chat',
+            enabled: false,
+          },
+        ],
       }),
     );
   }

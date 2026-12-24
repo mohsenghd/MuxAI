@@ -192,6 +192,29 @@ describe('failure switches', () => {
     expect((await control.contracted.state()).unknownKeyRefusals).toBe(1);
   });
 
+  it('reports a restricted account and refuses its chat and usage by policy', async () => {
+    const key = await account();
+    const [other] = await control.contracted.accounts({
+      accounts: [{ id: 'b', bundle: bundle(1000) }],
+    });
+    await control.contracted.faults({ accountId: 'a', policyRestriction: true });
+
+    const identity = await get('/account', key);
+    expect(identity.status).toBe(200);
+    expect(await identity.json()).toMatchObject({ id: 'a', state: 'restricted' });
+    await refused(await chat(key), 403, 'policy_restricted');
+    await refused(await chat(key, { stream: true }), 403, 'policy_restricted');
+    await refused(await get('/account/usage', key), 403, 'policy_restricted');
+    // Nothing was served or counted, and only this account is restricted.
+    expect((await one()).bundle.used).toBe(0);
+    expect((await one()).accepted).toBe(0);
+    expect((await chat(other!.apiKey)).status).toBe(200);
+
+    await control.contracted.faults({ accountId: 'a' });
+    expect(await (await get('/account', key)).json()).toMatchObject({ state: 'active' });
+    expect((await chat(key)).status).toBe(200);
+  });
+
   it('refuses after the term, rate limits and reports a used-up shared quota', async () => {
     const key = await account();
     await control.contracted.faults({ rateLimit: { resetSeconds: 30 }, times: 1 });

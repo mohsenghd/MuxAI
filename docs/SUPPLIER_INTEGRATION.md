@@ -10,9 +10,6 @@ from their public documentation ([PROVIDER_MATRIX.md](PROVIDER_MATRIX.md)); that
 integration. The capacity sources that work today are local synthetic fixtures
 (`tests/fixtures/synthetic-supplier`).
 
-Phase 3 is being built. A part marked **(in progress)** is not finished and committed yet: treat its
-description as the decided design (`docs/planning/phase3/T01-plan.md`), not as something to use.
-
 ## Rules that decide whether a supplier can be used at all
 
 - Capacity is used only under an approved agreement that covers the request.
@@ -51,7 +48,7 @@ only through Admin > Supply and always under an agreement. Pay-as-you-go use wit
 record stays an ordinary provider kind under Providers (`zai`, `moonshot`, `deepseek`, `qwen`).
 In demo mode no seller outside this computer is ever called.
 
-The Providers section refuses **(in progress)**:
+The Providers section refuses:
 
 | Refusal | When |
 |---|---|
@@ -111,18 +108,22 @@ second-factor code when the operator has one enrolled.
 
 1. **Suppliers**: add the supplier and the agreement with exactly the permissions of item 1; submit;
    approve with the document reference (2FA). A working connection is not an approval.
-2. **Connections** **(in progress)**: choose the profile, the commercial mode and access method
+2. **Connections**: choose the profile, the commercial mode and access method
    (they belong to the connection: one product of one seller under one agreement), region or
    approved origin, and map the models (2FA). A new connection is switched off.
-3. Add the plan and the account (**Subscriptions**) on that connection.
+3. Add the plan and the account (**Subscriptions**) on that connection. Record the seller's own
+   account reference. Where the profile says that all keys of one account share one allowance,
+   routing cannot be switched on without it (409 `REFERENCE_MISSING`), and one supplier and
+   reference belong to one live account (`REFERENCE_TAKEN`).
 4. Set the credential (2FA). It is write-only and stored encrypted.
 5. Record the term and its price; record other costs as expenses (2FA).
 6. Define every limit the supplier states (quota definitions). An account without one never routes.
 7. Publish a cost rate (2FA). Without one the margin guard does not use the source.
 8. Check the connection (below), move the account to ACTIVE, add it to a pool, enable routing, and
-   switch the connection on **(in progress)** (2FA).
-9. Try the routing simulator, which reserves and sends nothing; then compare the first served
-   requests with the supplier's figures.
+   switch the connection on (2FA).
+9. Try the routing simulator, or the pool's preview of 100 requests
+   (`POST routing/preview-distribution`): neither reserves nor sends anything. Then compare the
+   first served requests with the supplier's figures.
 
 ## Connection check
 
@@ -144,8 +145,6 @@ connectivity, not authorization.
 | `PRODUCT_NOT_PERMITTED` | An interactive-only product or its key |
 | `UNKNOWN_UPSTREAM_RESULT` | Timeout or unreadable answer: nothing is concluded |
 
-The check through profiles is **(in progress)**.
-
 ### "Verification pending": the authorized, isolated test
 
 Where there is no free check (today: Z.ai and Alibaba Cloud), the automated check does not move the
@@ -155,9 +154,10 @@ account on. To establish that the credential works:
 2. Outside customer traffic, send a synthetic prompt with a hard budget: the live smoke command
    below, where the profile publishes its address. It does not cover a negotiated address.
 3. Compare with the seller's own usage or billing page and keep the evidence.
-4. Put the account in service by hand **(in progress)**: it needs the second factor, an audited
-   reason and a reference to the evidence, which is the authorized live smoke run or the seller's
-   written confirmation (D-P3-16).
+4. Put the account in service by hand (D-P3-16): `POST accounts/:id/transition` with `to: READY`,
+   an audited reason and `attestation` (`evidence`: `LIVE_SMOKE_RUN` or `SELLER_CONFIRMATION`, and a
+   `reference` to it); it needs the second factor. It is offered only where the profile documents no
+   free check and none has answered.
 
 This is an attestation, not a pass. The connection check stays `VERIFICATION_PENDING`, the console
 says "not checked by MuxAI; attested by an operator on <date>", and nothing shows the account as
@@ -170,18 +170,20 @@ A billable health probe is never substituted and a check is never faked.
 MuxAI's own count cannot bound money where the seller charges on by itself and reports nothing:
 use outside MuxAI, counting differences, a model the bundle does not cover and an expired bundle
 all bill without MuxAI seeing it. So **bundle only** (mode `BUNDLE` or `FIXED`) needs the **seller**
-to stop (D-P3-6, **in progress**). On a product that charges on, or does not say
+to stop (D-P3-6). On a product that charges on, or does not say
 (`AUTOMATIC_METERED`, `UNKNOWN`), activation is refused unless one of these holds:
 
 - (a) the profile says `HARD_STOP`;
 - (b) an operator confirmed that the seller's own stop setting is on;
 - (c) an operator confirmed, and the confirmation is still fresh, that the seller account holds a
-  zero cash balance, has no automatic recharge and no credit line, so the seller's refusal is the
-  stop.
+  zero cash balance, has no automatic recharge and no credit line, and is used by nothing outside
+  MuxAI, so the seller's refusal is the stop.
 
 Confirmations (b) and (c) are dated, audited, ask for the second factor and expire: 24 hours by
-default, 7 days at most. A positive cash balance is hybrid in fact: it needs the overflow
-authorization below and a cap not below that balance.
+default, 7 days at most, counted from the time the figures were read. A later balance report of the
+seller with a nonzero figure ends (c), and an operator can withdraw a confirmation
+(`POST accounts/:id/overage/confirmations`, `.../overage/withdraw`). A positive cash balance is
+hybrid in fact: it needs the overflow authorization below and a cap not below that balance.
 
 **Z.ai API usage bundle.** The public product uses the bundle first and then charges pay as you go
 automatically, and no page read names a switch or a usage call. It therefore **cannot be activated
@@ -201,23 +203,29 @@ blocking one stands:
 The gate runs at activation **and inside every reservation**: when a confirmation expires, the
 route goes out of service (`overage_uncontrolled`). The request's worst case is reserved before
 dispatch. A metered Providers entry may not use the same seller account as a bundle-only
-connection. The console never calls a route safe while a gap stands.
+connection: MuxAI refuses a key that the supply inventory knows, but it cannot recognize another
+key of the same seller account, which is why the confirmation states that there is no other use.
+The console never calls a route safe while a gap stands.
 
-**Hybrid** (overflow allowed) **(in progress)** needs, separately: the overflow clause of the
+**Hybrid** (overflow allowed) needs, separately: the overflow clause of the
 agreement, a cap in supplier-cost money and the second factor. There are two limits (D-P3-13): the
 agreement's `overflowCap` is the authorization and the ceiling for all its accounts over its whole
 life, raised only by a new approval; caps per account or group, with a period, are operating limits
 that can only be tighter. Both are enforced before dispatch. The worst-case overflow cost is held
 against the cap; the actual cost is posted once. A request is never both prepaid and metered; where
-the split is unknown it is flagged for reconciliation.
+the split is unknown, as for a request that crosses the end of the bundle, nothing is booked until
+an operator states the supplier's cost (`POST /api/admin/billing/reconciliation/usage/:id/resolve`).
+Caps: `/api/admin/supply/overflow-caps`; what is held and booked: `accounts/:id/exposure`.
 
 A **balance** (DeepSeek, Kimi) is not a quota: it is shown and used for warnings, never turned into
-allowance, and nothing converts its currency without an operator's rate **(in progress)**.
+allowance, and nothing converts its currency. The worker reads it every 600 s where the profile
+documents a free call, and operators are told when it falls below a threshold they set
+([QUOTA_MANAGEMENT.md](QUOTA_MANAGEMENT.md#seller-balances)).
 
 ## Pending technical access
 
 A seller that issues only a portal login is inventory only (D-P3-8): no secret is stored, the
-connection can never leave setup, and it is shown as "Pending technical access" **(in progress)**.
+connection can never leave setup, and it is shown as "Pending technical access".
 Ask the seller for: a documented programmatic credential, the API address and specification, and
 the items of the table above. A later delivery of a portal login only is its own connection.
 

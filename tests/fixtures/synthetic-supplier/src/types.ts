@@ -239,6 +239,8 @@ export interface ContractedFaultSpec {
   accountId?: string;
   invalidKey?: boolean;
   regionMismatch?: boolean;
+  /** `/account` reports `restricted`; chat and usage answer 403 `policy_restricted`. */
+  policyRestriction?: boolean;
   rateLimit?: { resetSeconds?: number };
   sharedQuotaExhausted?: boolean;
   serverError?: number;

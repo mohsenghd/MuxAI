@@ -116,7 +116,7 @@ usage: { prompt_tokens, completion_tokens, total_tokens } }`.
   token, then one chunk with `delta: {}`, `finish_reason` and `usage`, then `data: [DONE]`.
 - `finish_reason` is `stop`, or `length` when `max_tokens` cut the answer.
 - `GET /account`: `{ object: "account", synthetic, id, plan, expiresAt, state: "active" |
-"expired", models, cost: null }`.
+"expired" | "restricted", models, cost: null }`.
 - `GET /account/usage`: `{ object: "account.usage", synthetic, accountId, reportedAt, windows }`
   with the window `bundle` (`shared: false`) and, in a group, `group-bundle` (`shared: true`):
   `{ key, unit, allowance, consumed, resetsAt: null, shared }`, amounts as decimal strings.
@@ -137,6 +137,7 @@ Body `{ error: { type, code, message } }`; the message starts with `[synthetic s
 | 402    | `bundle_exhausted`                                             | the account's bundle has no room and overflow is off     | `x-quota-scope: account`, `x-quota-key: bundle`                 |
 | 429    | `shared_quota_exhausted`                                       | the group cap has no room (a hard stop, overflow or not) | `x-quota-scope: group`, `x-quota-key: group-bundle`             |
 | 429    | `rate_limit_exceeded`                                          | `rateLimit` switch                                       | `retry-after`, `x-quota-scope: account`, `x-quota-reset: <ISO>` |
+| 403    | `policy_restricted`                                            | chat and usage under `policyRestriction`                 |                                                                 |
 | 404    | `model_not_found`                                              | a model the account does not offer                       |                                                                 |
 | 404    | `usage_report_unavailable`, `balance_unavailable`, `not_found` | report or balance switched off, unknown route            |                                                                 |
 | 503    | `temporarily_unavailable`                                      | `serverError` switch (status as set, default 503)        |                                                                 |
@@ -154,12 +155,12 @@ or never answered (`timeout`) **was served and is consumed in full**: the caller
 
 ### Control routes (control token)
 
-| Route                                 | Body                                                                                                                                                                                             |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /__control/contracted/accounts` | `{ groups?: [{ id, cap: { unit, amount } }], accounts?: [Account] }` returns `{ accounts: [{ id, apiKey, apiKeys, groupId, expiresAt }] }`                                                       |
-| `POST /__control/contracted/faults`   | `{ accountId?, invalidKey?, regionMismatch?, rateLimit?: { resetSeconds? }, sharedQuotaExhausted?, serverError?, malformedBody?, timeout?, streamCut?: { afterTokens }, chunkDelayMs?, times? }` |
-| `POST /__control/contracted/expire`   | `{ accountId }`                                                                                                                                                                                  |
-| `GET /__control/contracted/state`     | the witness, below                                                                                                                                                                               |
+| Route                                 | Body                                                                                                                                                                                                                 |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /__control/contracted/accounts` | `{ groups?: [{ id, cap: { unit, amount } }], accounts?: [Account] }` returns `{ accounts: [{ id, apiKey, apiKeys, groupId, expiresAt }] }`                                                                           |
+| `POST /__control/contracted/faults`   | `{ accountId?, invalidKey?, regionMismatch?, policyRestriction?, rateLimit?: { resetSeconds? }, sharedQuotaExhausted?, serverError?, malformedBody?, timeout?, streamCut?: { afterTokens }, chunkDelayMs?, times? }` |
+| `POST /__control/contracted/expire`   | `{ accountId }`                                                                                                                                                                                                      |
+| `GET /__control/contracted/state`     | the witness, below                                                                                                                                                                                                   |
 
 `Account` is `{ id, bundle: { unit, amount }, overflow?: { enabled, pricePerUnitNanoUsd }, groupId?,
 keys?, secrets?, plan?, expiresAt?, models?, responseTokens?, balance?: [{ currency, total,
@@ -170,7 +171,9 @@ counters. `POST /__control/reset` and `/__control/clock` act on both modes.
 A fault set replaces the target's earlier one; with no switch it is cleared; an account's own set
 wins over the global one. `times` limits how many requests it hits. `invalidKey`,
 `regionMismatch`, `rateLimit`, `serverError`, `malformedBody` and `timeout` apply to every
-supplier route; `sharedQuotaExhausted` and `streamCut` to chat only.
+supplier route; `sharedQuotaExhausted` and `streamCut` to chat only. Under `policyRestriction`
+`GET /account` answers 200 with `state: "restricted"`, chat and usage answer 403
+`policy_restricted`, the balance still answers, and nothing is consumed.
 
 `GET /__control/contracted/state`:
 

@@ -60,8 +60,9 @@ function buildWeb() {
 
 function createOperators() {
   const operators = {};
-  for (const project of PROJECTS) {
-    const email = `e2e-2fa-${project}@demo.muxai.test`;
+  // The connection journeys enrol their own: an operator can be enrolled once per database.
+  for (const key of [...PROJECTS, ...PROJECTS.map((project) => `connections-${project}`)]) {
+    const email = `e2e-2fa-${key}@demo.muxai.test`;
     const password = `E2e!${crypto.randomUUID()}`;
     const result = spawnSync(
       process.execPath,
@@ -69,7 +70,7 @@ function createOperators() {
       { cwd: h.apiDir, env: h.env, input: `${password}\n`, encoding: 'utf8' },
     );
     if (result.status !== 0) throw new Error(`create-operator: ${result.stdout}${result.stderr}`);
-    operators[project] = { email, password };
+    operators[key] = { email, password };
   }
   const file = path.join(out, 'operators.json');
   fs.writeFileSync(file, JSON.stringify(operators));
@@ -79,7 +80,8 @@ function createOperators() {
 async function main() {
   fs.mkdirSync(out, { recursive: true });
   fs.rmSync(stopFile, { force: true });
-  await h.prepare({ workspaces: 2, supply: true });
+  // The connection journeys each take a customer workspace of their own.
+  await h.prepare({ workspaces: 10, supply: true });
   buildWeb();
   const operatorsFile = createOperators();
   await h.startApi();
