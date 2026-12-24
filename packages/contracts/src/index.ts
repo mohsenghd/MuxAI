@@ -70,6 +70,9 @@
 // 0.3.9  ProviderCredentialPort.credentialInProviders and the lock of credentialInInventory: one
 //        key is never an ordinary provider key and a supply key at once, in either order or at the
 //        same moment (VEGA's finding).
+// 0.3.10 CapacityReserveInput.keepBack and rejection reason account_reserve: an account reserve of
+//        a routing policy is a promise kept by the capacity engine, not a preference of the planner
+//        (VEGA's finding: a burst took the whole reserve).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

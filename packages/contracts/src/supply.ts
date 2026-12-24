@@ -208,6 +208,8 @@ export const SUPPLY_REJECTION_REASONS = [
   'overage_uncontrolled',
   /** The worst-case metered overflow of the request does not fit under a cap (0.3.4, D-P3-7). */
   'overflow_cap',
+  /** The request would take what a routing policy keeps back on the account (0.3.10). */
+  'account_reserve',
 ] as const;
 export type SupplyRejectionReason = (typeof SUPPLY_REJECTION_REASONS)[number];
 
@@ -645,6 +647,7 @@ export type CapacityRefusalReason = Extract<
   | 'expired'
   | 'overage_uncontrolled'
   | 'overflow_cap'
+  | 'account_reserve'
 >;
 
 export type CapacityReserveResult =
@@ -679,6 +682,17 @@ export interface CapacityReserveInput {
    * the overflow caps before dispatch. Absent or null = nothing may overflow (0.3.4, D-P3-7).
    */
   overflow?: { unitCosts: UnitPrices; costRateId: string } | null;
+  /**
+   * What the routing policy keeps back on this account from general traffic (0.3.10). The engine
+   * refuses with `account_reserve` when, with this hold, what is left on a window of the account
+   * would be less: for `bps` on every window (share of its usable allowance), for `units` on
+   * the windows of that unit; an account without such a window is refused. It is decided on the
+   * locked counters with the holds of requests in flight, so requests that start at the same moment
+   * cannot take the reserve together. A request beyond it is refused, never turned into metered
+   * overflow. Absent or null = nothing is kept back from this request (the workspace the account
+   * or its pool is dedicated to). Exactly one of the two fields.
+   */
+  keepBack?: { bps?: number; units?: { unit: QuotaUnit; amount: bigint } } | null;
 }
 
 /** What the supplier said about its quota in an error response (S04 §6: 429 headers). */
