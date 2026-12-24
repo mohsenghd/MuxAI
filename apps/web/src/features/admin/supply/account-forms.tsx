@@ -44,7 +44,12 @@ export function AccountDialog({
   const models = useAdminModels();
   const workspaces = useWorkspaces();
   const plans = useQuery({ queryKey: ['admin', 'supply', 'plan-options'], queryFn: async () => (await apiPage(`${BASE}/plans`, supplyPlanSchema, { limit: 100 })).data });
-  const groups = useQuery({ queryKey: ['admin', 'supply', 'quota-groups'], queryFn: () => apiData(`${BASE}/quota-groups`, z.array(supplyQuotaGroupSchema)) });
+  // A group belongs to one agreement; the server refuses one of another.
+  const fixedAgreement = connection?.agreementId ?? account?.agreementId;
+  const groups = useQuery({
+    queryKey: ['admin', 'supply', 'quota-groups', ...(fixedAgreement ? [fixedAgreement] : [])],
+    queryFn: () => apiData(`${BASE}/quota-groups${fixedAgreement ? `?agreementId=${seg(fixedAgreement)}` : ''}`, z.array(supplyQuotaGroupSchema)),
+  });
   const none = { value: '', label: tc('none') };
   const supplierOf = (agreementId: string) => agreements.data?.find((a) => a.id === (agreementId || connection?.agreementId))?.supplierId ?? account?.supplierId;
   const fields: FieldDef[] = [
@@ -67,7 +72,15 @@ export function AccountDialog({
     { name: 'supplierAccountReference', label: t('supplierReference'), ltr: true, ...(needsReference ? { hint: t('supplierReferenceShared') } : {}) },
     { name: 'accountEmail', label: t('email'), type: 'email', hint: account?.maskedEmail ? t('emailKeep', { masked: account.maskedEmail }) : t('emailHint') },
     { name: 'dedicatedWorkspaceId', label: t('dedicatedWorkspace'), type: 'select', options: [none, ...options(workspaces.data, (w) => w.id, (w) => w.name)] },
-    { name: 'quotaGroupId', label: t('quotaGroup'), type: 'select', options: [none, ...options(groups.data?.filter((g) => !account || g.agreementId === account.agreementId), (g) => g.id, (g) => g.name)] },
+    {
+      name: 'quotaGroupId',
+      label: t('quotaGroup'),
+      type: 'select',
+      optionsFor: (v) => {
+        const agreementId = fixedAgreement ?? text(v, 'agreementId');
+        return [none, ...options(groups.data?.filter((g) => g.agreementId === agreementId), (g) => g.id, (g) => g.name)];
+      },
+    },
     { name: 'maxConcurrency', label: t('maxConcurrency'), type: 'number', hint: tc('emptyUnlimited') },
     { name: 'allModels', label: t('allModels'), type: 'checkbox' },
     { name: 'supportedModelIds', label: t('models'), type: 'multi', visible: (v) => v.allModels !== true, options: options(models.data, (m) => m.id, (m) => m.displayName) },
@@ -103,6 +116,8 @@ export function AccountDialog({
       triggerProps={account ? { size: 'sm', variant: 'secondary' } : undefined}
       title={account ? t('editTitle') : t('create')}
       fields={fields}
+      // A group chosen under one agreement does not carry over to another.
+      derive={(name): Record<string, string> => (name === 'agreementId' ? { quotaGroupId: '' } : {})}
       initial={
         account
           ? {

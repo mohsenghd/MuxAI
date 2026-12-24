@@ -240,3 +240,110 @@ Integration requirements: `pnpm --filter @muxai/api build` ignores MUXAI_AGENT a
 - errors en/fa: SECOND_FACTOR_MANDATORY, with a test.
 - holds.customer_waiting no longer says held (en, fa); notifications test run.
 - D36: edit forms send only changed fields (key, pool, supply account, model, route, provider); test changed-fields.test.tsx.
+
+## LUNA report — Phase 3 Add Connection wizard and account service panel (claude-sonnet-5-6)
+- New Supply "Connections" (list, wizard steps 1-4, connection page steps 5-12), "Service" tab in the
+  account drawer, agreement fields for Phase 3, `supply-connections.json` en/fa.
+- Web 20 files, 180 passed; typecheck and eslint clean. Built against the DTOs; no browser pass.
+- Not built: distribution preview, editing a connection's name, mode or address (except after the
+  seller issues a key).
+
+## LUNA report — Phase 3 follow-up for contracts 0.3.4 (claude-sonnet-5-6)
+- Labels for overage_uncontrolled and overflow_cap; gap fixes per amended D-P3-6 shown in policy review
+  and Service tab; overflow-cap remedy; texts for supply.usage_difference and supply.balance_low.
+- Web 181 passed; typecheck and eslint clean. Waiting: confirmation forms (VEGA), attestation (ORION).
+
+## LUNA report — Phase 3 operator attestation (claude-sonnet-5-6)
+- Attest dialog (allowed action `attest`), "not checked by MuxAI; attested by an operator on <date>"
+  (warning tone, never verified), no address field in the wizard for a SYNTHETIC profile.
+- Web 182 passed; typecheck and eslint clean. Waiting: confirmation forms (VEGA), preview (NOVA).
+
+## LUNA report — Phase 3 cost exposure and account reconciliation (claude-sonnet-5-6)
+- Exposure from `accounts/:id/exposure` (balance inside it, seller's string); "Reconciliation" drawer
+  tab over `accounts/:id/reconciliation` with a UTC period; OVERAGE_SPLIT_UNKNOWN label and "State the
+  cost" on the existing usage reconciliation list (route exists).
+- Web 186 passed; typecheck and eslint clean. No browser pass.
+
+## LUNA report — Phase 3 NOVA codes and contracts 0.3.5 texts (claude-sonnet-5-6)
+- fa/en for MANAGED_UNDER_SUPPLY (with link), CREDENTIAL_BELONGS_TO_SUPPLY, INTERACTIVE_PLAN_KEY,
+  not_called_in_demo_mode, ACCOUNT_RESTRICTED. No browser pass.
+
+## LUNA report — Phase 3 distribution, seller balance, cost bound, notices (claude-sonnet-5-6)
+- Pool screen: 100-request preview, configured vs observed shares, pause/resume with drain, standby
+  weight; per-account reserves in the pool policy dialog; "Read balance" for deepseek/moonshot;
+  supplier cost bound with explicit confirm-above-bound; metered-rate label on margin findings
+  (Supply procurement page only); reworded new-term notices.
+- Web 195 passed; typecheck and eslint clean. Built against DTOs; no browser pass.
+
+## LUNA report — Phase 3 ORION codes, bundle renewal, fixture address (claude-sonnet-5-6)
+- Renew offered only per server; bundle accounts get "Record bundle purchase" and no auto-renewal;
+  texts for four refusal codes and undetermined overage gaps; no address sent for SYNTHETIC.
+- Web 201 passed; eslint clean. Typecheck has one error outside my files (test/studio, SOL).
+
+## LUNA report — Phase 3 narrow-screen fixes and overage control (claude-sonnet-5-6)
+- ATLAS findings fixed: wrapping quota button and long badges; attest hidden on lifecycle refusals;
+  stop-setting wording split (offered vs confirmed).
+- Overage control section (confirmations, history, withdraw, caps raise/lower, balance thresholds),
+  bundle quota kind, beyond-tolerance mark, refusal texts.
+- Web 203 passed, 6 fail in test/supply-analytics.test.tsx (SOL's fixtures lack `renews`).
+  Typecheck and eslint clean. No browser pass.
+
+## LUNA report — Phase 3 threshold and balance rows (claude-sonnet-5-6)
+- Threshold and balance-confirmation forms carry every stored line, up to the contract's 10; a row
+  appears when the previous one is filled, clearing it removes it.
+- Web 211 passed; typecheck and eslint clean.
+
+## LUNA report — Phase 3 OVERFLOW_NOT_OPEN in the cost dialogs (claude-sonnet-5-6)
+- Figure held by the engine: sentence plus "State <amount>"; no figure (HELD): "try again later". fa/en.
+- Web 213 passed; typecheck and eslint clean.
+
+## LUNA report — Phase 3 distribution label pass (claude-sonnet-5-6)
+- labels test now reads the DTO enums (margin basis/unit, stop causes, unread balance reasons, route
+  refusals, check statuses) in fa and en. "Preview 100 requests" button; limits of the dry run under
+  the result. No missing label found. Web 227 passed; typecheck and eslint clean.
+
+## LUNA report — missing message key, VEGA codes, REFERENCE_MISSING (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- Added `supply-connections.exposure.reading` (en, fa).
+- New `apps/web/test/render-all.test.tsx`: every Phase 3 supply screen and dialog in both locales, intl errors throw and are asserted empty. Verified: with the key removed it fails with MISSING_MESSAGE.
+- Texts for NO_SUPPLIER_PROFILE, OVERFLOW_CAP_OF_AGREEMENT, REFERENCE_MISSING; agreement ceiling beside both cap inputs; seller account ID hint and remedy link.
+- Web tests 228 passed, 7 failed (all `supply-analytics.test.tsx`, SOL's: fixture lacks `overflowMetered`, `lastSyncSource`); typecheck and eslint clean.
+
+## LUNA report — last sync source and remaining source (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- Service tab quota windows say who gave the last synchronized figure (`lastSyncSource`) or "Never synchronized"; the exposure block labels `remainingSource`. fa and en; covered in render-all and connections tests.
+- Web suite, typecheck and eslint run at the end; counts in the hand-back.
+
+## LUNA report — CONNECTION_NOT_RECORDED and REFERENCE_TAKEN texts (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- CONNECTION_NOT_RECORDED worded (fa, en) with a link to add the connection again; REFERENCE_TAKEN reworded (long and short).
+- Web suite 240 passed, typecheck and eslint clean.
+
+## LUNA report — CREDENTIAL_OF_PROVIDER and agreement ADDRESS_NOT_ALLOWED (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- CREDENTIAL_OF_PROVIDER worded (fa, en) with a link to Providers; ADDRESS_NOT_ALLOWED shown at the agreement's approved addresses field; ActionDialog marks the field a refusal names.
+- Web suite 242 passed, typecheck and eslint clean.
+
+## LUNA report — interactive plan address, unreadable provider key, account reserve (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- INTERACTIVE_PLAN_ADDRESS shown at the Providers address field; PROVIDER_CREDENTIALS_UNREADABLE links to Providers; reserve hint and remedy reworded.
+- Open (SOL's file): supply-analytics.json `routing.reasons` lacks account_reserve, overage_uncontrolled, overflow_cap.
+- Web suite 244 passed, typecheck and eslint clean.
+
+## LUNA report — ADDRESS_NOT_ALLOWED also covers interactive-only plan hosts (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- Field message and errors.ADDRESS_NOT_ALLOWED (fa, en) say both cases; render-all asserts them.
+- Web suite, typecheck and eslint run at the end; counts in the hand-back.
+
+## LUNA report — stop causes and pool reserve texts (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- Labels for CONNECTION_DISABLED and NO_ACTIVE_MODEL; account_reserve remedy reworded; hint for the pool's capacity reserve; render-all covers them.
+- Web suite 247 passed, typecheck and eslint clean.
+
+## LUNA report — Service tab crash and quota groups of other agreements (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- `withZone` combined dateStyle/timeStyle with timeZoneName and threw; fields are now spelled out. render-all missed it because its only quota window did not renew; it now has a resetting window.
+- The account dialog offers only quota groups of the connection's, account's or chosen agreement.
+- Web suite 251 passed, typecheck and eslint clean.
+- Third item: the Providers list leaves out `contracted_supplier` entries and says they are under Supply; their `/admin/providers/<id>` page only links to the connection. Web suite 253 passed, typecheck and eslint clean.
+- The route form on Models no longer offers contracted connections. Web suite, typecheck and eslint run; counts in the hand-back.

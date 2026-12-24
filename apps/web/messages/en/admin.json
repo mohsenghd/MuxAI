@@ -241,7 +241,11 @@
     "project": "Project",
     "location": "Location",
     "optional": "optional",
-    "demoBadge": "Demonstration"
+    "demoBadge": "Demonstration",
+    "contracted": "Contracted supplier capacity is not listed here: it is managed under Supply.",
+    "toSupply": "Open Supply connections",
+    "contractedEntry": "This entry is a contracted supplier connection. Its accounts and keys are managed under Supply.",
+    "openConnection": "Open the connection"
   },
   "models": {
     "title": "Models & Pricing",

@@ -34,6 +34,8 @@ import { HealthHistory } from './health-history.tsx';
 import { connectableKinds } from './provider-kinds.ts';
 
 const BASE = '/api/admin/providers';
+// A connection under a supply agreement. It is managed under Supply only, and shares no entry with Providers.
+const CONTRACTED = 'contracted_supplier';
 
 function useKinds() {
   return useQuery({
@@ -89,6 +91,8 @@ function Providers() {
   const providers = useQuery({
     queryKey: ['admin', 'providers'],
     queryFn: () => apiData(BASE, z.array(providerDtoSchema)),
+    // Only this list leaves them out; other screens read the same cache.
+    select: (rows) => rows.filter((p) => p.kind !== CONTRACTED),
   });
   const me = useMe();
   const connectable = connectableKinds(kinds.data ?? [], me.data?.mode);
@@ -157,6 +161,12 @@ function Providers() {
           />
         }
       />
+      <p className="mb-3 text-sm text-fg-muted">
+        {t('contracted')}{' '}
+        <Link className="underline" href="/admin/supply/connections">
+          {t('toSupply')}
+        </Link>
+      </p>
       <Card>
         <QueryTable
           query={providers}
@@ -263,6 +273,18 @@ export function Provider({ id }: { id: string }) {
       </Link>
       <QueryState query={provider} rows={8}>
         {(p) => {
+          if (p.kind === CONTRACTED)
+            return (
+              <>
+                <PageHeader title={p.name} />
+                <p className="text-sm" data-testid="managed-under-supply">
+                  {t('contractedEntry')}{' '}
+                  <Link className="font-medium underline" href={`/admin/supply/connections/${encodeURIComponent(p.id)}`}>
+                    {t('openConnection')}
+                  </Link>
+                </p>
+              </>
+            );
           const kind = kinds.data?.find((k) => k.kind === p.kind);
           const fields = kind?.credentialFields ?? [];
           return (

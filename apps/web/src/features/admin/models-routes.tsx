@@ -347,7 +347,8 @@ export function ModelsAndRoutes() {
     queryKey: ['admin', 'providers'],
     queryFn: () => apiData('/api/admin/providers', z.array(providerDtoSchema)),
   });
-  const providerOptions = (providers.data ?? []).map((p) => ({ value: p.id, label: p.name }));
+  // Models of a contracted connection are mapped on the connection page, never routed from here.
+  const providerOptions = (providers.data ?? []).filter((p) => p.kind !== 'contracted_supplier').map((p) => ({ value: p.id, label: p.name }));
 
   return (
     <>

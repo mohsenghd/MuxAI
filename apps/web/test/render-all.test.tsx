@@ -10,9 +10,13 @@ import {
   overflowCapSchema,
   poolSharesSchema,
   sellerStopConfirmationSchema,
+  adminModelDtoSchema,
+  providerDtoSchema,
+  supplierAgreementSchema,
   supplierProfileSchema,
   supplyAccountSchema,
   supplyAccountServiceSchema,
+  capacityReservationSchema,
   supplyConnectionSchema,
   supplyCostExposureSchema,
   supplyOverageSchema,
@@ -35,7 +39,9 @@ import { RowResults } from '../src/features/admin/supply/row-results.tsx';
 import { aboveBound, useCostBoundHint } from '../src/features/admin/cost-bound.tsx';
 import { SupplierBalance } from '../src/features/admin/supplier-balance.tsx';
 import { PolicyDialog } from '../src/features/admin/supply/routing-screen.tsx';
-import { ProvidersScreen } from '../src/features/admin/providers-screen.tsx';
+import { AccountDialog } from '../src/features/admin/supply/account-forms.tsx';
+import { ModelsAndRoutes } from '../src/features/admin/models-routes.tsx';
+import { ProviderScreen, ProvidersScreen } from '../src/features/admin/providers-screen.tsx';
 import { EditAgreement } from '../src/features/admin/supply/agreement-screen.tsx';
 import { AccountActions } from '../src/features/admin/supply/account-actions.tsx';
 import { ConnectionScreen } from '../src/features/admin/supply/connection-screen.tsx';
@@ -120,7 +126,7 @@ const window_ = {
   modelIds: null, label: null, allowance: '10', usableAllowance: '10', consumed: '1', reserved: '0', available: '9', windowStart: at, windowEnd: later,
   nextResetAt: null, lastSyncAt: at, lastSyncSource: 'SUPPLIER_REPORTED', overflowMetered: false, usageSource: 'MEASURED', confidence: 'HIGH', stale: false, exhaustedUntil: null,
 };
-const quota = accountQuotaSchema.parse({ accountId: 'acc', admits: true, refusal: null, inFlight: 0, maxConcurrency: null, windows: [window_], tightest: null, confidence: 'HIGH', openHoldIds: [] });
+const quota = accountQuotaSchema.parse({ accountId: 'acc', admits: true, refusal: null, inFlight: 0, maxConcurrency: null, windows: [window_, { ...window_, definitionId: 'r', renews: true, nextResetAt: later }, { ...window_, definitionId: 'n', renews: true, nextResetAt: null }], tightest: null, confidence: 'HIGH', openHoldIds: [] });
 
 const confirmation = sellerStopConfirmationSchema.parse({
   id: 'k1', accountId: 'acc', kind: 'SELLER_BALANCE', status: 'IN_FORCE', balances: [{ currency: 'CNY', total: '0' }], exposure: money,
@@ -182,6 +188,11 @@ const respond = (status: number, body: unknown) => new Response(JSON.stringify(b
 const otherQuota = accountQuotaSchema.parse({ ...quota, windows: [{ ...window_, lastSyncSource: 'MANUALLY_CONFIRMED' }, { ...window_, definitionId: 'e', lastSyncAt: null, lastSyncSource: null }] });
 const otherExposures = (['CAPACITY_ENGINE', null] as const).map((remainingSource) => supplyCostExposureSchema.parse({ ...exposure, prepaid: { ...exposure.prepaid, remainingSource } }));
 
+const reservation = capacityReservationSchema.parse({
+  id: 'res', requestId: 'q', attempt: 1, accountId: 'acc', agreementId: 'ag', poolId: null, modelId: 'm', workspaceId: 'w', state: 'HELD', stateReason: null,
+  estimate: { requests: 1, inputTokens: 1, maxOutputTokens: 1 }, usageSource: null, confidence: null, createdAt: at, dispatchedAt: null, expiresAt: later, closedAt: null, allowedActions: [],
+});
+
 /** Answers by path; `exposureAnswer` sets the state of the exposure read alone. */
 function serve(exposureAnswer: Answer = 'ok', all: Answer = 'ok', other: { quota?: unknown; exposure?: unknown } = {}) {
   const routes: [RegExp, unknown][] = [
@@ -195,12 +206,13 @@ function serve(exposureAnswer: Answer = 'ok', all: Answer = 'ok', other: { quota
     [/\/overage\/confirmations$/, [confirmation]],
     [/\/accounts\/acc\/exposure$/, other.exposure ?? exposure],
     [/\/accounts\/acc\/reconciliation$/, threeWay],
+    [/\/capacity\/reservations$/, [reservation]],
     [/\/accounts$/, [account]],
     [/\/accounts\/acc$/, account],
     [/\/routing\/pools\/pool\/shares$/, shares],
     [/\/pools\/pool\/members$/, []],
     [/\/supplier-balance$/, { reason: null, report: account.balance }],
-    [/\/(agreements|plans|reservations|quota-definitions|workspaces|providers|models|quota-groups|cost-rates)$/, []],
+    [/\/(agreements|plans|quota-definitions|workspaces|providers|models|quota-groups|cost-rates)$/, []],
   ];
   setCsrfToken('t');
   vi.stubGlobal('fetch', async (input: string) => {
@@ -372,6 +384,11 @@ describe.each(['en', 'fa'] as const)('every Phase 3 supply screen (%s)', (locale
       await settle();
       cleanup();
     }
+    // An attested account, whose tab also formats the day of the attestation.
+    serve();
+    view(locale, <ServicePanel account={{ ...account, attestation: { at, byUserId: 'u', evidence: 'LIVE_SMOKE_RUN', reference: 'x' } }} />);
+    await screen.findAllByTestId('next-reset');
+    cleanup();
     serve();
     view(locale, <AccountActions account={{ ...account, accessMethod: 'PORTAL_LOGIN_ONLY', attestation: { at, byUserId: 'u', evidence: 'LIVE_SMOKE_RUN', reference: 'x' } }} />);
     await dialogs();
@@ -470,6 +487,96 @@ describe.each(['en', 'fa'] as const)('every Phase 3 supply screen (%s)', (locale
     for (const cause of ACCOUNT_STOP_CAUSES) expect(screen.getByTestId('drain').textContent).toContain(messages[locale]['supply-connections'].distribution.stoppedBy[cause]);
     fireEvent.click(await screen.findByTestId('policy-create'));
     expect(screen.getByRole('dialog').textContent).toContain(messages[locale].supply.policies.capacityReserveHint);
+  });
+
+  it('the Service tab names a next reset with its time zone, beside a confirmation and its end', async () => {
+    serve();
+    view(locale, <ServicePanel account={account} />);
+    const reset = (await screen.findAllByTestId('next-reset'))[1]!;
+    const zone = new Intl.DateTimeFormat(locale === 'fa' ? 'fa-IR' : 'en-GB', { timeZoneName: 'short' }).formatToParts(new Date(later)).find((p) => p.type === 'timeZoneName')!.value;
+    expect(reset.textContent).toContain(zone);
+    const until = new Intl.DateTimeFormat(locale === 'fa' ? 'fa-IR-u-ca-persian' : 'en-US-u-ca-gregory', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(later));
+    expect((await screen.findByTestId('confirmation')).textContent).toContain(until);
+  });
+
+  it('offers only the quota groups of the agreement the account is under', async () => {
+    const group = (id: string, agreementId: string) => ({ id, agreementId, parentGroupId: null, name: `group-${id}`, maxConcurrency: null, notes: null, accountCount: 0, createdAt: at, updatedAt: at });
+    const second = supplierAgreementSchema.parse({ ...agreement, id: 'ag2', supplierId: 's', supplierName: 'S', name: 'Second', status: 'APPROVED', version: 1, approval: null, accountCount: 0, createdAt: at, updatedAt: at, allowedActions: [] });
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      const { pathname, search } = new URL(String(url), 'http://x');
+      if (pathname.endsWith('/quota-groups')) {
+        asked.push(search);
+        return respond(200, { data: [group('mine', 'ag'), group('other', 'ag2')] });
+      }
+      return respond(200, { data: pathname.endsWith('/agreements') ? [second] : [], nextCursor: null });
+    });
+    const offered = async () => {
+      fireEvent.click(screen.getByTestId('account-create'));
+      return screen.findByLabelText(messages[locale].supply.accounts.quotaGroup);
+    };
+    view(locale, <AccountDialog connection={{ providerId: 'c1', agreementId: 'ag', supplyType: 'SUBSCRIPTION_CAPACITY' }} />);
+    const select = await offered();
+    await waitFor(() => expect(select.textContent).toContain('group-mine'));
+    expect(select.textContent).not.toContain('group-other');
+    expect(asked).toContain('?agreementId=ag');
+    cleanup();
+
+    // Without a connection the groups follow the agreement chosen in the form.
+    view(locale, <AccountDialog />);
+    const open = await offered();
+    expect(open.textContent).not.toContain('group-');
+    const chooser = screen.getByLabelText(messages[locale].supply.accounts.agreement);
+    await waitFor(() => expect(chooser.textContent).toContain('Second'));
+    fireEvent.change(chooser, { target: { value: 'ag2' } });
+    await waitFor(() => expect(open.textContent).toContain('group-other'));
+    expect(open.textContent).not.toContain('group-mine');
+  });
+
+  it('Providers neither lists nor edits a contracted supplier connection', async () => {
+    const provider = (id: string, kind: string, name: string) =>
+      providerDtoSchema.parse({
+        id, kind, name, baseUrl: `https://${id}.example.test`, enabled: true, demo: false, status: 'not_configured', credentials: { configured: false, hints: {}, updatedAt: null },
+        options: {}, renewalDate: null, health: { status: 'UNKNOWN', checkedAt: null, latencyMs: null, detail: null },
+        balance: { estimated: null, confirmed: null, confirmedAt: null, lowBalanceThreshold: null, low: false, unmeteredAttempts: 0 },
+        supplyType: 'DIRECT_METERED', supplierId: null, supplyAgreementId: null, routeCount: 0, createdAt: at, updatedAt: at,
+      });
+    const metered = provider('metered', 'openai', 'Metered seller');
+    const contracted = provider('c1', 'contracted_supplier', 'Contracted seller');
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      const path = new URL(String(url), 'http://x').pathname;
+      asked.push(path);
+      const data = path.endsWith('/me') ? me : path === '/api/admin/providers' ? [metered, contracted] : path === '/api/admin/providers/c1' ? contracted : [];
+      return respond(200, { data, nextCursor: null });
+    });
+    view(locale, <ProvidersScreen />);
+    await screen.findAllByText('Metered seller');
+    expect(screen.queryByText('Contracted seller')).toBeNull();
+    expect(document.querySelector('a[href$="/admin/providers/c1"]')).toBeNull();
+    expect(screen.getByRole('link', { name: messages[locale].admin.providers.toSupply }).getAttribute('href')).toBe(`/${locale}/admin/supply/connections`);
+    cleanup();
+
+    view(locale, <ProviderScreen id="c1" />);
+    await screen.findByTestId('managed-under-supply');
+    expect(screen.getByRole('link', { name: messages[locale].admin.providers.openConnection }).getAttribute('href')).toBe(`/${locale}/admin/supply/connections/c1`);
+    // No provider form, and nothing is read for one.
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(asked.filter((path) => path.startsWith('/api/admin/providers/c1/'))).toEqual([]);
+    cleanup();
+
+    // A route is never created on a contracted connection, so the form does not offer it.
+    const model = adminModelDtoSchema.parse({ id: 'm', displayName: 'M', kind: 'CHAT', capabilities: { streaming: true, tools: false, structuredOutput: false, vision: false, embeddings: false, image: false, audio: false, video: false }, contextWindow: null, maxOutputTokens: null, media: null, enabled: true, demo: false, routes: [], updatedAt: at });
+    vi.stubGlobal('fetch', async (url: string) => {
+      const path = new URL(String(url), 'http://x').pathname;
+      return respond(200, { data: path.endsWith('/providers') ? [metered, contracted] : path.endsWith('/models') ? [model] : [], nextCursor: null });
+    });
+    view(locale, <ModelsAndRoutes />);
+    const add = (await screen.findByTestId('add-route')) as HTMLButtonElement;
+    await waitFor(() => expect(add.disabled).toBe(false));
+    fireEvent.click(add);
+    const choices = screen.getByLabelText(messages[locale].admin.models.provider);
+    expect([...(choices as HTMLSelectElement).options].map((option) => option.value)).toEqual(['metered']);
   });
 
   it('distribution, three-way, seller balance and the cost dialogs', async () => {

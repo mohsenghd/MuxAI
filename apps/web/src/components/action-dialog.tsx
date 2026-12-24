@@ -40,6 +40,8 @@ export interface FieldDef {
   label: string;
   type?: 'text' | 'email' | 'password' | 'number' | 'money' | 'textarea' | 'select' | 'checkbox' | 'date' | 'datetime-local' | 'multi';
   options?: { value: string; label: string }[];
+  /** A select whose options depend on what is chosen in the form. */
+  optionsFor?: (values: Values) => { value: string; label: string }[];
   hint?: string;
   /** Latin content (URLs, IDs, references) typed left to right. */
   ltr?: boolean;
@@ -311,7 +313,7 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
             >
               {field.type === 'select' ? (
                 <Select {...common} value={value as string} onChange={onChange}>
-                  {field.options?.map((o) => (
+                  {(field.optionsFor?.(values) ?? field.options)?.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
                     </option>

@@ -72,7 +72,8 @@ function Source({ kind, at, from }: { kind: Freshness; at: string | null; from?:
 
 /** A reset with the zone it is written in, so it cannot be read as the seller's clock. */
 const withZone = (iso: string, locale: string) =>
-  new Intl.DateTimeFormat(locale === 'fa' ? 'fa-IR' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZoneName: 'short' }).format(new Date(iso));
+  // The fields are spelled out: `timeZoneName` cannot be combined with `dateStyle` or `timeStyle`.
+  new Intl.DateTimeFormat(locale === 'fa' ? 'fa-IR' : 'en-GB', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }).format(new Date(iso));
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -161,7 +162,7 @@ function Usage({ account: a }: { account: SupplyAccountDto }) {
             <div key={`${w.definitionId}-${w.windowStart}`} className="grid gap-1 rounded-md border border-border p-2">
               <QuotaBar window={w} />
               <Source kind={freshnessOf(w)} at={w.lastSyncAt} from={w.lastSyncSource} />
-              <p className="text-xs text-fg-muted">{w.renews === false ? t('doesNotRenew') : w.nextResetAt ? t('nextReset', { time: withZone(w.nextResetAt, locale) }) : t('noReset')}</p>
+              <p className="text-xs text-fg-muted" data-testid="next-reset">{w.renews === false ? t('doesNotRenew') : w.nextResetAt ? t('nextReset', { time: withZone(w.nextResetAt, locale) }) : t('noReset')}</p>
             </div>
           ))
         )}
