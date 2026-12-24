@@ -570,6 +570,11 @@ export interface SupplyDirectoryPort {
    * (compared by the inventory's keyed fingerprint). The ordinary Providers path asks before it
    * stores credentials and refuses on true: a supply key must not be reclassified as an ordinary
    * metered key (0.3.0, D-P3-2). The answer names no account.
+   *
+   * With a `transaction` it also takes a lock on each secret value that lasts until that
+   * transaction ends, and the inventory takes the same lock before it stores a supply credential
+   * (0.3.9). The Providers path therefore asks INSIDE the transaction that stores the credential:
+   * of two writers of one key, one on each side, the second waits and is refused.
    */
   credentialInInventory(
     credentials: Readonly<Record<string, string>>,
@@ -1034,6 +1039,25 @@ export interface SupplyConnectionPort {
   /** The seller's documented, free balance query; unsupported when the profile has none (0.3.4). */
   fetchBalance(accountId: string): Promise<Supported<SupplierBalanceReport>>;
 }
+
+/**
+ * The other direction of D-P3-2 (0.3.9, NOVA): a key that is the stored credential of an ordinary
+ * provider must not become a supply credential either. The inventory asks before it stores a supply
+ * credential, inside its transaction and after it has taken the lock of `credentialInInventory`,
+ * and refuses on true. Without this port the inventory stores no credential.
+ */
+export interface ProviderCredentialPort {
+  /**
+   * True when one of these secret values is the stored credential of a provider under Providers
+   * (any kind, enabled or not), compared as the Providers path compares: surrounding whitespace
+   * does not make another key. Takes no row lock. The answer names no provider.
+   */
+  credentialInProviders(
+    credentials: Readonly<Record<string, string>>,
+    options?: { transaction?: unknown },
+  ): Promise<boolean>;
+}
+export const PROVIDER_CREDENTIAL_PORT = Symbol.for('muxai.gateway.ProviderCredentialPort');
 
 // ---------- 8. Credential vault (existing AES-256-GCM vault of the gateway domain, NOVA) ----------
 

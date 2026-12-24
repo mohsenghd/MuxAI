@@ -67,6 +67,9 @@
 //        (ListedModel.unavailable; SOL's proposal).
 // 0.3.7  SupplyConnectionPort.checkConnection (ORION's request).
 // 0.3.8  QuotaWindowView.overflowMetered (NOVA's request).
+// 0.3.9  ProviderCredentialPort.credentialInProviders and the lock of credentialInInventory: one
+//        key is never an ordinary provider key and a supply key at once, in either order or at the
+//        same moment (VEGA's finding).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
