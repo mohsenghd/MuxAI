@@ -165,3 +165,16 @@ against the seller's own billing or usage evidence.
   booked as `KNOWN` metered. The same holds for a request sent beyond a limit whose room came
   later (next window, top-up, rolling use that aged out). The price is more `UNKNOWN` requests
   while a bundle runs out under concurrent load; the cap is never understated.
+- **D-P3-18 No metered overflow without a computable worst case** (ASTRA, 2026-12-24T06:42Z, after
+  VEGA's review). Where the seller goes on charging beyond a limit — a quota definition marked
+  `overflowMetered`, or a HYBRID account with a cap whose seller has no documented hard stop — and
+  no worst case can be held on a cap (the metered rate, or a price for a kind of usage the request
+  bills, is missing), the account serves nothing: `overage_uncontrolled` in every reservation, also
+  for a request that fits, and gap `NO_OVERFLOW_RATE` at activation and in the Service tab
+  (contracts 0.3.12). A confirmed seller stop does not override a definition that says the seller
+  charges on; a metered group limit therefore takes the bundle-only accounts of that group out of
+  service until a worst case can be held. D-P3-17 extended: what a request still in `RECONCILE` is
+  counted with is open like a hold. Known limit kept: a definition marked metered while an unpriced
+  request is already on its way, and reservations made before this rule was deployed, can still
+  end as `UNKNOWN` without a row on any cap; the operator states the cost and it is booked on the
+  request, not on a cap.
