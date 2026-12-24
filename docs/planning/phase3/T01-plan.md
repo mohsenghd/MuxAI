@@ -39,7 +39,7 @@ in force. Start 2026-12-24T00:07Z, hard deadline 2026-12-25T00:07Z, freeze at 20
 - **D-P3-5 A balance is not a quota** (`SupplierBalanceReport`): shown, used for exposure and
   low-balance warnings, never turned into allowance. Amounts stay decimal strings in their
   currency; nothing converts them without an operator-set rate.
-- **D-P3-6 Bundle-only needs the seller to stop (amended 00:40Z after VEGA's review).** MuxAI's
+- **D-P3-6 Bundle-only needs the seller to stop (amended 00:34Z after VEGA's review).** MuxAI's
   own count cannot bound money where the seller charges automatically and reports nothing: use
   outside MuxAI, counting differences, a model the bundle does not cover and an expired bundle
   all bill without MuxAI seeing it. So for a connection in mode BUNDLE or FIXED whose profile
