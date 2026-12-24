@@ -45,3 +45,4 @@ export { createMeteredVendorAdapter } from './supply/metered.ts';
 export { isInteractivePlanKey, wireOptions } from './supply/contracted/wire.ts';
 export { refusedInteractiveKey } from './supply/parsers/region.ts';
 export { createSupplyAdapterTemplate } from './supply/adapter-template.ts';
+export * from './supply/direct-calls.ts';

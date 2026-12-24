@@ -640,6 +640,12 @@ describe('use beyond the prepaid amount', () => {
     },
   ) => {
     const bench = new Bench();
+    bench.reserve = () => ({
+      ok: true,
+      reservationId: 'cap',
+      expiresAt: '',
+      ...(overflow ? { overflowHeldCost: 7n } : {}),
+    });
     const plain = bench.execution();
     const target = { ...source('a'), overflow };
     const execution = bench.start([target], undefined, {
@@ -695,7 +701,7 @@ describe('use beyond the prepaid amount', () => {
     expect((await settledWith(null))?.overage).toEqual({
       split: 'UNKNOWN',
       usage: null,
-      heldCost: 0n,
+      heldCost: 7n,
       unitCosts: rate,
     });
     expect(await settledWith(null, null)).not.toHaveProperty('overage');

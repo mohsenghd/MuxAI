@@ -143,6 +143,11 @@ describe('contracted supplier adapter', () => {
     expect(await statusOf({ timeout: true }, { ...ctx, timeoutMs: 100 })).toBe(
       'UNKNOWN_UPSTREAM_RESULT',
     );
+    expect(await statusOf({ policyRestriction: true })).toBe('ACCOUNT_RESTRICTED');
+    expect(await adapter.checkConnection(ctx)).toMatchObject({
+      failureClass: 'POLICY_RESTRICTION',
+    });
+    expect(await failureOf(ctx)).toMatchObject({ failureClass: 'POLICY_RESTRICTION' });
     await control.contracted.faults({ accountId: 'a1' });
     await control.contracted.expire('a1');
     expect(await statusOf({})).toBe('TERM_EXPIRED');
@@ -222,6 +227,49 @@ describe('refused before any call', () => {
     const ctx = row(profile);
     const keyless = { ...ctx, credentials: {}, options: { ...ctx.options, requiresApiKey: false } };
     await refusedBy({ ...profile, channel: 'OFFICIAL_API' }, keyless, 'NOT_CONFIGURED');
+  });
+
+  it('an account query that the profile does not call free', async () => {
+    const withFree = (free: boolean): SupplierProfile => {
+      const { connectionCheck, quota, balance, identity } = FIXTURE;
+      return at({
+        ...FIXTURE,
+        connectionCheck: { ...connectionCheck!, free },
+        quota: { ...quota!, free },
+        balance: { ...balance!, free },
+        identity: { ...identity!, free },
+      });
+    };
+    const ask = async (profile: SupplierProfile) => {
+      const own = createContractedSupplierAdapter({ mode: 'demo', profiles: [profile] });
+      const ctx = row(profile);
+      const before = mock.requests.length;
+      const answers = await Promise.allSettled([
+        own.checkConnection(ctx),
+        own.quotaSnapshot(ctx),
+        own.balanceSnapshot(ctx),
+        own.healthCheck(ctx),
+        own.validateConnection!(ctx),
+      ]);
+      const sent = mock.requests.length - before;
+      return { answers, sent, offered: own.capabilitiesFor!(ctx) };
+    };
+    // The same questions do reach the seller when they are free.
+    expect((await ask(withFree(true))).sent).toBe(5);
+
+    const { answers, sent, offered } = await ask(withFree(false));
+    expect(sent).toBe(0);
+    expect(answers.slice(0, 3)).toMatchObject([
+      { value: { ok: false, status: 'VERIFICATION_PENDING' } },
+      { value: { supported: false, reason: 'not_free' } },
+      { value: { supported: false, reason: 'not_free' } },
+    ]);
+    expect(offered).toMatchObject({
+      quotaReport: false,
+      balanceReport: false,
+      accountInfo: false,
+      nonBillableHealthCheck: false,
+    });
   });
 });
 

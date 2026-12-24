@@ -88,6 +88,8 @@ export function resolveBaseUrl(
   if (!Object.values(hostLabels).every((label) => DNS_LABEL.test(label)))
     return { ok: false, reason: 'invalid_host_label' };
   const address = template.replaceAll(PLACEHOLDER, (_, name: string) => hostLabels[name] as string);
+  // The seller's plan for people can be reached under a "label" of its commercial address.
+  if (isPlanAddressFor(profile, address)) return { ok: false, reason: 'invalid_host_label' };
   if (profile.channel !== 'SYNTHETIC' || fixtureOrigin === undefined)
     return { ok: true, baseUrl: address };
   const origin = parsed(fixtureOrigin);
@@ -108,6 +110,7 @@ export function allowsBaseUrl(
   const address = baseUrl.replace(/\/+$/, '');
   const url = parsed(address);
   if (!url || url.username || url.password || url.search || url.hash) return false;
+  if (isPlanAddressFor(profile, address)) return false;
   if (profile.regions.length === 0) return url.protocol === 'https:';
   const region = profile.regions.find(({ id }) => id === regionId);
   return (region?.baseUrls ?? []).some((template) => {
@@ -121,6 +124,71 @@ export function allowsBaseUrl(
       .join(LABEL);
     return new RegExp(`^${pattern}$`).test(address);
   });
+}
+
+// ---------- Addresses of plans for people ----------
+
+/**
+ * Whether an address belongs to a product that its seller limits to interactive use, whatever kind
+ * of provider it is entered for. A host that only such products name is refused as a whole; where
+ * the seller's API shares the host, everything from the product's path downwards is.
+ */
+export function isInteractivePlanAddress(address: string): boolean {
+  const url = parsed(address);
+  if (!url) return false;
+  const host = hostOf(url);
+  const path = comparablePath(url);
+  const profiles = supplierProfiles('live');
+  const named = (interactive: boolean): URL[] =>
+    profiles
+      .filter(({ commercialUse }) => (commercialUse === 'INTERACTIVE_ONLY') === interactive)
+      .flatMap(({ regions }) => regions.flatMap(({ baseUrls }) => baseUrls))
+      .filter((template) => hostLabelsOf(template).length === 0)
+      .map((template) => new URL(template))
+      .filter((other) => hostOf(other) === host);
+  const plans = named(true);
+  if (plans.length === 0) return false;
+  return (
+    named(false).length === 0 ||
+    plans.some((plan) => `${path}/`.startsWith(`${comparablePath(plan)}/`))
+  );
+}
+
+/** Whether an address is at a host that the registry names for any product of this seller. */
+export function isAddressOfSeller(seller: string, address: string): boolean {
+  const url = parsed(address);
+  if (!url) return false;
+  return supplierProfiles('live')
+    .filter((profile) => profile.seller === seller)
+    .flatMap(({ regions }) => regions.flatMap(({ baseUrls }) => baseUrls))
+    .some((template) => {
+      const host = template.replace(/^https:\/\//, '').replace(/\/.*$/, '');
+      const pattern = host
+        .split(/\{[a-zA-Z][a-zA-Z0-9]*\}/)
+        .map((part) => part.replaceAll('.', String.raw`\.`))
+        .join(LABEL);
+      return new RegExp(`^${pattern}$`).test(hostOf(url));
+    });
+}
+
+const isPlanAddressFor = ({ commercialUse }: SupplierProfile, address: string): boolean =>
+  commercialUse !== 'INTERACTIVE_ONLY' && isInteractivePlanAddress(address);
+
+/** The port and a final dot do not make it another server. */
+const hostOf = ({ hostname }: URL): string => hostname.replace(/\.$/, '');
+
+/** As a server may read it: escapes resolved, no empty parts, capitals ignored. */
+function comparablePath({ pathname }: URL): string {
+  let path = pathname;
+  try {
+    path = decodeURIComponent(pathname);
+  } catch {
+    // Not a valid escape: compared as written.
+  }
+  return path
+    .toLowerCase()
+    .replaceAll(/\/{2,}/g, '/')
+    .replace(/\/$/, '');
 }
 
 function parsed(address: string): URL | null {

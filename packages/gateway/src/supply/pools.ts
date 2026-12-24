@@ -88,7 +88,9 @@ export function predictDistribution(
   const counts = new Map(members.map((member) => [member.id, 0]));
   let refused = 0;
   for (let i = 0; i < requests; i += 1) {
-    const open = state.filter(({ facts }) => (facts?.remainingRequests ?? 1) >= 1);
+    const open = state.filter(
+      ({ facts }) => facts?.overflows || (facts?.remainingRequests ?? 1) >= 1,
+    );
     const [first] = orderMembers(strategy, open, { ...options, cursor: options.cursor + i });
     if (!first) {
       refused += 1;
@@ -100,7 +102,7 @@ export function predictDistribution(
     first.facts = {
       ...first.facts,
       utilizationBps: utilizationBps === null ? null : utilizationBps + requestBps,
-      remainingRequests: remainingRequests === null ? null : remainingRequests - 1,
+      remainingRequests: remainingRequests === null ? null : Math.max(0, remainingRequests - 1),
     };
   }
   return { counts, refused };

@@ -4,6 +4,7 @@ import { createParser } from 'eventsource-parser';
 import type { EventSourceMessage } from 'eventsource-parser';
 import type { ProviderKind, UpstreamContext } from '@muxai/contracts';
 import { assertUpstreamAllowed } from '../destination.ts';
+import { isInteractivePlanAddress } from '../supply/profiles/index.ts';
 import type { GatewayMode, HostLookup } from '../destination.ts';
 import { UpstreamError } from '../errors.ts';
 import { withoutSecrets } from '../secrets.ts';
@@ -106,6 +107,13 @@ async function endpoint(
   path: string,
   config: HttpAdapterConfig,
 ): Promise<string> {
+  // The address as it is called, so that no option of a provider leads there either.
+  if (isInteractivePlanAddress(`${ctx.baseUrl.replace(/\/+$/, '')}${path}`))
+    throw new UpstreamError(
+      'provider_not_configured',
+      'The provider for this model is not configured.',
+      { reachedProvider: false, detail: 'address of a plan limited to interactive use' },
+    );
   try {
     const url = await assertUpstreamAllowed(ctx.baseUrl, config.mode, config.lookup);
     return `${url.href.replace(/\/+$/, '')}${path}`;

@@ -6,7 +6,7 @@ import type { RoutingStrategy } from '@muxai/contracts';
 export interface StrategyMember {
   /** Supply account. */
   id: string;
-  /** Whole number, zero or more. Zero = only when nothing else is left. */
+  /** Whole number, zero or more. Zero = standby in every strategy: see `orderMembers`. */
   weight: number;
   /** Lower number first. */
   priority: number;
@@ -20,6 +20,8 @@ export interface MemberFacts {
   utilizationBps: number | null;
   /** How many requests like this one the tightest window still has room for. */
   remainingRequests: number | null;
+  /** Serves on beyond a used-up bundle, at the seller's metered rate. */
+  overflows?: boolean;
   /** Share of the tightest window that one request like this one takes, in basis points. */
   requestBps: number;
   inFlight: number;
@@ -114,8 +116,32 @@ export function weighted<T extends StrategyMember>(members: readonly T[], cursor
 /**
  * Every strategy is a pure function of the members and the cursor. Members that are equal by the
  * strategy's own measure take turns. DEDICATED keeps only the workspace's own members.
+ *
+ * A member of weight zero is not switched off, it stands by: every other member goes first, whatever
+ * the strategy measures, so it serves only what all of them refused. Members that all have weight
+ * zero are ordered like any others.
  */
 export function orderMembers<T extends StrategyMember>(
+  strategy: RoutingStrategy,
+  members: readonly T[],
+  options: StrategyOptions,
+): T[] {
+  const [active, standby] = splitStandby(members);
+  return [
+    ...orderEqualRank(strategy, active, options),
+    ...orderEqualRank(strategy, standby, options),
+  ];
+}
+
+export function splitStandby<T extends StrategyMember>(
+  members: readonly T[],
+): [active: readonly T[], standby: readonly T[]] {
+  const active = members.filter(({ weight }) => weight > 0);
+  if (active.length === 0 || active.length === members.length) return [members, []];
+  return [active, members.filter(({ weight }) => weight === 0)];
+}
+
+function orderEqualRank<T extends StrategyMember>(
   strategy: RoutingStrategy,
   members: readonly T[],
   options: StrategyOptions,
@@ -142,6 +168,7 @@ export function orderMembers<T extends StrategyMember>(
     case 'HIGHEST_RELIABILITY':
       return by((member) => failureShare(facts(member)));
     case 'CAPACITY_AWARE':
+      // Paid capacity that is left goes before use that costs extra: a used-up bundle has 0 left.
       return by((member) => -(facts(member).remainingRequests ?? -1));
     case 'EXPIRY_AWARE':
       return by((member) => facts(member).termEndsAt ?? Infinity);

@@ -74,6 +74,40 @@ describe('measuring strategies', () => {
     },
   );
 
+  it.each(ROUTING_STRATEGIES)('%s keeps a member of weight zero standing by', (strategy) => {
+    const best = { utilizationBps: 0, remainingRequests: 999, cost: 0n, latencyMs: 1, samples: 99 };
+    const facts = { utilizationBps: 9_000, remainingRequests: 1, cost: 9n, latencyMs: 9 };
+    const standby = {
+      ...member('a', { ...best, termEndsAt: NOW, dedicated: true }, 0),
+      priority: 0,
+    };
+    const others = ['b', 'c'].map((id) => member(id, { ...facts, dedicated: true }));
+    for (let cursor = 0; cursor < 12; cursor += 1) {
+      const all = order(strategy, [standby, ...others], cursor);
+      // Behind the others, and still there for what they refuse.
+      expect(all).toHaveLength(3);
+      expect(all.at(-1)).toBe('a');
+    }
+    // Nobody to stand by for.
+    expect(order(strategy, [standby])).toEqual(['a']);
+  });
+
+  it('predicts the use beyond a bundle after everything that is prepaid', () => {
+    const members = [
+      member('hybrid', { remainingRequests: 0, utilizationBps: 10_000, overflows: true }),
+      member('bundle', { remainingRequests: 3, utilizationBps: 0, requestBps: 1 }),
+      member('empty', { remainingRequests: 0, utilizationBps: 10_000 }),
+    ];
+    const { counts, refused } = predictDistribution(
+      members,
+      'CAPACITY_AWARE',
+      { cursor: 0, now: NOW },
+      10,
+    );
+    expect(Object.fromEntries(counts)).toEqual({ hybrid: 7, bundle: 3, empty: 0 });
+    expect(refused).toBe(0);
+  });
+
   it.each(ROUTING_STRATEGIES)('%s accepts an empty pool and members without facts', (strategy) => {
     expect(order(strategy, [])).toEqual([]);
     const bare = [{ id: 'a', weight: 1, priority: 1 }];

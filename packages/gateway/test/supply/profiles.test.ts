@@ -195,9 +195,10 @@ describe('connection rule', () => {
   });
 
   it('recognises documented keys of interactive plans on the metered path', () => {
-    expect(isInteractivePlanKey('moonshot', 'sk-kimi-fake')).toBe(true);
-    expect(isInteractivePlanKey('qwen', 'sk-sp-fake')).toBe(true);
-    expect(isInteractivePlanKey('qwen', 'sk-kimi-fake')).toBe(false);
-    expect(isInteractivePlanKey('zai', 'anything')).toBe(false);
+    const at = (kind: string, baseUrl = 'https://gateway.example.test/v1') => ({ kind, baseUrl });
+    expect(isInteractivePlanKey(at('moonshot'), 'sk-kimi-fake')).toBe(true);
+    expect(isInteractivePlanKey(at('qwen'), 'sk-sp-fake')).toBe(true);
+    expect(isInteractivePlanKey(at('qwen'), 'sk-kimi-fake')).toBe(false);
+    expect(isInteractivePlanKey(at('zai'), 'anything')).toBe(false);
   });
 });

@@ -52,7 +52,13 @@ export interface SupplyExecution {
 export type CapacitySource = SupplySourceRef & { accountId: string };
 
 export type Admission =
-  | { kind: 'admitted'; reservationId: string; credentials: Record<string, string> }
+  | {
+      kind: 'admitted';
+      reservationId: string;
+      credentials: Record<string, string>;
+      /** Held against the overflow cap; 0 = the request fits the bundle. */
+      heldCost: bigint;
+    }
   /** Refused; no reservation exists and the attempt number is still free. */
   | { kind: 'refused' }
   /** Nothing was sent, but the attempt number is used up. */
@@ -67,6 +73,7 @@ export async function admitSource(
   attempt: { requestId: string; sequence: number; signal: AbortSignal | undefined },
 ): Promise<Admission> {
   let reservationId: string;
+  let heldCost: bigint;
   let failureClass: SupplyFailureClass = 'INVALID_CONFIGURATION';
   try {
     const rejection = await supply.recheck?.(route);
@@ -95,6 +102,7 @@ export async function admitSource(
       return { kind: 'refused' };
     }
     reservationId = reserved.reservationId;
+    heldCost = reserved.overflowHeldCost ?? 0n;
   } catch (error) {
     // Without a reservation there is no attempt. Should one have been stored after all, it was
     // never marked as dispatched, and the engine's sweeper releases it.
@@ -110,7 +118,8 @@ export async function admitSource(
     }
     failureClass = 'CAPACITY_UNAVAILABLE';
     if (await supply.capacity.markDispatched(reservationId)) {
-      if (!attempt.signal?.aborted) return { kind: 'admitted', reservationId, credentials };
+      if (!attempt.signal?.aborted)
+        return { kind: 'admitted', reservationId, credentials, heldCost };
       // Marked, so it can no longer be released; settling says that nothing left the gateway.
       await settleCapacity(route, supply, {
         reservationId,
@@ -191,10 +200,11 @@ const releaseCapacity = (
 export function overageOf(
   route: RouteCandidate,
   settlement: CapacitySettlement | null,
+  heldCost: bigint,
 ): NonNullable<RouteAttempt['overage']> | null {
   const unitCosts = route.overflow?.unitCosts ?? null;
   if (settlement) return settlement.overage ? { ...settlement.overage, unitCosts } : null;
-  return unitCosts && { split: 'UNKNOWN', usage: null, heldCost: 0n, unitCosts };
+  return unitCosts && { split: 'UNKNOWN', usage: null, heldCost, unitCosts };
 }
 
 /** Classes that may pass within a second; the others are never tried again within a request. */

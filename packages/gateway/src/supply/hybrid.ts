@@ -11,6 +11,8 @@ export const DEFAULT_HYBRID_POLICY: HybridPolicy = 'SUBSCRIPTION_PREFERRED';
 export interface HybridSource<R extends RouteCandidate = RouteCandidate> {
   route: R;
   facts: MemberFacts;
+  /** Weight zero beside others in its pool: no measure moves it ahead of them. */
+  standby?: boolean;
 }
 
 export interface HybridOptions {
@@ -44,14 +46,15 @@ export function orderHybrid<R extends RouteCandidate>(
 
   const all = [...capacity, ...metered];
   const own = options.dedicatedFirst ? all.filter(({ facts }) => facts.dedicated) : [];
-  const shared = all.filter((source) => !own.includes(source));
+  const shared = all.filter((source) => !own.includes(source) && !source.standby);
+  const last = all.filter((source) => !own.includes(source) && source.standby);
   switch (policy) {
     case 'LOWEST_PREDICTED_COST':
-      return [...own, ...sortBy(shared, ({ facts }) => facts.cost ?? Infinity)];
+      return [...own, ...sortBy(shared, ({ facts }) => facts.cost ?? Infinity), ...last];
     case 'HIGHEST_RELIABILITY':
-      return [...own, ...sortBy(shared, ({ facts }) => failureShare(facts))];
+      return [...own, ...sortBy(shared, ({ facts }) => failureShare(facts)), ...last];
     case 'BALANCED':
-      return [...own, ...balanced(shared, options)];
+      return [...own, ...balanced(shared, options), ...last];
   }
 }
 

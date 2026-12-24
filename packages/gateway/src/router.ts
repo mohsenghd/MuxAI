@@ -116,6 +116,37 @@ export function marginUnitCosts(route: RouteCandidate): UnitPrices | null {
   ) as unknown as UnitPrices;
 }
 
+export interface MarginRefusal {
+  basis: 'BUNDLE' | 'METERED_OVERFLOW' | 'PAY_AS_YOU_GO';
+  unit: (typeof UNIT_KEYS)[number];
+  planningRate: bigint;
+  /** `null` = nothing may go beyond the bundle, or there is no bundle. */
+  meteredRate: bigint | null;
+  /** `null` = the customer has no price for this unit. */
+  limit: bigint | null;
+}
+
+/** Which rate breaks the limit, and where; `null` when none does or a cost is unknown. */
+export function marginRefusal(route: RouteCandidate, max: UnitPrices): MarginRefusal | null {
+  const costs = guardedUnitCosts(route);
+  if (!costs) return null;
+  const beyond = route.overflow?.unitCosts ?? null;
+  const at = (unit: MarginRefusal['unit'], basis: MarginRefusal['basis']): MarginRefusal => ({
+    basis,
+    unit,
+    planningRate: costs[unit] ?? 0n,
+    meteredRate: beyond && (beyond[unit] ?? 0n),
+    limit: max[unit] ?? null,
+  });
+  const above = (rates: UnitPrices) =>
+    UNIT_KEYS.find((key) => (rates[key] ?? 0n) > (max[key] ?? 0n));
+  const inside = above(costs);
+  if (inside)
+    return at(inside, route.source?.costBasis === 'FIXED_CAPACITY' ? 'BUNDLE' : 'PAY_AS_YOU_GO');
+  const outside = beyond && above(beyond);
+  return outside ? at(outside, 'METERED_OVERFLOW') : null;
+}
+
 export type AdapterRegistry = ReadonlyMap<ProviderKind, ProviderAdapter>;
 
 export type RouteRejection =
@@ -444,6 +475,7 @@ async function* run(
       }
 
       let reservationId: string | null = null;
+      let heldCost = 0n;
       let credentials = route.credentials;
       if (source && supply) {
         const sequence = attempts.length;
@@ -473,7 +505,7 @@ async function* run(
           }
           continue;
         }
-        ({ reservationId, credentials } = admission);
+        ({ reservationId, credentials, heldCost } = admission);
       }
       if (options.beforeDispatch) {
         let refusal: { error: unknown } | null = null;
@@ -501,7 +533,7 @@ async function* run(
       const elapsed = (): number => Math.round(performance.now() - startedAt);
       // Pushed before dispatch and pessimistic by default: if the consumer walks away at any
       // point, the record says "aborted, may have reached the provider".
-      const attempt = attemptOn(route);
+      const attempt = attemptOn(route, heldCost);
       if (reservationId !== null) attempt.capacityReservationId = reservationId;
       attempts.push(attempt);
       attemptRoutes.set(attempt, route);
@@ -639,7 +671,7 @@ async function* run(
               ? { quotaSignal: failure.quotaSignal }
               : {}),
           });
-          const overage = overageOf(route, settlement);
+          const overage = overageOf(route, settlement, heldCost);
           if (overage) attempt.overage = overage;
           else delete attempt.overage;
           // A customer who left still pays for what it received.
@@ -701,9 +733,9 @@ async function* run(
 }
 
 /** Pessimistic until the outcome is known: "aborted, may have reached the provider". */
-function attemptOn(route: RouteCandidate): RouteAttempt {
+function attemptOn(route: RouteCandidate, heldCost = 0n): RouteAttempt {
   // The same until the engine has answered: not known to be prepaid.
-  const overage = overageOf(route, null);
+  const overage = overageOf(route, null, heldCost);
   return {
     routeId: route.routeId,
     providerId: route.providerId,

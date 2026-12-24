@@ -4,6 +4,7 @@ import {
   createDemoAdapter,
   findProfile,
   guardedUnitCosts,
+  marginRefusal,
   selectRoutes,
   supplyRejection,
 } from '../../src/index.ts';
@@ -216,6 +217,39 @@ describe('selection of capacity sources', () => {
     expect(select([at(0n, COSTS.output + 1n)]).rejected).toMatchObject([{ reason: 'margin' }]);
     // The expected cost, which ranks the sources, stays the planning rate.
     expect(guardedUnitCosts(at(COSTS.output))?.output).toBe(0n);
+  });
+
+  it('explains a margin refusal with both rates', () => {
+    const rates = (planning: bigint, metered: bigint | null) =>
+      source(
+        'a',
+        {},
+        {
+          planningUnitCosts: { ...ZERO, output: planning },
+          landedUnitCosts: { ...ZERO, output: 1n },
+          ...(metered === null
+            ? {}
+            : { overflow: { unitCosts: { ...ZERO, output: metered }, costRateId: 'card' } }),
+        },
+      );
+    const max = { ...ZERO, output: 10n };
+    expect(marginRefusal(rates(9n, 10n), max)).toBeNull();
+    expect(marginRefusal(rates(4n, 11n), max)).toEqual({
+      basis: 'METERED_OVERFLOW',
+      unit: 'output',
+      planningRate: 5n,
+      meteredRate: 11n,
+      limit: 10n,
+    });
+    expect(marginRefusal(rates(10n, 99n), max)).toMatchObject({
+      basis: 'BUNDLE',
+      meteredRate: 99n,
+    });
+    expect(marginRefusal(rates(10n, null), max)).toMatchObject({
+      basis: 'BUNDLE',
+      meteredRate: null,
+    });
+    expect(marginRefusal(route('m'), ZERO)).toMatchObject({ basis: 'PAY_AS_YOU_GO' });
   });
 
   it('guards the margin on planning rate plus incremental fees', () => {

@@ -139,6 +139,8 @@ export function createContractedSupplierAdapter(
     http = httpOf(profile),
   ): Promise<string> {
     mayCall(ctx);
+    // Every account query passes here. One that may cost money is never sent, whoever asks.
+    if (!endpoint.free) throw notPermitted();
     const call = openCall(ctx, http);
     try {
       const response = await call.send(endpoint.path, {
@@ -187,6 +189,7 @@ export function createContractedSupplierAdapter(
     const connection = connect(ctx);
     const { quota } = connection.profile;
     if (!quota) return { supported: false, reason: 'not_documented_by_supplier' };
+    if (!quota.free) return { supported: false, reason: 'not_free' };
     if (uncalled(ctx)) return { supported: false, reason: 'not_called_in_demo_mode' };
     const raw = await unlessMissing(() => get(connection, quota));
     if (raw === null) return { supported: false, reason: 'usage_report_unavailable' };
@@ -198,6 +201,7 @@ export function createContractedSupplierAdapter(
     const connection = connect(ctx);
     const { balance } = connection.profile;
     if (!balance) return { supported: false, reason: 'not_documented_by_supplier' };
+    if (!balance.free) return { supported: false, reason: 'not_free' };
     if (uncalled(ctx)) return { supported: false, reason: 'not_called_in_demo_mode' };
     const raw = await unlessMissing(() => get(connection, balance));
     if (raw === null) return { supported: false, reason: 'balance_unavailable' };
@@ -217,11 +221,11 @@ export function createContractedSupplierAdapter(
       const profile = profileOf(ctx);
       const usable = profile !== null && profile.commercialUse !== 'INTERACTIVE_ONLY';
       return {
-        quotaReport: usable && profile.quota !== null,
-        accountInfo: usable && profile.identity !== null,
+        quotaReport: usable && profile.quota?.free === true,
+        accountInfo: usable && profile.identity?.free === true,
         usageInResponse: usable && profile.usage.inResponse,
         nonBillableHealthCheck: usable && profile.connectionCheck?.free === true,
-        balanceReport: usable && profile.balance !== null,
+        balanceReport: usable && profile.balance?.free === true,
         streaming: usable && profile.models.some(({ streaming }) => streaming),
         overage: profile?.overage ?? 'UNKNOWN',
         supplierHardStopAvailable: profile?.supplierHardStopAvailable ?? false,
@@ -325,7 +329,7 @@ function findingOf(
     case 'expired':
       return { status: 'TERM_EXPIRED', failureClass: 'SUBSCRIPTION_EXPIRED' };
     case 'restricted':
-      return { status: 'PRODUCT_NOT_PERMITTED', failureClass: 'POLICY_RESTRICTION' };
+      return { status: 'ACCOUNT_RESTRICTED', failureClass: 'POLICY_RESTRICTION' };
   }
 }
 

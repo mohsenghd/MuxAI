@@ -63,6 +63,20 @@ describe('hybrid policies', () => {
     expect(order('BALANCED', far)).toEqual(['m1', 's1']);
   });
 
+  it.each(['LOWEST_PREDICTED_COST', 'HIGHEST_RELIABILITY', 'BALANCED'] as const)(
+    '%s does not move a standby source ahead',
+    (policy) => {
+      const facts = { cost: 0n, samples: 1_000, utilizationBps: 0, latencyMs: 1 };
+      const standby = { ...capacity('s0', facts), standby: true };
+      const dear = capacity('s1', { cost: 50n, utilizationBps: 5_000, latencyMs: 90 });
+      const sources: [HybridSource[], HybridSource[]] = [
+        [dear, standby],
+        [metered('m1', { cost: 60n, failures: 3, latencyMs: 90 })],
+      ];
+      expect(order(policy, sources).at(-1)).toBe('s0');
+    },
+  );
+
   it('keeps the workspace’s own capacity in front of cheaper shared supply', () => {
     const own = capacity('own', { cost: 99n, dedicated: true });
     const cheap = metered('m', { cost: 1n });
