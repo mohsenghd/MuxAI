@@ -70,6 +70,28 @@ usage counted in the window current at settle.
 
 All six were confirmed in review.
 
+## Reserves
+
+The account reserve of a routing policy and the pool's `capacityReserveBps` are promises kept by the
+capacity engine on locked counters, so requests made at the same moment cannot eat into them. A
+request that would is refused with `account_reserve`; the reserve is never turned into overflow. A
+workspace for which the account is dedicated is exempt from the account's own reserve, not from the
+pool's.
+
+## Stops that arrive late
+
+A request is checked once more when it is marked dispatched, after the hold and before the call. It
+is not sent when meanwhile: the hold expired; a hold was placed on the account, group or agreement;
+the agreement is no longer approved; routing was switched off or the account left a sending state;
+the account became dedicated to another workspace; the pool was paused, the member switched off or
+removed, or the workspace or model taken off the pool; the connection or the mapped model was
+switched off; a seller-stop confirmation the admission relied on was withdrawn or ran out; or the
+seller reported money after an operator had confirmed there was none.
+
+A stop made after that mark does not recall the request. Measured on the build machine (not a
+guarantee), the time from hold to mark was 14 to 24 ms with 1 client, 92 to 154 ms median with 20,
+484 to 842 ms median with 60, and 1286 ms at the longest.
+
 ## The RECONCILE state
 
 The process died or lost the answer after dispatch. The held amount counts as `ESTIMATED`

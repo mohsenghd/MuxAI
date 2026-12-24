@@ -125,6 +125,38 @@ second-factor code when the operator has one enrolled.
    (`POST routing/preview-distribution`): neither reserves nor sends anything. Then compare the
    first served requests with the supplier's figures.
 
+## Refusals an operator can meet
+
+| Code | Cause | Remedy |
+|---|---|---|
+| `INTERACTIVE_PLAN_KEY` | A Providers entry was given a key of a plan limited to interactive use (by provider kind, key prefix or address) | Use a key of an API product |
+| `INTERACTIVE_PLAN_ADDRESS` | A Providers entry was created, edited, given a key or enabled with the address or host of such a plan | Use the address of the API product |
+| `PROVIDER_CREDENTIALS_UNREADABLE` (503) | One stored provider key cannot be decrypted, so MuxAI cannot rule out that the new supply key is the same one. No supply credential can be stored | Enter or remove that key under Providers |
+| `CREDENTIAL_OF_PROVIDER` | The key is already stored under Providers | One key is never a provider key and a supply key at once: remove it there, or use another key |
+| `CREDENTIAL_BELONGS_TO_SUPPLY` | A key known to the supply inventory was entered under Providers | Use it under Supply only |
+| `CONNECTION_NOT_RECORDED` | A contracted provider row has no connection record; it serves nothing | Make the connection under Supply > Connections |
+| `ADDRESS_NOT_ALLOWED` | The address is on neither the profile nor the agreement; or an approved origin is loopback, private, link-local, a metadata address or a host of an interactive plan (origins are https only) | Put the seller's documented address on the agreement and approve again, or choose the profile's region |
+| `REFERENCE_MISSING` | All keys of the seller account share one allowance and no account reference is recorded | Record the reference as the seller shows it, then switch routing on |
+| `REFERENCE_TAKEN` | A live account already has this reference, or had it | Use that account; several keys are never several capacities |
+| `MANAGED_UNDER_SUPPLY` | A contracted connection was changed through Providers | Change it under Supply |
+| `PENDING_TECHNICAL_ACCESS` | A portal login only | Ask the seller for a documented programmatic credential and specification |
+| `OVERAGE_CONTROL` | The seller may charge beyond the bundle and nothing stops it; the gaps are listed with the refusal | See "Bundles and use beyond them" |
+
+Reasons a route is refused (shown by the routing simulator, `POST routing/simulate`):
+
+| Reason | Cause | Remedy |
+|---|---|---|
+| `account_reserve` | Serving would eat into the reserve of the account or the pool | Wait for running requests or the next window, or lower the reserve |
+| `margin` | The planning rate of the account is above what the model's price list allows; the simulator names unit, rate and limit | Correct the planning rate or the price list |
+
+A reference is compared after Unicode compatibility folding (NFKC), with invisible characters
+removed, spaces collapsed and case ignored; it is stored as entered. It is unique per MuxAI supplier
+**and** per seller of the profile, so a second supplier record does not free it, and a former
+reference of a live account stays taken.
+
+The drain view of a pool says why an account takes no new request: `ROUTING_DISABLED`,
+`ACCOUNT_STATE`, `NO_ACTIVE_POOL`, `HOLD`, `CONNECTION_DISABLED` or `NO_ACTIVE_MODEL`.
+
 ## Connection check
 
 The check only calls a free, documented endpoint. It never sends a billable request. It proves
@@ -214,8 +246,17 @@ life, raised only by a new approval; caps per account or group, with a period, a
 that can only be tighter. Both are enforced before dispatch. The worst-case overflow cost is held
 against the cap; the actual cost is posted once. A request is never both prepaid and metered; where
 the split is unknown, as for a request that crosses the end of the bundle, nothing is booked until
-an operator states the supplier's cost (`POST /api/admin/billing/reconciliation/usage/:id/resolve`).
-Caps: `/api/admin/supply/overflow-caps`; what is held and booked: `accounts/:id/exposure`.
+an operator states the supplier's cost.
+
+Requests still in flight when the bundle runs out are flagged `UNKNOWN`: their worst case stays held
+against the cap (`open` in `accounts/:id/exposure`), and the account's three-way reconciliation says
+`INCOMPLETE` with `openRequests`. The operator closes each with the seller's bill: **Financial
+reports** (`/admin/reports`), tab **Reconciliation**, list **Usage to reconcile**, button **State
+the cost** (`POST /api/admin/billing/reconciliation/usage/:id/resolve`, second factor). In the lead's
+run on the synthetic fixture 215 requests were served, the seller billed 98,050 nano-USD and 3
+requests stayed open with 1,410 held; after resolving, both books said 98,050.
+
+Caps: `/api/admin/supply/overflow-caps`.
 
 A **balance** (DeepSeek, Kimi) is not a quota: it is shown and used for warnings, never turned into
 allowance, and nothing converts its currency. The worker reads it every 600 s where the profile
@@ -228,6 +269,24 @@ A seller that issues only a portal login is inventory only (D-P3-8): no secret i
 connection can never leave setup, and it is shown as "Pending technical access".
 Ask the seller for: a documented programmatic credential, the API address and specification, and
 the items of the table above. A later delivery of a portal login only is its own connection.
+
+## Known limits
+
+- Look-alike letters of another script count as another reference.
+- A reference rests on the operator's word; MuxAI cannot ask the seller.
+- A second key of a seller account entered under Providers is not recognized unless the inventory
+  knows that key.
+- An account moved to a connection of another seller forgets its earlier seller.
+- The China platform hosts (`open.bigmodel.cn`, `api.moonshot.cn`) are not in the registry, so plan
+  addresses and plan keys there are not recognized.
+- The model list does not ask the quota engine.
+- A model switched off in the catalogue itself (not on the connection) does not stop requests that
+  are already past their check, and is not named as a drain stop cause.
+- For units the gateway cannot convert (credits, a seller's own units) the capacity engine can
+  refuse what the planner accepted.
+- `https://api.z.ai` is accepted as an approved origin because the ordinary API shares the host with
+  the Coding Plan; the adapter checks the full address at call time.
+- The account list reads the capacity view account by account.
 
 ## Live smoke command
 

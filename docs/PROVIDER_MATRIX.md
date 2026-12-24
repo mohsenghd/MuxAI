@@ -32,8 +32,25 @@ samples written from the sellers' documentation. "Bundle slice" is
 `apps/api/test/supply/routing/contracted.test.ts`: connection, account, non-renewing bundle and the
 hybrid case through the application's routes, **on the synthetic fixture**; hybrid cost with the
 capacity engine that the application runs is in
-`apps/api/test/supply/economics/engine-overflow.test.ts`. Neither proves anything about a
-seller.
+`apps/api/test/supply/economics/engine-overflow.test.ts`. The wire-contract tests of the four
+families are `packages/gateway/test/supply/{glm,deepseek,qwen,kimi}/`; refused plan addresses are in
+`plan-addresses.test.ts`; capacity, late stops and one-seller-account attacks are in
+`apps/api/test/supply/{capacity,adversarial}/`. None of them proves anything about a seller.
+
+## Capabilities by family
+
+"Code" means implemented and tested against mocks or the local fixture. Nothing in any column is
+verified live.
+
+| Family | Direct official API | Negotiated capacity | Synthetic |
+|---|---|---|---|
+| GLM (Z.ai) | Code: kind `zai`, profile `zai-api-bundle` | No profile; generic contracted path only | Contracted fixture |
+| DeepSeek | Code: kind `deepseek`, profile `deepseek-api` | No profile; generic contracted path only | Contracted fixture |
+| Qwen (Alibaba Cloud) | Code: kind `qwen`, profile `alibaba-model-studio-api` | No profile; generic contracted path only | Contracted fixture |
+| Kimi (Moonshot AI) | Code: kind `moonshot`, profile `moonshot-api` | No profile; generic contracted path only | Contracted fixture |
+
+The fixture is one synthetic product; it stands for the contracted path, not for any family's
+behaviour.
 
 ## 1. Direct official API
 
@@ -92,6 +109,12 @@ OpenAI, Anthropic, Google Gemini, xAI, Mistral, OpenRouter, OpenAI-compatible se
 OpenAI, Amazon Bedrock and Google Vertex AI have adapters from Phase 1, implemented from
 documentation and tested against local mocks only; none was verified live. Their sources, dates
 (2026-12-23) and limits are in `packages/gateway/src/provider-matrix.ts`.
+
+## Refusals and limits
+
+The refusal codes, their remedies and the known limits (reference comparison, plan hosts that are
+not in the registry, and others) are in
+[SUPPLIER_INTEGRATION.md](SUPPLIER_INTEGRATION.md#refusals-an-operator-can-meet).
 
 ## Sources
 

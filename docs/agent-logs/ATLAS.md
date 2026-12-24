@@ -373,3 +373,60 @@ runs a documented free check first, and keeps every earlier refusal and the budg
 `vitest run test/ops/live-smoke.test.ts`: 46 passed (adapter real, `upstreamFetch` and DNS faked).
 `@muxai/api` typecheck and eslint clean. `pnpm smoke:live` without environment: exit 2. No seller
 was called.
+
+## ATLAS report — Phase 3: first run of the connection journeys and the seeded connection
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). Removed the fixture-address steps (server takes
+SYNTHETIC_SUPPLIER_URL); added a no-horizontal-overflow check to the journeys. Private stack
+(muxai_test_atlas, API 4142, fixture 4141, web 3122). `connections.spec.ts`, four projects:
+10 passed, 2 failed (mobile-fa, mobile-en bundle journey). Cause, LUNA: the "Quotas of {name}"
+button in `connection-screen.tsx` does not wrap (81 px overflow fa, 108 px en); in fa the
+credential button cannot be clicked. Seed: ran three times, one seeded connection, off, no account.
+First stack start failed on a web type error in `test/studio/model-unavailable.test.tsx` that was
+being edited at the time; it passed minutes later. Full e2e suites not run.
+
+## ATLAS report — Phase 3: connection journeys after LUNA's fixes; restriction fault in the fixture
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). Spec now asserts three blocking gaps with remedies (the
+test's agreement leaves exclusive use unrecorded; with it recorded there are two) and the account's
+"Overage control" section (route answered 200). Private stack, four projects: 8 passed, 4 failed,
+0 skipped. Every bundle journey completes at 1440 and 375 px in fa and en without overflow; the four
+fail only on `MISSING_MESSAGE: supply-connections.exposure.reading` (LUNA, `service-panel.tsx:215`).
+Contracted fixture: new `policyRestriction` switch; fixture tests 35 passed, gateway
+`contracted.test.ts` 14 passed.
+
+## ATLAS report — operator runbook and connection journeys (written, not run)
+
+Model: Sonnet 5.6, `claude-sonnet-5-6`.
+
+- `docs/RUNBOOK.fa.md`: new one-page Persian operator runbook, twelve steps from registration to the
+  live smoke. Written from the routes and screens; says at the top that nothing is verified live.
+- `tests/e2e/specs/supply/journeys.spec.ts`: (a) bundle-only to a served `/v1` request, (b) hybrid
+  whose request crosses the bundle, (c) `REFERENCE_MISSING`. Shared wizard steps moved to
+  `connection-steps.ts`. `supply-stack.mjs`: ten prepared workspaces and four more 2FA operators.
+- Seed unchanged: no seeded profile account was added.
+- Run: prettier, `eslint tests/e2e` (clean), `pnpm --filter @muxai/e2e typecheck` (clean),
+  `playwright test --config playwright.supply.config.ts --list` (24 tests in the two connection
+  specs), message keys checked in en and fa. NOT run: no server, no browser, on instruction.
+
+## ATLAS report — supply documents brought up to the tree
+
+Model: Sonnet 5.6, `claude-sonnet-5-6`.
+
+- `docs/QUOTA_MANAGEMENT.md`: bundle counts never lowered by a seller report, where a figure came
+  from, differences and `supply.usage_difference`, the balance job and thresholds.
+- `docs/SUPPLIER_INTEGRATION.md`, `docs/PROVIDER_MATRIX.md`: "in progress" and "not committed" marks
+  removed after checking the code; reference rule and D-P3-16 added; test counts removed.
+- `docs/RUNBOOK.fa.md` step 5: the Service tab's synchronization wording.
+- Run: read of the code named; no test, server or browser run.
+
+## ATLAS report — Phase 3 hand-off documents
+
+Model: Sonnet 5.6, `claude-sonnet-5-6`.
+
+- `SUPPLIER_INTEGRATION.md`: refusal codes and route reasons, reference comparison, drain causes,
+  unknown split and its screen, known limits.
+- `QUOTA_MANAGEMENT.md`: reserves, late stops with the measured window.
+- `PROVIDER_MATRIX.md`: capability table by family, suites, link to limits.
+- `COMMERCIAL_READINESS.md`: Phase 3 section (8). `RUNBOOK.fa.md`: modes, margin refusal, stating a cost.
+- Documents only: no test, stack or browser run.

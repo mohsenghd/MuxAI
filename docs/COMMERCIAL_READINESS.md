@@ -226,3 +226,61 @@ Owner actions outside the repository
 - Tax and invoicing requirements of the jurisdictions served.
 - An independent security review and penetration test.
 - Who approves agreements and payments, and who holds the second factor recovery procedure.
+
+## 8. Phase 3: GLM, DeepSeek, Qwen and Kimi supply
+
+As of 2026-12-24 (BUILD_STATE, 04:27Z). Sections 1 to 7 describe the Phase 2 release; where this
+section differs, it is the newer statement. Test results belong to the Phase 3 QA report.
+
+**No real seller was contacted, no real credential was used and no paid request was made.** Nothing
+is verified live. The owner reports agreements with independent suppliers; none has been entered as
+an agreement record.
+
+### Verified locally
+
+On the build machine, with mocks written from the sellers' public documentation and the synthetic
+contracted fixture:
+
+- The bundle path end to end through the application's routes, including a non-renewing bundle and
+  real overflow accounting.
+- Wire-contract tests for GLM, DeepSeek, Qwen, Kimi and the contracted adapter.
+- The lead's acceptance over HTTP: a bundle-only stop without and with the seller-stop
+  confirmation, a hybrid cap under parallel load, a seller group cap, weighted distribution, and the
+  refusals of section "Refusals an operator can meet" of
+  [SUPPLIER_INTEGRATION.md](SUPPLIER_INTEGRATION.md). Capacity invariants and the procurement
+  reconciliation were clean afterwards.
+- The synthetic profile is offered in demo mode and not in live mode; the live smoke command
+  refuses without authorization.
+
+Not complete at the time of writing: the lead's browser pass, and the two connection browser
+journeys of `tests/e2e/specs/supply/`, which are written and not run in their current form.
+
+### Blocked, and by what
+
+| What | Blocked by |
+|---|---|
+| Any call to a real seller, live smoke included | The owner's authorization of the same day, a credential and a budget |
+| Negotiated profiles | No seller has given a technical specification |
+| Verification of a GLM bundle or a Qwen key | No free check is documented; attestation only, never shown as verified |
+| Confirming that a stop of a real seller holds | No documented switch or usage call for Z.ai's bundle |
+
+### What a real seller must provide
+
+- A documented programmatic credential and address (never a portal password, session or cookie).
+- Evidence of usage or balance that can be compared with MuxAI's figures.
+- Overage behaviour in writing: does it stop when the bundle is used up, and how is that switched.
+- The permitted customer scope, data policy and whether capacity may be pooled or resold.
+
+The full list is in `SUPPLIER_INTEGRATION.md`, "What a new seller must provide".
+
+### First live pilot
+
+1. Record the agreement and approve it, with its document reference.
+2. Use the seller's profile, or a negotiated origin approved on the agreement.
+3. The owner authorizes the live smoke command for that day, with a hard budget
+   (`pnpm smoke:live`, `tests/live-smoke/README.md`). A negotiated address is not covered by it.
+4. Serve one real route with a small cap and reconcile it against the seller's own bill. Only then
+   may it be called commercially tested.
+
+Known limits are listed in `SUPPLIER_INTEGRATION.md`; the operator rules of section 5 still apply,
+since a key MuxAI does not know can still be entered under Providers.
