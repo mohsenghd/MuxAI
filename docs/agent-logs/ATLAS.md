@@ -473,3 +473,7 @@ Product findings (LUNA, not fixed): connection page does not re-read accounts wh
 the first read is in flight, and says "none yet" while loading; `ارز 1` / `موجودی 1` carry a Latin digit.
 Documents: RUNBOOK.fa step on dedication (workspace profile), COMMERCIAL_READINESS §8, PROVIDER_MATRIX.
 
+
+## ATLAS — follow-up after LUNA's fixes (Sonnet 5.6, `claude-sonnet-5-6`)
+journeys.spec.ts: line number in the locale's digits; accounts-read workaround removed. Typecheck and eslint
+clean; no stack, build or e2e run yet (step B).

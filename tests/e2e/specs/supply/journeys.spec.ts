@@ -130,12 +130,6 @@ async function connectionWithAccount(
     choice.agreement ?? {},
   );
   await operator.open('/admin/supply/connections/new');
-  // The page's first read of its accounts must be over before one is added: a save made while that
-  // read is still on its way is not read again, and the list stays empty until a reload (reported as
-  // a product finding).
-  const accountsRead = page.waitForResponse((response) =>
-    response.url().endsWith('/admin/supply/accounts?limit=100'),
-  );
   const connectionId = await addConnection(page, t, {
     agreementId,
     name,
@@ -143,7 +137,6 @@ async function connectionWithAccount(
     mode: choice.mode,
   });
   await operator.settle();
-  await accountsRead;
 
   const fixtureId = `e2e-${choice.kind}-${info.project.name}-${Date.now()}`;
   const [fixture] = await supplier().contracted.accounts({
@@ -342,6 +335,7 @@ async function openServiceTab(operator: Session, t: Translate, accountId: string
 test('a bundle-only connection from the wizard to a served request', async ({
   newSession,
   t,
+  uiLocale,
 }, info) => {
   const operator = await newSession();
   const { page } = operator;
@@ -369,8 +363,8 @@ test('a bundle-only connection from the wizard to a served request', async ({
   operator.provoked.push(/403/);
   await page.getByTestId('confirm-balance').click();
   const form = page.getByRole('dialog').last();
-  // The field labels carry the line number as a Latin digit in both languages.
-  const one = '1';
+  // The line number in the field labels is written in the digits of the language.
+  const one = new Intl.NumberFormat(uiLocale).format(1);
   const field = (key: string, values?: Record<string, string>) =>
     form.getByLabel(t(`supply-connections.overage.${key}`, values), { exact: true });
   await field('asOf').fill(localMinute(new Date()));
