@@ -227,6 +227,7 @@ describe('calendar boundaries', () => {
     timeZone: 'UTC',
     anchorDay: 1,
     nextResetAt: null,
+    renews: true,
     ...over,
   });
   const window = (over: Partial<SupplyQuotaDefinition>, now: string) => {

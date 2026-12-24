@@ -68,26 +68,9 @@ import {
   snapshotDto,
 } from './capacity.dto.ts';
 import { EnforcementHoldsService } from './enforcement-holds.service.ts';
+import { paging, toPage } from './paging.ts';
 import { QuotaDefinitionsService } from './quota-definitions.service.ts';
 import { SupplierReportsService } from './supplier-reports.service.ts';
-
-/** Newest first; the cursor is the last ID of the page before. */
-const paging = ({ cursor, limit }: PageQuery) => ({
-  take: limit + 1,
-  ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-});
-
-function toPage<R extends { id: string }, D>(
-  rows: R[],
-  limit: number,
-  map: (row: R) => D,
-): ApiPage<D> {
-  const page = rows.slice(0, limit);
-  return {
-    data: page.map(map),
-    nextCursor: rows.length > limit ? (page.at(-1)?.id ?? null) : null,
-  };
-}
 
 /**
  * Whatever changes how much is served, or what counts against a limit, asks for the second factor.
@@ -166,7 +149,7 @@ export class SupplyCapacityController {
     const options = query.modelId === undefined ? {} : { modelId: query.modelId };
     const view = (await this.views.availability([accountId], options)).get(accountId);
     if (!view) throw AppError.notFound('Supply account not found');
-    return { data: quotaDto(view) };
+    return { data: quotaDto(view, await this.views.syncSources([view])) };
   }
 
   @Get('accounts/:id/snapshots')
@@ -264,7 +247,8 @@ export class SupplyCapacityController {
     @Query(new ZodPipe(quotaSummariesQuerySchema)) { accountIds }: QuotaSummariesQuery,
   ): Promise<ApiData<AccountQuotaSummaryDto[]>> {
     const views = await this.views.availability(accountIds);
-    return { data: [...views.values()].map(quotaSummaryDto) };
+    const sources = await this.views.syncSources([...views.values()]);
+    return { data: [...views.values()].map((view) => quotaSummaryDto(view, sources)) };
   }
 
   @Get('usage')

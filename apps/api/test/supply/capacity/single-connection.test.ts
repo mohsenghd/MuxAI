@@ -233,6 +233,27 @@ it('the worker fetches reports, and an account with room again returns to servic
   await world.jobs.get('supply.quota-sync')!({ id: 'x', data: {} } as never);
   expect(world.asked).toEqual([accountId]);
   expect(world.stateOf(accountId)).toBe('ACTIVE');
+
+  await engine().db.supplyBalanceThreshold.create({
+    data: {
+      accountId,
+      currency: 'USD',
+      threshold: '5',
+      updatedByUserId: 'op',
+      updatedAt: world.now,
+    },
+  });
+  world.balances.set(accountId, {
+    supported: true,
+    value: {
+      source: 'supplier',
+      reportedAt: world.now.toISOString(),
+      available: true,
+      balances: [{ currency: 'USD', total: '4', granted: null, toppedUp: null }],
+    },
+  });
+  await world.jobs.get('supply.balance-sync')!({ id: 'x', data: {} } as never);
+  expect(world.events.filter(({ type }) => type === 'supply.balance_low')).toHaveLength(1);
 });
 
 describe('what the inventory asks inside its own transaction', () => {

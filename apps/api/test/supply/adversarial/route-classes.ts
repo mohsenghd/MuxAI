@@ -46,6 +46,22 @@ const changedOptions = [
 
 const ADMIN_ROLES = [{ role: 'ADMIN' }, { role: 'admin' }, { role: ['MEMBER'] }, { role: null }];
 
+/** Vouching for a credential nobody can check; the word of an operator, whatever stands in it. */
+const ATTESTED = [
+  { evidence: 'SELLER_CONFIRMATION', reference: 'letter 12' },
+  null,
+  false,
+  {},
+  '',
+].map((attestation) => ({ to: 'READY', attestation }));
+
+/** One model of a connection; only the exact word leaves it switched off. */
+const MODEL = { modelId: 'nothing', upstreamModel: 'nothing' };
+const OFF = { ...MODEL, enabled: false };
+
+/** Stating a cost, with and without the confirmation of one above the bound. */
+const COST_BODIES = [{}, { confirmAboveBound: true }, { confirmAboveBound: false }];
+
 const OUT_OF_SERVICE = ['READY', 'PENDING_VERIFICATION', 'MAINTENANCE', 'SUSPENDED', 'DISABLED'];
 
 const CLASSES: Record<string, Entry> = {
@@ -79,8 +95,8 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${ADMIN}/billing/adjustments`]: 'money',
   [`POST ${ADMIN}/billing/grants`]: 'money',
   // Both charge a customer or give held money back, and record what the supplier cost.
-  [`POST ${ADMIN}/billing/reconciliation/holds/:id/resolve`]: 'money',
-  [`POST ${ADMIN}/billing/reconciliation/usage/:id/resolve`]: 'money',
+  [`POST ${ADMIN}/billing/reconciliation/holds/:id/resolve`]: ['money', ...COST_BODIES],
+  [`POST ${ADMIN}/billing/reconciliation/usage/:id/resolve`]: ['money', ...COST_BODIES],
   [`POST ${ADMIN}/billing/reversals`]: 'money',
   [`POST ${ADMIN}/billing/usage/:id/refund`]: 'money',
   [`POST ${ADMIN}/payments/:id/approve`]: 'money',
@@ -113,6 +129,8 @@ const CLASSES: Record<string, Entry> = {
     { enabled: false, baseUrl: 'https://example.invalid/v1' },
   ],
   [`POST ${ADMIN}/providers/:id/check`]: 'other',
+  // Asks the seller and shows the answer.
+  [`POST ${ADMIN}/providers/:id/supplier-balance`]: 'other',
   [`PUT ${ADMIN}/providers/:id/credentials`]: 'credential',
   [`DELETE ${ADMIN}/providers/:id/credentials`]: 'credential',
   [`POST ${ADMIN}/providers/:id/credit-purchases`]: 'purchase',
@@ -137,6 +155,26 @@ const CLASSES: Record<string, Entry> = {
   [`PATCH ${ADMIN}/rate-limits/:id`]: 'limits',
   [`DELETE ${ADMIN}/rate-limits/:id`]: 'limits',
   // ---------- Operator: supply ----------
+  // Created switched off and without a credential.
+  [`POST ${SUPPLY}/connections`]: 'other',
+  // Everything but the name decides what is bought and how it is counted.
+  [`PATCH ${SUPPLY}/connections/:id`]: [
+    'capacity',
+    { commercialMode: 'HYBRID' },
+    { unknown: 1 },
+    { name: 'New name', commercialMode: 'HYBRID' },
+  ],
+  [`PUT ${SUPPLY}/connections/:id/models`]: [
+    'capacity',
+    { models: [{ ...MODEL, enabled: true }] },
+    { models: [{ ...MODEL, enabled: 'false' }] },
+    { models: [MODEL] },
+    { models: [OFF, { ...MODEL, enabled: true }] },
+    { models: [null] },
+    { models: null },
+    {},
+  ],
+  [`POST ${SUPPLY}/connections/:id/enabled`]: ['capacity', {}, ...enabledUnlessFalse],
   [`POST ${SUPPLY}/suppliers`]: 'other',
   [`PATCH ${SUPPLY}/suppliers/:id`]: 'other',
   [`POST ${SUPPLY}/plans`]: 'other',
@@ -160,7 +198,7 @@ const CLASSES: Record<string, Entry> = {
   ],
   [`POST ${SUPPLY}/accounts/:id/archive`]: 'protective',
   // Only what brings an account into service; taking it out works at once.
-  [`POST ${SUPPLY}/accounts/:id/transition`]: ['capacity', { to: 'ACTIVE' }],
+  [`POST ${SUPPLY}/accounts/:id/transition`]: ['capacity', { to: 'ACTIVE' }, ...ATTESTED],
   [`POST ${SUPPLY}/accounts/:id/routing`]: ['capacity', { enabled: true }],
   [`POST ${SUPPLY}/accounts/:id/verify`]: 'other',
   [`POST ${SUPPLY}/accounts/:id/refresh-quota`]: 'other',
@@ -211,6 +249,21 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${SUPPLY}/quota-definitions`]: 'capacity',
   [`PATCH ${SUPPLY}/quota-definitions/:id`]: 'capacity',
   [`POST ${SUPPLY}/quota-definitions/:id/archive`]: 'capacity',
+  // What an operator vouches for lets an account serve that its seller could bill beyond the bundle.
+  [`POST ${SUPPLY}/accounts/:id/overage/confirmations`]: [
+    'capacity',
+    {},
+    { kind: 'HARD_STOP_ENABLED' },
+    { kind: 'SELLER_BALANCE', exposure: '0' },
+  ],
+  [`POST ${SUPPLY}/accounts/:id/overage/withdraw`]: 'protective',
+  // Tells operators something and stops nothing.
+  [`PUT ${SUPPLY}/accounts/:id/balance-thresholds`]: 'other',
+  // How much metered use beyond prepaid capacity may cost.
+  [`POST ${SUPPLY}/overflow-caps`]: 'capacity',
+  [`PATCH ${SUPPLY}/overflow-caps/:id`]: ['capacity', {}, { cap: '0' }, { validTo: null }],
+  [`POST ${SUPPLY}/overflow-caps/:id/lower`]: 'protective',
+  [`POST ${SUPPLY}/overflow-caps/:id/archive`]: 'capacity',
   [`POST ${SUPPLY}/capacity/reservations/:id/resolve`]: 'capacity',
   [`POST ${SUPPLY}/holds`]: 'protective',
   [`POST ${SUPPLY}/holds/:id/lift`]: 'capacity',
@@ -228,6 +281,7 @@ const CLASSES: Record<string, Entry> = {
   [`POST ${SUPPLY}/routing/policies/:id/discard`]: 'limits',
   [`POST ${SUPPLY}/routing/policies/:id/preview`]: 'other',
   [`POST ${SUPPLY}/routing/simulate`]: 'other',
+  [`POST ${SUPPLY}/routing/preview-distribution`]: 'other',
   [`PUT ${SUPPLY}/renewals/settings`]: 'other',
   // Segment and tags decide which agreements cover the workspace.
   [`PUT ${SUPPLY}/workspace-profiles/:workspaceId`]: [
@@ -308,6 +362,13 @@ const AT_ONCE: Record<string, object[]> = {
     { priority: 5, enabled: false },
     { maxConcurrency: 5 },
   ],
+  [`POST ${ADMIN}/providers/:id/supplier-balance`]: [{}],
+  [`POST ${SUPPLY}/connections`]: [{}, { name: 'New name', enabled: true }],
+  [`PATCH ${SUPPLY}/connections/:id`]: [{ name: 'New name' }],
+  [`PUT ${SUPPLY}/connections/:id/models`]: [{ models: [] }, { models: [OFF, OFF] }],
+  [`POST ${SUPPLY}/connections/:id/enabled`]: [{ enabled: false }],
+  [`POST ${SUPPLY}/routing/preview-distribution`]: [{}],
+  [`PUT ${SUPPLY}/accounts/:id/balance-thresholds`]: [{ thresholds: [] }],
   // Limits, open by decision.
   [`PATCH ${SUPPLY}/accounts/:id`]: [
     { displayName: 'New name' },

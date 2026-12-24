@@ -10,7 +10,9 @@ import { QuotaSyncService } from '../../capacity/quota-sync.service.ts';
 
 export const CAPACITY_SWEEP_JOB = 'supply.capacity-sweep';
 export const QUOTA_SYNC_JOB = 'supply.quota-sync';
+export const BALANCE_SYNC_JOB = 'supply.balance-sync';
 const SYNC_INTERVAL_SECONDS = 60;
+const BALANCE_INTERVAL_SECONDS = 600;
 
 @Injectable()
 export class SupplyCapacityJobs implements OnModuleInit {
@@ -39,6 +41,8 @@ export class SupplyCapacityJobs implements OnModuleInit {
     this.jobs.schedule(CAPACITY_SWEEP_JOB, this.env.SUPPLY_SWEEP_INTERVAL_SECONDS);
     this.jobs.register(QUOTA_SYNC_JOB, async () => void (await this.quotaSync.run()));
     this.jobs.schedule(QUOTA_SYNC_JOB, SYNC_INTERVAL_SECONDS);
+    this.jobs.register(BALANCE_SYNC_JOB, async () => void (await this.quotaSync.balances()));
+    this.jobs.schedule(BALANCE_SYNC_JOB, BALANCE_INTERVAL_SECONDS);
   }
 
   private async sweep(): Promise<void> {

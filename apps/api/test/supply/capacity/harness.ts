@@ -30,6 +30,7 @@ import type {
   NormalizedUsage,
   QuotaWindowView,
   SessionPrincipal,
+  SupplierBalanceReport,
   SupplierQuotaReport,
   Supported,
   SupplyAccountState,
@@ -44,6 +45,8 @@ import { PrismaService } from '../../../src/common/prisma.service.ts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../src/common/tokens.ts';
 import { withSingleConnection } from '../../single-connection.ts';
 import { SupplyCapacityModule } from '../../../src/domains/supply/capacity/capacity.module.ts';
+import { SUPPLY_BALANCE_PORT } from '../../../src/domains/supply/economics/balance-port.ts';
+import { SellerBalancesService } from '../../../src/domains/supply/economics/seller-balances.service.ts';
 import { CapacityReservationsService } from '../../../src/domains/supply/capacity/capacity-reservations.service.ts';
 import { CapacityService } from '../../../src/domains/supply/capacity/capacity.service.ts';
 
@@ -76,6 +79,8 @@ export class World {
   /** What the supplier answers per account; missing = it does not answer. */
   readonly supplierReports = new Map<string, Supported<SupplierQuotaReport>>();
   readonly asked: string[] = [];
+  readonly balances = new Map<string, Supported<SupplierBalanceReport>>();
+  readonly askedForBalance: string[] = [];
   readonly jobs = new Map<string, (job: JobEnvelope<unknown>) => Promise<void>>();
   readonly schedules = new Map<string, number>();
 
@@ -111,6 +116,15 @@ export class World {
     capacityScopes: async (id) => {
       await this.ask();
       return this.accounts.get(id) ?? null;
+    },
+    overageFacts: async (ids, options) => {
+      await this.ask(options?.transaction);
+      return new Map(
+        ids.flatMap((id) => {
+          const facts = this.accounts.get(id)?.overage;
+          return facts ? [[id, facts] as const] : [];
+        }),
+      );
     },
     agreement: async (id) => {
       await this.ask();
@@ -162,6 +176,13 @@ export class World {
       if (!report) throw new Error('the usage endpoint is down');
       return report;
     },
+    fetchBalance: async (accountId: string) => {
+      await this.ask();
+      this.askedForBalance.push(accountId);
+      const report = this.balances.get(accountId);
+      if (!report) throw new Error('the balance endpoint is down');
+      return report;
+    },
   };
 
   /** Returns the account ID. */
@@ -175,6 +196,7 @@ export class World {
       groupMaxConcurrency: {},
       poolMaxConcurrency: {},
       termEndsAt: '2030-01-01T00:00:00.000Z',
+      overage: null,
       ...over,
     });
     return accountId;
@@ -210,6 +232,8 @@ export async function startEngine(
     { provide: AUDIT_PORT, useValue: world.audit },
     { provide: SUPPLY_DIRECTORY_PORT, useValue: world.directory },
     { provide: SUPPLY_CONNECTION_PORT, useValue: world.connection },
+    // The store of economics, the real one.
+    { provide: SUPPLY_BALANCE_PORT, useClass: SellerBalancesService },
   ];
   @Global()
   @Module({ providers: ports, exports: ports.map((p) => p.provide) })
@@ -254,7 +278,8 @@ export async function clear(db: PrismaClient): Promise<void> {
   await db.$executeRawUnsafe(`TRUNCATE supply_quota_buckets, supply_quota_windows,
     supply_quota_definitions, supply_capacity_scope_states, supply_capacity_reservation_holds,
     supply_usage_events, supply_capacity_reservations, supply_quota_snapshots,
-    supply_reconciliations, supply_enforcement_holds CASCADE`);
+    supply_reconciliations, supply_enforcement_holds, supply_overflow_usages,
+    supply_overflow_caps, supply_overage_controls, supply_balance_thresholds CASCADE`);
 }
 
 /**
@@ -278,8 +303,16 @@ export function useEngine(options: { singleConnection?: boolean } = {}): {
     world.now = START;
     world.auditFails = false;
     world.transitionFails = false;
-    for (const list of [world.audits, world.events, world.moves, world.asked]) list.length = 0;
-    for (const map of [world.accounts, world.states, world.supplierReports]) map.clear();
+    for (const list of [
+      world.audits,
+      world.events,
+      world.moves,
+      world.asked,
+      world.askedForBalance,
+    ])
+      list.length = 0;
+    for (const map of [world.accounts, world.states, world.supplierReports, world.balances])
+      map.clear();
     await clear(get().db);
   });
   afterEach(async () => {

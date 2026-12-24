@@ -1,23 +1,31 @@
+import { formatNanoUsd } from '@muxai/contracts';
 import type {
   AccountQuotaDto,
   AccountQuotaSummaryDto,
+  BalanceThresholdDto,
   CapacityReservationDto,
+  OverflowCapDto,
   QuotaDefinitionDto,
   QuotaReconciliationDto,
   QuotaRef,
   QuotaSnapshotDto,
   QuotaWindowDto,
   ReasonCode,
+  SellerStopConfirmationDto,
   SupplyHoldDto,
 } from '@muxai/contracts';
 import type {
+  SupplyBalanceThreshold,
   SupplyCapacityReservation,
   SupplyEnforcementHold,
+  SupplyOverageControl,
+  SupplyOverflowCap,
   SupplyQuotaDefinition,
   SupplyQuotaSnapshot,
   SupplyReconciliation,
 } from '@muxai/database';
 import type { AccountQuotaView } from './capacity-view.service.ts';
+import { roomOf } from './overflow.ts';
 import { confidenceOf, type QuotaWindowDetail } from './quota-state.ts';
 
 const iso = (at: Date | null): string | null => at?.toISOString() ?? null;
@@ -41,6 +49,8 @@ export function definitionDto(d: SupplyQuotaDefinition): QuotaDefinitionDto {
     staleAfterSeconds: d.staleAfterSeconds,
     stalePolicy: d.stalePolicy,
     safetyMarginBps: d.safetyMarginBps,
+    reportToleranceBps: d.reportToleranceBps,
+    overflowMetered: d.overflowMetered,
     createdAt: d.createdAt.toISOString(),
     updatedAt: d.updatedAt.toISOString(),
     archivedAt: iso(d.archivedAt),
@@ -56,7 +66,12 @@ function windowRule(d: SupplyQuotaDefinition): QuotaDefinitionDto['window'] {
   const seconds = d.windowSeconds ?? 0;
   switch (d.windowKind) {
     case 'FIXED':
-      return { kind: 'FIXED', seconds, anchorAt: (d.anchorAt ?? new Date(0)).toISOString() };
+      return {
+        kind: 'FIXED',
+        seconds,
+        anchorAt: (d.anchorAt ?? new Date(0)).toISOString(),
+        renews: d.renews,
+      };
     case 'ROLLING':
       return { kind: 'ROLLING', seconds, bucketSeconds: d.bucketSeconds ?? 1 };
     case 'CALENDAR':
@@ -71,7 +86,8 @@ function windowRule(d: SupplyQuotaDefinition): QuotaDefinitionDto['window'] {
   }
 }
 
-export function quotaDto(view: AccountQuotaView): AccountQuotaDto {
+/** `syncSources`: by definition ID, who gave the last figure from outside. */
+export function quotaDto(view: AccountQuotaView, syncSources: SyncSources): AccountQuotaDto {
   const { refusal, tightest, holds, windows, ...rest } = view;
   return {
     ...rest,
@@ -79,14 +95,17 @@ export function quotaDto(view: AccountQuotaView): AccountQuotaDto {
       reason: reasonOf(refusal.reason, refusal.limitedBy),
       resetsAt: refusal.resetsAt,
     },
-    windows: windows.map(windowDto),
+    windows: windows.map((window) => windowDto(window, syncSources)),
     tightest: tightest && { ...tightest, remaining: tightest.remaining.toString() },
     openHoldIds: holds.map((hold) => hold.id),
   };
 }
 
-export function quotaSummaryDto(view: AccountQuotaView): AccountQuotaSummaryDto {
-  const { windows, tightest, ...rest } = quotaDto(view);
+export function quotaSummaryDto(
+  view: AccountQuotaView,
+  syncSources: SyncSources,
+): AccountQuotaSummaryDto {
+  const { windows, tightest, ...rest } = quotaDto(view, syncSources);
   const window = windows.find((w) => w.definitionId === tightest?.definitionId);
   return {
     ...rest,
@@ -131,9 +150,12 @@ function reasonOf(code: string, limitedBy: QuotaRef): ReasonCode {
   return kind === 'none' ? { code } : { code, params };
 }
 
-function windowDto(w: QuotaWindowDetail): QuotaWindowDto {
+export type SyncSources = ReadonlyMap<string, QuotaWindowDto['lastSyncSource']>;
+
+function windowDto(w: QuotaWindowDetail, syncSources: SyncSources): QuotaWindowDto {
   return {
     ...w,
+    lastSyncSource: w.lastSyncAt === null ? null : (syncSources.get(w.definitionId) ?? null),
     allowance: w.allowance.toString(),
     usableAllowance: w.usableAllowance.toString(),
     consumed: w.consumed.toString(),
@@ -141,6 +163,82 @@ function windowDto(w: QuotaWindowDetail): QuotaWindowDto {
     available: w.available.toString(),
   };
 }
+
+/** `newestId`: the entry of its kind that counts. */
+export function confirmationDto(
+  c: SupplyOverageControl,
+  newestId: string | undefined,
+  now: Date,
+): SellerStopConfirmationDto {
+  const { inForce, exposureCost } = c;
+  const running = c.asOf <= now && c.validUntil > now;
+  return {
+    id: c.id,
+    accountId: c.accountId,
+    kind: c.kind,
+    status: !inForce
+      ? 'WITHDRAWN'
+      : c.id !== newestId
+        ? 'SUPERSEDED'
+        : running
+          ? 'IN_FORCE'
+          : 'EXPIRED',
+    balances: c.balances as SellerStopConfirmationDto['balances'],
+    exposure: exposureCost === null ? null : formatNanoUsd(exposureCost),
+    noAutoRecharge: c.noAutoRecharge,
+    noCreditLine: c.noCreditLine,
+    asOf: c.asOf.toISOString(),
+    validUntil: c.validUntil.toISOString(),
+    reason: c.reason,
+    byUserId: c.createdByUserId,
+    createdAt: c.createdAt.toISOString(),
+  };
+}
+
+/** `limit`: its own figure, or the agreement's; `null` = no overflow is authorized. */
+export function overflowCapDto(
+  row: SupplyOverflowCap,
+  limit: bigint | null,
+  now: Date,
+): OverflowCapDto {
+  const { scope, scopeId } = row;
+  const closed =
+    scope === 'AGREEMENT'
+      ? 'OVERFLOW_CAP_OF_AGREEMENT'
+      : row.archivedAt
+        ? 'OVERFLOW_CAP_ARCHIVED'
+        : null;
+  const room = limit === null || row.archivedAt ? 0n : roomOf({ row, scope, scopeId, limit }, now);
+  return {
+    id: row.id,
+    scope,
+    scopeId,
+    cap: limit === null ? null : formatNanoUsd(limit),
+    held: formatNanoUsd(row.heldCost),
+    spent: formatNanoUsd(row.spentCost),
+    open: formatNanoUsd(row.openCost),
+    room: formatNanoUsd(room),
+    validFrom: row.validFrom.toISOString(),
+    validTo: iso(row.validTo),
+    reason: row.reason,
+    createdByUserId: row.createdByUserId,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    archivedAt: iso(row.archivedAt),
+    allowedActions: ['update', 'lower', 'archive'].map((action) => ({
+      action,
+      allowed: closed === null,
+      ...(closed === null ? {} : { disabledReason: { code: closed } }),
+    })),
+  };
+}
+
+export const balanceThresholdDto = (t: SupplyBalanceThreshold): BalanceThresholdDto => ({
+  currency: t.currency,
+  threshold: t.threshold,
+  alertedAt: iso(t.alertedAt),
+  updatedAt: t.updatedAt.toISOString(),
+});
 
 export function snapshotDto(s: SupplyQuotaSnapshot): QuotaSnapshotDto {
   return {
@@ -177,6 +275,7 @@ export function reconciliationDto(r: SupplyReconciliation): QuotaReconciliationD
     difference: (r.reportedConsumed - r.previousConsumed).toString(),
     resultingConsumed: r.resultingConsumed.toString(),
     adopted: r.adopted,
+    beyondTolerance: r.beyondTolerance,
     usageSource: r.usageSource,
     confidence: confidenceOf(r.usageSource),
     asOf: r.asOf.toISOString(),

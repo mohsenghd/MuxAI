@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { CapacitySettleInput, SupplyFailureClass } from '@muxai/contracts';
 import {
   CAPACITY_SWEEP_JOB,
+  BALANCE_SYNC_JOB,
   QUOTA_SYNC_JOB,
 } from '../../../src/domains/supply/jobs/capacity/capacity-jobs.ts';
 import {
@@ -346,7 +347,7 @@ describe('crash recovery', () => {
     expect(world.jobs.size).toBe(0);
     const worker = await startEngine(world, 'worker');
     await worker.app.close();
-    expect([...world.jobs.keys()]).toEqual([CAPACITY_SWEEP_JOB, QUOTA_SYNC_JOB]);
+    expect([...world.jobs.keys()]).toEqual([CAPACITY_SWEEP_JOB, QUOTA_SYNC_JOB, BALANCE_SYNC_JOB]);
   });
 });
 

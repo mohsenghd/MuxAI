@@ -1,8 +1,14 @@
 // The one decision whether capacity admits a request. Reserving, the dry run of the simulator and
 // the availability view all use it.
-import type { CapacityRefusalReason, CapacityScopes, QuotaRef } from '@muxai/contracts';
+import { AppError } from '@muxai/contracts';
+import type {
+  CapacityRefusalReason,
+  CapacityReserveInput,
+  CapacityScopes,
+  QuotaRef,
+} from '@muxai/contracts';
 import type { SupplyCapacityScopeState, SupplyEnforcementHold } from '@muxai/database';
-import { longest, refusalOf, type QuotaState } from './quota-state.ts';
+import { longest, quotaRef, refusalOf, type QuotaState } from './quota-state.ts';
 
 export interface Refusal {
   reason: CapacityRefusalReason;
@@ -16,7 +22,8 @@ export interface AdmissionFacts {
   contractual: boolean;
   holds: SupplyEnforcementHold[];
   scopeStates: SupplyCapacityScopeState[];
-  demands: { state: QuotaState; amount: bigint }[];
+  /** `beyond`: the part that an authorized overflow takes; `amount` is then the rest. */
+  demands: { state: QuotaState; amount: bigint; beyond?: bigint }[];
   /** The pool the request comes through, when that pool has a concurrency limit. */
   pool?: PoolLoad | null;
   now: Date;
@@ -46,7 +53,7 @@ export function refusal(facts: AdmissionFacts): Refusal | null {
       return { reason: 'expired', limitedBy: NONE, resetsAt: null };
     }
     // Limits that measure nothing of this request say nothing about what is allowed.
-    if (demands.every(({ amount }) => amount === 0n)) {
+    if (demands.every(({ amount, beyond = 0n }) => amount + beyond === 0n)) {
       return { reason: 'no_quota_defined', limitedBy: NONE, resetsAt: null };
     }
   }
@@ -59,6 +66,47 @@ export function refusal(facts: AdmissionFacts): Refusal | null {
     ...demands.flatMap(({ state, amount }) => refusalOf(state, amount) ?? []),
   ];
   return longest(refused) ?? concurrencyRefusal(scopes, scopeStates, facts.pool ?? null);
+}
+
+type KeepBack = NonNullable<CapacityReserveInput['keepBack']>;
+
+/** What cannot be kept back is refused loudly: it would silently keep back nothing, or too little. */
+export function assertKeepBack(keepBack: KeepBack | null): void {
+  if (!keepBack) return;
+  const { bps, units } = keepBack;
+  const share = bps === undefined || (Number.isSafeInteger(bps) && bps >= 0 && bps <= 10_000);
+  const amount = units === undefined || units.amount >= 0n;
+  if (!share || !amount)
+    throw AppError.badRequest('INVALID_KEEP_BACK', 'Keep back a share or an amount.');
+}
+
+/**
+ * What a policy keeps back on the account. The planner compares the same figures before
+ * (`keepsReserve` of the gateway); here they are locked and contain the requests in flight.
+ * `amount` is all that the request would take, whatever an overflow could cover.
+ */
+export function reserveRefusal(
+  wanted: { state: QuotaState; amount: bigint }[],
+  keepBack: KeepBack | null,
+): Refusal | null {
+  if (!keepBack) return null;
+  const { bps, units } = keepBack;
+  const left = wanted.map(({ state, amount }) => ({ state, left: state.available - amount }));
+  const ofUnit = left.filter(({ state }) => state.definition.unit === units?.unit);
+  const short =
+    (units && ofUnit.find((window) => window.left < units.amount)) ??
+    (bps === undefined
+      ? undefined
+      : left.find((window) => window.left * 10_000n < window.state.usable * BigInt(bps)));
+  // What nothing measures is not known to be kept.
+  const unmeasured = (units && ofUnit.length === 0) || (bps !== undefined && left.length === 0);
+  if (!short && !unmeasured) return null;
+  return {
+    reason: 'account_reserve',
+    // Not a limit of the supplier, and nothing says when others need less of it.
+    limitedBy: short ? quotaRef(short.state.definition) : NONE,
+    resetsAt: null,
+  };
 }
 
 function concurrencyRefusal(

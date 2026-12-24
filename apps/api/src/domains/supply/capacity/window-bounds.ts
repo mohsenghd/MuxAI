@@ -14,6 +14,7 @@ export type WindowRule = Pick<
   | 'windowKind'
   | 'windowSeconds'
   | 'anchorAt'
+  | 'renews'
   | 'calendarUnit'
   | 'timeZone'
   | 'anchorDay'
@@ -28,6 +29,8 @@ export function boundsAt(rule: WindowRule, now: Date, previousEnd: Date | null):
     case 'FIXED': {
       const size = (rule.windowSeconds ?? 0) * 1_000;
       const anchor = rule.anchorAt?.getTime() ?? 0;
+      // A bundle is one window for ever, before its start and after its end too.
+      if (!rule.renews) return { startsAt: new Date(anchor), endsAt: new Date(anchor + size) };
       const start = anchor + Math.floor((now.getTime() - anchor) / size) * size;
       return { startsAt: new Date(start), endsAt: new Date(start + size) };
     }

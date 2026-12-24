@@ -6,9 +6,11 @@
 //                              -> RECONCILE    expired after dispatch; the hold counts as an estimate
 //   RECONCILE -> settle, or an operator -> SETTLED or RELEASED, once: the result replaces the estimate
 //
-// Lock order: the reservation, then quota definitions by ID, then counters, then enforcement holds.
+// Lock order: the reservation, then quota definitions by ID, then counters, then enforcement holds,
+// then overflow caps by ID.
 // Every transition is one transaction, so a crash leaves either the old state or the new one.
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { worstCaseOverflowCost } from '@muxai/billing';
 import {
   AppError,
   AUDIT_PORT,
@@ -25,24 +27,48 @@ import type {
   CapacitySettleInput,
   CapacitySettlement,
   Clock,
+  NormalizedUsage,
   Principal,
   ResolveCapacityReservation,
+  SupplierBalanceReport,
   SupplyFailureClass,
   UsageSource,
 } from '@muxai/contracts';
 import type {
+  Prisma,
   SupplyCapacityReservation,
   SupplyCapacityReservationHold,
+  SupplyOverflowUsage,
   SupplyUsageEventKind,
 } from '@muxai/database';
 import { describeError } from '../../../common/logging/redact.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
 import { AccountStateService } from './account-state.service.ts';
-import { refusal } from './admission.ts';
+import { assertKeepBack, refusal, reserveRefusal, type Refusal } from './admission.ts';
 import { inTransaction, isUniqueViolation, type Tx } from './database.ts';
 import { EnforcementHoldsService, openHolds } from './enforcement-holds.service.ts';
 import { markExhausted, type Demand, type Exhaustion } from './exhaustion.ts';
+import { bounds, confirmedExposure, gapsOf, underGate } from './overage-gate.ts';
+import { OverageService, sellerSide } from './overage.service.ts';
+import { holdSellerSide } from './seller-stops.service.ts';
+import {
+  capRefusal,
+  closeOverflow,
+  ensureAgreementRow,
+  holdOnCaps,
+  lockCaps,
+  NOTHING_METERED,
+  overageOf,
+  readCaps,
+  roomOf,
+  splitOf,
+  storedPrices,
+  tightestCap,
+  withOverflow,
+  type Cap,
+  type Part,
+} from './overflow.ts';
 import {
   appliesTo,
   confidenceOf,
@@ -52,11 +78,13 @@ import {
   lockDefinitions,
   uncount,
   unhold,
+  type QuotaState,
 } from './quota-state.ts';
 import {
   amountIn,
   mapQuantities,
   maximumOf,
+  QUOTA_DIMENSIONS,
   quantitiesOf,
   refusedOf,
   type Quantities,
@@ -67,7 +95,11 @@ import { countInFlight, lockCounters, poolLoad, readScopeStates } from './scope-
 const EXPIRY_MARGIN_MS = 60_000;
 const SWEEP_BATCH = 100;
 
-type Reservation = SupplyCapacityReservation & { holds: SupplyCapacityReservationHold[] };
+type Reservation = SupplyCapacityReservation & {
+  holds: SupplyCapacityReservationHold[];
+  /** Only of an account with an authorized overflow. */
+  overflow: SupplyOverflowUsage | null;
+};
 
 /** What an attempt used, and how well that is known. */
 interface Finding {
@@ -77,6 +109,12 @@ interface Finding {
   fromEstimate: boolean;
   /** Nobody counted the attempt: this is the most it may have used. */
   upperBound?: boolean;
+  /** The supplier's own count, as it came. */
+  measured?: NormalizedUsage;
+  /** Counted by the gateway: the supplier may have counted up to this. */
+  atMost?: Quantities;
+  /** The supplier refused to serve the request; it counts all the same, but costs nothing extra. */
+  notServed?: boolean;
 }
 
 /** The operator who decided what became of a recovered attempt. */
@@ -89,6 +127,7 @@ interface Closing {
   closed: SupplyCapacityReservation;
   demands: Demand[];
   now: Date;
+  overflow: SupplyOverflowUsage | null;
 }
 
 /** QUOTA_EXHAUSTED and AWAITING_RESET only show the block that `reserve` has decided about. */
@@ -103,6 +142,7 @@ export class CapacityReservationsService {
     private readonly scopes: AccountScopesService,
     private readonly enforcement: EnforcementHoldsService,
     private readonly accountStates: AccountStateService,
+    private readonly overage: OverageService,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -117,18 +157,22 @@ export class CapacityReservationsService {
     if (!Number.isSafeInteger(input.holdForMs) || input.holdForMs <= 0) {
       throw AppError.badRequest('INVALID_HOLD', 'holdForMs must be a positive whole number');
     }
+    assertKeepBack(input.keepBack ?? null);
     const maximum = maximumOf(input.estimate);
     const scopes = await this.scopes.of(accountId);
     if (!scopes) {
       return { ok: false, reason: 'no_quota_defined', limitedBy: { kind: 'none' }, resetsAt: null };
     }
-    if (input.dryRun) return this.admit(this.prisma.client, input, scopes, maximum);
+    // Asked before the transaction, which may use no second connection.
+    const balance =
+      scopes.overage && underGate(scopes.overage) ? await this.overage.balanceOf(accountId) : null;
+    if (input.dryRun) return this.admit(this.prisma.client, input, scopes, maximum, balance);
 
     const earlier = await this.earlier(input, accountId);
     if (earlier) return earlier;
     try {
       return await inTransaction(this.prisma.client, (tx) =>
-        this.admit(tx, input, scopes, maximum),
+        this.admit(tx, input, scopes, maximum, balance),
       );
     } catch (error) {
       // The same attempt was reserved in parallel; everything here was rolled back.
@@ -145,6 +189,7 @@ export class CapacityReservationsService {
   ): Promise<CapacityReserveResult | null> {
     const found = await this.prisma.client.supplyCapacityReservation.findUnique({
       where: { requestId_attempt: { requestId, attempt } },
+      include: { overflow: { select: { heldCost: true } } }, // read only when it is a repetition
     });
     if (!found) return null;
     if (found.state !== 'HELD' || found.dispatchedAt !== null || found.accountId !== accountId) {
@@ -154,7 +199,12 @@ export class CapacityReservationsService {
         { requestId, attempt },
       );
     }
-    return { ok: true, reservationId: found.id, expiresAt: found.expiresAt.toISOString() };
+    return {
+      ok: true,
+      reservationId: found.id,
+      expiresAt: found.expiresAt.toISOString(),
+      ...(found.overflow ? { overflowHeldCost: found.overflow.heldCost } : {}),
+    };
   }
 
   private async admit(
@@ -162,6 +212,7 @@ export class CapacityReservationsService {
     input: CapacityReserveInput,
     scopes: CapacityScopes,
     maximum: Quantities,
+    balance: SupplierBalanceReport | null,
   ): Promise<CapacityReserveResult> {
     const { modelId, dryRun = false } = input;
     const definitions = dryRun
@@ -175,11 +226,15 @@ export class CapacityReservationsService {
     // Read the time only now: waiting for the locks may have taken a while.
     const now = this.clock.now();
     const expiresAt = new Date(now.getTime() + input.holdForMs + EXPIRY_MARGIN_MS);
-    const demands = (await loadStates(tx, definitions, now)).map((state) => ({
+    const rate = overflowRate(input, scopes);
+    const wanted = (await loadStates(tx, definitions, now)).map((state) => ({
       state,
       amount: amountIn(state.definition, maximum, modelId, true),
+      beyond: 0n,
     }));
-    const refused = refusal({
+    const demands = wanted.map((demand) => (rate ? withOverflow(demand) : demand));
+    const beyond = demands.some((demand) => demand.beyond > 0n);
+    let refused = refusal({
       scopes,
       contractual: isCapacitySupplyType(input.source.supplyType),
       holds: await openHolds(tx, scopes),
@@ -188,15 +243,35 @@ export class CapacityReservationsService {
       pool,
       now,
     });
+    // Of what the request would take in all: its reserve does not send a request into the overflow.
+    refused ??= reserveRefusal(wanted, input.keepBack ?? null);
+    refused ??= await this.overageRefusal(tx, input, scopes, demands, balance, now);
+    let caps: Cap[] = [];
+    if (!refused && rate) {
+      // Last of all locks, and only for a request that really goes beyond the prepaid amount.
+      if (!dryRun) await ensureAgreementRow(tx, scopes.agreementId, now);
+      caps =
+        beyond && !dryRun
+          ? await lockCaps(tx, scopes, rate.cap)
+          : await readCaps(tx, scopes, rate.cap);
+      const tightest = tightestCap(caps, now);
+      if (beyond && roomOf(tightest, now) < rate.cost) refused = capRefusal(tightest);
+    }
     if (refused) {
       return { ok: false, ...refused, resetsAt: refused.resetsAt?.toISOString() ?? null };
     }
-    if (dryRun) return { ok: true, reservationId: 'dry-run', expiresAt: expiresAt.toISOString() };
+    const heldCost = rate && beyond ? rate.cost : 0n;
+    const admitted = {
+      ok: true as const,
+      expiresAt: expiresAt.toISOString(),
+      ...(rate ? { overflowHeldCost: heldCost } : {}),
+    };
+    if (dryRun) return { ...admitted, reservationId: 'dry-run' };
 
-    const holds: { definitionId: string; windowId: string; amount: bigint }[] = [];
-    for (const { state, amount } of demands) {
+    const holds: Prisma.SupplyCapacityReservationHoldUncheckedCreateWithoutReservationInput[] = [];
+    for (const { state, amount, beyond: overflowAmount } of demands) {
       const windowId = await hold(tx, state, amount, now);
-      holds.push({ definitionId: state.definition.id, windowId, amount });
+      holds.push({ definitionId: state.definition.id, windowId, amount, overflowAmount });
     }
     await countInFlight(tx, scopes, 1);
     const { id } = await tx.supplyCapacityReservation.create({
@@ -217,14 +292,62 @@ export class CapacityReservationsService {
         holds: { create: holds },
       },
     });
-    return { ok: true, reservationId: id, expiresAt: expiresAt.toISOString() };
+    if (rate) {
+      if (beyond) await holdOnCaps(tx, caps, heldCost, now);
+      // Also without a hold: what turns out to be metered in the end is counted on the caps.
+      await tx.supplyOverflowUsage.create({
+        data: {
+          reservationId: id,
+          accountId: scopes.accountId,
+          capIds: caps.flatMap(({ row }) => (row ? [row.id] : [])),
+          heldCost,
+          unitCosts: storedPrices(rate.unitCosts),
+          costRateId: rate.costRateId,
+          createdAt: now,
+        },
+      });
+    }
+    return { ...admitted, reservationId: id };
+  }
+
+  /** What the money on the seller's side says against a request that the limits would admit. */
+  private async overageRefusal(
+    tx: Tx,
+    { modelId, source, dryRun }: CapacityReserveInput,
+    scopes: CapacityScopes,
+    demands: Demand[],
+    balance: SupplierBalanceReport | null,
+    now: Date,
+  ): Promise<Refusal | null> {
+    const { overage: facts, accountId } = scopes;
+    if (!facts) return null;
+    if (underGate(facts)) {
+      // Only a limit that this very request counts against bounds anything.
+      const definitions = demands
+        .filter(({ state, amount }) => amount > 0n && bounds(state.definition, modelId, facts, now))
+        .map(({ state }) => state.definition);
+      if (!dryRun) await holdSellerSide(tx, accountId);
+      const side = await sellerSide(tx, accountId, balance);
+      return gapsOf(facts, [modelId], definitions, side, now).length === 0
+        ? null
+        : { reason: 'overage_uncontrolled', limitedBy: { kind: 'none' }, resetsAt: null };
+    }
+    if (facts.commercialMode !== 'HYBRID' || facts.overflowCap === null) return null;
+    if (facts.overage === 'HARD_STOP' || source.accountId === null) return null;
+    // The seller can take this money without MuxAI seeing it: every cap has to allow for it.
+    const exposure = confirmedExposure(await sellerSide(tx, accountId, null), now);
+    if (exposure === null) return null;
+    const caps = await readCaps(tx, scopes, facts.overflowCap);
+    const lowest = caps.reduce((a, b) => (a.limit <= b.limit ? a : b));
+    return lowest.limit < exposure ? capRefusal(lowest) : null;
   }
 
   /**
    * One statement decides against the sweeper, and against an enforcement hold, a suspended
-   * agreement or an account taken out of service since the source was chosen: whatever an operator
-   * stopped before this statement is not used after it. Groups count that the reservation ran in,
-   * and groups that the account has joined since.
+   * agreement, an account, a pool, its member, a connection or a mapped model taken out of service
+   * since the source was chosen: whatever an operator stopped before this statement is not used
+   * after it. Groups count that the reservation ran in, and groups that the account has joined
+   * since. The weight of a member is no stop.
    * An account that turned DEGRADED meanwhile may still send: that is a preference of the pool about
    * quality, answered when the source was chosen, and no limit of what the agreement covers.
    */
@@ -251,7 +374,44 @@ export class CapacityReservationsService {
          AND NOT EXISTS (
            SELECT 1 FROM supply_accounts a
             WHERE a.id = r.account_id
-              AND (NOT a.routing_enabled OR a.state::text <> ALL(${MAY_SEND})))`;
+              AND (NOT a.routing_enabled OR a.state::text <> ALL(${MAY_SEND})))
+         AND NOT EXISTS (
+           SELECT 1 FROM supply_accounts a
+            WHERE a.id = r.account_id AND a.dedicated_workspace_id <> r.workspace_id)
+         -- The way it came: still a member, and still open for this workspace and this model.
+         AND NOT EXISTS (
+           SELECT 1 FROM supply_pools p
+            WHERE p.id = r.pool_id
+              AND (p.status <> 'ACTIVE'
+                OR (p.workspaces_restricted AND r.workspace_id <> ALL(p.authorized_workspace_ids))
+                OR (p.models_restricted AND r.model_id <> ALL(p.model_ids))
+                OR (p.dedicated_workspace_id <> r.workspace_id AND NOT p.shared_overflow_allowed)
+                OR NOT EXISTS (
+                  SELECT 1 FROM supply_pool_members m
+                   WHERE m.pool_id = p.id AND m.account_id = r.account_id AND m.enabled)))
+         -- The connection, and the model on it.
+         AND NOT EXISTS (
+           SELECT 1 FROM gateway_providers c WHERE c.id = r.provider_id AND NOT c.enabled)
+         AND NOT EXISTS (
+           SELECT 1 FROM provider_routes t WHERE t.id = r.route_id AND NOT t.enabled)
+         -- What was confirmed about the seller when it was admitted, and withdrawn or run out since.
+         AND NOT EXISTS (
+           SELECT 1 FROM supply_overage_controls c
+            WHERE c.account_id = r.account_id
+              AND ((NOT c.in_force AND c.created_at >= r.created_at)
+                OR (c.in_force AND c.valid_until > r.created_at AND c.valid_until <= ${now}
+                  AND NOT EXISTS (
+                    SELECT 1 FROM supply_overage_controls newer
+                     WHERE newer.account_id = c.account_id AND newer.kind = c.kind
+                       AND newer.created_at > c.created_at))))
+         -- Or the seller reported money since, after an operator had confirmed that there is none.
+         AND NOT EXISTS (
+           SELECT 1 FROM supply_balance_snapshots b JOIN supply_balance_lines l ON l.snapshot_id = b.id
+            WHERE b.account_id = r.account_id AND b.received_at >= r.created_at AND l.total ~ '[1-9]'
+              AND EXISTS (
+                SELECT 1 FROM supply_overage_controls zero
+                 WHERE zero.account_id = b.account_id AND zero.kind = 'SELLER_BALANCE'
+                   AND zero.in_force AND zero.exposure_cost = 0 AND zero.as_of < b.reported_at))`;
     return changed === 1;
   }
 
@@ -271,7 +431,7 @@ export class CapacityReservationsService {
         return { settlement: await this.free(tx, reservation, 'NOT_REACHED') };
       }
       const finding = input.reachedProvider ? findingOf(input, reservation) : null;
-      const { closed, demands, now } =
+      const { closed, demands, now, overflow } =
         state === 'RECONCILE' || finding === null
           ? await this.replaceEstimate(tx, reservation, finding)
           : await this.close(tx, reservation, finding, input.failure ?? null);
@@ -279,7 +439,7 @@ export class CapacityReservationsService {
         ? await this.heedSupplier(tx, reservation, input, demands, now)
         : null;
       return {
-        settlement: settlementOf(closed),
+        settlement: settlementOf({ ...closed, overflow }),
         ...(exhaustion ? { exhausted: { accountId: reservation.accountId, exhaustion } } : {}),
       };
     });
@@ -333,7 +493,7 @@ export class CapacityReservationsService {
     finding: Finding,
     failure: SupplyFailureClass | null,
   ): Promise<Closing> {
-    const { demands, now } = await this.consume(tx, reservation, finding);
+    const { demands, now, overflow } = await this.consume(tx, reservation, finding);
     await this.record(tx, reservation, 'USAGE', finding, now);
     const closed = await tx.supplyCapacityReservation.update({
       where: { id: reservation.id },
@@ -345,7 +505,7 @@ export class CapacityReservationsService {
         closedAt: now,
       },
     });
-    return { closed, demands, now };
+    return { closed, demands, now, overflow };
   }
 
   /** What the supplier's refusal means for the next requests, in the same transaction. */
@@ -394,8 +554,9 @@ export class CapacityReservationsService {
   private async consume(
     tx: Tx,
     reservation: Reservation,
-    { quantities, source, fromEstimate }: Finding,
-  ) {
+    finding: Finding,
+  ): Promise<Omit<Closing, 'closed'>> {
+    const { quantities, source, fromEstimate } = finding;
     const { modelId, holds } = reservation;
     // Also limits defined since the reservation: the supplier counts this request there too.
     const definitions = await lockDefinitions(
@@ -408,13 +569,25 @@ export class CapacityReservationsService {
     const now = this.clock.now();
     const demands = (await loadStates(tx, definitions, now)).map((state) => ({
       state,
-      amount: amountIn(state.definition, quantities, modelId, fromEstimate),
+      // Before a bundle starts, the supplier counts nothing on it.
+      amount:
+        state.outside === 'NOT_STARTED'
+          ? 0n
+          : amountIn(state.definition, quantities, modelId, fromEstimate),
     }));
+    const parts: Part[] = [];
     for (const { state, amount } of demands) {
-      const counted = await count(tx, state, amount, source, now);
+      let prepaid = amount;
+      if (reservation.overflow && state.definition.overflowMetered) {
+        const part = partOf(state, amount, atMostIn(state, finding, modelId), prepaidRoom(state));
+        parts.push(part);
+        prepaid = part.counted;
+      }
+      const counted = await count(tx, state, prepaid, source, now);
       const key = { reservationId: reservation.id, definitionId: state.definition.id };
       const figures = {
-        consumed: amount,
+        consumed: prepaid,
+        overflowConsumed: reservation.overflow ? amount - prepaid : null,
         usageSource: source,
         countedWindowId: counted.windowId,
         countedBucketAt: counted.bucketAt,
@@ -426,7 +599,28 @@ export class CapacityReservationsService {
         update: figures,
       });
     }
-    return { demands, now };
+    const overflow = await this.closeOverflow(tx, reservation, parts, finding, now);
+    return { demands, now, overflow };
+  }
+
+  /** Divides the attempt between prepaid and metered and settles its hold on the caps, once. */
+  private async closeOverflow(
+    tx: Tx,
+    { overflow }: Reservation,
+    parts: Part[],
+    finding: Finding | null,
+    now: Date,
+  ): Promise<SupplyOverflowUsage | null> {
+    // A cost that billing has established stands.
+    if (!overflow || overflow.resolvedAt) return overflow;
+    const closing = finding
+      ? splitOf(overflow, parts, {
+          measured: finding.measured ?? null,
+          atMost: finding.atMost ?? finding.quantities,
+          notServed: finding.notServed ?? false,
+        })
+      : NOTHING_METERED;
+    return closeOverflow(tx, overflow, closing, now);
   }
 
   /** The definitions of the holds must be locked. */
@@ -448,12 +642,13 @@ export class CapacityReservationsService {
       reservation.holds.map((h) => h.definitionId),
     );
     await this.giveBack(tx, reservation);
-    return settlementOf(
-      await tx.supplyCapacityReservation.update({
-        where: { id: reservation.id },
-        data: { state: 'RELEASED', stateReason: reason, closedAt: this.clock.now() },
-      }),
-    );
+    const now = this.clock.now();
+    await this.closeOverflow(tx, reservation, [], null, now);
+    const released = await tx.supplyCapacityReservation.update({
+      where: { id: reservation.id },
+      data: { state: 'RELEASED', stateReason: reason, closedAt: now },
+    });
+    return settlementOf({ ...released, overflow: null });
   }
 
   /** `null`: it turned out that the request never reached the supplier. */
@@ -471,24 +666,38 @@ export class CapacityReservationsService {
     );
     const now = this.clock.now();
     const demands: Demand[] = [];
+    const parts: Part[] = [];
     for (const state of await loadStates(tx, definitions, now)) {
       const { definition } = state;
       const held = reservation.holds.find((h) => h.definitionId === definition.id);
       if (!held?.countedWindowId || !held.countedAt || held.consumed === null) continue;
       const estimated = held.consumed;
-      const actual = finding
+      const used = finding
         ? amountIn(definition, finding.quantities, reservation.modelId, finding.fromEstimate)
         : 0n;
       const source = finding?.source ?? 'MEASURED';
-      demands.push({ state, amount: actual });
-      if (actual === estimated) continue;
-
+      demands.push({ state, amount: used });
       const where = {
         reservationId_definitionId: {
           reservationId: reservation.id,
           definitionId: definition.id,
         },
       };
+      let actual = used;
+      if (reservation.overflow && definition.overflowMetered) {
+        // What the estimate had taken of the prepaid amount is this attempt's own.
+        const room = prepaidRoom(state) + estimated;
+        const most = finding ? atMostIn(state, finding, reservation.modelId) : 0n;
+        const part = partOf(state, used, most, room);
+        parts.push(part);
+        actual = part.counted;
+        await tx.supplyCapacityReservationHold.update({
+          where,
+          data: { overflowConsumed: used - actual },
+        });
+      }
+      if (actual === estimated) continue;
+
       let adopted = true;
       if (actual > estimated) {
         const counted = await count(tx, state, actual - estimated, source, now);
@@ -557,6 +766,10 @@ export class CapacityReservationsService {
     if (finding) {
       await this.record(tx, reservation, 'USAGE', finding, now);
     }
+    // An operator who decides about the capacity has not seen the bill: billing closes the cost.
+    const overflow = review
+      ? reservation.overflow
+      : await this.closeOverflow(tx, reservation, parts, finding, now);
     const closed = await tx.supplyCapacityReservation.update({
       where: { id: reservation.id },
       data: {
@@ -566,7 +779,7 @@ export class CapacityReservationsService {
         closedAt: now,
       },
     });
-    return { closed, demands, now };
+    return { closed, demands, now, overflow };
   }
 
   private async record(
@@ -597,14 +810,24 @@ export class CapacityReservationsService {
   }
 
   private async lock(tx: Tx, reservationId: string): Promise<Reservation> {
-    await tx.$queryRaw`
-      SELECT id FROM supply_capacity_reservations WHERE id = ${reservationId} FOR UPDATE`;
-    const reservation = await tx.supplyCapacityReservation.findUnique({
-      where: { id: reservationId },
-      include: { holds: true },
-    });
-    if (!reservation) throw AppError.notFound('Capacity reservation not found');
-    return reservation;
+    // An overflow is stored with its reservation or never, so only those that have one read it.
+    const [locked] = await tx.$queryRaw<{ hasOverflow: boolean }[]>`
+      SELECT EXISTS (SELECT 1 FROM supply_overflow_usages u WHERE u.reservation_id = r.id) AS "hasOverflow"
+        FROM supply_capacity_reservations r WHERE r.id = ${reservationId} FOR UPDATE OF r`;
+    if (!locked) throw AppError.notFound('Capacity reservation not found');
+    const where = { id: reservationId };
+    return locked.hasOverflow
+      ? tx.supplyCapacityReservation.findUniqueOrThrow({
+          where,
+          include: { holds: true, overflow: true },
+        })
+      : {
+          ...(await tx.supplyCapacityReservation.findUniqueOrThrow({
+            where,
+            include: { holds: true },
+          })),
+          overflow: null,
+        };
   }
 
   // ---------------------------------------------------------------- recovery
@@ -685,6 +908,15 @@ export class CapacityReservationsService {
   }
 }
 
+/** Answers that say the request was turned away, not that it failed while it was being served. */
+const NOT_SERVED: SupplyFailureClass[] = [
+  'QUOTA_EXHAUSTED',
+  'SUBSCRIPTION_EXPIRED',
+  'UNSUPPORTED_MODEL',
+  'AUTHENTICATION',
+  'POLICY_RESTRICTION',
+];
+
 const estimateOf = (reservation: Reservation): CapacityEstimate =>
   reservation.estimate as unknown as CapacityEstimate;
 
@@ -726,27 +958,82 @@ function decidedBy(decision: ResolveCapacityReservation, reservation: Reservatio
 function findingOf(input: CapacitySettleInput, reservation: Reservation): Finding {
   const { usage, definitiveError } = input;
   if (usage?.source === 'provider') {
-    return { quantities: quantitiesOf(usage), source: 'MEASURED', fromEstimate: false };
+    return {
+      quantities: quantitiesOf(usage),
+      source: 'MEASURED',
+      fromEstimate: false,
+      measured: usage, // unchanged: billing compares it with the usage of the attempt
+    };
   }
   if (definitiveError) {
     return {
       quantities: refusedOf(estimateOf(reservation)),
       source: 'ESTIMATED',
       fromEstimate: true,
+      notServed: input.failure !== undefined && NOT_SERVED.includes(input.failure),
     };
   }
   // The gateway counts what was delivered when the answer ended on the supplier's side. When nobody
   // knows what the supplier went on to produce, it states no usage, and the whole hold counts.
   if (usage?.source === 'estimated') {
-    return { quantities: quantitiesOf(usage), source: 'ESTIMATED', fromEstimate: true };
+    const quantities = quantitiesOf(usage);
+    const maximum = maximumOf(estimateOf(reservation));
+    const atMost = Object.fromEntries(
+      QUOTA_DIMENSIONS.map((d) => [d, quantities[d] > maximum[d] ? quantities[d] : maximum[d]]),
+    ) as unknown as Quantities;
+    return { quantities, source: 'ESTIMATED', fromEstimate: true, atMost };
   }
   return wholeHold(reservation);
 }
 
-function settlementOf({ state, usageSource }: SupplyCapacityReservation): CapacitySettlement {
+function settlementOf({
+  state,
+  usageSource,
+  overflow,
+}: SupplyCapacityReservation & Pick<Reservation, 'overflow'>): CapacitySettlement {
   return {
     state: state === 'RELEASED' ? 'RELEASED' : 'SETTLED',
     usageSource,
     confidence: usageSource === null ? null : confidenceOf(usageSource),
+    ...(overflow && state !== 'RELEASED' ? { overage: overageOf(overflow) } : {}),
+  };
+}
+
+// ---------------------------------------------------------------- overflow
+
+/**
+ * The rate at which this request may go beyond the prepaid amount, and the most it can cost.
+ * `null`: nothing may, because the agreement does not authorize it or a price is missing.
+ */
+function overflowRate(
+  { overflow, estimate }: CapacityReserveInput,
+  { overage: facts }: CapacityScopes,
+) {
+  if (!overflow || facts?.commercialMode !== 'HYBRID' || facts.overflowCap === null) return null;
+  const cost = worstCaseOverflowCost(estimate, overflow.unitCosts);
+  return cost === null ? null : { ...overflow, cap: facts.overflowCap, cost };
+}
+
+/**
+ * What the prepaid amount still covers, without what others hold. The safety margin is MuxAI's own
+ * caution and says nothing about who pays, so it is left out.
+ */
+function prepaidRoom({ allowance, consumed, reserved, outside }: QuotaState): bigint {
+  const room = allowance - consumed - reserved;
+  return outside || room < 0n ? 0n : room;
+}
+
+const atMostIn = (state: QuotaState, finding: Finding, modelId: string): bigint =>
+  finding.atMost
+    ? amountIn(state.definition, finding.atMost, modelId, true)
+    : amountIn(state.definition, finding.quantities, modelId, finding.fromEstimate);
+
+function partOf(state: QuotaState, actual: bigint, atMost: bigint, room: bigint): Part {
+  return {
+    actual,
+    counted: actual < room ? actual : room,
+    beyondAtMost: atMost > room ? atMost - room : 0n,
+    doubtful: state.exhaustedUntil !== null || state.outside !== null,
+    stale: state.stale,
   };
 }

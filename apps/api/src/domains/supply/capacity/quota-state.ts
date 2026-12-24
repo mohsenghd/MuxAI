@@ -2,7 +2,7 @@
 //
 // The row of a definition is the lock of everything below it (windows, buckets). Whoever changes
 // them first locks all definitions it needs in ascending ID order. Lock order of the engine:
-// reservation, definitions, scope states, enforcement holds.
+// reservation, definitions, scope states, enforcement holds, overflow caps.
 import type { QuotaRef, QuotaWindowView, UsageConfidence, UsageSource } from '@muxai/contracts';
 import { USAGE_CONFIDENCE, USAGE_SOURCES } from '@muxai/contracts';
 import type {
@@ -42,6 +42,8 @@ export interface QuotaState {
   reportedAllowance: bigint | null;
   exhaustedAt: Date | null;
   exhaustedUntil: Date | null;
+  /** A bundle outside its validity admits nothing. `null`: valid now, or not a bundle. */
+  outside: 'NOT_STARTED' | 'OVER' | null;
   usageSource: UsageSource;
   confidence: UsageConfidence;
   /** ROLLING: buckets that still count, oldest first. */
@@ -153,7 +155,8 @@ function stateOf(
   now: Date,
 ): QuotaState {
   const stored = windows.find((w) => w.current) ?? null;
-  const hasEnded = stored !== null && stored.endsAt !== null && stored.endsAt <= now;
+  const hasEnded =
+    definition.renews && stored !== null && stored.endsAt !== null && stored.endsAt <= now;
   const row = hasEnded ? null : stored;
   const ended = hasEnded ? stored : null;
   const bounds = row ?? boundsAt(definition, now, ended?.endsAt ?? null);
@@ -178,6 +181,13 @@ function stateOf(
   const exhausted =
     stored !== null && stored.exhaustedUntil !== null && stored.exhaustedUntil > now;
   const free = usable - consumed - reserved;
+  const outside = definition.renews
+    ? null
+    : now < bounds.startsAt
+      ? 'NOT_STARTED'
+      : bounds.endsAt !== null && now >= bounds.endsAt
+        ? 'OVER'
+        : null;
 
   const usageSource = rolling
     ? weakestSource(...(buckets.length > 0 ? buckets.map((b) => b.usageSource) : [IDLE]))
@@ -192,12 +202,13 @@ function stateOf(
     reserved,
     allowance,
     usable,
-    available: exhausted || free < 0n ? 0n : free,
+    available: exhausted || outside || free < 0n ? 0n : free,
     stale,
     lastSyncAt,
     reportedAllowance,
     exhaustedAt: exhausted ? stored.exhaustedAt : null,
     exhaustedUntil: exhausted ? stored.exhaustedUntil : null,
+    outside,
     usageSource,
     confidence: stale ? 'LOW' : CONFIDENCE[usageSource],
     buckets,
@@ -224,7 +235,7 @@ export const sum = (values: bigint[]): bigint => values.reduce((total, v) => tot
 // ---------------------------------------------------------------- deciding
 
 export interface QuotaRefusal {
-  reason: 'capacity' | 'quota_stale';
+  reason: 'capacity' | 'quota_stale' | 'expired';
   limitedBy: QuotaRef;
   resetsAt: Date | null;
 }
@@ -233,6 +244,10 @@ export function refusalOf(state: QuotaState, amount: bigint): QuotaRefusal | nul
   // A limit that this request does not touch cannot refuse it.
   if (amount === 0n) return null;
   const limitedBy = quotaRef(state.definition);
+  if (state.outside === 'OVER') return { reason: 'expired', limitedBy, resetsAt: null };
+  if (state.outside === 'NOT_STARTED') {
+    return { reason: 'capacity', limitedBy, resetsAt: state.startsAt };
+  }
   if (state.stale && state.definition.stalePolicy === 'BLOCK_WHEN_STALE') {
     return { reason: 'quota_stale', limitedBy, resetsAt: null };
   }
@@ -262,6 +277,7 @@ function freeAgainAt(state: QuotaState, amount: bigint): Date | null {
   if (amount > state.usable) return null; // it can never fit
   let free = state.usable - state.consumed - state.reserved;
   if (free >= amount) return state.exhaustedUntil; // only the supplier's word stands against it
+  if (!state.definition.renews) return null; // what is used of a bundle does not come back
   let at = state.endsAt;
   if (state.definition.windowKind === 'ROLLING') {
     const { bucketSeconds, windowSeconds } = state.definition;
@@ -290,7 +306,9 @@ export function viewOf(state: QuotaState, now: Date): QuotaWindowDetail {
     ? oldest
       ? bucketFreeAt(oldest.startsAt, d.bucketSeconds ?? 0, d.windowSeconds ?? 0)
       : null
-    : state.endsAt;
+    : d.renews
+      ? state.endsAt
+      : null;
   const windowStart = rolling
     ? new Date(now.getTime() - (d.windowSeconds ?? 0) * 1_000)
     : state.startsAt;
@@ -317,6 +335,8 @@ export function viewOf(state: QuotaState, now: Date): QuotaWindowDetail {
     confidence: state.confidence,
     stale: state.stale,
     exhaustedUntil: state.exhaustedUntil?.toISOString() ?? null,
+    renews: d.renews,
+    overflowMetered: d.overflowMetered,
   };
 }
 

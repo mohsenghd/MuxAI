@@ -69,9 +69,36 @@ export class CapacityInvariantsService {
           SELECT 'reservation ' || id AS subject, 'closed by the sweeper' AS expected,
                  'HELD, expired ' || expires_at::text AS actual
             FROM supply_capacity_reservations WHERE state = 'HELD' AND expires_at < ${overdue}`;
-        return [heldAmounts, inFlight, negative, [...usage, ...attempts], overdueHolds].flatMap(
-          (rows, i) => rows.map((row) => ({ invariant: i + 1, ...row })),
-        );
+        // What stands on a cap is what its reservations hold, cost and may have cost; and every
+        // overflow is closed with its reservation.
+        const caps = await tx.$queryRaw<Row[]>`
+          SELECT 'overflow cap ' || c.id AS subject,
+                 COALESCE(u.held, 0) || ' / ' || COALESCE(u.spent, 0) || ' / ' || COALESCE(u.open, 0) AS expected,
+                 c.held_cost || ' / ' || c.spent_cost || ' / ' || c.open_cost AS actual
+            FROM supply_overflow_caps c
+            LEFT JOIN (SELECT cap_id,
+                              SUM(held_cost) FILTER (WHERE split IS NULL) AS held,
+                              SUM(cost) FILTER (WHERE split IS NOT NULL) AS spent,
+                              SUM(open_cost) FILTER (WHERE split = 'UNKNOWN' AND resolved_at IS NULL) AS open
+                         FROM supply_overflow_usages, unnest(cap_ids) AS cap_id
+                        GROUP BY cap_id) u ON u.cap_id = c.id
+           WHERE (c.held_cost, c.spent_cost, c.open_cost)
+                 IS DISTINCT FROM (COALESCE(u.held, 0), COALESCE(u.spent, 0), COALESCE(u.open, 0))
+          UNION ALL
+          SELECT 'overflow of ' || u.reservation_id, r.state::text, COALESCE(u.split::text, 'HELD')
+            FROM supply_overflow_usages u
+            JOIN supply_capacity_reservations r ON r.id = u.reservation_id
+           WHERE (r.state = 'HELD') <> (u.split IS NULL)
+              OR (r.state = 'RELEASED' AND u.split = 'KNOWN')`;
+        const byNumber = [
+          heldAmounts,
+          inFlight,
+          negative,
+          [...usage, ...attempts],
+          overdueHolds,
+          caps,
+        ];
+        return byNumber.flatMap((rows, i) => rows.map((row) => ({ invariant: i + 1, ...row })));
       },
       { isolationLevel: 'RepeatableRead', maxWait: 15_000, timeout: 60_000 },
     );

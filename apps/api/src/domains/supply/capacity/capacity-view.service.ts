@@ -7,6 +7,9 @@ import { refusal } from './admission.ts';
 import type { Tx } from './database.ts';
 import { holdView, openHolds } from './enforcement-holds.service.ts';
 import { fullness } from './exhaustion.ts';
+import { gapsOf, underGate } from './overage-gate.ts';
+import { OverageService, sellerSide } from './overage.service.ts';
+import { readCaps, roomOf, tightestCap, withOverflow } from './overflow.ts';
 import { readLimitsInForce } from './limits-in-force.ts';
 import {
   appliesTo,
@@ -27,6 +30,7 @@ export class CapacityViewService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly scopes: AccountScopesService,
+    private readonly overage: OverageService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -39,6 +43,27 @@ export class CapacityViewService {
       [...new Set(accountIds)].map((accountId) => this.viewAccount(accountId, options)),
     );
     return new Map(views.flatMap((view) => (view ? [[view.accountId, view] as const] : [])));
+  }
+
+  /** For the console; no request asks for it. */
+  async syncSources(
+    views: AccountQuotaView[],
+  ): Promise<Map<string, 'SUPPLIER_REPORTED' | 'MANUALLY_CONFIRMED'>> {
+    const synced = views.flatMap(({ windows }) => windows.filter((w) => w.lastSyncAt !== null));
+    const ids = [...new Set(synced.map(({ definitionId }) => definitionId))];
+    if (ids.length === 0) return new Map();
+    const rows = await this.prisma.client.supplyQuotaSnapshot.findMany({
+      where: { definitionId: { in: ids }, outcome: { in: ['ADOPTED', 'KEPT_HIGHER'] } },
+      distinct: ['definitionId'],
+      orderBy: [{ definitionId: 'asc' }, { receivedAt: 'desc' }, { id: 'desc' }],
+      select: { definitionId: true, usageSource: true },
+    });
+    return new Map(
+      rows.map(({ definitionId, usageSource }) => [
+        definitionId!,
+        usageSource === 'MANUALLY_CONFIRMED' ? usageSource : 'SUPPLIER_REPORTED',
+      ]),
+    );
   }
 
   private async viewAccount(
@@ -56,15 +81,33 @@ export class CapacityViewService {
     const states = await loadStates(client, definitions, now);
     const holds = await openHolds(client, scopes);
     const scopeStates = await readScopeStates(client, scopes);
-    const refused = refusal({
+    const { overage: facts } = scopes;
+    // What a request may cost is not known here, only whether the caps have anything left.
+    const beyond =
+      facts?.commercialMode === 'HYBRID' &&
+      facts.overflowCap !== null &&
+      roomOf(tightestCap(await readCaps(client, scopes, facts.overflowCap), now), now) > 0n;
+    // The smallest possible request.
+    const demands = decisive(states, modelId).map((state) => ({ state, amount: 1n }));
+    let refused = refusal({
       scopes,
       contractual: true,
       holds,
       scopeStates,
-      // The smallest possible request.
-      demands: decisive(states, modelId).map((state) => ({ state, amount: 1n })),
+      demands: beyond ? demands.map(withOverflow) : demands,
       now,
     });
+    if (!refused && facts && underGate(facts)) {
+      const side = await sellerSide(client, accountId, await this.overage.balanceOf(accountId));
+      const models = modelId === undefined ? facts.modelIds : [modelId];
+      if (gapsOf(facts, models, definitions, side, now).length > 0) {
+        refused = {
+          reason: 'overage_uncontrolled',
+          limitedBy: { kind: 'none' },
+          resetsAt: null,
+        };
+      }
+    }
     const tightest = states.reduce<(typeof states)[number] | null>(
       (a, b) => (a && fullness(a) >= fullness(b) ? a : b),
       null,

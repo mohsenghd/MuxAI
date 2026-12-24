@@ -44,6 +44,7 @@ export class QuotaDefinitionsService {
       assertFuture(window.nextResetAt, now);
     }
     return inTransaction(this.prisma.client, async (tx) => {
+      if (window.kind === 'FIXED' && !window.renews) await assertNoBundle(tx, input);
       const created = await tx.supplyQuotaDefinition.create({
         data: {
           ...rest,
@@ -170,6 +171,30 @@ export class QuotaDefinitionsService {
   }
 }
 
+/** A second bundle beside the first would not add to it: a request has to fit into both. */
+async function assertNoBundle(
+  tx: Tx,
+  { scope, scopeId, unit, modelIds }: CreateQuotaDefinition,
+): Promise<void> {
+  await tx.$executeRaw`
+    SELECT pg_advisory_xact_lock(
+      hashtextextended(${`supply.bundle:${scope}:${scopeId}:${unit}`}, 0))`;
+  const open = await tx.supplyQuotaDefinition.findMany({
+    where: { scope, scopeId, unit, renews: false, archivedAt: null },
+    select: { id: true, modelIds: true },
+  });
+  const models = new Set(modelIds);
+  const same = open.find(
+    (other) =>
+      new Set(other.modelIds).size === models.size && other.modelIds.every((id) => models.has(id)),
+  );
+  if (same) {
+    throw AppError.conflict('BUNDLE_EXISTS', 'This limit has a bundle already', {
+      definitionId: same.id,
+    });
+  }
+}
+
 type WindowInput = CreateQuotaDefinition['window'];
 
 function windowColumns(window: WindowInput) {
@@ -180,6 +205,7 @@ function windowColumns(window: WindowInput) {
         windowKind,
         windowSeconds: window.seconds,
         anchorAt: new Date(window.anchorAt ?? 0),
+        renews: window.renews,
       };
     case 'ROLLING':
       return {

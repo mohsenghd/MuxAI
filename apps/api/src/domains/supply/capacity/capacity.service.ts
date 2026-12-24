@@ -7,6 +7,8 @@ import type {
   CapacitySettleInput,
   CapacitySettlement,
   ManualQuotaReport,
+  OverageControlGap,
+  OverflowState,
   ScopeLimitsInForce,
   SupplierQuotaReport,
   SupplyCapacityPort,
@@ -16,6 +18,7 @@ import { CapacityReservationsService } from './capacity-reservations.service.ts'
 import { CapacityViewService } from './capacity-view.service.ts';
 import type { Tx } from './database.ts';
 import { EnforcementHoldsService } from './enforcement-holds.service.ts';
+import { OverageService } from './overage.service.ts';
 import { SupplierReportsService } from './supplier-reports.service.ts';
 
 /** The capacity engine as the other areas see it (SUPPLY_CAPACITY_PORT). */
@@ -27,6 +30,7 @@ export class CapacityService implements SupplyCapacityPort {
     private readonly reports: SupplierReportsService,
     private readonly holds: EnforcementHoldsService,
     private readonly checks: CapacityInvariantsService,
+    private readonly overage: OverageService,
   ) {}
 
   reserve(input: CapacityReserveInput): Promise<CapacityReserveResult> {
@@ -74,5 +78,20 @@ export class CapacityService implements SupplyCapacityPort {
   }
   invariants(): Promise<CapacityInvariantDifference[]> {
     return this.checks.check();
+  }
+  overflow(accountIds: readonly string[]): Promise<Map<string, OverflowState>> {
+    return this.overage.overflow(accountIds);
+  }
+  overageControlGaps(
+    accountIds: readonly string[],
+    options: { transaction?: unknown } = {},
+  ): Promise<Map<string, OverageControlGap[]>> {
+    return this.overage.gaps(accountIds, options.transaction as Tx | undefined);
+  }
+  resolveOverflow(
+    input: Parameters<SupplyCapacityPort['resolveOverflow']>[0],
+    options: { transaction: unknown },
+  ): Promise<void> {
+    return this.overage.resolve(input, options.transaction as Tx);
   }
 }
