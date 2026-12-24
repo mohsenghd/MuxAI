@@ -427,6 +427,12 @@ describe.each(['en', 'fa'] as const)('every Phase 3 supply screen (%s)', (locale
     refusedAtField();
     expect(screen.getByRole('dialog').textContent).toContain(messages[locale].supply.agreements.approvedOriginsRefused);
     expect(sent).toEqual([{ approvedOrigins: ['https://10.0.0.1'] }]);
+    // Both kinds of refused host are said, in the field and above, and no seller's host is named.
+    const both = locale === 'en' ? [/private network/, /interactive/] : [/شبکهٔ خصوصی/, /استفادهٔ تعاملی/];
+    for (const text of [messages[locale].supply.agreements.approvedOriginsRefused, messages[locale].errors.ADDRESS_NOT_ALLOWED]) {
+      for (const cause of both) expect(text).toMatch(cause);
+      expect(text).not.toMatch(/kimi|coding-intl|token-plan/i);
+    }
   });
 
   it('a plan address refused by the Providers form is said at its address field', async () => {

@@ -125,7 +125,7 @@
   "LIMIT_EXHAUSTED_UNTIL": "The supplier says this limit is used up. It can be archived after {until}.",
   "METERED_BELONGS_TO_PROVIDERS": "Pay-per-use of this product is set up under Providers.",
   "MODE_NOT_OFFERED": "This product is not offered in that payment mode.",
-  "ADDRESS_NOT_ALLOWED": "This address is not allowed. An agreement takes https addresses of the seller only; a connection takes an address of the profile or of the approved agreement.",
+  "ADDRESS_NOT_ALLOWED": "This address is not allowed. An agreement takes https addresses of the seller only: not this computer, a private network or a cloud key service, and not the address of an interactive-only plan. A connection takes an address of the profile or of the approved agreement.",
   "UPSTREAM_MODEL_NOT_IN_PROFILE": "The seller model is not part of this product.",
   "MODEL_MODE_MISMATCH": "This model does not fit the payment mode.",
   "CONNECTION_OF_OTHER_AGREEMENT": "An account and its connection must have the same agreement.",

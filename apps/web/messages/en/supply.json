@@ -239,7 +239,7 @@
     "overflowCap": "Metered overflow ceiling (USD)",
     "overflowCapHint": "The most that use beyond the prepaid amount may cost at the seller, over the life of the agreement. Empty = not authorized.",
     "overflowNone": "Not authorized",
-    "approvedOriginsRefused": "Each address must be https without a path, and may not be an address of this computer, a private network or a cloud key service."
+    "approvedOriginsRefused": "Each address must be https without a path. It may not be an address of this computer, a private network or a cloud key service, nor the address of a plan its seller limits to interactive use."
   },
   "plans": {
     "title": "Supplier plans",
