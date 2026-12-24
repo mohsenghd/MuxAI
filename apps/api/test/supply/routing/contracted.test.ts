@@ -43,6 +43,7 @@ import {
   type SessionClient,
   type TestApp,
 } from '../../identity/helpers.ts';
+import { closeOpenOverflows } from '../open-overflows.ts';
 import { startAlone } from './leftovers.ts';
 
 const DAY = 86_400_000;
@@ -57,6 +58,7 @@ const at = (days: number) => new Date(Date.now() + days * DAY).toISOString();
 let supplier: SyntheticSupplier;
 let t: TestApp;
 let operator: SessionClient;
+let operatorPrincipal: SessionPrincipal;
 let apiKey: string;
 let workspaceId: string;
 let providerId: string;
@@ -115,7 +117,8 @@ beforeAll(async () => {
   const payments = t.app.get(PaymentsService);
   const payment = await payments.create(admin, { purpose: 'TOPUP', amountToman: '30000000' });
   await payments.submit(admin, payment.id, `ref-${randomUUID()}`);
-  await payments.approve({ ...admin, isPlatformOperator: true }, payment.id);
+  operatorPrincipal = { ...admin, isPlatformOperator: true };
+  await payments.approve(operatorPrincipal, payment.id);
   apiKey = (await t.app.get(ApiKeyService).create(workspaceId, admin, { name: 'k' })).secret;
 
   ({ account, providerId, sellerId, supplyKey } = await capacityOf('BUNDLE', {
@@ -229,8 +232,13 @@ async function capacityOf(commercialMode: 'BUNDLE' | 'HYBRID', atSeller: SellerA
 }
 
 afterAll(async () => {
-  await t?.app.close();
-  await supplier?.close();
+  try {
+    // The requests at the edge of the bundle and with a cut stream; no later file can decide them.
+    if (operatorPrincipal) await closeOpenOverflows(t.app, operatorPrincipal);
+  } finally {
+    await t?.app.close();
+    await supplier?.close();
+  }
 });
 beforeEach(() => seller().faults({}));
 

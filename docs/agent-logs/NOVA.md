@@ -323,3 +323,74 @@ Known limitations: no reasoning capability in the model record; the usage list d
   acknowledging stays open. Left open: model limits, `maxConcurrency`, `supplierId`, rate-limit rules. Providers, models and
   routes are always created switched off.
 - `createRoute` and `createModel` set `enabled: false` last, so no field of the body can win.
+
+## NOVA report — Phase 3 Wave 1: profile registry, contracted-supplier adapter, GLM slice (claude-opus-5-6)
+
+- New: `packages/gateway/src/supply/{profiles,parsers,contracted}/**`, `supply/metered.ts`; kinds `zai`, `moonshot`,
+  `contracted_supplier`. Rows of the last one are changed under Supply only (409 `MANAGED_UNDER_SUPPLY`).
+- Address rule: `contracted/connection.ts` `connectionRefused`, asked by `supplyRejection` and before a credential is opened.
+- Demo mode calls loopback only: `staysUncalled`, asked by `supplyRejection` and by the adapter before `chat` and `get`. It was
+  missing until this report. Ordinary metered providers keep the Phase 1 destination policy.
+- `RouteAttempt.overage` is UNKNOWN from the start of an attempt that may overflow until the engine answers; stored with the
+  attempt and repeated by `confirmSettlements`. `marginUnitCosts` = per unit the dearer of planning rate + fees and metered rate.
+- Tests: gateway 540 passed; `test/supply/routing` 152 passed, 1 failed (query budget 126 > 122: `overageFacts` and
+  `supply_overflow_usages`, ORION and VEGA); `test/gateway/operations.test.ts` 7 passed, 1 failed (Phase 1 assertion that every
+  kind is offered, conflicts with D-P3-1; for ASTRA).
+- Not done: hybrid overflow against the real capacity engine from the gateway (fake engine only). No live call was made.
+- Next (Wave 2): distribution preview, zero weight, per-account caps, pause with draining, balance read on Providers.
+
+## NOVA report — Phase 3 Wave 2: request distribution (claude-opus-5-6)
+
+- New reads: `POST routing/preview-distribution`, `GET routing/pools/:poolId/shares`, `GET routing/drain`, `POST providers/:id/supplier-balance`.
+  The preview uses the router's own `measure` / `arrange` on a copy of the figures; a test compares every table and Redis key.
+- Weight 0 = standby in every strategy (serves only what all others refused). Not the same as the member switch.
+- `constraints.accountReserves` of a pool policy keeps units or a share of one account back; its dedicated workspace is exempt.
+- Margin refusals carry the planning rate, the metered rate and the limit (candidates, simulator, preview).
+- `listModels(principal, { surface })`: `OrchestratorService.unavailableModels`. Quota is not asked.
+- Beyond a used-up bundle an account ranks after prepaid capacity (CAPACITY_AWARE, LEAST_UTILIZATION) and at its metered rate
+  (cost strategies). Turn-based strategies keep their turns.
+- T-G2: `contracted.test.ts` runs on ORION's connection routes and VEGA's engine, with a non-renewing bundle, the overage gate and
+  a hybrid overflow. The definition, the stop confirmation and the operating limit are still written as rows (no routes yet).
+- The failure ORION saw at line 549 was the first draft of that test: it expected KNOWN for the request on the bundle's boundary,
+  which the engine always settles as UNKNOWN. Draft: 5 of 5 failed; current file: 8 of 8 passed on new databases.
+- Tests: gateway 562, `test/supply/routing` 175, `test/gateway` 171, adversarial second factor 15, all passed. No live call was made.
+
+## NOVA report — Phase 3 Wave 2, follow-up and VEGA's findings on Providers (claude-opus-5-6)
+
+- `PROVIDER_CREDENTIAL_PORT` is provided and exported by the gateway module (`CatalogService.credentialInProviders`): every stored
+  field, trimmed, a service account by its private key; through the given handle; no row lock. An unreadable stored key answers 503
+  `PROVIDER_CREDENTIALS_UNREADABLE`, never "no". The stand-in in `test/identity/helpers.ts` can go.
+- `isInteractivePlanAddress` (`profiles/index.ts`): refused under Providers for every kind on create, edit, credentials and enabling
+  (400 `INTERACTIVE_PLAN_ADDRESS`); old rows are not eligible; `adapters/http.ts` refuses the final address before the name is looked
+  up. A host that only plans name is refused as a whole. `allowsBaseUrl` / `resolveBaseUrl` refuse it for contracted connections too
+  (`token-plan` passed as a WorkspaceId before).
+- `isInteractivePlanKey({ kind, baseUrl }, key)`: by kind, or by any host of the profile's seller.
+- An account query with `free: false` is never sent. The preview uses `overflowMetered`. T-G2 is set up over HTTP only.
+- `leftovers.ts`: `slice.test.ts` and `contracted.test.ts` no longer need an empty database.
+- Tests on new databases: gateway 594, `test/gateway` 185, `test/supply/routing` 177, `contracted.test.ts` 5 x 11, `supply-keys.test.ts`
+  11, `test/supply/inventory` 137, all passed. No live call was made.
+- Next: `keepBack` on every reserve (contracts 0.3.10), `account_reserve`, a refused `markDispatched`, the drain page.
+
+## NOVA report — Phase 3: account reserve kept by the engine, late stops, drain view (claude-opus-5-6)
+
+- `RouteCandidate.keepBack` is set in `SupplySourcesService.expand` from the pool policy's `accountReserves`, unless the account or its
+  pool is dedicated to the workspace; `admitSource` and the simulator's dry run pass it to `reserve`. The planner still checks first.
+  Only a pool policy can name an account reserve (`routingPolicyProblem`), so there is never a second one to compare with.
+- `account_reserve` from the engine is a capacity refusal: next candidate, or 503 `no_eligible_route`.
+- A false from `markDispatched`: hold released, next candidate or 503, no charge. The decision names what was stopped (the eligibility
+  check is repeated once), `reservation_expired` only when nothing was.
+- Drain view: unchanged code. The figures count holds from `reserve` on and are read after the switches; tested before the hold and
+  between hold and mark on the real engine.
+- Known limits: the China platforms `open.bigmodel.cn` and `api.moonshot.cn` are not in the profile registry, so neither a plan's
+  address nor a plan's key is recognised there for a generic provider. `capacityReserveBps` (whole pool) is still checked by the
+  planner only. The drain view does not list a connection or a mapped model that is switched off as a reason.
+- Follow-up (contracts 0.3.11): `keepBack` carries the pool's `capacityReserveBps` for every request through the pool, the dedicated
+  workspace included, beside the account's own reserve (its dedicated workspace exempt); of two shares the larger. The planner calls
+  both `account_reserve` as the engine does (`capacity` before). The drain view has `CONNECTION_DISABLED` and `NO_ACTIVE_MODEL`.
+
+## NOVA report — Phase 3: no open overflow left on the shared database (claude-opus-5-6)
+
+- `contracted.test.ts` calls TERRA's `closeOpenOverflows` in `afterAll`, before its application closes. After the file on a new
+  database: 2 attempts with an unknown split, 0 of them open. 13 passed.
+- My other gateway and routing files were checked by reading only: those with an overflow have fake billing and write no usage
+  record; those with real billing have no hybrid account.
