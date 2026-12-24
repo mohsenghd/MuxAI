@@ -257,6 +257,33 @@ describe('identity at the supplier', () => {
     expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 409]);
   });
 
+  it('stores nothing while a key under Providers cannot be read', async () => {
+    const { id } = await newAccount(i, agreementId);
+    const kept = apiKey();
+    await put(id, kept);
+    const before = await i.t.db.supplyAccount.findUniqueOrThrow({ where: { id } });
+    const provider = await i.t.db.gatewayProvider.create({
+      data: {
+        kind: 'openai_compatible',
+        name: `Unreadable ${randomUUID()}`,
+        baseUrl: 'https://metered.example/v1',
+        encryptedCredentials: Uint8Array.from([1, 2, 3]),
+      },
+    });
+    try {
+      const key = apiKey();
+      const { apiKey: secret } = key.credential.fields;
+      const refused = await i.fails(503, 'PUT', `/accounts/${id}/credential`, key);
+      expect(refused.code).toBe('PROVIDER_CREDENTIALS_UNREADABLE');
+      expect(JSON.stringify(refused)).not.toContain(secret);
+      expect(await i.t.db.supplyAccount.findUniqueOrThrow({ where: { id } })).toEqual(before);
+      expect(await i.directory.credentialsOf(id)).toEqual(kept.credential.fields);
+      expect(await i.directory.credentialInInventory({ apiKey: secret })).toBe(false);
+    } finally {
+      await i.t.db.gatewayProvider.delete({ where: { id: provider.id } });
+    }
+  });
+
   describe('a key of an ordinary provider', () => {
     /** Answers for the gateway: what it compares is its own business. */
     let ordinary: Set<string>;

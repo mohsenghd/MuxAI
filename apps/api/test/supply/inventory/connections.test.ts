@@ -335,6 +335,31 @@ describe('supplier profiles and connections', () => {
     ).toMatchObject({ approvedOrigins: outside });
   });
 
+  it('approves no host of a plan for people, in any spelling', async () => {
+    const draft = await newAgreement(i);
+    for (const host of [
+      ...['api.kimi.com', 'API.Kimi.com', 'api.kimi.com.', 'api.kimi.ai'],
+      'token-plan.ap-southeast-1.maas.aliyuncs.com',
+      'token-plan.cn-beijing.maas.aliyuncs.com',
+      'coding-intl.dashscope.aliyuncs.com',
+    ])
+      expect(
+        await i.fails(400, 'PATCH', `/agreements/${draft.id}`, {
+          approvedOrigins: [ORIGIN, `https://${host}`],
+        }),
+        host,
+      ).toMatchObject({ code: 'ADDRESS_NOT_ALLOWED', details: { field: 'approvedOrigins' } });
+    // This host serves the API as well; the path of the plan is no part of an origin.
+    const shared = ['https://api.z.ai'];
+    expect(
+      await i.ok('PATCH', `/agreements/${draft.id}`, { approvedOrigins: shared }),
+    ).toMatchObject({ approvedOrigins: shared });
+    for (const path of ['/api/coding/paas/v4', '/api/anthropic'])
+      await i.fails(400, 'PATCH', `/agreements/${draft.id}`, {
+        approvedOrigins: [`https://api.z.ai${path}`],
+      });
+  });
+
   it('refuses what the profile does not offer and every free address', async () => {
     const { id } = await approved(i, { approvedOrigins: [ORIGIN] });
     const cases: [object, string, string][] = [

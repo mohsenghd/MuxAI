@@ -5,13 +5,12 @@ import { Test } from '@nestjs/testing';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { Type } from '@nestjs/common';
 import { loadEnv, type Env } from '@muxai/config';
-import { CLOCK, CSRF_HEADER, PROVIDER_CREDENTIAL_PORT, SESSION_COOKIE, type Clock, type MeResponse, type WorkspaceRole } from '@muxai/contracts';
+import { CLOCK, CSRF_HEADER, SESSION_COOKIE, type Clock, type MeResponse, type WorkspaceRole } from '@muxai/contracts';
 import { AppModule } from '../../src/app.module.ts';
 import { configureApp, createHttpStack } from '../../src/common/http/configure-app.ts';
 import { PrismaService } from '../../src/common/prisma.service.ts';
 import { ENV, PROCESS_ROLE, type ProcessRole } from '../../src/common/tokens.ts';
 import { withSingleConnection } from '../single-connection.ts';
-import { IdentityService as SupplyIdentityService } from '../../src/domains/supply/inventory/identity.service.ts';
 import { IdentityProvisioningService } from '../../src/domains/identity/provisioning/identity-provisioning.service.ts';
 
 export class TestClock implements Clock {
@@ -79,7 +78,6 @@ export async function startTestApp(
   await configureApp(app, env, logger);
   await app.init();
   await adapter.getInstance().ready();
-  standInForProviderCredentials(app);
   return {
     app,
     clock,
@@ -90,16 +88,6 @@ export async function startTestApp(
     db: app.get(PrismaService).client,
     identity: app.get(IdentityProvisioningService),
   };
-}
-
-/** Only while the gateway does not provide the port (contracts 0.3.9). Goes when it does. */
-function standInForProviderCredentials(app: NestFastifyApplication): void {
-  try {
-    app.get(PROVIDER_CREDENTIAL_PORT, { strict: false });
-  } catch {
-    const none = { credentialInProviders: () => Promise.resolve(false) };
-    Object.assign(app.get(SupplyIdentityService), { providerCredentials: () => none });
-  }
 }
 
 export interface Actor {

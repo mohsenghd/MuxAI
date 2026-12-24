@@ -16,7 +16,7 @@ import type {
   UpdateAgreement,
 } from '@muxai/contracts';
 import type { Prisma, SupplierAgreement, SupplierAgreementApproval } from '@muxai/database';
-import { isPrivateAddress } from '@muxai/gateway';
+import { isInteractivePlanAddress, isPrivateAddress } from '@muxai/gateway';
 import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import { agreementActions, agreementRefusal, type AgreementAction } from './agreement-status.ts';
 import { ConnectionLookup, serviceRefusal } from './connection-facts.ts';
@@ -89,7 +89,7 @@ export class AgreementsService {
     if (!(await this.work.db.supplier.findUnique({ where: { id: input.supplierId } })))
       throw unknownReference('supplierId');
     await this.work.assertWorkspaces('permittedWorkspaceIds', input.permittedWorkspaceIds ?? []);
-    assertPublic(input.approvedOrigins);
+    assertCallable(input.approvedOrigins);
     const { supplierId, name, ...fields } = input;
     const data = { supplierId, name, ...columns(fields) };
     assertPeriod(data.validFrom ?? null, data.validTo ?? null);
@@ -106,7 +106,7 @@ export class AgreementsService {
     id: string,
     input: UpdateAgreement,
   ): Promise<SupplierAgreementDto> {
-    assertPublic(input.approvedOrigins);
+    assertCallable(input.approvedOrigins);
     await this.work.assertWorkspaces('permittedWorkspaceIds', input.permittedWorkspaceIds ?? []);
     return this.change(principal, id, 'edit', async ({ tx, note }, current) => {
       const data = columns(input);
@@ -361,15 +361,22 @@ const INSIDE = /(^|\.)(localhost|local|internal)$/;
 /**
  * A seller is not on this computer, in its network or at the key service of a cloud machine. `URL`
  * has turned every spelling of an IPv4 address into the ordinary one. No name is looked up: what
- * a name leads to is checked with every call.
+ * a name leads to is checked with every call. A host that only serves plans for people is no
+ * backend either; one that a seller shares between both is told apart by its path, at the call.
  */
-function assertPublic(origins: readonly string[] | undefined): void {
+function assertCallable(origins: readonly string[] | undefined): void {
   for (const origin of origins ?? []) {
     const host = new URL(origin).hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
     if (INSIDE.test(host) || (isIP(host) !== 0 && isPrivateAddress(host)))
       throw AppError.badRequest(
         'ADDRESS_NOT_ALLOWED',
         'An address of this computer, a private network or a cloud key service is no seller.',
+        { field: 'approvedOrigins' },
+      );
+    if (isInteractivePlanAddress(origin))
+      throw AppError.badRequest(
+        'ADDRESS_NOT_ALLOWED',
+        'This address belongs to a plan that its seller limits to interactive use.',
         { field: 'approvedOrigins' },
       );
   }
