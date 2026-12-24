@@ -75,3 +75,115 @@ A request is admitted only if every window (the account's and its group's) has r
 request, the prompt and the output it is about to produce, so `peak` never exceeds `allowance`.
 Output that is never sent (cut or abandoned stream) is given back. Refused and fault-injected
 requests consume nothing.
+
+## Contracted mode (prepaid bundles)
+
+The same process also plays a **synthetic** seller of prepaid capacity, for the profile-driven
+adapter (provider kind `contracted_supplier`). It is as synthetic as the rest: no seller's
+product, no vendor's wire promise, channel `SYNTHETIC`, never in live mode. Its accounts, keys and
+counters are separate from the subscription mode above.
+
+### Profile facts
+
+| Field             | Value                                                                           |
+| ----------------- | ------------------------------------------------------------------------------- |
+| Base address      | `<fixture URL>/contracted/v1` (plain http, loopback)                            |
+| `auth`            | `AUTHORIZATION_BEARER`: `Authorization: Bearer synk_<accountId>_<secret>`       |
+| `dialect`         | `openai_chat_completions`                                                       |
+| `chatPath`        | `/chat/completions`                                                             |
+| Model ids         | any id that starts with `synthetic-` (the profile uses `synthetic-bundle-chat`) |
+| Usage parser      | `openai_usage`, in the answer and in the final stream chunk                     |
+| Error parser      | `openai_error`                                                                  |
+| Identity endpoint | `GET /account`, parser `synthetic_account_v1`, free                             |
+| Quota endpoint    | `GET /account/usage`, parser `synthetic_quota_v1`, free                         |
+| Balance endpoint  | `GET /user/balance`, parser `deepseek_user_balance` (that shape), free          |
+| Charge units      | `TOKENS_TOTAL`, `TOKENS_INPUT`, `TOKENS_OUTPUT`, `REQUESTS`                     |
+| Reset             | `NEVER`: a bundle depletes and stays depleted                                   |
+| Keys              | several keys of one account draw on the same bundle                             |
+
+The three GET calls consume nothing.
+
+### Answers
+
+`POST /chat/completions` reads `model`, `messages`, `stream`, `max_tokens` /
+`max_completion_tokens`; other fields (`stream_options`, ...) are ignored. Token counting is that
+of the subscription mode.
+
+- Without streaming: `{ id, object: "chat.completion", created, model, synthetic: true,
+choices: [{ index: 0, message: { role: "assistant", content }, finish_reason }],
+usage: { prompt_tokens, completion_tokens, total_tokens } }`.
+- With streaming (`text/event-stream`): a chunk with `delta.role`, one `delta.content` chunk per
+  token, then one chunk with `delta: {}`, `finish_reason` and `usage`, then `data: [DONE]`.
+- `finish_reason` is `stop`, or `length` when `max_tokens` cut the answer.
+- `GET /account`: `{ object: "account", synthetic, id, plan, expiresAt, state: "active" |
+"expired", models, cost: null }`.
+- `GET /account/usage`: `{ object: "account.usage", synthetic, accountId, reportedAt, windows }`
+  with the window `bundle` (`shared: false`) and, in a group, `group-bundle` (`shared: true`):
+  `{ key, unit, allowance, consumed, resetsAt: null, shared }`, amounts as decimal strings.
+  `consumed` never exceeds `allowance`; overflow is not part of the report.
+- `GET /user/balance`: `{ is_available, balance_infos: [{ currency, total_balance,
+granted_balance, topped_up_balance }] }`, amounts as decimal strings. A balance is set per
+  account, is not a quota and does not move with use.
+
+### Errors
+
+Body `{ error: { type, code, message } }`; the message starts with `[synthetic supplier]`.
+
+| Status | Code                                                           | When                                                     | Headers                                                         |
+| ------ | -------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------- |
+| 400    | `invalid_request`                                              | unreadable request                                       |                                                                 |
+| 401    | `invalid_api_key`                                              | unknown key, `invalidKey`, and a key of another region   |                                                                 |
+| 402    | `subscription_expired`                                         | chat after the term ended (the GET calls still answer)   |                                                                 |
+| 402    | `bundle_exhausted`                                             | the account's bundle has no room and overflow is off     | `x-quota-scope: account`, `x-quota-key: bundle`                 |
+| 429    | `shared_quota_exhausted`                                       | the group cap has no room (a hard stop, overflow or not) | `x-quota-scope: group`, `x-quota-key: group-bundle`             |
+| 429    | `rate_limit_exceeded`                                          | `rateLimit` switch                                       | `retry-after`, `x-quota-scope: account`, `x-quota-reset: <ISO>` |
+| 404    | `model_not_found`                                              | a model the account does not offer                       |                                                                 |
+| 404    | `usage_report_unavailable`, `balance_unavailable`, `not_found` | report or balance switched off, unknown route            |                                                                 |
+| 503    | `temporarily_unavailable`                                      | `serverError` switch (status as set, default 503)        |                                                                 |
+
+A depleted bundle and a used-up group cap send no `retry-after` and no reset time: there is none.
+
+### Counting
+
+A request is admitted only if the group cap has room for the prompt and the output it is about
+to produce, and, with overflow off, the account's bundle too (so `used` never exceeds `amount`
+and a request that fits exactly empties it). With overflow on, the part beyond the bundle is
+counted as `overflow.units` at `pricePerUnitNanoUsd` each. Output that is never sent is given
+back, overflow first. Refused requests consume nothing. A request answered with a malformed body
+or never answered (`timeout`) **was served and is consumed in full**: the caller cannot know.
+
+### Control routes (control token)
+
+| Route                                 | Body                                                                                                                                                                                             |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /__control/contracted/accounts` | `{ groups?: [{ id, cap: { unit, amount } }], accounts?: [Account] }` returns `{ accounts: [{ id, apiKey, apiKeys, groupId, expiresAt }] }`                                                       |
+| `POST /__control/contracted/faults`   | `{ accountId?, invalidKey?, regionMismatch?, rateLimit?: { resetSeconds? }, sharedQuotaExhausted?, serverError?, malformedBody?, timeout?, streamCut?: { afterTokens }, chunkDelayMs?, times? }` |
+| `POST /__control/contracted/expire`   | `{ accountId }`                                                                                                                                                                                  |
+| `GET /__control/contracted/state`     | the witness, below                                                                                                                                                                               |
+
+`Account` is `{ id, bundle: { unit, amount }, overflow?: { enabled, pricePerUnitNanoUsd }, groupId?,
+keys?, secrets?, plan?, expiresAt?, models?, responseTokens?, balance?: [{ currency, total,
+granted, toppedUp }] | null, balanceAvailable?, usageReport? }`. `keys` is the number of keys
+(1 to 5, default 1). Registering an id again replaces the definition and keeps its keys and
+counters. `POST /__control/reset` and `/__control/clock` act on both modes.
+
+A fault set replaces the target's earlier one; with no switch it is cleared; an account's own set
+wins over the global one. `times` limits how many requests it hits. `invalidKey`,
+`regionMismatch`, `rateLimit`, `serverError`, `malformedBody` and `timeout` apply to every
+supplier route; `sharedQuotaExhausted` and `streamCut` to chat only.
+
+`GET /__control/contracted/state`:
+
+```
+{ synthetic: true, now, unknownKeyRefusals,
+  accounts: [{ id, groupId, expiresAt, keys, acceptedByKey: [..],
+               bundle: { unit, amount, used },
+               overflow: { enabled, pricePerUnitNanoUsd, units, costNanoUsd },
+               accepted, inFlight, peakInFlight,
+               refusals: { invalidKey, expired, bundleExhausted, sharedQuota, rateLimit } }],
+  groups:   [{ id, cap: { unit, amount, used }, accepted, refused }],
+  faults: [..] }
+```
+
+The same function is `syntheticControl(url, token).contracted` (`accounts`, `faults`, `expire`,
+`state`), with the types in `src/types.ts`.

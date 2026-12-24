@@ -5,10 +5,17 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { ContractedState } from './contracted.ts';
 import { ControlError, SupplierState } from './engine.ts';
 import type { Account, Ticket } from './engine.ts';
 import { DEFAULT_CONTROL_TOKEN, SYNTHETIC_HEADER } from './types.ts';
-import type { AccountsRequest, ClockRequest, FaultSpec } from './types.ts';
+import type {
+  AccountsRequest,
+  ClockRequest,
+  ContractedAccountsRequest,
+  ContractedFaultSpec,
+  FaultSpec,
+} from './types.ts';
 
 const MAX_BODY = 8 * 1024 * 1024;
 const LOOPBACK = new Set(['127.0.0.1', '::1', 'localhost']);
@@ -127,6 +134,194 @@ export function syntheticOutput(
   let text = notice;
   while (text.length < count * 4) text += ' synthetic filler';
   return Array.from({ length: count }, (_, i) => text.slice(i * 4, i * 4 + 4));
+}
+
+// ---------- Contracted mode ----------
+
+async function contractedControl(
+  state: SupplierState,
+  contracted: ContractedState,
+  method: string,
+  path: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<void> {
+  if (method === 'GET' && path === '/__control/contracted/state') {
+    return send(res, 200, contracted.snapshot(state.now()));
+  }
+  if (method !== 'POST') return fail(res, 404, 'not_found', 'no such control route');
+  const body = (await readJson(req)) as Record<string, unknown>;
+  switch (path) {
+    case '/__control/contracted/accounts':
+      return send(res, 200, { accounts: contracted.upsert(body as ContractedAccountsRequest) });
+    case '/__control/contracted/faults':
+      contracted.setFault(body as ContractedFaultSpec);
+      return send(res, 200, { ok: true });
+    case '/__control/contracted/expire':
+      if (typeof body.accountId !== 'string') throw new ControlError('accountId is required');
+      return send(res, 200, { expiresAt: contracted.expire(body.accountId, state.now()) });
+    default:
+      return fail(res, 404, 'not_found', 'no such control route');
+  }
+}
+
+async function contractedSupplier(
+  state: SupplierState,
+  contracted: ContractedState,
+  method: string,
+  route: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  sequence: number,
+): Promise<void> {
+  const chatRoute = method === 'POST' && route === '/chat/completions';
+  const getRoute =
+    method === 'GET' &&
+    (route === '/account' || route === '/account/usage' || route === '/user/balance');
+  if (!chatRoute && !getRoute) return fail(res, 404, 'not_found', 'no such route');
+
+  const invalidKey = () => fail(res, 401, 'invalid_api_key', 'invalid API key');
+  const found = contracted.find(bearer(req));
+  if (!found) {
+    contracted.unknownKeyRefusals += 1;
+    return invalidKey();
+  }
+  const { account: owner, keyIndex } = found;
+  const { kind, fault } = contracted.takeFault(owner, chatRoute);
+  // A key of another region is refused like any other invalid key, as sellers do.
+  if (kind === 'invalidKey' || kind === 'regionMismatch') {
+    owner.refusals.invalidKey += 1;
+    return invalidKey();
+  }
+  if (kind === 'rateLimit') {
+    owner.refusals.rateLimit += 1;
+    const resetsAt = state.now() + (fault.rateLimit?.resetSeconds ?? 60) * 1000;
+    return fail(
+      res,
+      429,
+      'rate_limit_exceeded',
+      'rate limit',
+      quotaHeaders('account', resetsAt, state.now()),
+    );
+  }
+  if (kind === 'serverError') {
+    return fail(res, fault.serverError ?? 503, 'temporarily_unavailable', 'injected failure');
+  }
+  const expired = contracted.isExpired(owner, state.now());
+
+  if (getRoute) {
+    // Accepted and never answered; the server's close ends it.
+    if (kind === 'timeout') return;
+    if (kind === 'malformedBody') return malformed(res);
+    if (route === '/account') {
+      return send(res, 200, {
+        object: 'account',
+        synthetic: true,
+        id: owner.id,
+        plan: owner.spec.plan ?? 'synthetic-bundle',
+        expiresAt: owner.spec.expiresAt ?? null,
+        state: expired ? 'expired' : 'active',
+        models: owner.spec.models ?? null,
+        cost: null,
+      });
+    }
+    if (route === '/account/usage') {
+      if (owner.spec.usageReport === false) {
+        return fail(res, 404, 'usage_report_unavailable', 'no usage report for this account');
+      }
+      return send(res, 200, {
+        object: 'account.usage',
+        synthetic: true,
+        accountId: owner.id,
+        reportedAt: new Date(state.now()).toISOString(),
+        windows: contracted.usageWindows(owner),
+      });
+    }
+    const balance = contracted.balance(owner);
+    return balance
+      ? send(res, 200, balance)
+      : fail(res, 404, 'balance_unavailable', 'no balance answer for this account');
+  }
+
+  if (expired) {
+    owner.refusals.expired += 1;
+    return fail(res, 402, 'subscription_expired', 'the term has ended');
+  }
+  const sharedExhausted = () =>
+    fail(res, 429, 'shared_quota_exhausted', 'the shared group quota is used up', {
+      'x-quota-scope': 'group',
+      'x-quota-key': 'group-bundle',
+    });
+  if (kind === 'sharedQuotaExhausted') {
+    owner.refusals.sharedQuota += 1;
+    return sharedExhausted();
+  }
+
+  const body = (await readJson(req)) as Record<string, unknown>;
+  const { model, messages } = body;
+  if (typeof model !== 'string' || !Array.isArray(messages) || messages.length === 0) {
+    return fail(res, 400, 'invalid_request', 'model and messages are required');
+  }
+  if (
+    !model.startsWith('synthetic-') ||
+    (owner.spec.models && !owner.spec.models.includes(model))
+  ) {
+    return fail(res, 404, 'model_not_found', 'this account does not offer that model');
+  }
+  const maxTokens = body.max_tokens ?? body.max_completion_tokens ?? null;
+  if (maxTokens !== null && !(Number.isSafeInteger(maxTokens) && (maxTokens as number) >= 1)) {
+    return fail(res, 400, 'invalid_request', 'max_tokens must be a positive integer');
+  }
+
+  const natural = syntheticOutput(model, messages, owner.spec.responseTokens);
+  const tokens = maxTokens === null ? natural : natural.slice(0, maxTokens as number);
+  const inputTokens = syntheticInputTokens(messages);
+  const admission = contracted.admit(owner, keyIndex, inputTokens, tokens.length);
+  if (!admission.ok) {
+    if (admission.code === 'shared_quota_exhausted') return sharedExhausted();
+    return fail(res, 402, 'bundle_exhausted', 'the prepaid bundle is used up', {
+      'x-quota-scope': 'account',
+      'x-quota-key': 'bundle',
+    });
+  }
+  // Served: what is consumed below stays consumed even though the caller cannot read it.
+  if (kind === 'timeout') {
+    res.once('close', () => admission.ticket.release());
+    return;
+  }
+  if (kind === 'malformedBody') {
+    admission.ticket.release();
+    return malformed(res, body.stream === true);
+  }
+  await respond(res, body.stream === true, {
+    base: {
+      id: `chatcmpl-synthetic-contracted-${sequence}`,
+      created: Math.floor(state.now() / 1000),
+      model,
+      synthetic: true,
+    },
+    tokens,
+    finish: tokens.length < natural.length ? 'length' : 'stop',
+    usage: {
+      usage: {
+        prompt_tokens: inputTokens,
+        completion_tokens: tokens.length,
+        total_tokens: inputTokens + tokens.length,
+      },
+    },
+    ticket: admission.ticket,
+    cutAfter: kind === 'streamCut' ? (fault.streamCut?.afterTokens ?? 0) : null,
+    chunkDelayMs: fault.chunkDelayMs ?? 0,
+  });
+}
+
+/** A 200 whose body cannot be read. */
+function malformed(res: ServerResponse, stream = false): void {
+  res.writeHead(200, {
+    [SYNTHETIC_HEADER]: 'true',
+    'content-type': stream ? 'text/event-stream; charset=utf-8' : 'application/json',
+  });
+  res.end(stream ? 'data: {"choices": [\n\ndata: [DONE]\n\n' : '{"object": "broken",');
 }
 
 // ---------- Handlers ----------
@@ -364,6 +559,7 @@ export async function startSyntheticSupplier(
   if (token.length < 16) throw new Error('The control token needs at least 16 characters.');
   const tokenHash = sha(token);
   const state = new SupplierState(options.clock);
+  const contracted = new ContractedState();
   let sequence = 0;
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -377,7 +573,17 @@ export async function startSyntheticSupplier(
       if (!timingSafeEqual(sha(bearer(req)), tokenHash)) {
         return fail(res, 401, 'control_unauthorized', 'control token required');
       }
+      if (path.startsWith('/__control/contracted/')) {
+        return contractedControl(state, contracted, method, path, req, res);
+      }
+      // One reset for both modes.
+      if (path === '/__control/reset' && method === 'POST') contracted.reset();
       return control(state, method, path, req, res);
+    }
+    if (path.startsWith('/contracted/v1/')) {
+      const route = path.slice('/contracted/v1'.length);
+      sequence += 1;
+      return contractedSupplier(state, contracted, method, route, req, res, sequence);
     }
 
     const chatRoute = method === 'POST' && path === '/v1/chat/completions';

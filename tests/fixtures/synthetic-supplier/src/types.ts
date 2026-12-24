@@ -177,3 +177,117 @@ export interface SupplierStateWire {
   groups: OwnerStateWire[];
   faults: FaultSpec[];
 }
+
+// ---------- Contracted mode (prepaid bundles). Wire: README.md, "Contracted mode". ----------
+
+export type BundleUnit = 'TOKENS_TOTAL' | 'TOKENS_INPUT' | 'TOKENS_OUTPUT' | 'REQUESTS';
+
+export interface BundleSpec {
+  unit: BundleUnit;
+  amount: number;
+}
+
+export interface OverflowSpec {
+  enabled: boolean;
+  /** Integer nano-USD per unit beyond the bundle. */
+  pricePerUnitNanoUsd: string;
+}
+
+export interface BalanceLineSpec {
+  currency: string;
+  total: string;
+  granted: string;
+  toppedUp: string;
+}
+
+export interface ContractedAccountSpec {
+  id: string;
+  bundle: BundleSpec;
+  overflow?: OverflowSpec;
+  groupId?: string;
+  keys?: number;
+  secrets?: string[];
+  plan?: string;
+  expiresAt?: string;
+  models?: string[];
+  responseTokens?: number;
+  /** `null` = the balance call answers 404. */
+  balance?: BalanceLineSpec[] | null;
+  balanceAvailable?: boolean;
+  usageReport?: boolean;
+}
+
+export interface ContractedGroupSpec {
+  id: string;
+  cap: BundleSpec;
+}
+
+export interface ContractedAccountsRequest {
+  groups?: ContractedGroupSpec[];
+  accounts?: ContractedAccountSpec[];
+}
+
+export interface CreatedContractedAccount {
+  id: string;
+  apiKey: string;
+  apiKeys: string[];
+  groupId: string | null;
+  expiresAt: string | null;
+}
+
+export interface ContractedFaultSpec {
+  accountId?: string;
+  invalidKey?: boolean;
+  regionMismatch?: boolean;
+  rateLimit?: { resetSeconds?: number };
+  sharedQuotaExhausted?: boolean;
+  serverError?: number;
+  malformedBody?: boolean;
+  timeout?: boolean;
+  streamCut?: { afterTokens: number };
+  chunkDelayMs?: number;
+  times?: number;
+}
+
+export interface ContractedRefusalsWire {
+  invalidKey: number;
+  expired: number;
+  bundleExhausted: number;
+  sharedQuota: number;
+  rateLimit: number;
+}
+
+export interface ContractedAccountStateWire {
+  id: string;
+  groupId: string | null;
+  expiresAt: string | null;
+  keys: number;
+  acceptedByKey: number[];
+  bundle: { unit: BundleUnit; amount: number; used: number };
+  overflow: {
+    enabled: boolean;
+    pricePerUnitNanoUsd: string;
+    units: number;
+    costNanoUsd: string;
+  };
+  accepted: number;
+  inFlight: number;
+  peakInFlight: number;
+  refusals: ContractedRefusalsWire;
+}
+
+export interface ContractedGroupStateWire {
+  id: string;
+  cap: { unit: BundleUnit; amount: number; used: number };
+  accepted: number;
+  refused: number;
+}
+
+export interface ContractedStateWire {
+  synthetic: true;
+  now: string;
+  unknownKeyRefusals: number;
+  accounts: ContractedAccountStateWire[];
+  groups: ContractedGroupStateWire[];
+  faults: ContractedFaultSpec[];
+}

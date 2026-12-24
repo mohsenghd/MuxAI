@@ -3,6 +3,10 @@ import { DEFAULT_CONTROL_TOKEN } from './types.ts';
 import type {
   AccountsRequest,
   ClockRequest,
+  ContractedAccountsRequest,
+  ContractedFaultSpec,
+  ContractedStateWire,
+  CreatedContractedAccount,
   CreatedAccount,
   FaultSpec,
   SupplierStateWire,
@@ -31,5 +35,15 @@ export function syntheticControl(url: string, controlToken: string = DEFAULT_CON
     faults: (fault: FaultSpec) => call<{ ok: true }>('faults', fault),
     expire: (accountId: string) => call<{ expiresAt: string }>('expire', { accountId }),
     state: () => call<SupplierStateWire>('state'),
+    /** The contracted mode (prepaid bundles); `reset` and `clock` above act on it too. */
+    contracted: {
+      accounts: async (request: ContractedAccountsRequest): Promise<CreatedContractedAccount[]> =>
+        (await call<{ accounts: CreatedContractedAccount[] }>('contracted/accounts', request))
+          .accounts,
+      faults: (fault: ContractedFaultSpec) => call<{ ok: true }>('contracted/faults', fault),
+      expire: (accountId: string) =>
+        call<{ expiresAt: string }>('contracted/expire', { accountId }),
+      state: () => call<ContractedStateWire>('contracted/state'),
+    },
   };
 }
