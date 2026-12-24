@@ -111,3 +111,17 @@ languages; T-G5 full gate, regression, final acceptance.
 Each engineer's report states, per capability it touched, three separate statuses: direct official
 API, negotiated capacity, synthetic. "Verified live" stays empty until a real route was checked
 against the seller's own billing or usage evidence.
+
+## 7. Additions after the first draft
+
+- **D-P3-12 A negotiated connection is called only at an address on its approved agreement.** A
+  profile of channel `NEGOTIATED_CAPACITY` without regions takes its base address from the
+  agreement record (`approvedOrigins`, https only), which is approved with the second factor.
+  Changing the list needs a new approval. The operator never types a free address into a
+  connection.
+- **Parser signatures** (pure functions, no I/O): balance parsers
+  `(raw: string, reportedAt: string) => Supported<SupplierBalanceReport>`; a malformed body gives
+  `{ supported: false, reason: 'malformed_response' }`. Amounts are taken from the raw text so
+  that a JSON number never passes through a float.
+- `SupplyDirectoryPort.credentialInInventory` (contracts 0.3.0) backs D-P3-2: ORION implements,
+  NOVA calls it from the Providers credential path.

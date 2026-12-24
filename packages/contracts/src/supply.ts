@@ -517,6 +517,16 @@ export interface SupplyDirectoryPort {
     options?: { transaction?: unknown },
   ): Promise<{ accounts: number; credentials: number }>;
   /**
+   * True when one of these secret values is, or ever was, the credential of a supply account
+   * (compared by the inventory's keyed fingerprint). The ordinary Providers path asks before it
+   * stores credentials and refuses on true: a supply key must not be reclassified as an ordinary
+   * metered key (0.3.0, D-P3-2). The answer names no account.
+   */
+  credentialInInventory(
+    credentials: Readonly<Record<string, string>>,
+    options?: { transaction?: unknown },
+  ): Promise<boolean>;
+  /**
    * Validates the lifecycle transition, writes the account event and the audit entry. Returns
    * `changed: false` when `expectedFrom` did not match or the account is already in `to`.
    * Throws when the transition is not allowed by the lifecycle.
