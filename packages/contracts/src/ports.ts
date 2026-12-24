@@ -226,7 +226,8 @@ export type DomainEvent =
       occurredAt: string;
     }
   /**
-   * A new term changed the landed cost of an account: what became of its planning rates (0.2.11).
+   * A new term changed the landed cost of an account, or a new bundle was recorded (its size is
+   * not known to the system): what became of its planning rates (0.2.11, 0.3.5).
    * One event per outcome that occurred. REPUBLISHED = derived rates were recomputed at the new
    * cost from the previous allowance (wrong if the plan or the term length changed: review).
    * STATED_KEPT = a rate stated by an operator was left as it is. NO_RATE = no derived rate
