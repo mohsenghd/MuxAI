@@ -96,6 +96,7 @@ export async function admitSource(
       estimate: supply.estimate,
       holdForMs: route.totalTimeoutMs,
       ...(route.overflow ? { overflow: route.overflow } : {}),
+      ...(route.keepBack ? { keepBack: route.keepBack } : {}),
     });
     if (!reserved.ok) {
       supply.onRefused?.(route, reserved.reason);
@@ -129,7 +130,14 @@ export async function admitSource(
       });
       return { kind: 'aborted' };
     }
-    supply.onRefused?.(route, 'reservation_expired', undefined, reservationId);
+    // It ran out, or an operator or the supplier stopped the source since it was checked.
+    const stopped = await supply.recheck?.(route).catch(() => null);
+    supply.onRefused?.(
+      route,
+      stopped?.reason ?? 'reservation_expired',
+      stopped?.clause,
+      reservationId,
+    );
   } catch (error) {
     supply.onError?.(route, 'admit the attempt', error, reservationId);
   }

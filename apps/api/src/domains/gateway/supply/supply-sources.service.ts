@@ -7,6 +7,7 @@ import type {
   AgreementView,
   Clock,
   EffectiveUnitCosts,
+  RoutingPolicyConfig,
   SupplySourcesResult,
   SupplySourceView,
   SupplySurface,
@@ -14,6 +15,7 @@ import type {
 } from '@muxai/contracts';
 import {
   connectionOf,
+  isDedicatedTo,
   supplyRejection,
   type RouteCandidate,
   type SupplyCriteria,
@@ -104,7 +106,9 @@ export class SupplySourcesService {
               ? { connection: connectionOf(route, this.env.MUXAI_MODE) }
               : {}),
           };
-          return candidateOn(route, view, facts);
+          const { constraints } = policies.pool(view.pool.poolId).config;
+          const keepBack = keepBackOf(constraints, view, criteria.workspaceId);
+          return { ...candidateOn(route, view, facts), ...(keepBack ? { keepBack } : {}) };
         });
       }),
     );
@@ -285,6 +289,28 @@ export class SupplySourcesService {
       return new Map();
     }
   }
+}
+
+/**
+ * What the pool's policy keeps back on this account: the pool's share from everyone, the account's
+ * own reserve from all but the workspace it is dedicated to. Of two shares the larger one counts.
+ */
+function keepBackOf(
+  constraints: RoutingPolicyConfig['constraints'],
+  view: SupplySourceView,
+  workspaceId: string,
+): RouteCandidate['keepBack'] {
+  const { capacityReserveBps = 0, accountReserves } = constraints ?? {};
+  const own = isDedicatedTo(view, workspaceId)
+    ? undefined
+    : accountReserves?.find(({ accountId }) => accountId === view.accountId);
+  const bps = Math.max(capacityReserveBps, own?.reserveBps ?? 0);
+  const units = own?.reserveUnits;
+  if (bps === 0 && !units) return null;
+  return {
+    ...(bps > 0 ? { bps } : {}),
+    ...(units ? { units: { unit: units.unit, amount: BigInt(units.amount) } } : {}),
+  };
 }
 
 /** The route on one account, its costs still unknown. */

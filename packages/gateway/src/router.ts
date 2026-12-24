@@ -76,6 +76,8 @@ export interface RouteCandidate {
   costRateId?: string | null;
   /** Authorized metered use beyond the bundle, at this rate; absent = nothing may overflow. */
   overflow?: CapacityReserveInput['overflow'];
+  /** What the pool's policy keeps back on the account from this request; absent = nothing. */
+  keepBack?: CapacityReserveInput['keepBack'];
 }
 
 /** Breaker, pauses and in-flight count belong to a source: the route, or the route on one account. */

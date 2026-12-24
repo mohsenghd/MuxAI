@@ -185,6 +185,7 @@ export class SimulatorService {
       estimate: capacityEstimate(estimate),
       holdForMs: route.totalTimeoutMs,
       ...(route.overflow ? { overflow: route.overflow } : {}),
+      ...(route.keepBack ? { keepBack: route.keepBack } : {}),
       dryRun: true,
     });
     return answer.ok ? null : answer.reason;

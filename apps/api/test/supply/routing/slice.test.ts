@@ -1003,6 +1003,68 @@ it('pauses an account at once and lets its request in flight finish and settle',
   ]);
 });
 
+it.each([
+  ['before its hold', 'reserve', 'before', { inFlight: 0, drained: true }],
+  ['between its hold and its mark', 'markDispatched', 'before', { inFlight: 1, drained: false }],
+] as const)(
+  'a member switched off while a request is %s is not used, and the drain page is right',
+  async (_name, step, when, during) => {
+    const { account: a, agreementId, poolId } = await onlySupply();
+    const drain = () => ok<AccountDrainDto[]>('GET', `/routing/drain?accountId=${a}`);
+    for (const next of [false, true]) {
+      if (next) {
+        // Now with another account, which the request then goes to.
+        await ok('PUT', `/pools/${poolId}/members/${a}`, { weight: 100, enabled: true });
+        await activate(await newAccount(agreementId, poolId));
+        const { id } = await ok('POST', '/routing/policies', {
+          scope: 'POOL',
+          scopeId: poolId,
+          strategy: 'WEIGHTED',
+        });
+        await ok('POST', `/routing/policies/${id}/activate`);
+      }
+      const before = await acceptedBySupplier();
+      const at = stall(engine(), step, when);
+      const answer = chat();
+      await waitFor(at.reached);
+      const { id } = await openRequest();
+      await ok('PUT', `/pools/${poolId}/members/${a}`, { enabled: false });
+      expect(await drain()).toMatchObject([
+        { selectable: false, stoppedBy: ['NO_ACTIVE_POOL'], ...during },
+      ]);
+      at.resume();
+      const res = await answer;
+      at.restore();
+
+      expect(res.statusCode, res.body).toBe(next ? 200 : 503);
+      if (!next) expect(res.json()).toMatchObject({ error: { code: 'no_eligible_route' } });
+      expect((await acceptedBySupplier()) - before).toBe(next ? 1 : 0);
+      const attempts = await t.db.gatewayAttempt.findMany({
+        where: { requestId: id },
+        orderBy: { sequence: 'asc' },
+      });
+      expect(attempts.filter(({ supplyAccountId }) => supplyAccountId === a)).toMatchObject([
+        { reachedProvider: false },
+      ]);
+      expect(attempts.filter(({ reachedProvider }) => reachedProvider)).toHaveLength(next ? 1 : 0);
+      const { hold, capacity } = await recordOf(id);
+      if (next) expect(hold!.charged).toBeGreaterThan(0n);
+      else expect(hold).toMatchObject(RELEASED);
+      expect(capacity.map(([state]) => state)).toEqual(
+        next ? ['RELEASED', 'SETTLED'] : ['RELEASED'],
+      );
+      expect(await t.db.usageRecord.count({ where: { requestId: id } })).toBe(next ? 1 : 0);
+      const decision = JSON.stringify(
+        await ok<RoutingDecisionDto>('GET', `/routing/decisions/${id}`),
+      );
+      expect(decision).toContain('pool_closed');
+      expect(decision).not.toContain('reservation_expired');
+      expect(await drain()).toMatchObject([{ inFlight: 0, drained: true }]);
+    }
+    await expectBooksInOrder();
+  },
+);
+
 it('gives a second key of an account neither quota, nor a turn, nor another account', async () => {
   const { account, agreementId, poolId } = await onlySupply();
   for (let i = 0; i < 2; i += 1) expect((await chat()).statusCode).toBe(200);

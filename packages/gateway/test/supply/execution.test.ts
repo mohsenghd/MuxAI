@@ -411,6 +411,32 @@ describe('attempts on capacity sources', () => {
     }
   });
 
+  it('names what was stopped when the reservation may not be used, if that can be read', async () => {
+    for (const [again, reason] of [
+      [async () => ({ reason: 'pool_closed' as const }), 'pool_closed'],
+      [async () => null, 'reservation_expired'],
+      [() => Promise.reject(new Error('unreadable')), 'reservation_expired'],
+    ] as const) {
+      const bench = new Bench();
+      let asked = 0;
+      bench.recheck = () => ((asked += 1) === 1 ? Promise.resolve(null) : again());
+      bench.mark = async () => false;
+      const { attempts } = await bench.run([source('a')]);
+      expect(bench.refusals).toEqual([reason]);
+      expect(bench.dispatched).toEqual([]);
+      expect(bench.releases).toEqual(['cap:a:0']);
+      expect(attempts).toMatchObject([{ reachedProvider: false }]);
+    }
+  });
+
+  it('reserves with what the policy keeps back on the account, and goes on when it is refused', async () => {
+    const bench = new Bench();
+    const keepBack = { units: { unit: 'TOKENS_TOTAL' as const, amount: 3_000n } };
+    await bench.run([{ ...source('a'), keepBack }]);
+    await bench.run([source('b')]);
+    expect(bench.reserves.map((input) => input.keepBack)).toEqual([keepBack, undefined]);
+  });
+
   it('never dispatches on a reservation that is no longer held', async () => {
     const bench = new Bench();
     let first = true;

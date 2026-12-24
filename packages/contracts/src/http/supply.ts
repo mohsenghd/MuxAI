@@ -172,7 +172,7 @@ export type RowResult = z.infer<typeof rowResultSchema>;
 //              The same codes refuse the credential, the check and the activation of its accounts
 // Codes of connections: 400 METERED_BELONGS_TO_PROVIDERS {providerKind}, MODE_NOT_OFFERED {field},
 //   ADDRESS_NOT_ALLOWED {field} (also for `approvedOrigins` of an agreement: this computer, a private
-//   network or a cloud key service), UPSTREAM_MODEL_NOT_IN_PROFILE {field}, MODEL_MODE_MISMATCH {field};
+//   network, a cloud key service or the host of a plan for people), UPSTREAM_MODEL_NOT_IN_PROFILE {field}, MODEL_MODE_MISMATCH {field};
 //   CREDENTIAL_KIND_NOT_OFFERED {expected}, CREDENTIAL_INTERACTIVE_ONLY (a key of a plan for people);
 //   409 CONNECTION_OF_OTHER_AGREEMENT (an account and its connection have one agreement).
 // Other codes: 400 UNKNOWN_REFERENCE {field}, INVALID_PERIOD, CREDENTIAL_NOT_PROGRAMMATIC,
@@ -1919,7 +1919,10 @@ export const updateOverflowCapSchema = z
 export type UpdateOverflowCap = z.infer<typeof updateOverflowCapSchema>;
 
 /** Zero stops every overflow of the scope. */
-export const lowerOverflowCapSchema = z.strictObject({ cap: overflowAmount, reason: overageReason });
+export const lowerOverflowCapSchema = z.strictObject({
+  cap: overflowAmount,
+  reason: overageReason,
+});
 export type LowerOverflowCap = z.infer<typeof lowerOverflowCapSchema>;
 
 export const archiveOverflowCapSchema = z.strictObject({ reason: overageReason });
@@ -2206,8 +2209,6 @@ export const ROUTE_REFUSAL_REASONS = [
   'not_configured',
   /** Usable, but the model's policy does not let this supply type stand in for the other. */
   'policy_excluded',
-  /** What is left of the account's quota is kept back from general traffic by the pool's policy. */
-  'account_reserve',
   // Found out while the request ran:
   'paused',
   'busy',
@@ -2256,12 +2257,16 @@ export const routingConstraintsSchema = z.strictObject({
   /** Of the recent attempts, once there are at least 10. */
   maxErrorRatePct: z.number().int().min(1).max(100).optional(),
   maxLatencyMs: z.number().int().min(1).max(600_000).optional(),
-  /** Pools only: share of every quota window that is left unused. */
+  /**
+   * Pools only: share of every quota window that is left unused, by every workspace. Kept as
+   * `accountReserves` are.
+   */
   capacityReserveBps: z.number().int().min(1).max(9_999).optional(),
   /**
    * Pools only: what is kept back per account from general traffic. A request of the workspace that
-   * the account or its pool is dedicated to may use it. Checked when the order is made, so requests
-   * that start at the same moment can go below it by their own size; quotas are never exceeded.
+   * the account or its pool is dedicated to may use it. Checked when the order is made and decided
+   * again when capacity is reserved, on locked figures that contain the requests in flight: requests
+   * that start at the same moment cannot take the reserve together.
    */
   accountReserves: z
     .array(accountReserveSchema)
@@ -2668,6 +2673,9 @@ export const ACCOUNT_STOP_CAUSES = [
   /** Not an enabled member of an active pool. */
   'NO_ACTIVE_POOL',
   'HOLD',
+  'CONNECTION_DISABLED',
+  /** Every model of its connection is switched off there. */
+  'NO_ACTIVE_MODEL',
 ] as const;
 export const routingDrainQuerySchema = z.object({
   accountId: z.string().min(1).max(200).optional(),

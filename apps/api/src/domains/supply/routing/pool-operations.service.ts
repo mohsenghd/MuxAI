@@ -126,10 +126,21 @@ export class PoolOperationsService {
     const ids = accounts.map(({ id }) => id);
     if (ids.length === 0) return [];
     // The switches first: a request that is counted afterwards was admitted before them.
-    const inPool = await this.prisma.client.$queryRaw<{ account_id: string }[]>`
-      SELECT DISTINCT m.account_id
-        FROM supply_pool_members m JOIN supply_pools p ON p.id = m.pool_id
-       WHERE m.account_id = ANY(${ids}) AND m.enabled AND p.status = 'ACTIVE'`;
+    const [inPool, connections] = await Promise.all([
+      this.prisma.client.$queryRaw<{ account_id: string }[]>`
+        SELECT DISTINCT m.account_id
+          FROM supply_pool_members m JOIN supply_pools p ON p.id = m.pool_id
+         WHERE m.account_id = ANY(${ids}) AND m.enabled AND p.status = 'ACTIVE'`,
+      this.prisma.client.gatewayProvider.findMany({
+        where: { id: { in: [...new Set(accounts.map(({ providerId }) => providerId))] } },
+        select: {
+          id: true,
+          enabled: true,
+          routes: { where: { enabled: true }, select: { id: true }, take: 1 },
+        },
+      }),
+    ]);
+    const connectionOf = new Map(connections.map((connection) => [connection.id, connection]));
     const pooled = new Set(inPool.map((row) => row.account_id));
     const capacity = await this.capacityOf(ids);
     const measuredAt = this.clock.now().toISOString();
@@ -140,6 +151,9 @@ export class PoolOperationsService {
       if (!SELECTABLE.includes(account.state)) stoppedBy.push('ACCOUNT_STATE');
       if (!pooled.has(account.id)) stoppedBy.push('NO_ACTIVE_POOL');
       if (view && view.holds.length > 0) stoppedBy.push('HOLD');
+      const connection = connectionOf.get(account.providerId);
+      if (!connection?.enabled) stoppedBy.push('CONNECTION_DISABLED');
+      if (!connection?.routes.length) stoppedBy.push('NO_ACTIVE_MODEL');
       const inFlight = view?.inFlight ?? null;
       return {
         accountId: account.id,

@@ -49,7 +49,7 @@ import { RoutingSettingsService } from '../routing-settings.service.ts';
 import { GatewayRedis } from '../state/gateway-redis.ts';
 import { RouteStateService } from '../state/route-state.service.ts';
 import { capacityEstimate } from './capacity-estimate.ts';
-import { keepsReserve, quotaFacts, roomOn } from './capacity-room.ts';
+import { keepsBack, quotaFacts, roomOn } from './capacity-room.ts';
 import type { ModelPolicy, PolicyInForce } from './routing-policies.service.ts';
 import { SupplyPorts } from './supply-ports.service.ts';
 import type { ExpandedRoutes } from './supply-sources.service.ts';
@@ -217,19 +217,17 @@ export class SupplyPlannerService {
       for (const { config } of [modelPolicy, ...(pool ? [policies.pool(pool)] : [])]) {
         if (verdict.reason !== null) break;
         const constraints = config.constraints ?? {};
-        verdict.reason = constraintRejection(sourceOf(route), constraints, input.unitPrices);
+        const refusal = constraintRejection(sourceOf(route), constraints, input.unitPrices);
+        // Its only shortage is the pool's reserve; the engine gives both reserves one name, too.
+        verdict.reason = refusal === 'capacity' ? 'account_reserve' : refusal;
         if (verdict.reason === 'margin' && input.unitPrices)
           verdict.margin = marginDto(
             route,
             keeping(input.unitPrices, constraints.minMarginBps ?? 0),
           );
-        // Kept back from general traffic: the workspace it is dedicated to may use it.
-        const reserve = constraints.accountReserves?.find((own) => own.accountId === accountId);
-        if (reserve && !facts.get(route)?.dedicated) {
-          if (!keepsReserve(capacity.get(accountId), reserve, estimate))
-            verdict.reason ??= 'account_reserve';
-        }
       }
+      if (route.keepBack && !keepsBack(capacity.get(accountId), route.keepBack, estimate))
+        verdict.reason ??= 'account_reserve';
     }
     usable = usable.filter(({ reason }) => reason === null);
 

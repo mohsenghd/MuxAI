@@ -262,6 +262,85 @@ describe('a reserve of one account', () => {
     });
   });
 
+  it('is decided by the engine again, whose refusal sends a request to the next account', async () => {
+    const units = { unit: 'REQUESTS', amount: '20' };
+    await weighted(
+      { a: 100, b: 1 },
+      {
+        constraints: {
+          accountReserves: [
+            { accountId: 'a', reserveUnits: units },
+            { accountId: 'b', reserveBps: 500 },
+          ],
+        },
+      },
+    );
+    // Enough for the planner; requests that started at the same moment have taken it since.
+    s.capacity.refuse.set('a', 'account_reserve');
+    const res = await s.h.chat({ model: MODEL, max_tokens: 8 });
+    expect(res.statusCode, res.payload).toBe(200);
+    expect(s.capacity.reserves.map(({ source, keepBack }) => [source.accountId, keepBack])).toEqual(
+      [
+        ['a', { units: { unit: 'REQUESTS', amount: 20n } }],
+        ['b', { bps: 500 }],
+      ],
+    );
+    expect(s.h.billing.settled).toHaveLength(1);
+    const { candidates } = await post<RoutingPlanDto>('/routing/simulate', request);
+    const a = candidates.find(({ accountId }) => accountId === 'a');
+    expect(a?.reason ?? a?.skipped).toBe('account_reserve');
+    expect(s.capacity.dryRuns.find(({ source }) => source.accountId === 'a')?.keepBack).toEqual({
+      units: { unit: 'REQUESTS', amount: 20n },
+    });
+
+    s.capacity.refuse.set('b', 'account_reserve');
+    const none = await s.h.chat({ model: MODEL, max_tokens: 8 });
+    expect(none.json()).toMatchObject({ error: { code: 'no_eligible_route' } });
+    expect(none.payload).not.toContain('reserve');
+    expect([s.h.billing.settled.length, s.h.billing.released.length]).toEqual([1, 1]);
+  });
+
+  it('is passed on together with the share that the pool keeps free for nobody', async () => {
+    const units = { unit: 'REQUESTS', amount: '20' };
+    s.directory.profile = { dedicatedMode: 'DEDICATED_WITH_SHARED_FALLBACK' };
+    await s.members({
+      a: { pool: { weight: 4, memberPriority: 1 } },
+      b: { pool: { memberPriority: 2 } },
+      c: { pool: { memberPriority: 3 } },
+      d: { pool: { memberPriority: 4 } },
+      e: { pool: { memberPriority: 5 }, dedicatedWorkspaceId: 'ws_1' },
+    });
+    await s.strategy('pool_1', 'PRIORITY', {
+      constraints: {
+        capacityReserveBps: 1_000,
+        accountReserves: [
+          { accountId: 'a', reserveUnits: units },
+          { accountId: 'b', reserveBps: 500 },
+          { accountId: 'c', reserveBps: 2_000 },
+          { accountId: 'e', reserveBps: 5_000 },
+        ],
+      },
+    });
+    for (const id of 'abcde') s.capacity.refuse.set(id, 'account_reserve');
+    expect((await s.h.chat({ model: MODEL, max_tokens: 8 })).statusCode).toBe(503);
+    const passed = s.capacity.reserves.map(({ source, keepBack }) => [source.accountId, keepBack]);
+    expect(Object.fromEntries(passed)).toEqual({
+      a: { bps: 1_000, units: { unit: 'REQUESTS', amount: 20n } },
+      b: { bps: 1_000 },
+      c: { bps: 2_000 },
+      d: { bps: 1_000 },
+      // Its own workspace may use the account's reserve, not what the pool keeps free.
+      e: { bps: 1_000 },
+    });
+
+    // The planner says the same with the same word.
+    s.capacity.refuse.clear();
+    s.capacity.figures.set('d', { available: 50n, allowance: 1_000n, utilizationBps: 9_500 });
+    const { candidates } = await post<RoutingPlanDto>('/routing/simulate', request);
+    const reasons = Object.fromEntries(candidates.map((c) => [c.accountId, c.reason]));
+    expect(reasons).toEqual({ a: null, b: null, c: null, d: 'account_reserve', e: null });
+  });
+
   it('is there for the workspace that the account is dedicated to', async () => {
     s.directory.profile = { dedicatedMode: 'DEDICATED_WITH_SHARED_FALLBACK' };
     await s.members({ a: { dedicatedWorkspaceId: 'ws_1' } });
@@ -270,6 +349,7 @@ describe('a reserve of one account', () => {
     });
     s.capacity.figures.set('a', { available: 10n, allowance: 100n });
     expect(await observed(1)).toEqual({ a: 1 });
+    expect(s.capacity.reserves.map(({ keepBack }) => keepBack ?? null)).toEqual([null]);
   });
 });
 

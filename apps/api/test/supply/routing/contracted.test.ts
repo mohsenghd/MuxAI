@@ -7,12 +7,15 @@ import type { AddressInfo } from 'node:net';
 import dns from 'node:dns/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { SUPPLY_CAPACITY_PORT } from '@muxai/contracts';
 import type {
+  AccountDrainDto,
   DistributionPreviewDto,
   RoutingDecisionDto,
   SessionPrincipal,
   SupplierBalanceReadDto,
   SupplyAccountDto,
+  SupplyCapacityPort,
 } from '@muxai/contracts';
 import { resolveHost, SYNTHETIC_MODELS } from '@muxai/gateway';
 import {
@@ -267,6 +270,47 @@ it('serves a customer from the bundle, charges once and agrees with the seller',
   expect(charges[0]!.charged).toBeGreaterThan(0n);
   expect(await t.db.supplyExpense.count()).toBe(expenses);
   expect(await t.app.get(ReconciliationService).findDifferences()).toEqual([]);
+});
+
+it.each([
+  [
+    'CONNECTION_DISABLED',
+    (on: boolean) => ok('POST', `/connections/${providerId}/enabled`, { enabled: on }),
+  ],
+  [
+    'NO_ACTIVE_MODEL',
+    (on: boolean) =>
+      ok('PUT', `/connections/${providerId}/models`, {
+        models: on
+          ? [{ modelId: MODEL!.id, upstreamModel: 'synthetic-bundle-chat', enabled: true }]
+          : [],
+      }),
+  ],
+] as const)('drains an account that was stopped by %s', async (cause, turn) => {
+  const drain = async () =>
+    (await ok<AccountDrainDto[]>('GET', `/routing/drain?accountId=${account}`))[0];
+  expect(await drain()).toMatchObject({ selectable: true, stoppedBy: [], drained: false });
+  const before = await accepted();
+  const engine = t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT);
+  const mark = engine.markDispatched.bind(engine);
+  let during: AccountDrainDto | undefined;
+  // The operator stops it while a request holds capacity and has not been sent.
+  const spy = vi.spyOn(engine, 'markDispatched').mockImplementationOnce(async (id) => {
+    await turn(false);
+    during = await drain();
+    return mark(id);
+  });
+  try {
+    expect((await chat()).json()).toMatchObject({ error: { code: 'no_eligible_route' } });
+  } finally {
+    spy.mockRestore();
+  }
+  const stopped = { selectable: false, stoppedBy: [cause] };
+  expect(during).toMatchObject({ ...stopped, inFlight: 1, drained: false });
+  expect(await drain()).toMatchObject({ ...stopped, inFlight: 0, drained: true });
+  expect(await accepted()).toBe(before);
+  await turn(true);
+  expect(await drain()).toMatchObject({ selectable: true, stoppedBy: [], drained: false });
 });
 
 it('sends nothing to an address or a profile that the connection may not use', async () => {

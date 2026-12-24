@@ -4,6 +4,7 @@ import type {
   AccountReserve,
   AvailabilityView,
   CapacityEstimate,
+  CapacityReserveInput,
   QuotaWindowView,
 } from '@muxai/contracts';
 import type { MemberFacts } from '@muxai/gateway';
@@ -50,6 +51,20 @@ export function keepsReserve(
       : left * 10_000n >= window.usableAllowance * BigInt(reserveBps ?? 0);
   });
 }
+
+/** The same for all that a policy keeps back from this request, as the engine then decides. */
+export const keepsBack = (
+  view: AvailabilityView | undefined,
+  { bps, units }: NonNullable<CapacityReserveInput['keepBack']>,
+  estimate: CapacityEstimate,
+): boolean =>
+  (bps === undefined || keepsReserve(view, { accountId: '', reserveBps: bps }, estimate)) &&
+  (units === undefined ||
+    keepsReserve(
+      view,
+      { accountId: '', reserveUnits: { unit: units.unit, amount: String(units.amount) } },
+      estimate,
+    ));
 
 /** Whether a request fits, and whether a part of it would lie beyond the bundle. */
 export function roomOn(
