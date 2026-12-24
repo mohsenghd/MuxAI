@@ -86,7 +86,12 @@ export type ProfileDialect = (typeof PROFILE_DIALECTS)[number];
  */
 export const USAGE_PARSERS = ['openai_usage', 'deepseek_usage'] as const;
 export type UsageParserId = (typeof USAGE_PARSERS)[number];
-export const ERROR_PARSERS = ['openai_error', 'zai_error', 'dashscope_error', 'moonshot_error'] as const;
+export const ERROR_PARSERS = [
+  'openai_error',
+  'zai_error',
+  'dashscope_error',
+  'moonshot_error',
+] as const;
 export type ErrorParserId = (typeof ERROR_PARSERS)[number];
 export const BALANCE_PARSERS = ['deepseek_user_balance', 'moonshot_users_me_balance'] as const;
 export type BalanceParserId = (typeof BALANCE_PARSERS)[number];
@@ -184,7 +189,11 @@ export interface SupplierProfile {
   /** Units the seller charges in; a quota definition of this connection uses one of them. */
   chargeUnits: QuotaUnit[];
   /** How and when a quota resets, as documented. `null` = not documented: the operator enters it and it is labelled manual. */
-  reset: { kind: 'NEVER' | 'SUPPLIER_SCHEDULE' | 'CALENDAR'; timezone: string | null; note: string } | null;
+  reset: {
+    kind: 'NEVER' | 'SUPPLIER_SCHEDULE' | 'CALENDAR';
+    timezone: string | null;
+    note: string;
+  } | null;
   /** Whether several keys of one account draw on one quota (they never add capacity). */
   keysShareAccountQuota: boolean;
   /**
