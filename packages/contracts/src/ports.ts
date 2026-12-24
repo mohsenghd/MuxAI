@@ -241,6 +241,25 @@ export type DomainEvent =
       outcome: 'REPUBLISHED' | 'STATED_KEPT' | 'NO_RATE';
       occurredAt: string;
     }
+  /**
+   * A usage reconciliation found the seller's figure and MuxAI's count apart by more than the
+   * definition's tolerance. `adopted` = the seller's figure replaced the count (0.3.4).
+   */
+  | {
+      type: 'supply.usage_difference';
+      accountId: string;
+      definitionId: string;
+      reconciliationId: string;
+      adopted: boolean;
+      occurredAt: string;
+    }
+  /** A seller balance fell below the operator's threshold for that currency (0.3.4). */
+  | {
+      type: 'supply.balance_low';
+      accountId: string;
+      currency: string;
+      occurredAt: string;
+    }
   /** For platform operators: the Toman exchange rate is about to expire or has expired. */
   | {
       type: 'billing.exchange_rate_expiring';

@@ -10,7 +10,13 @@ import type { NanoUsd } from './money.ts';
 import type { UnitPrices } from './billing.ts';
 import type { NormalizedUsage } from './usage.ts';
 import type { ProviderAdapter, RouteAttempt, UpstreamContext } from './gateway.ts';
-import type { CommercialMode, OverageSplit } from './supply-profiles.ts';
+import type {
+  CommercialMode,
+  OverageBehaviour,
+  OverageControlGap,
+  OverageSplit,
+  SupplierBalanceReport,
+} from './supply-profiles.ts';
 
 // ---------- 1. Vocabulary ----------
 
@@ -197,6 +203,10 @@ export const SUPPLY_REJECTION_REASONS = [
   'no_quota_defined',
   'expired',
   'enforcement_hold',
+  /** A bundle-only account with a standing overage-control gap (0.3.4, D-P3-6). */
+  'overage_uncontrolled',
+  /** The worst-case metered overflow of the request does not fit under a cap (0.3.4, D-P3-7). */
+  'overflow_cap',
 ] as const;
 export type SupplyRejectionReason = (typeof SUPPLY_REJECTION_REASONS)[number];
 
@@ -444,6 +454,25 @@ export interface CapacityScopes {
    */
   poolMaxConcurrency: Record<string, number | null>;
   termEndsAt: string | null;
+  /** Facts for the overage gate; null = the connection has no profile (0.3.4). */
+  overage: AccountOverageFacts | null;
+}
+
+/** Facts the overage gate reads; all of them come from the inventory, none from a request (0.3.4). */
+export interface AccountOverageFacts {
+  commercialMode: CommercialMode;
+  /** Of the profile. */
+  overage: OverageBehaviour;
+  supplierHardStopAvailable: boolean;
+  /** The profile documents a usage or quota report the seller answers. */
+  quotaReport: boolean;
+  chargeUnits: QuotaUnit[];
+  /** Enabled models of the connection; each needs a bounding quota. */
+  modelIds: string[];
+  /** Of the APPROVED agreement: the seller account is used through MuxAI only. */
+  exclusiveUse: boolean;
+  /** Of the APPROVED agreement; null = metered overflow is not authorized. */
+  overflowCap: NanoUsd | null;
 }
 
 export interface SupplyPoolSummary {
@@ -546,6 +575,15 @@ export interface SupplyDirectoryPort {
     options?: { transaction?: unknown },
   ): Promise<boolean>;
   /**
+   * What the overage gate needs to know about each account, from its connection's profile, its
+   * enabled models and its APPROVED agreement (0.3.4). An account whose connection has no profile
+   * (a Phase 2 adapter) has no entry.
+   */
+  overageFacts(
+    accountIds: readonly string[],
+    options?: { transaction?: unknown },
+  ): Promise<Map<string, AccountOverageFacts>>;
+  /**
    * Validates the lifecycle transition, writes the account event and the audit entry. Returns
    * `changed: false` when `expectedFrom` did not match or the account is already in `to`.
    * Throws when the transition is not allowed by the lifecycle.
@@ -587,11 +625,20 @@ export type QuotaRef =
       limit: number;
     }
   | { kind: 'hold'; holdId: string; scope: QuotaScope; scopeId: string }
+  /** The cap on metered overflow of that scope (0.3.4). */
+  | { kind: 'overflow_cap'; scope: QuotaScope; scopeId: string }
   | { kind: 'none' };
 
 export type CapacityRefusalReason = Extract<
   SupplyRejectionReason,
-  'capacity' | 'concurrency' | 'quota_stale' | 'enforcement_hold' | 'no_quota_defined' | 'expired'
+  | 'capacity'
+  | 'concurrency'
+  | 'quota_stale'
+  | 'enforcement_hold'
+  | 'no_quota_defined'
+  | 'expired'
+  | 'overage_uncontrolled'
+  | 'overflow_cap'
 >;
 
 export type CapacityReserveResult =
@@ -611,6 +658,12 @@ export interface CapacityReserveInput {
   holdForMs: number;
   /** Computes the answer and changes nothing (simulator, policy preview). */
   dryRun?: boolean;
+  /**
+   * The metered rate beyond the bundle, for an account in HYBRID mode. When the estimate does not
+   * fit the bundle, the engine holds the worst-case metered cost of the WHOLE request against
+   * the overflow caps before dispatch. Absent or null = nothing may overflow (0.3.4, D-P3-7).
+   */
+  overflow?: { unitCosts: UnitPrices; costRateId: string } | null;
 }
 
 /** What the supplier said about its quota in an error response (S04 §6: 429 headers). */
@@ -696,6 +749,8 @@ export interface QuotaWindowView {
   available: bigint;
   windowStart: string;
   windowEnd: string | null;
+  /** False = a usage bundle that is used up once and never refills (0.3.4). */
+  renews: boolean;
   nextResetAt: string | null;
   lastSyncAt: string | null;
   usageSource: UsageSource;
@@ -810,6 +865,24 @@ export interface SupplyCapacityPort {
   invariants(): Promise<CapacityInvariantDifference[]>;
   /** Overflow cap and its use per account; accounts without an overflow cap are left out (0.3.1). */
   overflow(accountIds: readonly string[]): Promise<Map<string, OverflowState>>;
+  /**
+   * Every overage-control gap that stands, per account (0.3.4, D-P3-6). An empty list = safe for
+   * bundle-only. An account without an entry is not under the gate (no profile, or a mode the
+   * gate does not cover). The same gate runs inside every `reserve`.
+   */
+  overageControlGaps(
+    accountIds: readonly string[],
+    options?: { transaction?: unknown },
+  ): Promise<Map<string, OverageControlGap[]>>;
+  /**
+   * Closes the open overflow of a settlement whose split was UNKNOWN with the cost an operator
+   * established (zero included). Called by billing only, inside the transaction that posts that
+   * cost, so the cap's spent figure and the posted cost never differ (0.3.4).
+   */
+  resolveOverflow(
+    input: { reservationId: string; cost: NanoUsd; operatorUserId: string; reason: string },
+    options: { transaction: unknown },
+  ): Promise<void>;
 }
 
 // ---------- 6. Cost port (economics, TERRA) ----------
@@ -941,6 +1014,8 @@ export interface SupplyConnectionPort {
     accountId: string,
   ): Promise<{ ok: boolean; detail?: string; failureClass?: SupplyFailureClass }>;
   fetchQuota(accountId: string): Promise<Supported<SupplierQuotaReport>>;
+  /** The seller's documented, free balance query; unsupported when the profile has none (0.3.4). */
+  fetchBalance(accountId: string): Promise<Supported<SupplierBalanceReport>>;
 }
 
 // ---------- 8. Credential vault (existing AES-256-GCM vault of the gateway domain, NOVA) ----------

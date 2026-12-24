@@ -56,6 +56,12 @@
 // 0.3.2  AgreementView gains optional productReference, approvedOrigins, exclusiveUse, overflowCap.
 // 0.3.3  SupplierProfile.refusedKeyPrefixes (documented prefixes of interactive-only products);
 //        ProfileEndpoint.free covers unpriced account queries (D-P3-15).
+// 0.3.4  Overage gate and overflow reservation (VEGA's proposal): AccountOverageFacts,
+//        CapacityScopes.overage (required), SupplyDirectoryPort.overageFacts,
+//        SupplyCapacityPort.overageControlGaps and resolveOverflow, CapacityReserveInput.overflow,
+//        rejection reasons overage_uncontrolled and overflow_cap, QuotaRef overflow_cap,
+//        QuotaWindowView.renews, SupplyConnectionPort.fetchBalance, events supply.usage_difference
+//        and supply.balance_low. D-P3-6 amended, D-P3-16 added.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

@@ -39,13 +39,25 @@ in force. Start 2026-12-24T00:07Z, hard deadline 2026-12-25T00:07Z, freeze at 20
 - **D-P3-5 A balance is not a quota** (`SupplierBalanceReport`): shown, used for exposure and
   low-balance warnings, never turned into allowance. Amounts stay decimal strings in their
   currency; nothing converts them without an operator-set rate.
-- **D-P3-6 Bundle-only needs a bound.** A connection in mode BUNDLE or FIXED whose profile says
-  `AUTOMATIC_METERED` or `UNKNOWN` can be activated as bundle-only only when no
-  `OverageControlGap` stands: a quota definition bounds the bundle, it blocks on a stale snapshot,
-  the request's worst case is reserved before dispatch, and the agreement states exclusive use
-  through MuxAI. Otherwise activation is refused with the gaps listed. The console never calls
-  such a route safe. Where the seller reports no usage, `NO_SUPPLIER_USAGE_REPORT` is shown as a
-  standing warning and the operator's manual confirmation is the only second source.
+- **D-P3-6 Bundle-only needs the seller to stop (amended 00:40Z after VEGA's review).** MuxAI's
+  own count cannot bound money where the seller charges automatically and reports nothing: use
+  outside MuxAI, counting differences, a model the bundle does not cover and an expired bundle
+  all bill without MuxAI seeing it. So for a connection in mode BUNDLE or FIXED whose profile
+  says `AUTOMATIC_METERED` or `UNKNOWN`, `NO_SUPPLIER_HARD_STOP` stands, and blocks, unless one
+  of these holds: (a) the profile says `HARD_STOP`; (b) an operator confirmed that the seller's
+  own stop setting is on; (c) an operator confirmed, and the confirmation is still fresh, that
+  the seller account holds a zero cash balance, no automatic recharge and no credit line, so
+  the seller's refusal is the stop. Confirmations (b) and (c) are dated, audited, guarded by the
+  second factor and expire (default 24 hours, at most 7 days). A positive balance is hybrid in
+  fact: it needs the overflow authorization of D-P3-7 and a cap not below that balance. The
+  other gaps still apply on top: a quota definition bounds every enabled model
+  (`NO_BOUNDING_QUOTA`), a stale snapshot blocks and a snapshot is expected
+  (`STALE_SNAPSHOT_ALLOWED`), the agreement states exclusive use (`NOT_EXCLUSIVE_USE`); where
+  the seller reports no usage, `NO_SUPPLIER_USAGE_REPORT` is a standing warning shown beside the
+  route. The gate runs at activation AND inside every reservation: a confirmation that expires
+  takes the route out of service (`overage_uncontrolled`). A metered provider entry may not use
+  the same seller account as a bundle-only connection. The console never calls a route safe
+  while a gap stands.
 - **D-P3-7 Hybrid is separately authorized.** Overflow needs the agreement clause, a cap in
   supplier-cost nano-USD and the second factor. The worst-case overflow cost of a request is held
   against the cap before dispatch; the actual metered cost is posted once at settlement. A request
@@ -139,3 +151,9 @@ against the seller's own billing or usage evidence.
   never used as a check.
 - Refused key prefixes are profile data (`refusedKeyPrefixes`, contracts 0.3.3), tied to the
   seller of the profile, not to a model family: a model name does not identify the seller.
+- **D-P3-16 Where the seller has no free check, an operator's attestation is not a pass.** The
+  account may be put in service by hand only with the second factor, an audited reason and a
+  reference to the evidence (the authorized live smoke run, or the seller's written
+  confirmation). Its connection check stays `VERIFICATION_PENDING` and the console says "not
+  checked by MuxAI; attested by an operator on <date>". Nothing shows it as verified, and no
+  billable request is ever sent as a check (D-P3-9).
