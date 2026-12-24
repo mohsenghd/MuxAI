@@ -101,7 +101,7 @@ call (gateway suite, `contracted.test.ts`).
 | Fixture | Code implemented | Tested locally | Usage source | Beyond the prepaid amount |
 |---|---|---|---|---|
 | Subscription supplier (kind `synthetic_subscription`, Phase 2) | Yes | Phase 2 suites and browser journeys ([SUPPLY_QA_REPORT.md](SUPPLY_QA_REPORT.md)) | Answer and quota report | Windows that reset; refused when used up |
-| Contracted mode: prepaid bundle and group cap (`tests/fixtures/synthetic-supplier`; profile `synthetic-contracted-bundle`) | Yes: fixture, profile and adapter | Tests of the fixture; gateway suite `contracted.test.ts` (adapter against it); bundle slice | Answer, stream, quota report, balance | Hard stop, or counted overflow when switched on for an account. The profile states automatic metered, the case that needs protection. Where the split cannot be known it is `UNKNOWN`; without a metered rate a hybrid account serves nothing |
+| Contracted mode: prepaid bundle and group cap (`tests/fixtures/synthetic-supplier`; profile `synthetic-contracted-bundle`) | Yes: fixture, profile and adapter | Tests of the fixture; gateway suite `contracted.test.ts` (adapter against it); bundle slice; connection journeys in the browser | Answer, stream, quota report, balance | Hard stop, or counted overflow when switched on for an account. The profile states automatic metered, the case that needs protection. Where the split cannot be known it is `UNKNOWN`; without a metered rate a hybrid account serves nothing |
 
 ## 5. Other provider kinds (metered, Providers section)
 

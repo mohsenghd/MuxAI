@@ -32,7 +32,7 @@ interface Workspace {
   apiKey: { secret: string };
 }
 
-/** The bundle journey takes workspaces 2 to 5, the hybrid one 6 to 9; 0 is the other specs'. */
+/** The bundle journey takes workspaces 2 to 5, both hybrid ones 6 to 9; 0 is the other specs'. */
 function workspaceOf(info: TestInfo, first: 2 | 6): Workspace {
   const file = process.env.E2E_DATASET_FILE!;
   const { workspaces } = JSON.parse(readFileSync(file, 'utf8')) as { workspaces: Workspace[] };
@@ -130,6 +130,12 @@ async function connectionWithAccount(
     choice.agreement ?? {},
   );
   await operator.open('/admin/supply/connections/new');
+  // The page's first read of its accounts must be over before one is added: a save made while that
+  // read is still on its way is not read again, and the list stays empty until a reload (reported as
+  // a product finding).
+  const accountsRead = page.waitForResponse((response) =>
+    response.url().endsWith('/admin/supply/accounts?limit=100'),
+  );
   const connectionId = await addConnection(page, t, {
     agreementId,
     name,
@@ -137,6 +143,7 @@ async function connectionWithAccount(
     mode: choice.mode,
   });
   await operator.settle();
+  await accountsRead;
 
   const fixtureId = `e2e-${choice.kind}-${info.project.name}-${Date.now()}`;
   const [fixture] = await supplier().contracted.accounts({
@@ -231,7 +238,8 @@ async function termRateAndPool(
     purchasedAt: startsAt.toISOString(),
     currency: 'USD',
     price: '1',
-    reference: `SYNTHETIC-${built.fixtureId}`,
+    // Short and wordy: the operator-text guard refuses anything that looks like a key.
+    reference: 'SYNTHETIC-PURCHASE',
     note: 'Synthetic purchase of the browser test. No money was paid.',
   });
   const terms = await call<{ id: string }[]>(
@@ -260,6 +268,12 @@ async function termRateAndPool(
     weight: 1,
     priority: 100,
     enabled: true,
+  });
+  // A workspace on the shared-only profile never uses a dedicated pool.
+  await made(page, 'PUT', `/workspace-profiles/${workspace.id}`, {
+    segment: null,
+    dataTags: [],
+    dedicatedMode: 'DEDICATED_ONLY',
   });
 }
 
@@ -328,7 +342,6 @@ async function openServiceTab(operator: Session, t: Translate, accountId: string
 test('a bundle-only connection from the wizard to a served request', async ({
   newSession,
   t,
-  uiLocale,
 }, info) => {
   const operator = await newSession();
   const { page } = operator;
@@ -356,7 +369,8 @@ test('a bundle-only connection from the wizard to a served request', async ({
   operator.provoked.push(/403/);
   await page.getByTestId('confirm-balance').click();
   const form = page.getByRole('dialog').last();
-  const one = new Intl.NumberFormat(uiLocale).format(1);
+  // The field labels carry the line number as a Latin digit in both languages.
+  const one = '1';
   const field = (key: string, values?: Record<string, string>) =>
     form.getByLabel(t(`supply-connections.overage.${key}`, values), { exact: true });
   await field('asOf').fill(localMinute(new Date()));
@@ -476,6 +490,140 @@ test('a hybrid connection holds the request that crosses its bundle against the 
     await stopRouting(page, built.accountId);
   }
 });
+
+test('a hybrid connection priced in the console: the unknown split is stated by the operator', async ({
+  newSession,
+  t,
+}, info) => {
+  const operator = await newSession();
+  const { page } = operator;
+  await operator.signIn(USERS.operator, t);
+  const workspace = workspaceOf(info, 6);
+  const built = await connectionWithAccount(operator, t, info, {
+    kind: 'console-hybrid',
+    mode: 'HYBRID',
+    reference: true,
+    agreement: { overflowCap: '1' },
+    fixture: {
+      bundle: { unit: 'TOKENS_TOTAL', amount: 20 },
+      overflow: { enabled: true, pricePerUnitNanoUsd: '1000' },
+    },
+  });
+  await mapAndVerify(page, t);
+  await bundleQuota(page, t, built.accountName, 20, true);
+  // The planning rate without an overflow rate: the account may serve nothing yet.
+  await termRateAndPool(page, built, workspace, false);
+  const missing = t('supply-connections.gap.NO_OVERFLOW_RATE');
+  const before = await openServiceTab(operator, t, built.accountId);
+  await expect(before.getByTestId('overage-gaps')).toContainText(missing);
+
+  await operator.open(`/admin/supply/economics?account=${built.accountId}`);
+  await page.getByTestId('set-rate').click();
+  const rate = page.getByTestId('rate-form');
+  // The form computes the planning rate as cost / (allowance x target): 1 USD over a billion
+  // tokens keeps it under the customer price, so the margin guard lets the route serve.
+  await rate.locator('#rate-allowance').fill('1000000000');
+  await rate.locator('#rate-target').fill('80');
+  await rate.getByLabel(t('supply-analytics.rate.hasOverflow'), { exact: true }).check();
+  // Under the customer price of the model, or the margin guard rightly refuses the route.
+  for (const key of ['input', 'cachedInput', 'cacheWrite', 'output']) {
+    await rate.locator(`#overflowUnitCosts-${key}`).fill('0.01');
+  }
+  await page.getByTestId('rate-submit').click();
+  await expect(rate).toHaveCount(0);
+
+  const service = await openServiceTab(operator, t, built.accountId);
+  await expect(service.getByText(missing)).toHaveCount(0);
+  await page.getByTestId('cap-create').click();
+  const form = page.getByRole('dialog').last();
+  const field = (key: string) =>
+    form.getByLabel(t(`supply-connections.overage.${key}`), { exact: true });
+  await field('cap').fill('0.5');
+  await field('validTo').fill(localMinute(new Date(Date.now() + DAY)));
+  await field('reason').fill('Browser test of the overflow cap.');
+  await page.getByTestId('cap-create-submit').click();
+  await expect(page.getByTestId('cap-create-submit')).toHaveCount(0);
+
+  await putInService(operator, built);
+  try {
+    // Two requests past a bundle of twenty. The first is still on its way while the second ends,
+    // so the second cannot be told apart from the bundle.
+    const accepted = async () =>
+      (await supplier().contracted.state()).accounts.find((a) => a.id === built.fixtureId)!
+        .accepted;
+    await supplier().contracted.faults({ accountId: built.fixtureId, chunkDelayMs: 1_000 });
+    const slow = send(workspace);
+    await expect.poll(accepted).toBe(1);
+    await supplier().contracted.faults({ accountId: built.fixtureId });
+    const second = await send(workspace);
+    expect(second.status, second.text).toBe(200);
+    expect((await slow).status).toBe(200);
+    expect(await accepted()).toBe(2);
+    const unknown = () =>
+      query<{ request_id: string }>(
+        `SELECT r.request_id FROM usage_attempts a
+           JOIN usage_records r ON r.id = a.usage_record_id
+          WHERE a.supply_account_id = $1 AND a.overflow_split = 'UNKNOWN'
+          ORDER BY r.created_at`,
+        [built.accountId],
+      );
+    await expect.poll(async () => (await unknown()).length).toBeGreaterThan(0);
+    const requestId = (await unknown())[0]!.request_id;
+
+    await operator.open('/admin/reports');
+    await page
+      .getByRole('tab', { name: t('admin.reports.tabReconciliation'), exact: true })
+      .click();
+    await operator.settle();
+    const listed = page.locator('tr, li').filter({ hasText: requestId }).filter({ visible: true });
+    await expect(listed).toContainText(t('admin.reconciliation.reasonCodes.OVERAGE_SPLIT_UNKNOWN'));
+    await listed
+      .getByRole('button', { name: t('admin.reconciliation.stateCost'), exact: true })
+      .click();
+    const dialog = page.getByRole('dialog');
+    // Within the worst case held on the cap; a figure above it is refused until confirmed.
+    await dialog
+      .getByLabel(t('admin.reconciliation.supplierCost'), { exact: true })
+      .fill('0.0000002');
+    await dialog
+      .getByLabel(t('admin.reconciliation.reason'), { exact: true })
+      .fill('Browser test: the cost the synthetic seller charged.');
+    await dialog
+      .getByRole('button', { name: t('admin.reconciliation.stateCost'), exact: true })
+      .click();
+    await expect(dialog).toHaveCount(0);
+    await expect(listed).toHaveCount(0);
+    const stored = await query<{ cost: string | null }>(
+      `SELECT a.overflow_resolved_cost::text AS cost FROM usage_attempts a
+         JOIN usage_records r ON r.id = a.usage_record_id
+        WHERE r.request_id = $1 AND a.overflow_split = 'UNKNOWN'`,
+      [requestId],
+    );
+    expect(stored.map((row) => row.cost)).toEqual(['200']);
+    await operator.shot('supply-journey-hybrid-reconciled');
+  } finally {
+    await supplier().contracted.faults({ accountId: built.fixtureId });
+    await stopRouting(page, built.accountId);
+  }
+});
+
+/** One streamed request of the customer, read to its end. */
+async function send(workspace: Workspace) {
+  const response = await fetch(`${apiUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${workspace.apiKey.secret}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      messages: [{ role: 'user', content: 'Connection journey request.' }],
+      max_tokens: 40,
+      stream: true,
+    }),
+  });
+  return { status: response.status, text: await response.text() };
+}
 
 test('without the seller account reference, routing is refused and says why', async ({
   newSession,

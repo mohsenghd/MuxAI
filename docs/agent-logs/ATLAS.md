@@ -459,3 +459,17 @@ Model: Sonnet 5.6, `claude-sonnet-5-6`.
   replaced by `CAPACITY_IN_RECONCILE` and the place to resolve it; order added to `operations.md`;
   the "not shown in advance" limit added to `COMMERCIAL_READINESS` section 8.
 - Confirmed by reading `sideOfEngine`; no test, build or stack run.
+
+## ATLAS report — the browser journeys, first real runs (2026-12-24, Sonnet 5.6, `claude-sonnet-5-6`)
+Results (own stacks, own database `muxai_test_atlas`, ports 4140-4142, 3120, 3122, all stopped):
+- `supply/journeys.spec.ts` 16 passed (4.3m, after eight failing runs); `supply/connections.spec.ts`
+  12 passed (34s); whole `specs/supply` 80 passed, 0 failed, 0 skipped (10.5m; first run 79/1);
+  Phase 1 `playwright.config.ts` 59 passed, 3 skipped, 0 failed (1.9m).
+Spec defects fixed: term reference read as a secret; dedicated pool without the workspace profile;
+Persian digit in a label; new console hybrid journey needed a rate under the customer price (margin
+guard), a cost within the held worst case, and the first accounts read finished before adding one;
+`supply.spec.ts` consumption test now searches for its account (list is paged by name).
+Product findings (LUNA, not fixed): connection page does not re-read accounts when one is saved while
+the first read is in flight, and says "none yet" while loading; `ارز 1` / `موجودی 1` carry a Latin digit.
+Documents: RUNBOOK.fa step on dedication (workspace profile), COMMERCIAL_READINESS §8, PROVIDER_MATRIX.
+

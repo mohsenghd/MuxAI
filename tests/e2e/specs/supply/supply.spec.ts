@@ -184,6 +184,10 @@ test('subscriptions show the consumption of served requests', async ({ newSessio
   await expect.poll(settled).toBeGreaterThanOrEqual(before + 4);
 
   await operator.open('/admin/supply/subscriptions');
+  // The list is paged by name, and the other journeys of a run add accounts that sort before.
+  await operator.page
+    .getByRole('searchbox', { name: t('supply.accounts.search'), exact: true })
+    .fill(NAMES.account);
   const row = operator.entry(NAMES.account).first();
   await expect(row.getByTestId('quota-bar').first()).toBeVisible();
   const ids = await query<{ id: string }>(

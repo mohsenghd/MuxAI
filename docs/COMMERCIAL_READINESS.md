@@ -253,9 +253,13 @@ contracted fixture:
   refuses without authorization.
 
 The lead's browser pass in Persian and English passed (04:36Z), after one defect (the Service tab
-crashed on a reset time) was fixed and seen fixed. Not complete at the time of writing: the
-connection browser journeys of `tests/e2e/specs/supply/`, which are written and not run in their
-current form.
+crashed on a reset time) was fixed and seen fixed. The browser suites were then run on 2026-12-24,
+each on a fresh stack and database, against the synthetic supplier only, in desktop and mobile,
+Persian and English: `tests/e2e/specs/supply/` 80 passed, 0 failed, 0 skipped (it contains the
+connection journeys: bundle only, hybrid against a cap, a hybrid priced in the console whose unknown
+split the operator states, and the missing account reference); the Phase 1 suite 59 passed, 3
+skipped, 0 failed. Found on the way and not fixed: a subscription added while the connection page is
+still reading its accounts is not shown until a reload.
 
 ### Blocked, and by what
 
