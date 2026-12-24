@@ -53,6 +53,7 @@
 // 0.3.1  Overflow split (TERRA's proposal): CapacityOverage, CapacitySettlement.overage,
 //        RouteAttempt.overage, EffectiveUnitCosts.overflowUnitCosts, SupplyAccountSummary.commercialMode,
 //        OverflowState and SupplyCapacityPort.overflow.
+// 0.3.2  AgreementView gains optional productReference, approvedOrigins, exclusiveUse, overflowCap.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

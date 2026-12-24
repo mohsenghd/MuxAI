@@ -125,3 +125,10 @@ against the seller's own billing or usage evidence.
   that a JSON number never passes through a float.
 - `SupplyDirectoryPort.credentialInInventory` (contracts 0.3.0) backs D-P3-2: ORION implements,
   NOVA calls it from the Providers credential path.
+- **D-P3-13 Two levels of overflow limit.** The agreement's `overflowCap` is the authorization
+  and the ceiling: all accounts, whole life of the agreement, raised only by a new approval. The
+  capacity engine's caps per account or group (with a period) are operating limits that can only be
+  tighter; both are enforced before dispatch.
+- **D-P3-14 Access method and commercial mode belong to the connection** (one product of one
+  seller under one agreement); its accounts show them. A purchase delivered with a portal login
+  only is its own connection.

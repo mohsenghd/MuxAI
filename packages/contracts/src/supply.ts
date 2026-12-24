@@ -315,6 +315,22 @@ export interface AgreementView {
   documentRef: string | null;
   approvedBy: string | null;
   approvedAt: string | null;
+  // ---- Phase 3 (0.3.2). All optional: absent means the Phase 2 meaning given at each field. ----
+  /** The seller's product or SKU the agreement is about. Absent or `null` = not recorded. */
+  productReference?: string | null;
+  /**
+   * https origins a NEGOTIATED_CAPACITY connection of this agreement may be called at (D-P3-12).
+   * Part of what is approved. Absent = none.
+   */
+  approvedOrigins?: string[];
+  /** The agreement states that its credentials are used through MuxAI only (D-P3-6). Absent = false. */
+  exclusiveUse?: boolean;
+  /**
+   * Ceiling of metered overflow beyond prepaid capacity, in supplier-cost nano-USD, over all
+   * accounts and the whole life of the agreement (D-P3-7). Absent or `null` = overflow is not
+   * authorized. An account or group cap of the capacity engine can only be tighter.
+   */
+  overflowCap?: NanoUsd | null;
 }
 
 /** What `AgreementGate.check` needs to know about one request on one source. */
