@@ -900,8 +900,10 @@ export interface SupplyCapacityPort {
   overflow(accountIds: readonly string[]): Promise<Map<string, OverflowState>>;
   /**
    * Every overage-control gap that stands, per account (0.3.4, D-P3-6). An empty list = safe for
-   * bundle-only. An account without an entry is not under the gate (no profile, or a mode the
-   * gate does not cover). The same gate runs inside every `reserve`.
+   * bundle-only. An account without an entry is not under the bundle-only gate (no profile, or a
+   * mode the gate does not cover) and has no gap. An account outside that gate still gets an
+   * entry when no worst case can be held for it on a cap (`NO_OVERFLOW_RATE`, 0.3.12, D-P3-18).
+   * The same gate runs inside every `reserve`.
    */
   overageControlGaps(
     accountIds: readonly string[],

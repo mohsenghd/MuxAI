@@ -1822,6 +1822,9 @@ import {
   positiveUsdAmountInputSchema as overflowCapAmount,
 } from '../money.ts';
 
+/** As `namedUserSchema`, which is only defined further down. */
+const authorSchema = z.object({ userId: z.string(), name: z.string().nullable() });
+
 const overageReason = z.string().trim().min(3).max(500);
 const balanceCurrency = z.string().regex(/^[A-Z]{3}$/, 'must be an ISO 4217 code');
 /** As the seller shows it; may be negative. */
@@ -1885,6 +1888,8 @@ export const sellerStopConfirmationSchema = z.object({
   validUntil: isoDateTime,
   reason: z.string(),
   byUserId: z.string(),
+  /** The same person; `name` is null when the user is unknown. */
+  createdBy: authorSchema,
   createdAt: isoDateTime,
 });
 export type SellerStopConfirmationDto = z.infer<typeof sellerStopConfirmationSchema>;
@@ -1953,6 +1958,8 @@ export const overflowCapSchema = z.object({
   validTo: isoDateTime.nullable(),
   reason: z.string().nullable(),
   createdByUserId: z.string().nullable(),
+  /** `null`: the counter of an agreement, which nobody created. */
+  createdBy: authorSchema.nullable(),
   createdAt: isoDateTime,
   updatedAt: isoDateTime,
   archivedAt: isoDateTime.nullable(),

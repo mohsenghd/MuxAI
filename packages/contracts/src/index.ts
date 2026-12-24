@@ -75,6 +75,9 @@
 //        (VEGA's finding: a burst took the whole reserve).
 // 0.3.11 keepBack may carry bps and units together, so that the share a pool keeps free
 //        (capacityReserveBps) is kept by the engine as well (NOVA's finding).
+// 0.3.12 OverageControlGap NO_OVERFLOW_RATE: metered overflow without a rate on file is refused and
+//        names its own remedy (VEGA's finding). Seller-stop confirmations and overflow caps carry
+//        createdBy { userId, name } (http/supply.ts, VEGA's section).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

@@ -317,6 +317,11 @@ export const OVERAGE_CONTROL_GAPS = [
   'NOT_EXCLUSIVE_USE',
   /** The seller reports no usage, so MuxAI's own count is the only evidence. */
   'NO_SUPPLIER_USAGE_REPORT',
+  /**
+   * The seller charges beyond a limit and no metered rate is on file, so no worst case can be held
+   * on a cap. Confirming the seller's stop does not help: the rate must be entered.
+   */
+  'NO_OVERFLOW_RATE',
 ] as const;
 export type OverageControlGap = (typeof OVERAGE_CONTROL_GAPS)[number];
 

@@ -132,7 +132,9 @@
 //       PRICE_BELOW_MINIMUM (details.violations),
 //       SUPPLIER_COST_ABOVE_BOUND (details.supplierCostBound; repeat with confirmAboveBound),
 //       OVERFLOW_NOT_OPEN (details.split; details.supplierCost = the only total the capacity engine
-//       still agrees with, null = its settlement has not arrived yet, so try again later)
+//       still agrees with, null = its settlement has not arrived yet, so try again later),
+//       CAPACITY_IN_RECONCILE (details.reservationIds; a supplier cost is taken only after each of them
+//       was resolved at POST /api/admin/supply/capacity/reservations/:id/resolve)
 //   429 BUDGET_EXCEEDED (details.scope, resetAt), SPENDING_CAP_REACHED (details.scope 'api_key')
 import { z } from 'zod';
 import { isoDateTime, pageQuerySchema } from './common.ts';
@@ -1336,14 +1338,15 @@ export const ledgerCheckDtoSchema = z.object({
   ),
 });
 export type LedgerCheckDto = z.infer<typeof ledgerCheckDtoSchema>;
-/** While nobody knows which part of a request was metered beyond a bundle; else both are null. */
+/** While nobody knows which part of a request was metered beyond a bundle; else both are null. Both
+ *  are null as well where that part has neither a metered rate nor a hold: there is no worst case. */
 const costBoundFields = {
   /** The most the open overflow can have cost at the metered rate. */
   overflowExposure: nonNegativeMoneyStringSchema.nullable().default(null),
   /**
    * The most the whole request can have cost: the exposure plus what is known. A stated
    * `supplierCost` above it needs `confirmAboveBound`. Null with an exposure: another attempt of
-   * the request is open as well, so nothing bounds the total.
+   * the request is open as well, or no metered rate is on file, so nothing bounds the total.
    */
   supplierCostBound: nonNegativeMoneyStringSchema.nullable().default(null),
 };
