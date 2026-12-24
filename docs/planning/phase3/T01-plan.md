@@ -157,3 +157,11 @@ against the seller's own billing or usage evidence.
   confirmation). Its connection check stays `VERIFICATION_PENDING` and the console says "not
   checked by MuxAI; attested by an operator on <date>". Nothing shows it as verified, and no
   billable request is ever sent as a check (D-P3-9).
+- **D-P3-17 A split is known only when nothing open can still change it** (ASTRA, 2026-12-24T05:27Z,
+  after VEGA's reproduction). While another request still holds part of the prepaid amount, the
+  part of a settling request between the free room and that held amount may have been served
+  from the bundle or metered: the seller decides by arrival, MuxAI cannot see it. Such a request
+  is `UNKNOWN`, its worst case stays open on the cap, and it goes to reconciliation. It is never
+  booked as `KNOWN` metered. The same holds for a request sent beyond a limit whose room came
+  later (next window, top-up, rolling use that aged out). The price is more `UNKNOWN` requests
+  while a bundle runs out under concurrent load; the cap is never understated.
