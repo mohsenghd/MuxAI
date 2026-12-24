@@ -12,6 +12,7 @@ const LINKED = [
   ['MANAGED_UNDER_SUPPLY', 'managedUnderSupply', '/admin/supply/connections'],
   ['CREDENTIAL_OF_PROVIDER', 'credentialOfProvider', '/admin/providers'],
   ['PROVIDER_CREDENTIALS_UNREADABLE', 'providerCredentialsUnreadable', '/admin/providers'],
+  ['CAPACITY_IN_RECONCILE', 'capacityInReconcile', '/admin/supply/incidents'],
   ['CONNECTION_NOT_RECORDED', 'connectionNotRecorded', '/admin/supply/connections/new'],
 ] as const;
 

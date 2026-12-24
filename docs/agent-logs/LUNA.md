@@ -347,3 +347,24 @@ Model: claude-sonnet-5-6 (Sonnet 5.6).
 - Web suite 251 passed, typecheck and eslint clean.
 - Third item: the Providers list leaves out `contracted_supplier` entries and says they are under Supply; their `/admin/providers/<id>` page only links to the connection. Web suite 253 passed, typecheck and eslint clean.
 - The route form on Models no longer offers contracted connections. Web suite, typecheck and eslint run; counts in the hand-back.
+
+## LUNA report — author's name on a seller-stop confirmation (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- Confirmation line and history show `createdBy.name`, or the user ID when it is null; fixtures gained `createdBy`. Overflow caps show no creator today, so nothing was added.
+- Web suite 254 passed, typecheck clean, eslint clean on changed files.
+
+## LUNA report — NO_OVERFLOW_RATE texts (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- gap.NO_OVERFLOW_RATE and _fix in fa and en; render test in both languages; no confirmation action for this gap.
+- Open: the "Set planning rate" form (SOL's) has no field for `overflowUnitCosts`, so the console cannot enter the rate the remedy asks for.
+- Web suite 256 passed, typecheck and eslint clean.
+
+## LUNA report — NO_OVERFLOW_RATE remedy names the console's controls (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- The remedy (fa, en) names "Set planning rate" and SOL's overflow controls; the test compares them with the console's texts.
+- Web suite 264 passed, typecheck and eslint clean.
+
+## LUNA report — CAPACITY_IN_RECONCILE text and cost-bound wording (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- CAPACITY_IN_RECONCILE worded (fa, en) with a link to Incidents in the reconciliation dialogs; admin.costBound.openOnly reworded.
+- Web suite 266 passed, typecheck and eslint clean.

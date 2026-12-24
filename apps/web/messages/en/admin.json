@@ -752,7 +752,7 @@
   },
   "costBound": {
     "bound": "At most {bound} can have been spent on this request; the unknown part beyond the bundle is at most {exposure} at the metered rate.",
-    "openOnly": "The unknown part of this attempt is at most {exposure}; another attempt is open too, so the total has no bound.",
+    "openOnly": "The unknown part of this attempt is at most {exposure}; the total has no bound.",
     "above": "The stated cost is above the most this request can have cost ({amount}). Nothing was changed. State it only if the seller’s invoice says so.",
     "confirm": "State it all the same",
     "heldElsewhere": "The capacity engine already holds a cost for this request; the only figure that can be stated is {amount}.",

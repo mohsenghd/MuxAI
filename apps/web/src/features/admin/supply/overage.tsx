@@ -145,7 +145,7 @@ export function Confirmation({ confirmation: c, accountId, now, actions }: { con
       )}
       {c.exposure !== null && <p>{t('exposureIs', { amount: formatUsd(c.exposure, locale) })}</p>}
       <p className="text-xs break-all text-fg-muted">
-        {t('by', { user: c.byUserId, asOf: formatDateTime(c.asOf, locale) })} · <bdi>{c.reason}</bdi>
+        {t.rich('by', { user: c.createdBy.name ?? c.byUserId, who: (chunks) => <bdi>{chunks}</bdi>, asOf: formatDateTime(c.asOf, locale) })} · <bdi>{c.reason}</bdi>
       </p>
       {c.status === 'IN_FORCE' && (
         <div>
@@ -384,7 +384,7 @@ export function OverageBody({ data: d, account: a, now }: { data: SupplyOverageD
             empty={t('noConfirmations')}
             columns={[
               { header: t('what'), cell: (c) => <>{t(`kind.${c.kind}`)} · {t(`status.${c.status}`)}</> },
-              { header: t('who'), cell: (c) => <Ltr className="text-xs break-all">{c.byUserId}</Ltr> },
+              { header: t('who'), cell: (c) => (c.createdBy.name !== null ? <bdi>{c.createdBy.name}</bdi> : <Ltr className="text-xs break-all">{c.byUserId}</Ltr>) },
               { header: t('asOf'), cell: (c) => <Time value={c.asOf} /> },
               { header: t('until'), cell: (c) => <Time value={c.validUntil} /> },
             ]}

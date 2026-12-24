@@ -40,11 +40,12 @@ import { aboveBound, useCostBoundHint } from '../src/features/admin/cost-bound.t
 import { SupplierBalance } from '../src/features/admin/supplier-balance.tsx';
 import { PolicyDialog } from '../src/features/admin/supply/routing-screen.tsx';
 import { AccountDialog } from '../src/features/admin/supply/account-forms.tsx';
+import { Reconciliation } from '../src/features/admin/reports-screen.tsx';
 import { ModelsAndRoutes } from '../src/features/admin/models-routes.tsx';
 import { ProviderScreen, ProvidersScreen } from '../src/features/admin/providers-screen.tsx';
 import { EditAgreement } from '../src/features/admin/supply/agreement-screen.tsx';
 import { AccountActions } from '../src/features/admin/supply/account-actions.tsx';
-import { ConnectionScreen } from '../src/features/admin/supply/connection-screen.tsx';
+import { ConnectionScreen, PolicyReview } from '../src/features/admin/supply/connection-screen.tsx';
 import { ConnectionWizard, ConnectionWizardScreen } from '../src/features/admin/supply/connection-wizard.tsx';
 import { ConnectionsScreen } from '../src/features/admin/supply/connections-screen.tsx';
 import { DistributionPreview, DrainText, PoolShares, PreviewResult, SharesTable, WeightText } from '../src/features/admin/supply/distribution.tsx';
@@ -130,11 +131,11 @@ const quota = accountQuotaSchema.parse({ accountId: 'acc', admits: true, refusal
 
 const confirmation = sellerStopConfirmationSchema.parse({
   id: 'k1', accountId: 'acc', kind: 'SELLER_BALANCE', status: 'IN_FORCE', balances: [{ currency: 'CNY', total: '0' }], exposure: money,
-  noAutoRecharge: true, noCreditLine: true, asOf: at, validUntil: later, reason: 'seen', byUserId: 'u', createdAt: at,
+  noAutoRecharge: true, noCreditLine: true, asOf: at, validUntil: later, reason: 'seen', byUserId: 'u', createdBy: { userId: 'u', name: 'Sara Ahmadi' }, createdAt: at,
 });
 const cap = overflowCapSchema.parse({
   id: 'cap', scope: 'ACCOUNT', scopeId: 'acc', cap: money, held: '0.000000000', spent: '0.000000000', open: '0.000000000', room: money,
-  validFrom: at, validTo: later, reason: 'r', createdByUserId: 'u', createdAt: at, updatedAt: at, archivedAt: null,
+  validFrom: at, validTo: later, reason: 'r', createdByUserId: 'u', createdBy: { userId: 'u', name: 'Sara Ahmadi' }, createdAt: at, updatedAt: at, archivedAt: null,
   allowedActions: actions('update', 'lower', 'archive'),
 });
 const overage = supplyOverageSchema.parse({
@@ -497,6 +498,10 @@ describe.each(['en', 'fa'] as const)('every Phase 3 supply screen (%s)', (locale
     expect(reset.textContent).toContain(zone);
     const until = new Intl.DateTimeFormat(locale === 'fa' ? 'fa-IR-u-ca-persian' : 'en-US-u-ca-gregory', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(later));
     expect((await screen.findByTestId('confirmation')).textContent).toContain(until);
+    // The person is named, on the confirmation and in its history.
+    expect(screen.getByTestId('confirmation').textContent).toContain('Sara Ahmadi');
+    fireEvent.click(screen.getByText(messages[locale]['supply-connections'].overage.history));
+    await waitFor(() => expect(screen.getAllByText('Sara Ahmadi').length).toBeGreaterThan(1));
   });
 
   it('offers only the quota groups of the agreement the account is under', async () => {
@@ -577,6 +582,71 @@ describe.each(['en', 'fa'] as const)('every Phase 3 supply screen (%s)', (locale
     fireEvent.click(add);
     const choices = screen.getByLabelText(messages[locale].admin.models.provider);
     expect([...(choices as HTMLSelectElement).options].map((option) => option.value)).toEqual(['metered']);
+  });
+
+  it('a missing overflow rate is worded with its remedy and offers no confirmation', async () => {
+    const gaps = ['NO_OVERFLOW_RATE'];
+    const texts = messages[locale]['supply-connections'];
+    const said = () => {
+      expect(document.body.textContent).toContain(texts.gap.NO_OVERFLOW_RATE);
+      expect(document.body.textContent).toContain(texts.gap.NO_OVERFLOW_RATE_fix);
+    };
+    const flagged = supplyConnectionSchema.parse({ ...connection, policy: { ...connection.policy, overageControl: [{ accountId: 'acc', accountName: 'Plan', gaps, blocking: gaps }] } });
+    view(locale, <PolicyReview connection={flagged} />);
+    said();
+    expect(screen.queryByRole('link', { name: texts.policy.recordConfirmation })).toBeNull();
+    cleanup();
+
+    serve();
+    vi.stubGlobal('fetch', async (url: string) => {
+      const path = new URL(String(url), 'http://x').pathname;
+      if (path.endsWith('/overage')) return respond(200, { data: supplyOverageSchema.parse({ ...overage, gaps, confirmations: [], allowedActions: [] }) });
+      if (path.endsWith('/service'))
+        return respond(200, { data: supplyAccountServiceSchema.parse({ ...service, warnings: [], reasons: [{ code: 'OVERAGE_CONTROL', remediation: 'CLOSE_OVERAGE_GAPS', target: { type: 'ACCOUNT', id: 'acc' }, params: { gaps: gaps[0] } }] }) });
+      return respond(404, { error: { code: 'NOT_FOUND', message: 'x' } });
+    });
+    view(locale, <ServicePanel account={{ ...account, allowedActions: [] }} />);
+    await screen.findByTestId('overage-gaps');
+    await screen.findByTestId('eligibility');
+    said();
+    expect(screen.getByTestId('overage-gaps').textContent).toContain(texts.gap.NO_OVERFLOW_RATE_fix);
+    expect(screen.queryByTestId('confirm-stop')).toBeNull();
+    expect(screen.queryByTestId('confirm-balance')).toBeNull();
+    // The control names in the remedy are the ones the console shows.
+    const rate = messages[locale]['supply-analytics'].rate;
+    for (const name of ['set', 'hasOverflow', 'overflowLegend', 'ownOverflow'] as const) {
+      expect(rate[name], name).toBeTruthy();
+      expect(texts.gap.NO_OVERFLOW_RATE_fix, name).toContain(rate[name]);
+    }
+    expect(texts.gap.NO_OVERFLOW_RATE_fix).not.toMatch(/API/);
+    expect(texts.gap.NO_OVERFLOW_RATE_fix).toContain(messages[locale].supply.quotaAdmin.overflowMetered);
+  });
+
+  it('a cost stated while the reservation is undecided is refused with a way to where it is decided', async () => {
+    setCsrfToken('t');
+    const row = {
+      usageRecordId: 'ur', requestId: 'req', workspaceId: 'w', workspaceName: 'Team', modelId: 'm', funding: 'wallet', createdAt: at, reasons: ['COST_PENDING'],
+      computedCharge: money, charged: money, writtenOff: '0.000000000', supplierCost: null, knownSupplierCost: '0.000000000', supplierCostBound: null, overflowExposure: money,
+    };
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const path = new URL(String(url), 'http://x').pathname;
+      if (init?.method === 'POST') return respond(409, { error: { code: 'CAPACITY_IN_RECONCILE', message: 'x', details: { reservationIds: ['res'] } } });
+      if (path.endsWith('/reconciliation/usage')) return respond(200, { data: [row], nextCursor: null });
+      if (path.endsWith('/reconciliation/holds')) return respond(200, { data: [], nextCursor: null });
+      return respond(404, { error: { code: 'NOT_FOUND', message: 'x' } });
+    });
+    view(locale, <Reconciliation />);
+    const words = messages[locale].admin.reconciliation;
+    fireEvent.click((await screen.findAllByRole('button', { name: words.resolve }))[0]!);
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(words.supplierCost), { target: { value: '1' } });
+    fireEvent.change(within(dialog).getByLabelText(words.reason), { target: { value: 'invoice' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: words.resolve }));
+    const link = await within(dialog).findByRole('link');
+    expect(link.getAttribute('href')).toBe(`/${locale}/admin/supply/incidents`);
+    expect(link.textContent).toContain(messages[locale].supply.reconcile.title);
+    expect(dialog.textContent).toContain(messages[locale].errors.CAPACITY_IN_RECONCILE.split(messages[locale].supply.incidents.title)[0]);
+    expect(dialog.textContent).not.toContain('CAPACITY_IN_RECONCILE');
   });
 
   it('distribution, three-way, seller balance and the cost dialogs', async () => {

@@ -326,3 +326,38 @@ Planning-rate form tells the three start refusals apart by `details` and offers 
 Quota labels in words (fa/en); chosen term repeated under the select below `sm`; in fa the entered start is shown in
 the Persian calendar; start refusals show date and time. No browser run or build (soak running).
 `pnpm --filter @muxai/web test` 145/145, web typecheck and eslint on own paths clean.
+
+## Phase 3 Wave 1: DeepSeek, Qwen, Kimi profiles and balance parsers (2026-12-24, model Sonnet 5.6, claude-sonnet-5-6)
+
+- Added `supply/profiles/{deepseek,qwen,kimi}.ts`, `supply/parsers/{deepseek-balance,moonshot-balance,region}.ts`
+  (exports `parseDeepSeekUserBalance`, `parseMoonshotUsersMeBalance`, `diagnoseRefusedKey`,
+  `refusedInteractiveKey`), tests and fixtures under `packages/gateway/test/supply/{deepseek,qwen,kimi}/`
+  and the shared `test/supply/wire.ts`. No vendor API was called.
+- Gateway: typecheck and eslint clean; 457 of 458 tests pass, the 45 new ones included. The one failure is
+  `native-adapters.test.ts` on the `zai` matrix entry (not a SOL path).
+- Open for others: `refusedInteractiveKey` is not called by any adapter yet (NOVA); `free: false` on balance and
+  connection check (no page says the call is free); all official profiles `REQUIRES_AGREEMENT`.
+- Follow-up (D-P3-15, contracts 0.3.3): balance and connection check of `deepseek-api` and `moonshot-api` are
+  `free: true` with the price list among the sources; `refusedKeyPrefixes` on the Alibaba pay-as-you-go profile and
+  on `moonshot-api`; `refusedInteractiveKey(profile, apiKey)`; `MOONSHOT_ERRORS` exported for NOVA's
+  `supply/metered.ts`. NOVA must pass the profile at `supply/contracted/adapter.ts:95`.
+
+## Phase 3: Studio on contracted capacity (2026-12-24, model Sonnet 5.6, claude-sonnet-5-6)
+
+- Added `apps/api/test/studio/contracted-supply.test.ts` (fixture on 4134, database `muxai_test_sol`). 5 of 5 pass,
+  twice in a row, synthetic fixture only; eslint clean. No product defect found.
+- `pnpm --filter @muxai/api typecheck` fails in `test/ops/live-smoke.test.ts` and `tests/live-smoke/gate.ts` (not SOL).
+- Gap check (API-only capacity in Studio): `/api/studio/context` lists the model; the turn answers 503. The gateway
+  exposes no eligibility by surface (`listModels(principal)`; `estimate` does not check it), so nothing was
+  duplicated; NOVA change requested. `NO_ELIGIBLE_ROUTE` text (en, fa) now says what to do; test pins 503.
+  `test/studio`: 77 passed, 1 skipped.
+- Economics `MarginTable` shows `supply.margin.overflowRate` on a finding with `overflowRate: true`, with a test.
+  Web: 196 of 196 tests, typecheck and eslint clean.
+- Studio gap closed: context and media model lists use `listModels(principal, { surface: 'studio' })`; `unavailable`
+  is carried in the DTOs, disabled with its reason in fa/en, and compare estimate answers `NO_ELIGIBLE_ROUTE`.
+  `test/studio` 78 passed, 1 skipped; web 201 passed; `media.test.ts` is intermittently failing (3 of about 14 runs).
+- Quota window `renews`: analytics table says "does not renew" for a bundle; fixtures carry the field; one new case.
+- Quota table names who gave the last synchronized figure (supplier or manual), en and fa; fixtures carry overflowMetered and lastSyncSource.
+- contracted-supply.test.ts builds its connections through the operator routes (one connection per agreement, account reference, seller-stop confirmation); 6 of 6, three times on a fresh muxai_test_sol.
+- Routing chart reasons: account_reserve, overage_uncontrolled, overflow_cap (en, fa), with a test over ROUTE_REFUSAL_REASONS.
+- Planning rate form takes metered overflow rates (account and per model), pre-filled from the rate in force; the rate table shows them or 'Not set'. en and fa tests.

@@ -48,6 +48,25 @@ interface ModelDraft {
   unitCosts: PriceDraft;
   ownFees: boolean;
   fees: PriceDraft;
+  ownOverflow: boolean;
+  overflow: PriceDraft;
+}
+
+/**
+ * The metered overflow rates in force, as a draft. A new version replaces the whole rate card, so a
+ * rate that is not carried over would be gone and a hybrid account would stop serving.
+ */
+function overflowInForce(rows: SupplyCostRateDto[]) {
+  const draft = (row: SupplyCostRateDto | undefined): PriceDraft => ({ ...row?.overflowUnitCosts });
+  const current = rows.filter((row) => row.current);
+  const account = draft(current.find((row) => row.modelId === null));
+  const same = (other: PriceDraft) => PRICE_KEYS.every((key) => other[key] === account[key]);
+  const models = current.flatMap((row) =>
+    row.modelId === null || !rated(row) || !row.overflowUnitCosts || same(draft(row))
+      ? []
+      : [{ modelId: row.modelId, overflow: draft(row) }],
+  );
+  return { account, models };
 }
 
 function useRates(accountId: string, current: boolean) {
@@ -103,7 +122,17 @@ function PriceInputs({
   );
 }
 
-function RateForm({ accountId, terms, close }: { accountId: string; terms: SupplyTermDto[]; close: () => void }) {
+function RateForm({
+  accountId,
+  terms,
+  inForce,
+  close,
+}: {
+  accountId: string;
+  terms: SupplyTermDto[];
+  inForce: SupplyCostRateDto[];
+  close: () => void;
+}) {
   const t = useTranslations('supply-analytics.rate');
   const label = useValueLabel();
   const locale = useUiLocale();
@@ -124,8 +153,13 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
   const [hasFees, setHasFees] = useState(false);
   const [fees, setFees] = useState<PriceDraft>({});
   const [allModels, setAllModels] = useState(true);
-  const [rows, setRows] = useState<ModelDraft[]>([]);
-  const [nextRow, setNextRow] = useState(1);
+  const [prefill] = useState(() => overflowInForce(inForce));
+  const [hasOverflow, setHasOverflow] = useState(Object.keys(prefill.account).length > 0);
+  const [overflow, setOverflow] = useState<PriceDraft>(prefill.account);
+  const [rows, setRows] = useState<ModelDraft[]>(() =>
+    prefill.models.map((model, i) => ({ id: i + 1, modelId: model.modelId, ownRate: false, unitCosts: {}, ownFees: false, fees: {}, ownOverflow: true, overflow: model.overflow })),
+  );
+  const [nextRow, setNextRow] = useState(prefill.models.length + 1);
   const [validFrom, setValidFrom] = useState('');
   const [note, setNote] = useState('');
   const [invalid, setInvalid] = useState<string[]>([]);
@@ -143,11 +177,13 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
       allowanceUnit: unit,
       targetUtilizationBps: bps(typed.values, 'target'),
       ...(hasFees ? { incrementalUnitCosts: priceList(fees) } : {}),
+      ...(hasOverflow ? { overflowUnitCosts: priceList(overflow) } : {}),
       allModels,
       models: rows.map((row) => ({
         modelId: row.modelId,
         ...(row.ownRate ? { unitCosts: priceList(row.unitCosts) } : {}),
         ...(row.ownFees ? { incrementalUnitCosts: priceList(row.fees) } : {}),
+        ...(row.ownOverflow ? { overflowUnitCosts: priceList(row.overflow) } : {}),
       })),
       ...(validFrom ? { validFrom: Number.isNaN(Date.parse(validFrom)) ? validFrom : new Date(validFrom).toISOString() } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
@@ -271,6 +307,16 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
         {t('hasFees')}
       </label>
       {hasFees && <PriceInputs prefix="incrementalUnitCosts" legend={t('fees')} value={fees} onChange={setFees} invalid={invalid} />}
+      <div className="grid gap-1">
+        <label className="flex items-center gap-2">
+          <Checkbox checked={hasOverflow} aria-describedby="rate-overflow-hint" onChange={(e) => setHasOverflow(e.target.checked)} />
+          {t('hasOverflow')}
+        </label>
+        <p id="rate-overflow-hint" className="text-xs text-fg-muted">
+          {t('overflowHint')}
+        </p>
+      </div>
+      {hasOverflow && <PriceInputs prefix="overflowUnitCosts" legend={t('overflowLegend')} value={overflow} onChange={setOverflow} invalid={invalid} />}
       <label className="flex items-center gap-2">
         <Checkbox checked={allModels} onChange={(e) => setAllModels(e.target.checked)} />
         {t('allModels')}
@@ -301,6 +347,13 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
           {row.ownFees && (
             <PriceInputs prefix={`models.${index}.incrementalUnitCosts`} legend={t('fees')} value={row.fees} onChange={(next) => setRow(row.id, { fees: next })} invalid={invalid} />
           )}
+          <label className="flex items-center gap-2">
+            <Checkbox checked={row.ownOverflow} onChange={(e) => setRow(row.id, { ownOverflow: e.target.checked })} />
+            {t('ownOverflow')}
+          </label>
+          {row.ownOverflow && (
+            <PriceInputs prefix={`models.${index}.overflowUnitCosts`} legend={t('overflowLegend')} value={row.overflow} onChange={(next) => setRow(row.id, { overflow: next })} invalid={invalid} />
+          )}
           <Button type="button" variant="secondary" size="sm" onClick={() => setRows((all) => all.filter((other) => other.id !== row.id))}>
             {t('removeModel')}
           </Button>
@@ -311,7 +364,7 @@ function RateForm({ accountId, terms, close }: { accountId: string; terms: Suppl
         variant="secondary"
         size="sm"
         onClick={() => {
-          setRows((all) => [...all, { id: nextRow, modelId: '', ownRate: false, unitCosts: {}, ownFees: false, fees: {} }]);
+          setRows((all) => [...all, { id: nextRow, modelId: '', ownRate: false, unitCosts: {}, ownFees: false, fees: {}, ownOverflow: false, overflow: {} }]);
           setNextRow((n) => n + 1);
         }}
       >
@@ -355,16 +408,18 @@ function SetRate({ accountId }: { accountId: string }) {
     queryFn: () => apiData(`${BASE}/accounts/${seg(accountId)}/terms`, z.array(supplyTermSchema)),
     retry: false,
   });
+  // The form starts from the rates in force, so it waits for them as it does for the terms.
+  const current = useRates(accountId, true);
   if (terms.data && terms.data.length === 0) return <p className="text-sm">{t('needsTerm')}</p>;
   return (
     <div>
-      <Button size="sm" data-testid="set-rate" disabled={!terms.data} onClick={() => setOpen(true)}>
+      <Button size="sm" data-testid="set-rate" disabled={!terms.data || !current.data} onClick={() => setOpen(true)}>
         {t('set')}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        {open && terms.data && (
+        {open && terms.data && current.data && (
           <DialogContent title={t('set')} description={t('setHint')} closeLabel={tc('close')} onInteractOutside={(e) => e.preventDefault()}>
-            <RateForm accountId={accountId} terms={terms.data} close={() => setOpen(false)} />
+            <RateForm accountId={accountId} terms={terms.data} inForce={current.data.data} close={() => setOpen(false)} />
           </DialogContent>
         )}
       </Dialog>
@@ -440,6 +495,11 @@ export function PlanningRates({ accountId }: { accountId: string }) {
                   ),
                 },
                 { header: t('planningRate'), cell: (r) => (rated(r) ? <PriceList prices={r.unitCosts} /> : <span aria-hidden>—</span>) },
+                {
+                  header: t('overflowRate'),
+                  // Absent is said in words: a price of zero would be a different statement.
+                  cell: (r) => (r.overflowUnitCosts ? <PriceList prices={r.overflowUnitCosts} /> : rated(r) ? <span className="text-fg-muted">{t('notSet')}</span> : <span aria-hidden>—</span>),
+                },
                 { header: t('rateBasis'), cell: (r) => (!rated(r) ? <span aria-hidden>—</span> : r.overridden ? t('stated') : t('computed')) },
                 { header: t('validFrom'), cell: (r) => formatDateTime(r.validFrom, locale) },
               ]}

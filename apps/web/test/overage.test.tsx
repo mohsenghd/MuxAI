@@ -29,13 +29,13 @@ const now = Date.now();
 const at = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
 const confirmation = (validUntil: string) => ({
   id: 'c1', accountId: 'acc', kind: 'HARD_STOP_ENABLED', status: 'IN_FORCE', balances: null, exposure: null, noAutoRecharge: false, noCreditLine: false,
-  asOf: at(-20), validUntil, reason: 'seen in the console', byUserId: 'u1', createdAt: at(-20),
+  asOf: at(-20), validUntil, reason: 'seen in the console', byUserId: 'u1', createdBy: { userId: 'u1', name: 'Sara Ahmadi' }, createdAt: at(-20),
 });
 const overage = supplyOverageSchema.parse({
   accountId: 'acc', underGate: true, gaps: ['NO_SUPPLIER_HARD_STOP'], confirmations: [confirmation(at(2))], balanceThresholds: [], agreementCap: '50.000000000',
   caps: [{
     id: 'g', scope: 'AGREEMENT', scopeId: 'ag', cap: '50.000000000', held: '0.000000000', spent: '10.000000000', open: '0.000000000', room: '40.000000000',
-    validFrom: at(-48), validTo: null, reason: null, createdByUserId: null, createdAt: at(-48), updatedAt: at(-48), archivedAt: null, allowedActions: [],
+    validFrom: at(-48), validTo: null, reason: null, createdByUserId: null, createdBy: null, createdAt: at(-48), updatedAt: at(-48), archivedAt: null, allowedActions: [],
   }],
   allowedActions: [{ action: 'confirm_hard_stop', allowed: true }, { action: 'confirm_balance', allowed: true }, { action: 'withdraw_hard_stop', allowed: true }, { action: 'set_cap', allowed: false, disabledReason: { code: 'OVERFLOW_NOT_AUTHORIZED' } }],
 });
@@ -47,6 +47,17 @@ describe('overage control', () => {
     expect(screen.getByText(cx.overage.expiring)).toBeTruthy();
     expect(screen.getByTestId('ceiling').textContent).toContain('Ceiling of the agreement');
     expect(screen.getByRole('button', { name: cx.overage.setCap }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('names who recorded a confirmation, and shows the ID when the user is unknown', () => {
+    view(<OverageBody data={overage} account={account} now={now} />);
+    const line = () => screen.getByTestId('confirmation').textContent;
+    expect(line()).toContain('By Sara Ahmadi, read');
+    expect(line()).not.toContain('u1');
+    cleanup();
+    const unnamed = { ...overage, confirmations: [{ ...overage.confirmations[0]!, createdBy: { userId: 'u1', name: null } }] };
+    view(<OverageBody data={unnamed} account={account} now={now} />);
+    expect(line()).toContain('By u1, read');
   });
 
   it('knows when a confirmation is about to expire, has expired, or no longer counts', () => {

@@ -217,5 +217,6 @@
   "managedUnderSupply": "This entry is a supply connection and is managed under <link>Admin > Supply</link>.",
   "connectionNotRecorded": "This connection has no record under an agreement and cannot serve. <link>Create the connection again under Supply</link>.",
   "credentialOfProvider": "This key is stored under Providers as an ordinary metered key. A key belongs to one side only: <link>remove it there first</link>, or enter the key that belongs to this agreement.",
-  "providerCredentialsUnreadable": "The stored key of a provider cannot be read, so this key cannot be compared with it. <link>Enter that provider's key again or remove it</link>."
+  "providerCredentialsUnreadable": "The stored key of a provider cannot be read, so this key cannot be compared with it. <link>Enter that provider's key again or remove it</link>.",
+  "capacityInReconcile": "The capacity reservation of this request is still waiting for a decision. <link>Resolve it under Incidents, “Attempts awaiting reconciliation”</link>, then state the cost. Nothing was changed."
 }

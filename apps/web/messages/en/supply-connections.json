@@ -231,7 +231,9 @@
     "UNKNOWN": "Could not be determined; not safe.",
     "UNKNOWN_fix": "Read again; if it stays, check the capacity engine.",
     "hardStopNotConfirmed": "Not confirmed as switched on — confirm it, or confirm a zero balance.",
-    "hardStopNotOffered": "The seller documents no way to stop charges beyond the bundle — only a confirmed zero balance bounds it."
+    "hardStopNotOffered": "The seller documents no way to stop charges beyond the bundle — only a confirmed zero balance bounds it.",
+    "NO_OVERFLOW_RATE": "The seller charges beyond the prepaid amount and no metered rate is on file (or none for a kind of usage the model bills), so no worst case can be held against a cap. The account serves nothing.",
+    "NO_OVERFLOW_RATE_fix": "In “Set planning rate” on the account’s cost rate, tick “The seller charges for use beyond the prepaid amount” and fill “Overflow rate beyond the prepaid amount (USD; tokens per 1M)” for every kind of usage the model bills; where a model has its own rate, tick “State this model’s own overflow rate” and fill it there too. If the seller really stops at the limit, archive that quota and add it again without “The seller charges beyond this limit”. Confirming the seller’s stop does not help."
   },
   "check": {
     "none": "Not checked",
@@ -578,7 +580,7 @@
     "expiring": "About to expire: confirm again, or the route leaves service.",
     "expired": "Expired: the route has left service until it is confirmed again.",
     "exposureIs": "Can take at most {amount}",
-    "by": "By {user}, read {asOf}",
+    "by": "By <who>{user}</who>, read {asOf}",
     "history": "Confirmation history",
     "what": "Confirmation",
     "who": "Who",

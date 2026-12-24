@@ -11,6 +11,9 @@ import errors from '../messages/en/errors.json';
 import supply from '../messages/en/supply.json';
 import analytics from '../messages/en/supply-analytics.json';
 import analyticsFa from '../messages/fa/supply-analytics.json';
+import commonFa from '../messages/fa/common.json';
+import errorsFa from '../messages/fa/errors.json';
+import supplyFa from '../messages/fa/supply.json';
 import { AccountFigures } from '../src/features/admin/supply-analytics/account-economics.tsx';
 import { accountDrawerTabs } from '../src/features/admin/supply-analytics/account-drawer-tabs.ts';
 import { shareBps } from '../src/features/admin/supply-analytics/figures.ts';
@@ -39,11 +42,15 @@ afterEach(() => {
 
 const emptyList = async (_url: string) => new Response(JSON.stringify({ data: [], nextCursor: null }));
 
-const view = (children: React.ReactNode, respond = emptyList) => {
+const view = (children: React.ReactNode, respond = emptyList, locale: 'en' | 'fa' = 'en') => {
   vi.stubGlobal('fetch', vi.fn(respond));
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <NextIntlClientProvider locale="en" messages={{ common, errors, supply, 'supply-analytics': analytics }} timeZone="UTC">
+      <NextIntlClientProvider
+        locale={locale}
+        messages={locale === 'en' ? { common, errors, supply, 'supply-analytics': analytics } : { common: commonFa, errors: errorsFa, supply: supplyFa, 'supply-analytics': analyticsFa }}
+        timeZone="UTC"
+      >
         {children}
       </NextIntlClientProvider>
     </QueryClientProvider>,
@@ -589,6 +596,84 @@ describe('planning rate form', () => {
   };
   const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
   const publish = () => fireEvent.submit(screen.getByTestId('rate-form'));
+
+  const prices = (input: string) => ({ input, cachedInput: '0.000000000', cacheWrite: '0.000000000', output: '2.000000000' });
+  const stored = (modelId: string | null, overflow: string | null, extra: object = {}) => ({
+    id: `r-${modelId}`, versionId: 'v1', accountId: 'a1', modelId, unitCosts: prices('1.000000000'), incrementalUnitCosts: prices('0.000000000'),
+    overflowUnitCosts: overflow === null ? null : prices(overflow), overridden: false,
+    inputs: { termId: 't1', landedCost: '20.000000000', allowance: '1000', allowanceUnit: 'TOKENS_TOTAL', targetUtilizationBps: 8000 },
+    validFrom: '2026-01-01T00:00:00.000Z', current: true, note: null, createdByUserId: 'u', createdAt: '2026-01-01T00:00:00.000Z', ...extra,
+  });
+  const withRates = (rows: unknown[], post: () => Response, posted: unknown[]) => async (url: string, init?: RequestInit) =>
+    url.includes('supply/cost-rates') && init?.method !== 'POST' ? new Response(JSON.stringify({ data: rows, nextCursor: null })) : server(post, posted)(url, init);
+
+  describe.each([
+    ['en', analytics],
+    ['fa', analyticsFa],
+  ] as const)('metered overflow rates (%s)', (locale, text) => {
+    const words = text.rate;
+    const field = (key: 'input' | 'cachedInput' | 'cacheWrite' | 'output', index = 0) => screen.getAllByLabelText(text.prices[key])[index] as HTMLInputElement;
+    const fill = (values: [string, string, string, string]) =>
+      (['input', 'cachedInput', 'cacheWrite', 'output'] as const).forEach((key, i) => fireEvent.change(field(key), { target: { value: values[i] } }));
+    const start = async () => {
+      await open();
+      type(words.allowance, '100');
+      type(words.target, '80');
+    };
+
+    it('sends the rates that were entered, and nothing when the seller does not charge beyond', async () => {
+      const posted: Record<string, unknown>[] = [];
+      view(<MissingRate accountId="a1" />, server(created, posted), locale);
+      await start();
+      expect(screen.getByText(words.overflowHint)).toBeTruthy();
+      publish();
+      await vi.waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).not.toHaveProperty('overflowUnitCosts');
+      cleanup();
+      view(<MissingRate accountId="a1" />, server(created, posted), locale);
+      await start();
+      fireEvent.click(screen.getByLabelText(words.hasOverflow));
+      fill(['3', '0', '0', '۶٫۵']);
+      publish();
+      await vi.waitFor(() => expect(posted).toHaveLength(2));
+      expect(posted[1]!.overflowUnitCosts).toEqual({ input: '3.000000000', cachedInput: '0.000000000', cacheWrite: '0.000000000', output: '6.500000000' });
+    });
+
+    it('starts from the rates in force, also of a model with a rate of its own', async () => {
+      const posted: Record<string, unknown>[] = [];
+      view(<PlanningRates accountId="a1" />, withRates([stored(null, '3.000000000'), stored('m1', '5.000000000'), stored('m2', '3.000000000')], created, posted), locale);
+      await start();
+      expect((screen.getByLabelText(words.hasOverflow) as HTMLInputElement).checked).toBe(true);
+      expect(field('input', 0).value).toBe('3.000000000');
+      expect(field('input', 1).value).toBe('5.000000000');
+      publish();
+      await vi.waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({
+        overflowUnitCosts: prices('3.000000000'),
+        // m2 costs what the account does, so it needs no row.
+        models: [{ modelId: 'm1', overflowUnitCosts: prices('5.000000000') }],
+      });
+    });
+
+    it("shows the server's refusal on the overflow field", async () => {
+      const refuse = () =>
+        new Response(JSON.stringify({ error: { code: 'VALIDATION_ERROR', message: 'x', details: { issues: [{ path: 'overflowUnitCosts.output', message: 'x' }] } } }), { status: 400 });
+      view(<MissingRate accountId="a1" />, server(refuse, []), locale);
+      await start();
+      fireEvent.click(screen.getByLabelText(words.hasOverflow));
+      fill(['1', '1', '1', '1']);
+      publish();
+      expect(await screen.findByText(words.badAmount)).toBeTruthy();
+      expect(field('output').getAttribute('aria-invalid')).toBe('true');
+      expect(field('input').getAttribute('aria-invalid')).not.toBe('true');
+    });
+
+    it('says that a rate is not set instead of showing a price of zero', async () => {
+      view(<PlanningRates accountId="a1" />, withRates([stored(null, null)], created, []), locale);
+      expect(await screen.findAllByText(text.economics.notSet)).toBeTruthy();
+      expect(screen.getAllByText(text.economics.overflowRate).length).toBeGreaterThan(0);
+    });
+  });
 
   it('says plainly that an account without a rate cannot be routed, with the action beside it', async () => {
     view(<MissingRate accountId="a1" />, server(created, []));

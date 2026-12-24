@@ -154,5 +154,6 @@
   "CONNECTION_NOT_RECORDED": "This connection has no record under an agreement and cannot serve. Create the connection again under Supply.",
   "CREDENTIAL_OF_PROVIDER": "This key is stored under Providers as an ordinary metered key. A key belongs to one side only: remove it there first, or enter the key that belongs to this agreement.",
   "INTERACTIVE_PLAN_ADDRESS": "This address belongs to a plan its seller limits to interactive use, so it cannot serve a backend. Use the seller's API address.",
-  "PROVIDER_CREDENTIALS_UNREADABLE": "The stored key of a provider cannot be read, so this key cannot be compared with it. Enter that provider's key again or remove it."
+  "PROVIDER_CREDENTIALS_UNREADABLE": "The stored key of a provider cannot be read, so this key cannot be compared with it. Enter that provider's key again or remove it.",
+  "CAPACITY_IN_RECONCILE": "The capacity reservation of this request is still waiting for a decision. Resolve it under Incidents, “Attempts awaiting reconciliation”, then state the cost. Nothing was changed."
 }
