@@ -12,6 +12,7 @@ import type { NormalizedUsage } from './usage.ts';
 import type { ProviderAdapter, RouteAttempt, UpstreamContext } from './gateway.ts';
 import type {
   CommercialMode,
+  ConnectionCheckResult,
   OverageBehaviour,
   OverageControlGap,
   OverageSplit,
@@ -1023,6 +1024,11 @@ export interface SupplyConnectionPort {
     accountId: string,
   ): Promise<{ ok: boolean; detail?: string; failureClass?: SupplyFailureClass }>;
   fetchQuota(accountId: string): Promise<Supported<SupplierQuotaReport>>;
+  /**
+   * The check of a connection with a profile: the seller's documented free call when there is
+   * one, otherwise VERIFICATION_PENDING without any call. Never a billable request (0.3.7).
+   */
+  checkConnection(accountId: string): Promise<ConnectionCheckResult>;
   /** The seller's documented, free balance query; unsupported when the profile has none (0.3.4). */
   fetchBalance(accountId: string): Promise<Supported<SupplierBalanceReport>>;
 }
