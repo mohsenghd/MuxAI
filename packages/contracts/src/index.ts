@@ -47,6 +47,9 @@
 // 0.2.11 Event supply.rates_after_term (what a re-priced term did to the planning rates).
 // 0.2.12 SUPPLY_NO_RATE_MODEL_ID (marker row of a rate version that prices nothing).
 // 0.2.13 Event holds.waiting_for_operator (parked customer holds and capacity reservations).
+// 0.3.0  Phase 3 (docs/PHASE3_SPEC.md): supply-profiles.ts (SupplierProfile, ProfileRef, connection
+//        check statuses, SupplierBalanceReport, ProfileSupplyFunctions, overage vocabulary);
+//        ProviderKind 'zai', 'moonshot', 'contracted_supplier'.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
@@ -56,6 +59,7 @@ export * from './gateway.ts';
 export * from './ports.ts';
 export * from './jobs.ts';
 export * from './supply.ts';
+export * from './supply-profiles.ts';
 export * from './http/common.ts';
 export * from './http/identity.ts';
 export * from './http/billing.ts';

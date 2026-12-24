@@ -1,0 +1,113 @@
+# Phase 3 — plan, decisions, ownership, acceptance
+
+Owner: ASTRA. Requirements: `docs/PHASE3_SPEC.md` (verbatim, wins over this file). Contracts:
+`packages/contracts/src/supply-profiles.ts` (0.3.0). Phase 1 and Phase 2 rules in `CLAUDE.md` stay
+in force. Start 2026-12-24T00:07Z, hard deadline 2026-12-25T00:07Z, freeze at 2026-12-24T20:00Z.
+
+## 1. What is built
+
+1. **Supplier profiles** — one allowlisted, versioned description per product of a seller
+   (`SupplierProfile`). A profile is data read by fixed code. Registry:
+   `packages/gateway/src/supply/profiles/`.
+2. **One profile-driven capacity adapter**, provider kind `contracted_supplier`: chat, stream,
+   connection check, failure classification, optional quota and balance snapshots. It is created
+   only through Admin > Supply and always under an agreement.
+3. **Two new metered kinds** on the ordinary Providers path: `zai` (GLM general API) and
+   `moonshot` (Kimi Platform). `deepseek` and `qwen` exist and are verified against today's pages.
+4. **Bundle and hybrid capacity** on the existing quota engine and expense book: a prepaid bundle
+   that depletes, the overage-control gate, a separately authorized capped overflow.
+5. **Usage synchronization**: supplier quota and balance snapshots against MuxAI's own count.
+6. **Console**: Add Connection wizard, account panel, distribution preview.
+7. **Fixture, smoke command, documents.**
+
+## 2. Decisions (ASTRA)
+
+- **D-P3-1 Metered and capacity never share an entry.** `zai`, `moonshot`, `deepseek`, `qwen` stay
+  metered provider kinds under Providers. Capacity under an agreement is always a provider row of
+  kind `contracted_supplier` whose options hold a `ProfileRef`; it cannot be created, edited or
+  given credentials through the Providers routes, and its kind is not offered there.
+- **D-P3-2 A credential known to the inventory cannot enter through Providers.** Setting
+  credentials on an ordinary provider compares the Phase 2 identity fingerprint with the inventory
+  and is refused (409) on a match. The answer names no account.
+- **D-P3-3 Interactive-only products are profiles too**, with `commercialUse: INTERACTIVE_ONLY`
+  (GLM Coding Plan, Alibaba Token Plan, Kimi Code): the wizard shows them as not connectable and
+  says why, and the adapter refuses their documented endpoints. A negotiated product of the same
+  vendor is a different profile with channel `NEGOTIATED_CAPACITY`.
+- **D-P3-4 Nothing is invented.** A fact the vendor does not document is `null` in the profile and
+  shown as missing. No guessed endpoint, model id, balance call or reset time. Each fact has a
+  dated source.
+- **D-P3-5 A balance is not a quota** (`SupplierBalanceReport`): shown, used for exposure and
+  low-balance warnings, never turned into allowance. Amounts stay decimal strings in their
+  currency; nothing converts them without an operator-set rate.
+- **D-P3-6 Bundle-only needs a bound.** A connection in mode BUNDLE or FIXED whose profile says
+  `AUTOMATIC_METERED` or `UNKNOWN` can be activated as bundle-only only when no
+  `OverageControlGap` stands: a quota definition bounds the bundle, it blocks on a stale snapshot,
+  the request's worst case is reserved before dispatch, and the agreement states exclusive use
+  through MuxAI. Otherwise activation is refused with the gaps listed. The console never calls
+  such a route safe. Where the seller reports no usage, `NO_SUPPLIER_USAGE_REPORT` is shown as a
+  standing warning and the operator's manual confirmation is the only second source.
+- **D-P3-7 Hybrid is separately authorized.** Overflow needs the agreement clause, a cap in
+  supplier-cost nano-USD and the second factor. The worst-case overflow cost of a request is held
+  against the cap before dispatch; the actual metered cost is posted once at settlement. A request
+  is never both prepaid and metered: the part beyond the bundle is metered, the rest is not; when
+  the split is not known the usage is flagged for reconciliation (`OverageSplit: UNKNOWN`).
+- **D-P3-8 A portal login is inventory only.** `AccessMethod: PORTAL_LOGIN_ONLY` stores no secret,
+  can never leave setup and is shown as "Pending technical access" with what to ask the seller for.
+- **D-P3-9 No billable probe.** Without a documented free call the check answers
+  `VERIFICATION_PENDING`; activation rules are not relaxed for it.
+- **D-P3-10 Live mode never loads a fixture profile** (`channel: SYNTHETIC`) and every live
+  connection is created disabled.
+- **D-P3-11 Research.** Public vendor documentation may be read (WebFetch). No vendor API host is
+  called, no account is created, no key is used. Record URL and date for every fact.
+
+## 3. Ownership (Phase 3 additions; everything else as in S03)
+
+| Path | Owner |
+|---|---|
+| `packages/contracts/**` except `http/<domain>.ts` | ASTRA |
+| `packages/gateway/src/supply/contracted/**` (adapter), `supply/profiles/index.ts`, `supply/profiles/glm.ts`, `supply/profiles/contracted-fixture.ts`, `supply/parsers/{usage,errors,index}.ts`, `packages/gateway/src/adapters/**`, `provider-matrix.ts`, `apps/api/src/domains/gateway/**`, `apps/api/src/domains/supply/routing/**` | NOVA (registry owner) |
+| `packages/gateway/src/supply/profiles/{deepseek,qwen,kimi}.ts`, `supply/parsers/{deepseek-balance,moonshot-balance,region}.ts`, `packages/gateway/test/supply/{deepseek,qwen,kimi}/**` | SOL |
+| `apps/api/src/domains/supply/inventory/**`, `supply-inventory.prisma`, every migration, the lockfile | ORION |
+| `apps/api/src/domains/supply/capacity/**`, `supply-capacity.prisma`, `apps/api/test/supply/adversarial/**` | VEGA |
+| `apps/api/src/domains/supply/economics/**`, `packages/billing/**`, `apps/api/src/domains/billing/**`, `supply-economics.prisma` | TERRA |
+| `apps/web/src/features/admin/supply/**`, `apps/web/src/app/[locale]/(app)/admin/supply/**` (except usage, economics), `apps/web/messages/*/supply.json` | LUNA |
+| `tests/fixtures/contracted-supplier/**`, `tests/fixtures/synthetic-supplier/**`, `tests/e2e/**`, `tests/live-smoke/**`, `scripts/**`, `docs/PROVIDER_MATRIX.md`, `docs/SUPPLIER_INTEGRATION.md`, `docs/RUNBOOK.fa.md`, guides | ATLAS |
+
+One migration for the whole phase unless a second is unavoidable; ORION creates it after the
+schema owners report their changes. No new dependency is expected; if one is needed it goes
+through ORION.
+
+## 4. Waves
+
+- **Wave 0 (ASTRA):** spec in the repository, baseline, contracts 0.3.0, this plan.
+- **Wave 1 (six at once):** NOVA adapter + registry + GLM slice; SOL DeepSeek, Qwen, Kimi; ORION
+  connection API and migration; VEGA bundle, overage gate, synchronization; TERRA bundle and
+  overflow accounting, three-way reconciliation; ATLAS fixture and smoke command.
+- **Wave 2:** LUNA wizard, account panel, distribution preview (starts when ORION's DTOs exist);
+  NOVA distribution preview and draining; ATLAS browser journeys and documents.
+- **Wave 3:** VEGA attacks everything; fixes; full gate; ASTRA's own acceptance; handoff.
+
+Gates: T-G1 contracts and baseline; T-G2 GLM bundle vertical slice end to end against the fixture;
+T-G3 all four families and the contracted path with wire tests; T-G4 console journeys in both
+languages; T-G5 full gate, regression, final acceptance.
+
+## 5. Acceptance map (spec "Independent acceptance")
+
+| # | Check | Owner | ASTRA's own check |
+|---|---|---|---|
+| A1 | Wire-contract tests per product: success, stream, usage, timeout, invalid credential, 429, malformed | NOVA, SOL | run, read fixtures for secrets |
+| A2 | Live mode never references a fixture | NOVA, ORION | live-mode boot on an empty database |
+| A3 | GLM bundle: sufficient, exact depletion, partial coverage, overage risk, stale snapshot, two requests for the last quota, overflow disabled; approved cap with concurrent clients | VEGA, TERRA | over HTTP against the fixture |
+| A4 | DeepSeek multi-currency balance, cache categories, missing balance; Qwen region match and mismatch, interactive product refused; Kimi balance, interactive credential refused | SOL | run |
+| A5 | Wizard with synthetic data in fa and en; request through the real API; authorized Studio flow | LUNA, ATLAS | browser |
+| A6 | Two accounts and a shared group: 100 + 100 with group cap 120 → at most 120, also concurrent | VEGA | over HTTP, supplier's counter as witness |
+| A7 | 50/30/20 weights, suspension, expiry, reset, unknown quota, no cross-workspace access, failover without double charge | NOVA, VEGA | over HTTP |
+| A8 | Journal, customer charge and supplier usage reconciled independently; $120 term, $230 revenue → $110 and 47.83 % | TERRA | recompute from rows |
+| A9 | Regression: existing suites, typecheck, build, browser journeys | all | full gate |
+| A10 | Live smoke command: off by default, owner authorization, approved profile, hard shared budget | ATLAS | read the code, run refused |
+
+## 6. Reporting
+
+Each engineer's report states, per capability it touched, three separate statuses: direct official
+API, negotiated capacity, synthetic. "Verified live" stays empty until a real route was checked
+against the seller's own billing or usage evidence.

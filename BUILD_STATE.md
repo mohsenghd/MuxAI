@@ -5,6 +5,28 @@ Phase 1 (MVP) is complete; its final state file and QA report are archived in
 `docs/history/phase1/`. This file tracks Phase 2: the Supply Orchestrator
 (`docs/SUPPLY_SPEC.md`) and commercial hardening (`docs/planning/phase2/S08`).
 
+## Phase 3 (current) — GLM, DeepSeek, Qwen, Kimi supply
+
+Requirements: `docs/PHASE3_SPEC.md` (owner's file, copied verbatim on 2026-12-24). Plan, decisions, ownership, gates and acceptance map: `docs/planning/phase3/T01-plan.md`. Contracts 0.3.0: `packages/contracts/src/supply-profiles.ts`.
+
+- Phase 3 start: 2026-12-24T00:07:08Z. Hard deadline: 2026-12-25T00:07Z. Freeze: 2026-12-24T20:00Z.
+- Baseline at the start: HEAD 1b9b75e, tree clean, stack up on 3000/4000/4500 with a fresh `muxai_dev`; gateway 413 and contracts 6 tests green (00:08Z).
+- Rules added by the owner for Phase 3: public documentation research is allowed; no real supplier contact, no real credential, no paid call, no procurement, no deployment, no destructive database operation without explicit authorization; default live spend zero.
+- Engineers are continued with SendMessage (same instances as Phase 2) unless a context is exhausted.
+
+| Gate | Status | Evidence |
+|---|---|---|
+| T-G1 contracts and baseline | PASSED 00:13Z | contracts 0.3.0 typecheck (contracts, gateway, api) green; profile registry scaffold; plan T01 |
+| T-G2 GLM bundle vertical slice | | |
+| T-G3 four families and contracted path, wire tests | | |
+| T-G4 console journeys fa and en | | |
+| T-G5 full gate, regression, final acceptance | | |
+
+STATUS 00:13Z (P3 H0:06): Wave 0 done by ASTRA. Launching Wave 1: NOVA, ORION, VEGA, TERRA (opus), SOL, ATLAS (sonnet). LUNA (sonnet) starts when ORION's DTOs exist and a slot is free.
+
+---
+
+Everything below is the Phase 2 record (finished 2026-12-23T23:30Z).
 ## Clock (Phase 2)
 
 - Phase 2 start: 2026-12-23T08:40:44Z (12:10 Asia/Tehran)

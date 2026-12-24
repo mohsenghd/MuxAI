@@ -20,6 +20,15 @@ export const PROVIDER_KINDS = [
   'bedrock',
   'vertex',
   'openai_compatible',
+  /** Z.ai general API (GLM), metered, ordinary Providers path (Phase 3). */
+  'zai',
+  /** Moonshot / Kimi Platform API, metered, ordinary Providers path (Phase 3). */
+  'moonshot',
+  /**
+   * A capacity connection described by a supplier profile (supply-profiles.ts). Supply only: it is
+   * created through Admin > Supply, never through Providers, and always needs an agreement.
+   */
+  'contracted_supplier',
   /** Local synthetic subscription supplier (tests and demo mode only; never registered in live mode). */
   'synthetic_subscription',
 ] as const;

@@ -218,6 +218,34 @@ export const PROVIDER_MATRIX: Record<ProviderKind, ProviderFacts> = {
       'The health check needs the permission aiplatform.endpoints.list, or set healthCheck to false.',
     ],
   },
+  // Added by ASTRA with contracts 0.3.0 as placeholders; NOVA fills them from the vendors' pages.
+  zai: {
+    label: 'Z.ai (GLM)',
+    status: 'planned',
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    options: {},
+    sources: ['https://docs.z.ai/api-reference/introduction'],
+    checkedOn: '2026-12-24',
+    notes: ['General API only. The GLM Coding Plan is a different product with its own endpoint and is not routed.'],
+  },
+  moonshot: {
+    label: 'Moonshot AI (Kimi)',
+    status: 'planned',
+    baseUrl: 'https://api.moonshot.ai/v1',
+    options: {},
+    sources: ['https://platform.kimi.ai/docs/api/balance'],
+    checkedOn: '2026-12-24',
+    notes: ['Kimi Platform API only. Kimi Code is a different product and is not routed.'],
+  },
+  contracted_supplier: {
+    label: 'Contracted capacity supplier (profile)',
+    status: 'planned',
+    baseUrl: null,
+    options: {},
+    sources: [],
+    checkedOn: null,
+    notes: ['Created through Admin > Supply only. The address and everything else come from the supplier profile of the connection.'],
+  },
   // Added by ASTRA with contracts 0.2.0; the adapter is NOVA's (packages/gateway/src/supply).
   synthetic_subscription: {
     label: 'Synthetic subscription supplier (local test fixture)',

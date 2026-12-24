@@ -35,7 +35,12 @@ anything. It runs locally on Windows.
    `docs/COMMERCIAL_READINESS.md` (what is verified, what is blocked and by what, known limits,
    what a real supplier must provide, steps before commercial activation).
 
-Precedence: `SPEC.md` and `SUPPLY_SPEC.md` > planning docs > personal preference. ASTRA may overturn a planning
+6. Phase 3 (GLM, DeepSeek, Qwen, Kimi supply): `docs/PHASE3_SPEC.md` (verbatim requirements) and
+   `docs/planning/phase3/T01-plan.md` (decisions D-P3-1 to 11, ownership, waves, acceptance map).
+   Supplier profiles: `packages/contracts/src/supply-profiles.ts`, registry in
+   `packages/gateway/src/supply/profiles/`.
+
+Precedence: `SPEC.md`, `SUPPLY_SPEC.md` and `PHASE3_SPEC.md` > planning docs > personal preference. ASTRA may overturn a planning
 decision when verification shows it is wrong, and must log it in `BUILD_STATE.md`.
 
 ## Team and models (hard rule)
