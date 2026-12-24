@@ -473,6 +473,20 @@ model SupplyOverflowUsage {
   @@map("supply_overflow_usages")
 }
 
+/// Append-only: a KNOWN metered cost that did not add up in billing, corrected by an operator. The
+/// usage row carries the figure that counts, this row what it was before. At most one per attempt.
+model SupplyOverflowCorrection {
+  id             String   @id @default(cuid())
+  reservationId  String   @unique @map("reservation_id")
+  previousCost   BigInt   @map("previous_cost")
+  cost           BigInt
+  operatorUserId String   @map("operator_user_id")
+  reason         String
+  createdAt      DateTime @map("created_at") @db.Timestamptz(3)
+
+  @@map("supply_overflow_corrections")
+}
+
 /// Append-only: what an operator confirmed about the seller's side. The newest row of a kind
 /// counts, until validUntil. A withdrawal is a newer row with inForce = false.
 model SupplyOverageControl {

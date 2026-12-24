@@ -120,10 +120,6 @@ DROP TRIGGER IF EXISTS supply_quota_windows_bundle ON supply_quota_windows;
 CREATE TRIGGER supply_quota_windows_bundle BEFORE INSERT ON supply_quota_windows
   FOR EACH ROW EXECUTE FUNCTION supply_quota_window_guard();
 
--- Limits do not add up, so a second open bundle would add nothing: a top-up raises the allowance.
-CREATE UNIQUE INDEX IF NOT EXISTS supply_quota_definitions_one_bundle
-  ON supply_quota_definitions (scope, scope_id, unit, model_ids) WHERE NOT renews AND archived_at IS NULL;
-
 -- The sum may pass the cap: a cost that arose is never dropped. Only a hold is refused.
 ALTER TABLE supply_overflow_caps DROP CONSTRAINT IF EXISTS supply_overflow_caps_valid;
 ALTER TABLE supply_overflow_caps ADD CONSTRAINT supply_overflow_caps_valid CHECK (
@@ -167,4 +163,11 @@ ALTER TABLE supply_overage_controls ADD CONSTRAINT supply_overage_controls_valid
 );
 DROP TRIGGER IF EXISTS supply_overage_controls_append_only ON supply_overage_controls;
 CREATE TRIGGER supply_overage_controls_append_only BEFORE UPDATE OR DELETE ON supply_overage_controls
+  FOR EACH ROW EXECUTE FUNCTION supply_capacity_reject_change();
+
+ALTER TABLE supply_overflow_corrections DROP CONSTRAINT IF EXISTS supply_overflow_corrections_valid;
+ALTER TABLE supply_overflow_corrections ADD CONSTRAINT supply_overflow_corrections_valid
+  CHECK (previous_cost >= 0 AND cost >= 0 AND cost <> previous_cost AND reason <> '');
+DROP TRIGGER IF EXISTS supply_overflow_corrections_append_only ON supply_overflow_corrections;
+CREATE TRIGGER supply_overflow_corrections_append_only BEFORE UPDATE OR DELETE ON supply_overflow_corrections
   FOR EACH ROW EXECUTE FUNCTION supply_capacity_reject_change();

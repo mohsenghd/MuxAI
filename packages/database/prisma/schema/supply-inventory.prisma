@@ -392,6 +392,7 @@ model SupplyPool {
 model SupplyPoolMember {
   poolId    String   @map("pool_id")
   accountId String   @map("account_id")
+  /// 0 = standby: serves only when no other member of the pool can.
   weight    Int      @default(1)
   /// Lower is preferred.
   priority  Int      @default(100)

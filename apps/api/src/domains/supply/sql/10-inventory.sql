@@ -80,7 +80,8 @@ ALTER TABLE supply_pools DROP CONSTRAINT IF EXISTS supply_pools_limits;
 ALTER TABLE supply_pools ADD CONSTRAINT supply_pools_limits
   CHECK (max_concurrency IS NULL OR max_concurrency > 0);
 ALTER TABLE supply_pool_members DROP CONSTRAINT IF EXISTS supply_pool_members_weight;
-ALTER TABLE supply_pool_members ADD CONSTRAINT supply_pool_members_weight CHECK (weight > 0);
+-- 0 = standby.
+ALTER TABLE supply_pool_members ADD CONSTRAINT supply_pool_members_weight CHECK (weight >= 0);
 ALTER TABLE supply_quota_groups DROP CONSTRAINT IF EXISTS supply_quota_groups_valid;
 ALTER TABLE supply_quota_groups ADD CONSTRAINT supply_quota_groups_valid
   CHECK (parent_group_id IS DISTINCT FROM id AND (max_concurrency IS NULL OR max_concurrency > 0));
