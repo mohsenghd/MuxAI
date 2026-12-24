@@ -34,6 +34,7 @@ import {
   providerUsage,
   USD,
 } from '../../billing/harness.ts';
+import { closeOpenOverflows } from '../open-overflows.ts';
 import {
   addAccount,
   BASE,
@@ -66,7 +67,10 @@ beforeAll(async () => {
   model = await pricedModel(h, uniform(USD));
   balances = h.app.get<SupplyBalancePort>(SUPPLY_BALANCE_PORT);
 });
-afterAll(() => h.app.close());
+afterAll(async () => {
+  await closeOpenOverflows(h.app, operator);
+  await h.close();
+});
 
 /** Nothing but the $120 of April, bought on its first day. */
 async function april(mode: 'BUNDLE' | 'FIXED' | 'HYBRID', price = '120') {
@@ -1079,12 +1083,17 @@ describe('journal, charges and the seller side by side', () => {
   async function counted(
     requestId: string,
     { id: accountId, agreementId, providerId }: SupplyAccountSummary,
-    row: { split: 'KNOWN' | 'UNKNOWN'; cost: bigint | null; tokens?: number },
+    row: {
+      split: 'NONE' | 'KNOWN' | 'UNKNOWN';
+      cost: bigint | null;
+      tokens?: number;
+      attempt?: number;
+    },
   ): Promise<string> {
     const { id } = await h.prisma.supplyCapacityReservation.create({
       data: {
         requestId,
-        attempt: 1,
+        attempt: row.attempt ?? 1,
         accountId,
         agreementId,
         providerId,
@@ -1208,7 +1217,10 @@ describe('journal, charges and the seller side by side', () => {
     });
   });
 
-  it('gives a stated cost to the attempt that served, zero to the other open one', async () => {
+  it.each([
+    ['to the attempt that served, zero to the other open one', 'UNKNOWN', [0n, 900_000_000n]],
+    ['to the other open one when the one that served was all prepaid', 'NONE', [900_000_000n, 0n]],
+  ] as const)('gives a stated cost %s', async (_name, split, expected) => {
     const { account } = await april('HYBRID');
     const ws = await fundedWorkspace(h, 1_000);
     const open = overage({ split: 'UNKNOWN' });
@@ -1217,15 +1229,24 @@ describe('journal, charges and the seller side by side', () => {
       model,
       usdCents: 100,
       attempts: [
-        fixed(account.id, { ...open, result: 'timeout', usage: null, capacityReservationId: 'a' }),
+        fixed(account.id, { ...open, result: 'timeout', usage: null }),
         attempt({
           result: 'error',
           landedUnitCosts: uniform(USD),
           usage: providerUsage({ outputTokens: 100_000 }),
         }),
-        fixed(account.id, { ...open, capacityReservationId: 'b' }),
+        fixed(account.id, open),
       ],
     });
+    const { requestId, attempts } = record;
+    const first = await counted(requestId, account, { split: 'UNKNOWN', cost: null });
+    const served = await counted(requestId, account, {
+      split,
+      cost: split === 'NONE' ? 0n : null,
+      attempt: 2,
+    });
+    await link(attempts[0]!.id, first);
+    await link(attempts[2]!.id, served);
     const { status } = await call(
       h,
       operator,
@@ -1235,14 +1256,16 @@ describe('journal, charges and the seller side by side', () => {
     );
     expect(status).toBe(200);
     // $0.10 of the dollar is the cost of the metered attempt between them.
-    expect(
-      h.resolved
-        .filter(({ reservationId }) => ['a', 'b'].includes(reservationId))
-        .map(({ reservationId, cost }) => [reservationId, cost]),
-    ).toEqual([
-      ['b', 900_000_000n],
-      ['a', 0n],
-    ]);
+    const told = new Map(h.resolved.map(({ reservationId, cost }) => [reservationId, cost]));
+    // The engine is not asked about a request it has closed as prepaid.
+    expect([told.get(first), told.get(served)]).toEqual(
+      split === 'NONE' ? [expected[0], undefined] : expected,
+    );
+    const after = await h.prisma.usageAttempt.findMany({
+      where: { usageRecordId: record.id },
+      orderBy: { position: 'asc' },
+    });
+    expect(after.map((a) => a.overflowResolvedCost)).toEqual([expected[0], null, expected[1]]);
   });
 
   it('leaves every book without a difference', async () => {

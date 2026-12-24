@@ -132,18 +132,70 @@ It is **recognized by time**, straight-line like every term, not by consumption:
   `supplier_cost`. The settlement happens once per request, so it is booked once. No expense entry is
   written for it: do **not** record the seller's overflow invoice as `INCREMENTAL_USAGE` as well,
   only what it charges beyond the booked cost.
-- A split that does not add up (more beyond than in total, no part, no rate) counts as `UNKNOWN`.
+- `KNOWN` needs a metered limit that was fully consumed when the request settled, no part of that limit held by the
+  request itself, and the seller's own usage figure. All of the request was metered then. The capacity engine never divides one request in numbers: a request
+  that may be partly inside is `UNKNOWN`.
+- `UNKNOWN` has three usual reasons. The seller decides by order of arrival, which MuxAI cannot see:
+  1. The request lies on the boundary: the bundle had room for a part of it.
+  2. Other requests still held part of the bundle, and it did not fit beside those holds. A lost request that
+     waits for reconciliation counts like a hold: until its result is known, what it is counted with is open.
+  3. It was sent as one beyond the limit, and the room came later (next window, top-up, rolling use that aged
+     out).
+
+  It is also `UNKNOWN` when the seller calls the bundle used up or its validity has ended, when the
+  engine's figures are out of date, and when the split does not add up in billing (more beyond than in total, no
+  part, no rate).
+
+- **The doubtful part stands in two places until an operator states the cost.** It is taken off the bundle, as far
+  as the bundle is not consumed yet, so the bundle never shows more than the seller has left. The worst case of the
+  whole request is open on the overflow cap at the same time, so the cap is never understated. This is caution, not
+  two costs: neither is an expense. The stated cost closes the amount on the cap; it gives no units back to the
+  bundle. A quota figure reported by the seller corrects those.
 - `UNKNOWN` shows the most it may have cost as exposure: all of the seller-reported usage at the metered rate,
-  or the hold when the usage is an estimate or missing. It is in no total. An operator states the real cost
-  in the reconciliation list; the exposure is closed then. The list shows the exposure and the most the
+  or the hold when the usage is an estimate or missing. With neither a rate nor a hold there is no worst case: the
+  list shows none, and the exposure view adds 0 and still counts the open request. It is in no
+  total. An operator states the real cost in the reconciliation list; the exposure is closed then. The list shows the exposure and the most the
   whole request can have cost (exposure plus the known attempts). A higher figure is refused with 409
   `SUPPLIER_COST_ABOVE_BOUND` until it is repeated with `confirmAboveBound`; the audit log then says
-  `aboveBound`. While another attempt of the request has no cost either, there is no bound.
+  `aboveBound`. While another attempt of the request has no cost either, or the open split has no metered rate, there
+  is no bound, and any figure is taken as stated.
 - The capacity engine takes the stated cost in the same transaction. A cost it had metered itself (split
   known there, not in billing) can be corrected once. After that, and while its settlement has not arrived,
   the answer is 409 `OVERFLOW_NOT_OPEN` and nothing changes; `details.supplierCost` is the total that agrees
   with the engine, null = try again later.
-- The metered rate is part of the rate card (`overflowUnitCosts`). Without one nothing may overflow.
+- Billing can hold a split for open for which the engine has nothing open on a cap. Either its answer was lost and
+  the request turned out to be all prepaid, or the request was admitted as one that cannot overflow and went
+  beyond a metered limit all the same. The engine flags that second case itself: `UNKNOWN` with nothing held, and
+  all of the use counted on the limit. It is still possible in two ways only: the limit was marked as metered while
+  a request without a rate was already on its way, or the request was reserved before the rule below was in force.
+  The operator states the cost all the same: it is booked in full as the cost of the request, none of it as overflow, the cap does not move, and the
+  audit log names the reservations in `prepaidReservations`.
+- **Order for a lost request: first the capacity, then the cost.** While its capacity reservation waits in
+  `RECONCILE`, billing refuses a stated cost with 409 `CAPACITY_IN_RECONCILE` (`details.reservationIds`) and books
+  nothing. Resolving the reservation (`POST capacity/reservations/:id/resolve`) opens its cost on the cap where
+  others have used its room; stated earlier, the cost would be in the books and missing on the cap.
+- **A killed process leaves a request that billing never heard of.** There is no usage record, only a parked hold,
+  and the capacity engine has the overflow; the request ID connects the two. When an operator decides about the hold,
+  billing records the attempts the engine knows, as `UNKNOWN` with the engine's worst case, so the order above holds
+  and the stated cost reaches the account and its cap. It is booked once whether the customer is charged (`settle`)
+  or gets the hold back (`release`): a supplier cost without a customer charge is still a cost, on a record with the
+  outcome `FAILED` and a charge of 0. A release without a cost is always possible and gives the credit back at once;
+  the request then waits in the usage list for its supplier cost, unless the engine measured it inside the bundle.
+- What a lost request on a HYBRID account means for the requests after it: `NONE` if they fit beside its whole
+  estimate, `UNKNOWN` if they use room that only the estimate occupies, `KNOWN` if the bundle is used up whatever the
+  lost request did. Meanwhile the bundle can show more used than its allowance.
+- A result that arrives after the operator's decision changes neither the cost nor the cap.
+- The metered rate is part of the rate card (`overflowUnitCosts`). Where the seller charges on beyond a limit and
+  no worst case can be held on a cap, because the rate or the price of a kind of usage is missing, the account
+  serves nothing, not even a request that fits (D-P3-18: `overage_uncontrolled`, gap `NO_OVERFLOW_RATE`). An estimate
+  that is too low would be enough for a cost that no cap knows.
+- **Gross profit while a split is open.** The customer is charged as usual, so the revenue is there at once. The
+  supplier cost of the request is not: its usage record has no gross profit, and every report counts only the
+  known attempts as its cost. The gross profit of a report is therefore too high by what the operator will state,
+  as a rule at most by the open exposure. No exposure is ever deducted. The reports say so: `pendingCostRecords`
+  counts these requests, and the margin is null while there is one. The stated cost goes to the day of the request,
+  not to the day of the decision. More requests are `UNKNOWN` while a bundle runs out under concurrent load, so
+  that is when to read the open exposure beside the gross profit.
 - The list of margin breaches judges a HYBRID account whose agreement has an overflow cap at the dearer of
   bundle rate and metered rate per dimension, as the router does (`overflowRate` in the finding).
 - A purchase does not state how much a bundle holds. So every new bundle on an account with a rate card
@@ -166,6 +218,11 @@ and open amounts, the open requests of the account, and the seller's balance.
 | Seller           | reported or manually confirmed quota figures; movement of the reported balance |
 
 - Requests are compared one by one, so two mistakes that cancel out in the sum are both listed.
+- An open split is no difference in cost: it is zero in the books and on the cap, stands in `openRequests` and
+  `openExposure`, and makes the result `INCOMPLETE` (`COST_PENDING`).
+- Only a `KNOWN` part is left out of the count for a quota figure. An `UNKNOWN` request counts with all of its
+  usage, also after its cost was stated, because nobody stated units. If the seller metered part of it, the seller's
+  figure is lower by that part and the row shows a difference.
 - A quota figure is compared with the usage records of every account under that quota, from the start of
   its window to the time of the report. A request that ran at that moment can appear as a difference.
   For units with coefficients or model multipliers the count is rounded up per model and customer, the

@@ -4,13 +4,18 @@ import type { UsageAttempt } from '@muxai/database';
 
 type CostedAttempt = Pick<
   UsageAttempt,
-  'supplierCost' | 'overflowSplit' | 'overflowExposure' | 'overflowResolvedCost'
+  | 'supplierCost'
+  | 'overflowSplit'
+  | 'overflowUnitCosts'
+  | 'overflowExposure'
+  | 'overflowResolvedCost'
 >;
 
 /** What {@link boundOf} reads. */
 export const BOUND_COLUMNS = {
   supplierCost: true,
   overflowSplit: true,
+  overflowUnitCosts: true,
   overflowExposure: true,
   overflowResolvedCost: true,
 } as const;
@@ -19,9 +24,12 @@ export const isOpenOverflow = ({ overflowSplit, overflowResolvedCost }: CostedAt
   overflowSplit === 'UNKNOWN' && overflowResolvedCost === null;
 
 export interface CostBound {
-  /** Worst case of the open overflow alone. */
-  overflowExposure: NanoUsd;
-  /** The same plus the known attempts. `null` = another attempt is open too, so nothing bounds it. */
+  /** Worst case of the open overflow alone. `null` = no rate and no hold gives one. */
+  overflowExposure: NanoUsd | null;
+  /**
+   * The same plus the known attempts. `null` = nothing bounds it: an open overflow has no metered
+   * rate, or another attempt is open too.
+   */
   supplierCostBound: NanoUsd | null;
 }
 
@@ -29,23 +37,26 @@ export interface CostBound {
 export function boundOf(attempts: readonly CostedAttempt[]): CostBound | null {
   const open = attempts.filter(isOpenOverflow);
   if (open.length === 0) return null;
-  const overflowExposure = open.reduce((sum, a) => sum + (a.overflowExposure ?? 0n), 0n);
+  const exposure = open.reduce((sum, a) => sum + (a.overflowExposure ?? 0n), 0n);
+  const unrated = open.filter(({ overflowUnitCosts }) => overflowUnitCosts === null);
   const others = attempts.filter((attempt) => !isOpenOverflow(attempt));
   return {
-    overflowExposure,
-    supplierCostBound: others.some(({ supplierCost }) => supplierCost === null)
-      ? null
-      : others.reduce((sum, a) => sum + (a.supplierCost ?? 0n), overflowExposure),
+    // Zero without a rate is "nobody knows", not "nothing".
+    overflowExposure: unrated.some((a) => !a.overflowExposure) ? null : exposure,
+    supplierCostBound:
+      unrated.length > 0 || others.some(({ supplierCost }) => supplierCost === null)
+        ? null
+        : others.reduce((sum, a) => sum + (a.supplierCost ?? 0n), exposure),
   };
 }
 
 /** The two fields of both reconciliation lists. */
 export function boundFields(attempts: readonly CostedAttempt[]) {
   const bound = boundOf(attempts);
-  const limit = bound?.supplierCostBound ?? null;
+  const text = (amount: NanoUsd | null = null) => (amount === null ? null : formatNanoUsd(amount));
   return {
-    overflowExposure: bound && formatNanoUsd(bound.overflowExposure),
-    supplierCostBound: limit === null ? null : formatNanoUsd(limit),
+    overflowExposure: text(bound?.overflowExposure),
+    supplierCostBound: text(bound?.supplierCostBound),
   };
 }
 

@@ -1,6 +1,7 @@
 // Closing a reservation exactly once, for wallet and allowance funding alike.
 //
-// Lock order: the funding row (wallet or allowance meter), then the reservation row. Every state
+// Lock order: the funding row (wallet or allowance meter), then the reservation row, then, where an
+// operator states a cost, the capacity reservations of the request in ID order. Every state
 // change of a reservation happens under both, in one transaction with the ledger legs or the
 // meter. All closing postings of a reservation share one idempotency key, so the database itself
 // rejects a second close even if the status check were wrong.
@@ -31,6 +32,8 @@ import type {
   AllowanceMeter,
   Prisma,
   Reservation,
+  SupplyCapacityReservation,
+  SupplyOverflowUsage,
   UsageAttempt,
   UsageOutcome,
   UsageRecord,
@@ -69,6 +72,8 @@ interface Finding {
   supplierCost: NanoUsd | null;
   knownSupplierCost: NanoUsd;
   reasons: string[];
+  /** An operator said so: with nothing left to ask the record is resolved, not settled. */
+  stated?: true;
 }
 
 interface Collected {
@@ -98,6 +103,14 @@ export interface Resolved {
   released: NanoUsd;
   usageRecordId: string | null;
   reconciliation: 'none' | 'pending';
+}
+
+/** What the audit log says about a stated cost that closed an open overflow. */
+interface ClosedOverflow {
+  /** Confirmed above the worst case. */
+  aboveBound?: true;
+  /** Capacity reservations with nothing open or metered on a cap of the engine. */
+  prepaidReservations?: string[];
 }
 
 const OUTCOME = { completed: 'COMPLETED', partial: 'PARTIAL', failed: 'FAILED' } as const;
@@ -235,36 +248,43 @@ export class ReservationsService {
       );
       const previous = reservation.usageRecord;
       const supplierCost = decision.supplierCost ?? previous?.supplierCost ?? null;
+      const lost = previous ? [] : await this.lostOverflows(tx, reservation.requestId);
+      // A released request charges nothing, but its supplier can: that cost needs a record.
+      const costs = (supplierCost ?? 0n) > 0n || lost.some(({ final }) => !final);
       let record = previous;
-      if (previous || !release) {
+      if (previous || !release || costs) {
         record = await this.writeUsage(
           tx,
           closed,
           {
             release,
-            outcome: previous?.outcome ?? 'COMPLETED',
+            outcome: previous?.outcome ?? (release ? 'FAILED' : 'COMPLETED'),
             usage: decision.action === 'settle' ? decision.usage : emptyUsage('unknown'),
             charge,
-            attempts: [],
+            attempts: lost.map(({ cost }) => cost),
             supplierCost,
             knownSupplierCost: supplierCost ?? previous?.knownSupplierCost ?? 0n,
-            reasons: supplierCost === null ? ['SUPPLIER_COST_UNKNOWN'] : [],
+            reasons: [
+              ...(supplierCost === null ? ['SUPPLIER_COST_UNKNOWN'] : []),
+              ...(supplierCost === null && lost.length > 0 ? ['OVERAGE_SPLIT_UNKNOWN'] : []),
+            ],
+            stated: true,
           },
           collected,
           now,
           previous,
         );
       }
-      const aboveBound =
-        record !== null &&
-        supplierCost !== null &&
-        (await this.closeOverflow(tx, operator, record.id, { ...decision, supplierCost }));
+      const overflow =
+        record !== null && supplierCost !== null
+          ? await this.closeOverflow(tx, operator, record.id, { ...decision, supplierCost })
+          : {};
       await this.auditResolution(tx, operator, closed, 'reconciliation.hold_resolved', {
         action: decision.action,
         charged: collected.charged.toString(),
         writtenOff: collected.writtenOff.toString(),
         supplierCost: supplierCost?.toString() ?? null,
-        ...(aboveBound ? { aboveBound } : {}),
+        ...overflow,
         reason: decision.reason,
       });
       return {
@@ -340,12 +360,12 @@ export class ReservationsService {
           reconciliation: 'RESOLVED',
         },
       });
-      const aboveBound = await this.closeOverflow(tx, operator, record.id, decision);
+      const overflow = await this.closeOverflow(tx, operator, record.id, decision);
       await this.auditResolution(tx, operator, reservation, 'reconciliation.usage_resolved', {
         collected: collected.charged.toString(),
         writtenOff: collected.writtenOff.toString(),
         supplierCost: decision.supplierCost.toString(),
-        ...(aboveBound ? { aboveBound } : {}),
+        ...overflow,
         reason: decision.reason,
       });
       return {
@@ -362,7 +382,18 @@ export class ReservationsService {
    * the rest belongs to the open attempt that served, or failed last, as in every report. Another open
    * attempt keeps what the capacity engine metered for it, if it did. The engine hears the same figure
    * in this transaction, so its cap and these books cannot differ.
-   * Returns whether a confirmed figure is above the worst case.
+   *
+   * An operator must always be able to finish, also where the engine has nothing to close:
+   * - NONE: its settlement got lost, the sweep closed it as inside the bundle, and an operator or a
+   *   late result has confirmed that since.
+   * - No row: it was admitted as one that cannot overflow, so no cap and no rate stand behind it. All
+   *   of its use counts on the limit. It can have used more than its estimate and gone beyond the
+   *   limit all the same; the engine then calls the split unknown, with nothing held.
+   * No cap moves for either. The stated cost is booked in full as the cost of the request, no part of
+   * it as overflow, and the audit log names the reservations.
+   *
+   * While a capacity reservation waits for reconciliation no cost is taken: its closing can still open
+   * the cost on a cap, and a figure that is in the books by then would be missing there.
    */
   private async closeOverflow(
     tx: Tx,
@@ -373,23 +404,39 @@ export class ReservationsService {
       reason,
       confirmAboveBound = false,
     }: Pick<UsageResolution, 'supplierCost' | 'reason' | 'confirmAboveBound'>,
-  ): Promise<boolean> {
-    const attempts = await tx.usageAttempt.findMany({
-      where: { usageRecordId },
-      orderBy: { position: 'desc' },
-    });
+  ): Promise<ClosedOverflow> {
+    const recorded = () =>
+      tx.usageAttempt.findMany({ where: { usageRecordId }, orderBy: { position: 'desc' } });
+    let attempts = await recorded();
+    if (attempts.length === 0) {
+      const { requestId } = await tx.usageRecord.findUniqueOrThrow({
+        where: { id: usageRecordId },
+        select: { requestId: true },
+      });
+      const lost = await this.lostOverflows(tx, requestId);
+      await tx.usageAttempt.createMany({
+        data: attemptRows(lost.map(({ cost }) => cost)).map((row) => ({ ...row, usageRecordId })),
+      });
+      attempts = await recorded();
+    }
     const open = attempts.filter(isOpenOverflow);
-    if (open.length === 0) return false;
+    if (open.length === 0) return {};
+    const { metered, prepaid } = await this.sideOfEngine(tx, open);
     const aboveBound = assertWithinBound(attempts, supplierCost, confirmAboveBound);
     const known = attempts.reduce((sum, attempt) => sum + (attempt.supplierCost ?? 0n), 0n);
-    const uncosted = attempts.filter((attempt) => attempt.supplierCost === null);
+    const uncosted = attempts.filter(
+      (attempt) => attempt.supplierCost === null && !prepaid.has(attempt.id),
+    );
     const holder = uncosted.find(({ result }) => result === 'success') ?? uncosted[0];
     const rest = supplierCost > known ? supplierCost - known : 0n;
-    const metered = await this.meteredByEngine(tx, open);
     let left = rest;
     const costs = new Map<string, NanoUsd>();
     for (const { id } of open) {
       if (id === holder?.id) continue;
+      if (prepaid.has(id)) {
+        costs.set(id, 0n);
+        continue;
+      }
       const own = metered.get(id) ?? 0n;
       const cost = own < left ? own : left;
       costs.set(id, cost);
@@ -404,7 +451,7 @@ export class ReservationsService {
         where: { id: attempt.id },
         data: { overflowResolvedCost: cost },
       });
-      if (!attempt.capacityReservationId) continue;
+      if (!attempt.capacityReservationId || prepaid.has(attempt.id)) continue;
       if (!engine || !operatorUserId) {
         throw new AppError(503, 'supply_port_unavailable', 'The capacity engine is not available', {
           port: 'capacity',
@@ -420,27 +467,93 @@ export class ReservationsService {
         throw notResolvable(error, open, metered, known);
       }
     }
-    return aboveBound;
+    return {
+      ...(aboveBound ? { aboveBound } : {}),
+      ...(prepaid.size > 0 ? { prepaidReservations: [...prepaid.values()] } : {}),
+    };
   }
 
-  /** What the capacity engine booked against its cap, by attempt. Read only: the table is its own. */
-  private async meteredByEngine(
+  /**
+   * Attempts that billing never heard of, because the process died first: the capacity engine has
+   * their overflow, and only the ID of the request connects the two. They become attempts here, so
+   * that a stated cost reaches the account and its cap. How they divide billing cannot know.
+   * `final` = the engine measured the request as all prepaid, so nothing is left to ask.
+   */
+  private async lostOverflows(
+    tx: Tx,
+    requestId: string,
+  ): Promise<{ cost: AttemptCost; final: boolean }[]> {
+    await tx.$queryRaw`
+      SELECT id FROM supply_capacity_reservations WHERE request_id = ${requestId}
+      ORDER BY id FOR UPDATE`;
+    const rows = await tx.supplyCapacityReservation.findMany({
+      where: { requestId, dispatchedAt: { not: null }, overflow: { isNot: null } },
+      include: { overflow: true },
+      orderBy: { attempt: 'asc' },
+    });
+    return rows.flatMap(({ overflow, ...reservation }) =>
+      overflow
+        ? [
+            {
+              cost: lostAttempt(reservation, overflow, this.clock.now()),
+              final: reservation.state === 'SETTLED' && overflow.split === 'NONE',
+            },
+          ]
+        : [],
+    );
+  }
+
+  /**
+   * What the capacity engine knows of these attempts: `metered` = the cost it booked against its cap,
+   * `prepaid` = the reservations it closed as all prepaid, or admitted as unable to overflow: no cap
+   * waits for their cost. An attempt in neither is open there or not settled yet. Refuses while one
+   * waits for reconciliation, or runs without an overflow of which the engine could say so itself.
+   * Locked, so that a late result waits and then finds the decision. Read only: the tables are its own.
+   */
+  private async sideOfEngine(
     tx: Tx,
     attempts: readonly UsageAttempt[],
-  ): Promise<Map<string, NanoUsd>> {
+  ): Promise<{ metered: Map<string, NanoUsd>; prepaid: Map<string, string> }> {
+    const metered = new Map<string, NanoUsd>();
+    const prepaid = new Map<string, string>();
     const reservationIds = attempts.flatMap((a) => a.capacityReservationId ?? []);
-    if (reservationIds.length === 0) return new Map();
-    const rows = await tx.supplyOverflowUsage.findMany({
-      where: { reservationId: { in: reservationIds }, cost: { not: null } },
-      select: { reservationId: true, cost: true },
-    });
-    const byReservation = new Map(rows.map(({ reservationId, cost }) => [reservationId, cost]));
-    return new Map(
-      attempts.flatMap(({ id, capacityReservationId }) => {
-        const cost = byReservation.get(capacityReservationId ?? '') ?? null;
-        return cost === null ? [] : [[id, cost] as const];
-      }),
-    );
+    // A statement of its own: one that waits for the lock would read the split from before the wait.
+    await tx.$queryRaw`
+      SELECT id FROM supply_capacity_reservations WHERE id = ANY(${reservationIds})
+      ORDER BY id FOR UPDATE`;
+    const rows = await tx.$queryRaw<
+      {
+        reservationId: string;
+        state: string;
+        overflow: boolean;
+        split: string | null;
+        cost: bigint | null;
+      }[]
+    >`
+      SELECT r.id AS "reservationId", r.state::text AS state,
+             o.reservation_id IS NOT NULL AS overflow, o.split::text AS split, o.cost
+      FROM supply_capacity_reservations r
+      LEFT JOIN supply_overflow_usages o ON o.reservation_id = r.id
+      WHERE r.id = ANY(${reservationIds})
+      ORDER BY r.id`;
+    const undecided = rows.filter(({ state }) => state === 'RECONCILE');
+    if (undecided.length > 0) {
+      throw AppError.conflict(
+        'CAPACITY_IN_RECONCILE',
+        'The capacity reservation of this request waits for reconciliation: resolve it first',
+        { reservationIds: undecided.map(({ reservationId }) => reservationId) },
+      );
+    }
+    if (rows.some(({ state, overflow }) => state === 'HELD' && !overflow)) throw notSettledYet();
+    const byReservation = new Map(rows.map((row) => [row.reservationId, row]));
+    for (const { id, capacityReservationId } of attempts) {
+      if (!capacityReservationId) continue;
+      // The row is written with the reservation, so one that is missing never comes.
+      const row = byReservation.get(capacityReservationId);
+      if (!row?.overflow || row.split === 'NONE') prepaid.set(id, capacityReservationId);
+      else if (row.cost !== null) metered.set(id, row.cost);
+    }
+    return { metered, prepaid };
   }
 
   private auditResolution(
@@ -596,30 +709,9 @@ export class ReservationsService {
         surface: reservation.surface,
         priceVersionId: reservation.priceVersionId,
         discountBps: reservation.discountBps,
-        reconciliation: reasons.length > 0 ? 'PENDING' : 'NONE',
+        reconciliation: reasons.length > 0 ? 'PENDING' : finding.stated ? 'RESOLVED' : 'NONE',
         createdAt: now,
-        attempts: {
-          create: finding.attempts.map(({ attempt, cost, allocated, overflow }, position) => ({
-            position,
-            routeId: attempt.routeId,
-            providerId: attempt.providerId,
-            upstreamModel: attempt.upstreamModel,
-            result: attempt.result,
-            reachedProvider: attempt.reachedProvider,
-            costVersionId: attempt.costVersionId,
-            ...(attempt.landedUnitCosts
-              ? { landedUnitCosts: pricesToJson(attempt.landedUnitCosts) }
-              : {}),
-            ...(attempt.usage ? { usage: { ...attempt.usage } } : {}),
-            supplierCost: cost,
-            supplyAccountId: attempt.supplyAccountId ?? null,
-            costBasis: attempt.costBasis ?? 'METERED',
-            allocatedCost: allocated,
-            costRateId: attempt.costRateId ?? null,
-            capacityReservationId: attempt.capacityReservationId ?? null,
-            ...overflowColumns(overflow),
-          })),
-        },
+        attempts: { create: attemptRows(finding.attempts) },
       },
     });
   }
@@ -697,6 +789,65 @@ function costColumns(
   };
 }
 
+const attemptRows = (attempts: readonly AttemptCost[]) =>
+  attempts.map(({ attempt, cost, allocated, overflow }, position) => ({
+    position,
+    routeId: attempt.routeId,
+    providerId: attempt.providerId,
+    upstreamModel: attempt.upstreamModel,
+    result: attempt.result,
+    reachedProvider: attempt.reachedProvider,
+    costVersionId: attempt.costVersionId,
+    ...(attempt.landedUnitCosts ? { landedUnitCosts: pricesToJson(attempt.landedUnitCosts) } : {}),
+    ...(attempt.usage ? { usage: { ...attempt.usage } } : {}),
+    supplierCost: cost,
+    supplyAccountId: attempt.supplyAccountId ?? null,
+    costBasis: attempt.costBasis ?? 'METERED',
+    allocatedCost: allocated,
+    costRateId: attempt.costRateId ?? null,
+    capacityReservationId: attempt.capacityReservationId ?? null,
+    ...overflowColumns(overflow),
+  }));
+
+/** Sent, and never answered as far as billing knows. The worst case is what the engine has of it. */
+function lostAttempt(
+  { id, routeId, providerId, modelId, accountId }: SupplyCapacityReservation,
+  { unitCosts, costRateId, openCost, cost, heldCost }: SupplyOverflowUsage,
+  now: Date,
+): AttemptCost {
+  return {
+    attempt: {
+      routeId,
+      providerId,
+      upstreamModel: modelId,
+      startedAt: now.toISOString(),
+      firstByteMs: null,
+      totalMs: 0,
+      result: 'aborted',
+      reachedProvider: true,
+      usage: null,
+      landedUnitCosts: null,
+      costVersionId: null,
+      supplyAccountId: accountId,
+      costBasis: 'FIXED_CAPACITY',
+      costRateId,
+      capacityReservationId: id,
+    },
+    cost: null,
+    allocated: null,
+    overflow: {
+      split: 'UNKNOWN',
+      unitCosts: pricesFromJson(unitCosts),
+      exposure: openCost ?? cost ?? heldCost,
+    },
+  };
+}
+
+const pricesFromJson = (stored: Prisma.JsonValue): UnitPrices =>
+  Object.fromEntries(
+    Object.entries(stored as Record<string, string>).map(([name, price]) => [name, BigInt(price)]),
+  ) as unknown as UnitPrices;
+
 function pricesToJson(prices: UnitPrices): Prisma.InputJsonObject {
   return Object.fromEntries(
     Object.entries(prices).map(([dimension, price]) => [dimension, String(price)]),
@@ -736,11 +887,17 @@ function notResolvable(
   if (!(error instanceof AppError) || error.code !== 'OVERFLOW_NOT_OPEN') return error;
   const complete = open.every(({ id }) => metered.has(id));
   const total = open.reduce((sum, { id }) => sum + (metered.get(id) ?? 0n), known);
+  if (!complete) return notSettledYet(error.details);
   return AppError.conflict(
     'OVERFLOW_NOT_OPEN',
-    complete
-      ? 'The capacity engine holds a corrected cost for this request that no longer changes'
-      : 'The capacity engine has not settled this request yet: try again later',
-    { ...error.details, supplierCost: complete ? formatNanoUsd(total) : null },
+    'The capacity engine holds a corrected cost for this request that no longer changes',
+    { ...error.details, supplierCost: formatNanoUsd(total) },
   );
 }
+
+const notSettledYet = (details: Record<string, unknown> = { split: 'HELD' }): AppError =>
+  AppError.conflict(
+    'OVERFLOW_NOT_OPEN',
+    'The capacity engine has not settled this request yet: try again later',
+    { ...details, supplierCost: null },
+  );

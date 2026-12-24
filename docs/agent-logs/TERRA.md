@@ -7,6 +7,7 @@ because of a timestamp defect in `packages/database/src/index.ts` (ORION's file)
 session time zone is UTC. See Integration requirements, item 1.
 
 Work completed:
+
 - `packages/billing`: pure bigint math (conversion, tax line, charge, supplier cost, maximum cost,
   landed cost, margin, minimum price, margin guard). A syntax-tree guard test fails on
   number-typed money, `parseFloat`/`Number`/`Math.*`, fractional literals and Float/Decimal columns,
@@ -20,6 +21,7 @@ Work completed:
   `BillingSettingsService`, and every endpoint in the header of `http/billing.ts`.
 
 Behaviour to review:
+
 - `authorize` with the request ID of a finished reservation throws 409 `REQUEST_ID_CONFLICT`. The
   brief says idempotent on `requestId`; that holds only while the hold is open, because returning a
   closed reservation would allow a second, unpaid execution.
@@ -36,6 +38,7 @@ Behaviour to review:
 - Chosen defaults: tax 0 bps, margin target 4000 bps (the SPEC example), hold expiry 900 s.
 
 Files modified:
+
 - `packages/billing/{src,test}/**`
 - `packages/database/prisma/schema/billing.prisma`
 - `packages/contracts/src/http/billing.ts`: added `referenceUsedElsewhere` to `AdminPaymentDto`,
@@ -45,6 +48,7 @@ Files modified:
 Dependencies added: none.
 
 Tests executed (exact commands):
+
 - `pnpm --filter @muxai/billing test`
 - `pnpm --filter @muxai/billing typecheck`, `pnpm --filter @muxai/api typecheck`
 - `pnpm exec eslint packages/billing apps/api/src/domains/billing apps/api/test/billing packages/contracts/src/http/billing.ts`
@@ -54,6 +58,7 @@ Tests executed (exact commands):
   with and without `PGOPTIONS='-c TimeZone=UTC'`
 
 Actual results:
+
 - `packages/billing`: 34 passed. Typecheck (billing, api), lint and validate clean.
 - Integration with `PGOPTIONS='-c TimeZone=UTC'`: 48 passed, 0 failed (5 runs, each on a fresh database).
 - Integration without it: 47 passed, 1 failed: "customer reports > shows usage and spend...",
@@ -66,6 +71,7 @@ Actual results:
   and completed create, submit and approve. The production build was not run.
 
 Known limitations:
+
 - API key `spendingLimit` is NOT enforced yet, although the key UI already references it.
   Budgets and caps are Wave 2.
 - No sweeper yet: a crash leaves a hold in `HELD`, and nothing resolves `RECONCILE` or pending records.
@@ -74,6 +80,7 @@ Known limitations:
   settings. A rejected payment keeps its bank reference, so the workspace cannot reuse it.
 
 Integration requirements:
+
 1. ORION, high priority, affects every domain. PostgreSQL sessions run in Asia/Tehran, and
    `@prisma/adapter-pg` writes timestamps as UTC text without an offset, so every `timestamptz` is
    stored 3.5 h early. Prisma reads hide it; SQL `now()`, date grouping and DB defaults do not.
@@ -99,6 +106,7 @@ Schema: `billing.prisma` and `domains/billing/sql/01-billing-constraints.sql` ar
 second migration; code does not run on a database built from `init` alone.
 
 Work completed:
+
 - Subscriptions and `EntitlementPort`: versioned plans, seats, monthly allowance meter on annual terms,
   renewal, expiry, cancellation, straight-line revenue. The wallet is never touched.
 - Budgets (workspace, member) and API key caps inside the reservation transaction.
@@ -117,6 +125,7 @@ temporary worker-role boot with real pg-boss: all three jobs completed (test rem
 Typecheck clean: contracts, billing, api, web. Lint and Prettier clean on TERRA paths.
 
 Decisions:
+
 - Expired holds always go to RECONCILE: billing cannot prove that nothing was dispatched.
 - Transfers and reversals move only unspent, unreserved credit. A renewal uses the plan's current version.
 - Usage above a hold is charged even if it passes a budget; usage refunds do not lower budget counters.
@@ -130,6 +139,7 @@ populated database from `init` is untested.
 ## TERRA report — Wave 3 (alerts, exports, reports, discounts, closed wallets)
 
 Work completed:
+
 - Every audit entry inside a billing transaction is written in it. Exports audit before streaming.
 - Usage refunds give budget back while the period of the usage runs; `overLimit` on the budget DTO.
 - Alerts at 70/90/100 % for wallets and budgets: outbox `billing_alerts`, job `billing.deliver-alerts` (60 s).
@@ -144,6 +154,7 @@ Tests: `test/billing` + scaffold 164 passed, three runs on fresh `--push` databa
 database built from the three migrations. `packages/billing` 47 passed. Reconciliation zero per file.
 
 Decisions:
+
 - One alert for the highest threshold crossed at once. A usage refund does not re-arm; other new credit does.
 - Discounts apply to wallet funding only, by calendar month (UTC), net of refunds.
 - A closed wallet refuses holds, top-ups, grants, transfers, approvals and purchases with
@@ -155,6 +166,7 @@ checked (the router still enforces it per request). No customer report by member
 ## TERRA report — closeWallet, least privilege, customer reports
 
 Work completed:
+
 - `BillingPort.closeWallet` closes the wallet and writes its audit entry in the caller's transaction.
 - `GET /api/billing/wallet` is admin-only. The overview has `wallet: null` for a MEMBER and adds the
   caller's own `budget` and `allowance`. A workspace cap no longer reveals its figures when it refuses.
@@ -178,6 +190,7 @@ Revenue over the service period and no double count: `reports/customer-reports.t
 ## TERRA report — held requests in the usage list
 
 Work completed:
+
 - `UsageRecordDto.hold` `{ amount, reason, since }`, null for every request without held credit. Filled in
   `GET /api/billing/usage`; the workspace and operator usage CSV gain `held_usd` and `held_reason`.
 - Reasons for customers: `outcome_unknown`, `usage_unknown`. The operator's internal reasons stay internal.
@@ -191,6 +204,7 @@ Open: an expired hold parked by the sweeper has no usage record, so it is in no 
 ## TERRA report — customer view of held credit
 
 Work completed:
+
 - `GET /api/billing/holds` (`CreditHoldsDto`): every hold awaiting review, also those without a usage
   record (`interrupted`). An admin sees the workspace's, a member those of their own requests. At most
   200 rows with `truncated`; the totals `walletHeld` and `allowanceHeld` cover all of them.
@@ -212,6 +226,7 @@ Tests run: billing 223, gateway (5 files) 77, limits/identity/studio/route net (
 ## TERRA report — plan tools, allowance alerts
 
 Work completed:
+
 - Plan input `tools` accepts only `PLAN_TOOLS`, each once. Unknown stored names are dropped by
   `planToolsOf` in every DTO and in the entitlement. A change makes a new plan version; a running term
   keeps the version it was sold on until the renewed term starts, exactly like `allowedModels`.
@@ -228,6 +243,7 @@ Tests: `test/billing` 229 passed on a migrations database, `packages/billing` 47
 ## TERRA report — Phase 2 Wave 1: procurement book, planning rates, fixed-capacity settlement
 
 Work completed:
+
 - `packages/billing/src/supply/`: decimal amount x rate to nano-USD, landed cost, straight-line
   recognition, planning rate, period allocation, ratios. Vectors A1-A7 as unit tests.
 - `supply-economics.prisma` + `domains/supply/sql/40-economics.sql`: `supply_expenses`,
@@ -242,6 +258,7 @@ Tests: `packages/billing` 71 passed; `test/supply/economics` 32 passed; `test/bi
 reconciliations zero.
 
 Decisions:
+
 - Payments round half away from zero, once; PostgreSQL re-checks the figure in a CHECK constraint.
 - Entries of one service period are added up before the recognition division (per entry, A3 is 1 nUSD short).
 - TWO margin rules, open for ASTRA: supply ratios round half up (S06, 4783), `grossMarginBps` of the
@@ -260,6 +277,7 @@ Open: margin breaches, forecasts, renewals economics, planning, overview, period
 ## TERRA report — Phase 2 Wave 2: unit economics, period close, margin breaches, planning, overview
 
 Work completed:
+
 - `accounts/:id/economics` complete: targets, utilization, live capacity, per-1M figures, separate `forecast`.
 - Months are closed by the job `supply.close-periods` into `supply_revenue_allocations` (idempotent per
   account and month, advisory lock); `accounts/:id/allocations` shows closed or provisional months.
@@ -271,6 +289,7 @@ Tests: `packages/billing` 78 passed; `test/supply/economics` 50 passed; `test/su
 a fresh `--push` database.
 
 Decisions:
+
 - A period is a UTC month, closed one hour after it ends, never reopened. A cost recorded later for a closed
   month goes into the next open one. New check `period_allocation` in the procurement reconciliation.
 - Summary, overview and financial report accrue a late cost to the days it belongs to, so for a closed
@@ -292,6 +311,7 @@ port), requests that were refused are not part of the demand. H5 and the billing
 ## TERRA report — Phase 2 Wave 3: H5, billing side of H1, second factor on money decisions
 
 Work completed:
+
 - H5: `billing_settings` holds the wallet and budget alert percents, the margin warning and the validity of the
   Toman rate; edited and audited through `PATCH /api/admin/billing/settings`. `exchangeRate.stale` in the DTO,
   event `billing.exchange_rate_expiring` from `billing.deliver-alerts`.
@@ -300,6 +320,7 @@ Work completed:
 - `economics/reconciliation` lists `lateCosts`: cost that reached the book after its month was closed.
 
 Decisions:
+
 - A rate nobody ever set or confirmed is stale. A stale rate warns and blocks nothing. Saving the settings form
   with the same rate does not renew it; `confirmExchangeRate: true` does.
 - Allowance alerts stay at 70, 90, 100 (the gateway shows the same fixed levels to customers).
@@ -319,6 +340,7 @@ reliability in the procurement plan waits for a read method on the health port.
 ## TERRA report — Phase 2 Wave 3 follow-up: step-up, margin watch, worked example, unknown costs, abandoned holds
 
 Work completed:
+
 - Second factor also on payment refunds, grants, adjustments, reversals, usage refunds and on
   `PATCH billing/settings` when `payee` is in the body. The audit entry carries old and new bank details.
 - `supply.margin_breach` is also published after a price, a model margin, the default margin, a volume discount
@@ -332,6 +354,7 @@ Work completed:
 - Free text of operators in billing and procurement refuses secrets (`SECRET_NOT_ALLOWED`).
 
 Decisions:
+
 - A future price is compared, and announced, when it is published. A breach that becomes a warning is no news.
 - Reliability is information next to the recommendation. No rule turns an error rate into a quantity.
 - Upgrade note (for ATLAS): after an upgrade the exchange rate counts as stale, because no confirmation was ever
@@ -345,17 +368,17 @@ Decisions:
 
 `apps/api/test/supply/economics/worked-example.test.ts` builds it and checks both the API and plain SQL.
 
-| Step | Figure | How | Query |
-|---|---|---|---|
-| Purchase, 1 June 2022, 30 days | 100.00 | tax 12.50 and verification 7.50 are entries of their own | 1 |
-| Landed cost | 120.00 | 100 + 12.50 + 7.50 | 2 |
-| Recognized by 11 June (10 full days) | 40.00 | 120 x 10 / 30, whatever was used | 3 |
-| Planning rate per 1M tokens | 1.00 | 120 / (200M x 60 %) | 4 |
-| Request of 60M tokens at 3.00 per 1M | charge 180.00, allocated 60.00, contribution 180.00 | supplier cost of the request 0 | 5, 6 |
-| Request of 30M tokens | charge 90.00, allocated 30.00, contribution 90.00 | same | 5, 6 |
-| Request of 10M tokens | charge 30.00, allocated 10.00, contribution 30.00 | same | 5, 6 |
-| Close of June | recognized 120.00 = 100.00 used + 20.00 unused | usage is capped at its planning value | 7 |
-| Result | 300.00 - 120.00 - 0 = 180.00, margin 60 % | allocated cost is in no sum of expenses | 8 |
+| Step                                 | Figure                                              | How                                                      | Query |
+| ------------------------------------ | --------------------------------------------------- | -------------------------------------------------------- | ----- |
+| Purchase, 1 June 2022, 30 days       | 100.00                                              | tax 12.50 and verification 7.50 are entries of their own | 1     |
+| Landed cost                          | 120.00                                              | 100 + 12.50 + 7.50                                       | 2     |
+| Recognized by 11 June (10 full days) | 40.00                                               | 120 x 10 / 30, whatever was used                         | 3     |
+| Planning rate per 1M tokens          | 1.00                                                | 120 / (200M x 60 %)                                      | 4     |
+| Request of 60M tokens at 3.00 per 1M | charge 180.00, allocated 60.00, contribution 180.00 | supplier cost of the request 0                           | 5, 6  |
+| Request of 30M tokens                | charge 90.00, allocated 30.00, contribution 90.00   | same                                                     | 5, 6  |
+| Request of 10M tokens                | charge 30.00, allocated 10.00, contribution 30.00   | same                                                     | 5, 6  |
+| Close of June                        | recognized 120.00 = 100.00 used + 20.00 unused      | usage is capped at its planning value                    | 7     |
+| Result                               | 300.00 - 120.00 - 0 = 180.00, margin 60 %           | allocated cost is in no sum of expenses                  | 8     |
 
 The queries are in `apps/api/test/supply/economics/worked-example.queries.ts` (read-only connection; `--sql` prints them
 with their values). With `DATABASE_URL` set:
@@ -376,11 +399,11 @@ with their values). With `DATABASE_URL` set:
   because the shared rule takes a plan name such as "Basic subscription" for a credential.
 - D4, D5: the proof of the second factor is asked for by class. Nothing changes for a user without a factor.
 
-| Class | Routes | Guarded |
-|---|---|---|
-| Moves money | operator: payment approve and refund, grants, adjustments, reversals, usage refund, both reconciliation decisions, expenses, expense reversal; reseller: transfers; workspace admin: subscribe, renew | yes |
-| Changes what is owed or priced | publish and withdraw a price, model margin, volume discounts, create, change and activate a plan, cost rates, settings (payee, exchange rate, tax, default margin) | yes |
-| Other | payment reject, operator and customer cancellation of a subscription, plan off sale, settings `alerts`, `seller`, `reservationTtlSeconds`, customer payment request, proof and submission, budgets, seats | no: it stops, limits or only asks, and stopping has to work at once |
+| Class                          | Routes                                                                                                                                                                                                    | Guarded                                                             |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Moves money                    | operator: payment approve and refund, grants, adjustments, reversals, usage refund, both reconciliation decisions, expenses, expense reversal; reseller: transfers; workspace admin: subscribe, renew     | yes                                                                 |
+| Changes what is owed or priced | publish and withdraw a price, model margin, volume discounts, create, change and activate a plan, cost rates, settings (payee, exchange rate, tax, default margin)                                        | yes                                                                 |
+| Other                          | payment reject, operator and customer cancellation of a subscription, plan off sale, settings `alerts`, `seller`, `reservationTtlSeconds`, customer payment request, proof and submission, budgets, seats | no: it stops, limits or only asks, and stopping has to work at once |
 
 - An unknown settings key asks for the proof; so does any plan status that is not exactly `active: false`.
 - Tests: `test/billing/step-up.test.ts` (all tables unchanged after the refusals) and `test/supply/economics/second-factor.test.ts`.
@@ -396,13 +419,13 @@ Reconciliation: zero differences. No schema change, no dependency.
   and carry no revenue: they are shown apart, as `capacityComparison.unrecordedTokens`.
 - `capacityComparison` (account economics and summary, same range as the figures):
 
-| Field | Difference |
-|---|---|
+| Field                                    | Difference                                                                      |
+| ---------------------------------------- | ------------------------------------------------------------------------------- |
 | `unrecordedAttempts`, `unrecordedTokens` | counted by the engine, no usage record (D9); upper bounds are not in the tokens |
-| `upperBoundAttempts` | nobody counted; the engine holds the most the attempt may have used |
-| `parkedHolds` | the customer's credit is still held, so revenue may still come |
-| `operatorCorrections` | an operator decided the usage in the engine only |
-| `acrossRangeEdge` | one side counted inside the range, the other outside |
+| `upperBoundAttempts`                     | nobody counted; the engine holds the most the attempt may have used             |
+| `parkedHolds`                            | the customer's credit is still held, so revenue may still come                  |
+| `operatorCorrections`                    | an operator decided the usage in the engine only                                |
+| `acrossRangeEdge`                        | one side counted inside the range, the other outside                            |
 
 - Between the engine's settlement and billing's, a running request counts as unrecorded for a moment. That is true then.
 - Not covered: a closed month keeps its split without a flag (it would need a column); `capacityComparison` is not in the
@@ -540,3 +563,90 @@ Reconciliation: zero differences. No schema change, no dependency.
 - D35: the announcement counts what the two reconciliation lists show, holds and usage without a hold, by the same
   conditions (`billing/waiting.ts`), in one snapshot. A hold released without a supplier cost moves to the usage list and
   still counts. The first version was run by ASTRA (commit 1f0c060); this change is typechecked and linted, NOT run.
+
+## Phase 3 Wave 1 — bundles, capped overflow, three-way reconciliation, cost exposure (2026-12-24)
+
+- Model: Opus 5.6 (`claude-opus-5-6`). Not committed.
+- Bundle: one PURCHASE in the expense book, recognized straight-line over its validity, never renewed. Overflow of a
+  HYBRID connection: metered cost per attempt, posted once at settlement; an unknown split stays open with an exposure
+  and is closed by the operator's figure, which the capacity engine receives in the same transaction.
+- New: `packages/billing/src/supply/{overflow,balance}.ts`, `economics/{balance-port,seller-balances.service,
+cost-exposure.service,three-way.service}.ts`, `test/supply/economics/bundle-overflow.test.ts`; schema in migration
+  `20261224003850_phase3_supply_connections`. Rules: `docs/SUBSCRIPTION_ACCOUNTING.md`.
+- Run: billing package 90 of 90; `test/supply/economics test/billing` 402 of 402 on a fresh database (schema pushed);
+  `bundle-overflow` + `economics/second-factor` 30 of 30 on the real migrations. ESLint clean.
+- NOT run: billing against VEGA's real `resolveOverflow` (my tests use a double), the full gate, web.
+- Open: the engine refuses `resolveOverflow` with 409 when its split is not UNKNOWN; if billing alone calls the split
+  unknown, the operator cannot state the cost. Nobody calls `SUPPLY_BALANCE_PORT.record` yet.
+
+## Phase 3 Wave 1, follow-ups (2026-12-24)
+
+- Both reconciliation lists carry `overflowExposure` and `supplierCostBound`; a stated cost above the bound answers 409
+  `SUPPLIER_COST_ABOVE_BOUND` until it is repeated with `confirmAboveBound` (`billing/charging/cost-bound.ts`).
+- Margin breaches judge HYBRID accounts with an overflow cap at the dearer of bundle and metered rate, as the router.
+- Every new bundle raises `supply.rates_after_term`, also at the same price: its size is not part of the purchase.
+- Run on the real migrations: economics + billing 410 of 410 (fresh database); planning-rates, waiting-holds and
+  real-modules 31 of 31; billing package 90 of 90; `pnpm typecheck` and ESLint clean. NOT run: web tests, full gate.
+
+## Phase 3 Wave 1, billing against the real capacity engine (2026-12-24)
+
+- `test/supply/economics/engine-overflow.test.ts` (10 cases): `startSupplyHarness({ realEngine: true })`. The suite with
+  the double stays: it makes the engine fail and writes rows that disagree, which the real one never does.
+- Billing presents `OVERFLOW_NOT_OPEN` with the total that agrees with the engine (null = settlement still to come). An
+  open attempt that did not serve keeps what the engine metered for it; before, it was corrected to zero.
+- `SupplyBalancePort.latest(ids, { transaction })`.
+- Run on the real migrations, fresh database: economics + billing 421 of 421; billing package 90 of 90.
+
+## Phase 3, overflows billing holds open and the engine does not (2026-12-24)
+
+- Product defect, fixed: an engine row closed as NONE by the sweep, or no row at all, made a parked cost unresolvable
+  (409 or 404). The stated cost is now booked in full, none of it as overflow, with `prepaidReservations` in the audit.
+- `test/supply/open-overflows.ts` closes what a suite leaves open; used by both of my overflow suites. Still to call it:
+  `routing/contracted` (NOVA), `adversarial/{open-split,overflow-money,seller-stop}` (VEGA).
+- One fresh database, in order: economics 152 of 152, routing 183 of 183, capacity 268 of 268, adversarial 504 of 505
+  (`addresses`, not billing), billing 268 of 274 (its waiting-holds, from VEGA's leftovers). After closing the 162 open
+  requests with the helper, both waiting-holds files: 13 of 13. Billing package 90 of 90.
+
+## Phase 3, unknown splits after D-P3-17: comment and document (2026-12-24)
+
+- `docs/SUBSCRIPTION_ACCOUNTING.md`: when a split is `KNOWN` or `UNKNOWN`, the doubtful part on the bundle and on the cap
+  at once, gross profit while a split is open, open splits in the three-way comparison. `reservations.service.ts`:
+  comments only.
+- Read, not run: a settlement `UNKNOWN` with `heldCost` 0 and no engine row is `PENDING` and can be closed by the operator.
+- Open: without a rate and a hold the exposure is 0 and so is the bound, so every stated cost above the known attempts
+  asks for `confirmAboveBound`, with a message about "rates on file" that do not exist.
+- Run: billing package and ESLint, see the report. API suites NOT run (VEGA had the machine).
+
+## Phase 3, no worst case without a metered rate (2026-12-24)
+
+- `charging/cost-bound.ts`: an open split without `overflowUnitCosts` has no `supplierCostBound`; without a hold it has
+  no `overflowExposure` in the lists either. Closes the open point of the entry above. No field changed its type.
+- `engine-overflow.test.ts`: `unpriced()` goes the way that is still possible after D-P3-18 (the limit is marked as
+  metered while the request runs). Two new cases: no rate = any stated cost is taken; rate on file and worst case 0 =
+  still 409 above it. `open-overflows.ts` confirms its figure, because a worst case can be zero.
+- `docs/SUBSCRIPTION_ACCOUNTING.md`: D-P3-18, requests in RECONCILE, no worst case without a rate.
+- Run on the real migrations, fresh database, against VEGA's engine as of 10:13: `engine-overflow` 16 of 16,
+  `bundle-overflow` 37 of 37; billing package 90 of 90. NOT run: every other API file, web, full gate.
+
+## Phase 3, first the capacity, then the cost (2026-12-24)
+
+- Billing refuses a stated cost with 409 `CAPACITY_IN_RECONCILE` (`details.reservationIds`) while the capacity
+  reservation of an open attempt is in `RECONCILE`; nothing is booked or audited. Both reconciliation routes. State and
+  split are read in one statement. A hold may still be released without a cost.
+- `engine-overflow.test.ts`: the "closed as prepaid by the sweep" cases first settle the capacity (operator or late
+  result). New: refusal with and without an engine row; a lost request whose room others used is carried by the cap.
+- `open-overflows.ts` resolves the capacity first and fails when anything is left open.
+- Run, fresh database, real migrations: `engine-overflow` 21 of 21, `bundle-overflow` 37 of 37; billing package 90 of 90;
+  API typecheck and ESLint clean. NOT run: every other API file, web, full gate.
+
+## Phase 3, three defects around a stated cost (found by VEGA, 2026-12-24)
+
+- Killed process: a hold without a usage record gets the attempts the capacity engine knows for the request ID
+  (`lostOverflows`), so the order, the bound, the account and the cap apply. A release with a cost, or with an open
+  overflow, writes a record (`FAILED`, charge 0); without a cost it waits in the usage list.
+- The capacity reservations are locked in ID order before their state is read; a late result waits for the decision.
+- A reservation still `HELD` without an overflow row answers `OVERFLOW_NOT_OPEN`, as one with a row.
+- `open-overflows.ts` closes the leftovers of killed requests too.
+- Run, fresh database, real migrations: `engine-overflow` 29 of 29, `bundle-overflow` 37 of 37, `capacity-comparison` 7 of
+  7, billing `held-usage`, `refused-attempt`, `corrections`, `financial-report` 43 of 43; billing package 90 of 90; API
+  typecheck and ESLint clean. NOT run: VEGA's files, web, full gate.
