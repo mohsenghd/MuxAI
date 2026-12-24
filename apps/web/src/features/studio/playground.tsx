@@ -37,7 +37,7 @@ import { toFailure, useStudioError, type Failure } from './errors.ts';
 import { buildExample, EXAMPLE_LANGUAGES } from './examples.ts';
 import { CopyButton, Markdown } from './markdown.tsx';
 import { DemoLabel, UsageLine } from './meta.tsx';
-import { ModelSelect } from './model-select.tsx';
+import { firstUsable, ModelSelect, ModelUnavailable } from './model-select.tsx';
 
 interface Output {
   text: string;
@@ -91,7 +91,7 @@ export function Playground({ workspaceId, context }: { workspaceId: string; cont
   const studio = useTranslations('studio');
   const locale = useUiLocale();
   const describe = useStudioError();
-  const [modelId, setModelId] = useState(context.models[0]?.id ?? '');
+  const [modelId, setModelId] = useState(() => firstUsable(context.models));
   const [system, setSystem] = useState('');
   const [prompt, setPrompt] = useState('');
   const [temperature, setTemperature] = useState('');
@@ -138,7 +138,7 @@ export function Playground({ workspaceId, context }: { workspaceId: string; cont
   });
 
   const run = async () => {
-    if (!request || !prompt) return;
+    if (!request || !prompt || model?.unavailable) return;
     const stop = new AbortController();
     stopper.current = stop;
     setRunning(true);
@@ -169,6 +169,7 @@ export function Playground({ workspaceId, context }: { workspaceId: string; cont
           <Field id="pg-model" label={studio('model')}>
             <ModelSelect id="pg-model" models={context.models} value={modelId} onChange={(e) => setModelId(e.target.value)} />
           </Field>
+          <ModelUnavailable model={model} />
           <Field id="pg-system" label={t('system')}>
             <Textarea id="pg-system" dir="auto" value={system} onChange={(e) => setSystem(e.target.value)} />
           </Field>
@@ -224,7 +225,7 @@ export function Playground({ workspaceId, context }: { workspaceId: string; cont
                 {studio('stop')}
               </Button>
             ) : (
-              <Button disabled={!request || !prompt} onClick={() => void run()}>
+              <Button disabled={!request || !prompt || !!model?.unavailable} onClick={() => void run()}>
                 <Play aria-hidden="true" />
                 {t('run')}
               </Button>

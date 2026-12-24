@@ -133,7 +133,37 @@
     "CREDENTIAL_OF_OTHER_ACCOUNT": "This key already belongs to another supplier subscription. Open it and use that one, or enter this subscription’s own key.",
     "CREDENTIAL_OF_ARCHIVED_ACCOUNT": "This key belongs to an archived supplier subscription. It can be moved here by taking it over.",
     "REFERENCE_OF_OTHER_ACCOUNT": "Another supplier subscription has the same supplier account reference. Correct the reference before enabling routing.",
-    "LIMIT_IN_USE_UNTIL": "Usage is already counted against a limit that applies now, and this change would take the subscription out from under it. Try again after {until}."
+    "LIMIT_IN_USE_UNTIL": "Usage is already counted against a limit that applies now, and this change would take the subscription out from under it. Try again after {until}.",
+    "PENDING_TECHNICAL_ACCESS": "The seller has issued a portal login only. Technical access is still pending.",
+    "PROFILE_NOT_CONNECTABLE": "This product cannot carry customer traffic: it is for a person’s own interactive use.",
+    "METERED_BELONGS_TO_PROVIDERS": "Pay-per-use of this product is set up under Providers.",
+    "PROFILE_UNKNOWN": "This product profile is not part of this build.",
+    "AGREEMENT_NOT_VALID_NOW": "The agreement is not valid today.",
+    "ADDRESS_MISSING": "The connection has no address yet.",
+    "ADDRESS_NOT_APPROVED": "The address {origin} is not on the approved agreement.",
+    "OVERFLOW_NOT_AUTHORIZED": "No hybrid account under an approved agreement with an overflow figure.",
+    "NO_ENABLED_MODEL": "No model is switched on.",
+    "CONNECTION_IN_SERVICE": "Switch the connection off and take its accounts out of routing first.",
+    "CREDENTIALS_STORED": "Credentials are stored for the current address. Remove them before changing it.",
+    "OVERAGE_CONTROL": "Bundle-only use is not assured. Close the gaps listed in the policy review.",
+    "ATTESTATION_REQUIRED": "This seller has no free check: moving the account to ready needs an attestation with evidence.",
+    "ATTESTATION_NOT_NEEDED": "This seller has a free check; run it instead.",
+    "CONNECTION_NOT_VERIFIED": "The free check of this product must pass before the account can be made ready.",
+    "BUNDLE_DOES_NOT_RENEW": "A usage bundle does not renew. Record another bundle as a new purchase.",
+    "BUNDLE_EXISTS": "This limit already has an open bundle. Top it up or archive it.",
+    "CONFIRMATION_EXPIRED": "It was read too long ago to count. Read it again at the seller.",
+    "BALANCE_NOT_ZERO": "A zero exposure does not fit a balance that is not zero.",
+    "HARD_STOP_NOT_DOCUMENTED": "The seller’s documentation names no such stop setting.",
+    "NOTHING_TO_WITHDRAW": "There is nothing to withdraw.",
+    "OVERFLOW_CAP_ABOVE_AGREEMENT": "Above what is left of the agreement’s ceiling ({left} USD).",
+    "OVERFLOW_CAP_EXISTS": "This scope already has a cap. Raise or lower that one.",
+    "OVERFLOW_CAP_ARCHIVED": "This cap is archived.",
+    "OVERFLOW_CAP_NOT_LOWER": "Lowering needs a smaller figure.",
+    "NO_SUPPLIER_PROFILE": "This connection has no supplier profile, so there is no seller setting to confirm.",
+    "OVERFLOW_CAP_OF_AGREEMENT": "This is the ceiling taken from the agreement. It is changed by changing the agreement, not here.",
+    "REFERENCE_MISSING": "All keys of this seller account share one allowance. Record the account ID as the seller shows it before routing is switched on.",
+    "CONNECTION_NOT_RECORDED": "This connection has no record under an agreement and cannot serve. Create the connection again under Supply.",
+    "CREDENTIAL_OF_PROVIDER": "This key is stored under Providers as an ordinary metered key. A key belongs to one side only: remove it there first, or enter the key that belongs to this agreement."
   },
   "suppliers": {
     "title": "Suppliers",
@@ -200,7 +230,16 @@
     "noApprovalInForce": "No approval is in force.",
     "neverApproved": "This agreement has never been approved.",
     "approvedBy": "Approved by",
-    "approvedAt": "Approved at"
+    "approvedAt": "Approved at",
+    "productReference": "Seller product or SKU",
+    "approvedOrigins": "Approved API addresses",
+    "approvedOriginsHint": "https addresses without a path, separated by commas. A negotiated connection may call only these; changing them needs a new approval.",
+    "exclusiveUse": "Credentials are used through MuxAI only",
+    "exclusiveUseHint": "Your attestation that nobody else uses these keys.",
+    "overflowCap": "Metered overflow ceiling (USD)",
+    "overflowCapHint": "The most that use beyond the prepaid amount may cost at the seller, over the life of the agreement. Empty = not authorized.",
+    "overflowNone": "Not authorized",
+    "approvedOriginsRefused": "Each address must be https without a path, and may not be an address of this computer, a private network or a cloud key service."
   },
   "plans": {
     "title": "Supplier plans",
@@ -295,7 +334,10 @@
       "short": "Short",
       "weekly": "Weekly",
       "monthly": "Monthly"
-    }
+    },
+    "supplierReferenceShared": "The account ID as the seller shows it. Several keys of one seller account never add capacity.",
+    "referenceMissing": "The seller account ID is not recorded.",
+    "referenceRemedy": "Record it on the account"
   },
   "credential": {
     "set": "Set credential",
@@ -336,7 +378,8 @@
     "landed": "Total landed cost (USD)",
     "currentLanded": "Cost with later corrections (USD)",
     "renew": "Record renewal",
-    "startsAtOptional": "Leave empty to continue from the end of the last term."
+    "startsAtOptional": "Leave empty to continue from the end of the last term.",
+    "recordBundle": "Record bundle purchase"
   },
   "quota": {
     "barLabel": "Usage in {unit}, {source}",
@@ -350,7 +393,8 @@
       "ACCOUNT": "This subscription's limit",
       "QUOTA_GROUP": "Shared: quota group limit",
       "AGREEMENT": "Shared: agreement limit"
-    }
+    },
+    "bundle": "Bundle: does not renew"
   },
   "drawer": {
     "title": "Supplier subscription",
@@ -360,7 +404,9 @@
     "renewals": "Renewal history",
     "workspaces": "Assigned workspaces",
     "events": "Operational events",
-    "quota": "Quotas"
+    "quota": "Quotas",
+    "service": "Service",
+    "reconciliation": "Reconciliation"
   },
   "connection": {
     "notAuthorization": "A working connection is not permission to distribute. Permission comes only from the approved agreement.",
@@ -381,7 +427,8 @@
     "nothingToLink": "No archived subscription of this agreement and connection has a key.",
     "unlink": "Remove credential",
     "unlinkBody": "This subscription stops using the key and routing is disabled.",
-    "address": "Connection address"
+    "address": "Connection address",
+    "check": "Last check result"
   },
   "assigned": {
     "dedicated": "Dedicated to",
@@ -465,7 +512,7 @@
     "SECRET_NOT_ALLOWED": "Looks like a secret; not accepted",
     "DUPLICATE_ROW": "Repeated in the file",
     "UNKNOWN_REFERENCE": "Referenced item does not exist",
-    "REFERENCE_TAKEN": "Reference already used",
+    "REFERENCE_TAKEN": "Seller account already registered; a second key adds no capacity",
     "ALREADY_EXISTS": "Already exists; left unchanged",
     "NOT_FOUND": "Not found",
     "AGREEMENT_STATUS": "Agreement status does not allow it",
@@ -691,7 +738,10 @@
     "busy": "Busy",
     "scope_refused": "Another source of the same limit was refused",
     "reservation_expired": "Reservation expired",
-    "policy_excluded": "Excluded by the model's supply policy"
+    "policy_excluded": "Excluded by the model's supply policy",
+    "overage_uncontrolled": "Charges beyond the bundle are not stopped",
+    "overflow_cap": "Would not fit under the overflow cap",
+    "account_reserve": "Kept back by the pool policy"
   },
   "clauses": {
     "status": "status",
@@ -866,7 +916,8 @@
     },
     "warningsTitle": "Margin warnings",
     "warningsHint": "Still used, but close to the target margin.",
-    "noWarnings": "No warnings."
+    "noWarnings": "No warnings.",
+    "overflowRate": "Judged at the metered overflow rate"
   },
   "procurement": {
     "adviceOnly": "Advice only. The system never buys or renews anything.",
@@ -989,7 +1040,8 @@
       "FIXED": "Fixed",
       "ROLLING": "Rolling",
       "CALENDAR": "Calendar",
-      "SUPPLIER_SCHEDULE": "Supplier's schedule"
+      "SUPPLIER_SCHEDULE": "Supplier's schedule",
+      "BUNDLE": "Usage bundle (used once, does not renew)"
     },
     "seconds": "Window length (seconds)",
     "secondsValue": "{count} s",
@@ -1063,7 +1115,13 @@
     "multiplier": "Multiplier for {model}",
     "multiplierHint": "In millionths; empty means 1.",
     "supplierKey": "Supplier's key for this limit",
-    "supplierKeyHint": "Matches the supplier’s usage reports to this quota."
+    "supplierKeyHint": "Matches the supplier’s usage reports to this quota.",
+    "bundleStartHint": "When the bundle started. Required.",
+    "reportTolerance": "Difference from the seller’s figure that warns (%)",
+    "reportToleranceHint": "Default 1.",
+    "overflowMetered": "The seller charges beyond this limit",
+    "overflowMeteredHint": "Only a hybrid account within its overflow caps can pass it. Cannot be changed later.",
+    "beyondTolerance": "Beyond tolerance"
   },
   "reconcile": {
     "title": "Attempts awaiting reconciliation",

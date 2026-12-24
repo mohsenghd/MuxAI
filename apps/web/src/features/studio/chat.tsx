@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { studioApi } from './api.ts';
 import { toFailure, useStudioError, type Failure } from './errors.ts';
 import { AttachmentChip, Message, type ShownMessage } from './message.tsx';
-import { ModelSelect } from './model-select.tsx';
+import { firstUsable, ModelSelect, ModelUnavailable } from './model-select.tsx';
 import { ConversationList } from './sidebar.tsx';
 
 /** The turn being generated (or just stopped/failed), shown on top of the stored history. */
@@ -92,10 +92,12 @@ export function Chat({
   const conversation = temporary ? undefined : detail.data;
   const assistantId = temporary ? null : selected ? (conversation?.assistantId ?? null) : chosenAssistant;
   const assistant = assistants.data?.find((a) => a.id === assistantId);
-  const fallback = context.models[0]?.id ?? '';
+  const fallback = firstUsable(context.models);
   const model = assistant?.model ?? chosenModel ?? conversation?.model ?? fallback;
   const system = instructions ?? conversation?.systemInstructions ?? '';
-  const vision = context.models.find((m) => m.id === model)?.capabilities.vision ?? false;
+  const chosen = context.models.find((m) => m.id === model);
+  const vision = chosen?.capabilities.vision ?? false;
+  const unavailable = !!chosen?.unavailable;
   // A conversation that began with an assistant cannot continue once the plan lacks assistants;
   // the composer says so before anything is typed.
   const locked =
@@ -234,7 +236,7 @@ export function Chat({
 
   const send = () => {
     const value = text.trim();
-    if (busy || uploading || locked || unreadable || !model || (!value && pending.length === 0)) return;
+    if (busy || uploading || locked || unreadable || unavailable || !model || (!value && pending.length === 0)) return;
     const user: ShownMessage = { role: 'user', text: value, attachments: pending };
     setText('');
     void run(async (id) => {
@@ -387,7 +389,7 @@ export function Chat({
                 <Message
                   key={i}
                   message={message}
-                  onRegenerate={i === lastIndex && message.role === 'assistant' && !busy && !locked ? regenerate : undefined}
+                  onRegenerate={i === lastIndex && message.role === 'assistant' && !busy && !locked && !unavailable ? regenerate : undefined}
                 />
               ))}
             </ol>
@@ -407,6 +409,7 @@ export function Chat({
               : t('lockedNoSeat')}
           </p>
         )}
+        <ModelUnavailable model={chosen} id="chat-model-unavailable" />
         {unreadable && (
           <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">
             {describe({ code: 'MODEL_LACKS_VISION' })}
@@ -424,7 +427,7 @@ export function Chat({
             dir="auto"
             aria-label={t('composer')}
             placeholder={t('composer')}
-            aria-describedby={locked ? 'chat-locked' : undefined}
+            aria-describedby={locked ? 'chat-locked' : unavailable ? 'chat-model-unavailable' : undefined}
             disabled={locked}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -458,7 +461,7 @@ export function Chat({
                 {t('stop')}
               </Button>
             ) : (
-              <Button className="ms-auto" disabled={uploading || locked || unreadable || (!text.trim() && pending.length === 0)} onClick={send}>
+              <Button className="ms-auto" disabled={uploading || locked || unreadable || unavailable || (!text.trim() && pending.length === 0)} onClick={send}>
                 <SendHorizontal aria-hidden="true" className="rtl:-scale-x-100" />
                 {t('send')}
               </Button>

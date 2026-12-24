@@ -92,7 +92,9 @@
     "source": "Source and confidence",
     "reset": "Next reset",
     "synced": "Last report: {time}",
-    "neverSynced": "No supplier report received",
+    "syncedSupplier": "Last supplier report: {time}",
+    "syncedManual": "Last manually confirmed figure: {time}",
+    "neverSynced": "No outside figure; MuxAI's own count only",
     "stale": "Out of date",
     "exhausted": "Exhausted until {time}",
     "scopes": {
@@ -373,7 +375,10 @@
       "paused": "Paused",
       "busy": "Busy",
       "scope_refused": "Scope refused",
-      "reservation_expired": "Reservation expired"
+      "reservation_expired": "Reservation expired",
+      "account_reserve": "Kept back by the pool policy",
+      "overage_uncontrolled": "Charges beyond the bundle are not stopped",
+      "overflow_cap": "Would not fit under the overflow cap"
     }
   },
   "differences": {

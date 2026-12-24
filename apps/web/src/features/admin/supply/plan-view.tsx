@@ -18,11 +18,41 @@ export function useRefusalText() {
   };
 }
 
+// The same advice the Service tab gives, for the reasons a route is refused with.
+const REMEDY: Partial<Record<string, string>> = {
+  agreement_inactive: 'APPROVE_AGREEMENT',
+  agreement_scope: 'REVIEW_AND_REAPPROVE_AGREEMENT',
+  account_state: 'ACTIVATE_ACCOUNT',
+  pool_closed: 'ADD_TO_ACTIVE_POOL',
+  capacity: 'WAIT_FOR_RESET',
+  concurrency: 'WAIT_FOR_RUNNING_REQUESTS',
+  busy: 'WAIT_FOR_RUNNING_REQUESTS',
+  quota_stale: 'SYNC_OR_CONFIRM_USAGE',
+  no_quota_defined: 'DEFINE_QUOTA',
+  expired: 'RECORD_TERM',
+  enforcement_hold: 'REVIEW_HOLD',
+  disabled: 'ENABLE_ROUTING',
+  cost_unknown: 'SET_PLANNING_RATE',
+  overage_uncontrolled: 'CLOSE_OVERAGE_GAPS',
+  overflow_cap: 'overflow_cap',
+  account_reserve: 'account_reserve',
+};
+
+/** What to do about a refusal; empty where there is nothing to do but read it. */
+export function useRouteRemedy() {
+  const t = useTranslations('supply-connections.remedy');
+  return (reason: string): string => {
+    const code = REMEDY[reason];
+    return code ? t(code) : '';
+  };
+}
+
 /** A predicted or recorded routing order, ineligible sources last. */
 export function PlanView({ plan }: { plan: RoutingPlanDto }) {
   const t = useTranslations('supply.plan');
   const label = useValueLabel();
   const refusal = useRefusalText();
+  const remedy = useRouteRemedy();
   const locale = useUiLocale();
   const n = (value: number) => formatInteger(value, locale);
   const name = (c: { accountName: string | null; providerName: string | null; accountId: string | null; providerId: string }) =>
@@ -66,6 +96,7 @@ export function PlanView({ plan }: { plan: RoutingPlanDto }) {
               ) : (
                 <span className="grid justify-items-start gap-1">
                   <span className="text-danger">{refusal(c.reason ?? 'disabled', c.clause)}</span>
+                  {c.reason === 'account_reserve' && <span className="text-xs">{remedy(c.reason)}</span>}
                   {c.reason === 'cost_unknown' && c.accountId && <PlanningRateLink accountId={c.accountId} />}
                 </span>
               ),

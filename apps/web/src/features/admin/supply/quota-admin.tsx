@@ -16,7 +16,7 @@ import {
   type QuotaSnapshotDto,
   type SupplyAccountDto,
 } from '@muxai/contracts';
-import { Card, CardHeader, formatDateTime, formatInteger } from '@muxai/ui';
+import { Badge, Card, CardHeader, formatDateTime, formatInteger } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
@@ -33,6 +33,8 @@ const CUSTOM_UNITS = ['INFERENCE_UNITS', 'CREDITS', 'CUSTOM'];
 /** The window rule typed into the form. */
 export function quotaWindowRule(v: Values) {
   const kind = text(v, 'kind');
+  // A bundle is one window from its start and never another.
+  if (kind === 'BUNDLE') return { kind: 'FIXED' as const, renews: false, anchorAt: isoOrNull(v, 'anchorAt') ?? '', seconds: integer(v, 'seconds') };
   if (kind === 'FIXED') {
     const anchorAt = isoOrNull(v, 'anchorAt');
     return { kind, seconds: integer(v, 'seconds'), ...(anchorAt === null ? {} : { anchorAt }) };
@@ -53,7 +55,7 @@ export const quotaFormSchema = createQuotaDefinitionSchema.superRefine((value, c
   if (value.syncExpected && value.staleAfterSeconds === null) ctx.addIssue({ code: 'custom', path: ['staleAfterSeconds'], message: 'required' });
 });
 
-function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: string }) {
+function CreateDefinition({ scope, scopeId, bundleOffered }: { scope: QuotaScope; scopeId: string; bundleOffered: boolean }) {
   const t = useTranslations('supply.quotaAdmin');
   const tc = useTranslations('supply.common');
   const label = useValueLabel();
@@ -67,9 +69,9 @@ function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: stri
   const fields: FieldDef[] = [
     { name: 'unit', label: t('unit'), type: 'select', options: QUOTA_UNITS.map((u) => ({ value: u, label: label(u) })) },
     { name: 'allowance', label: t('allowance'), type: 'number' },
-    { name: 'kind', label: t('kind'), type: 'select', options: ['FIXED', 'ROLLING', 'CALENDAR', 'SUPPLIER_SCHEDULE'].map((k) => ({ value: k, label: t(`kinds.${k}`) })) },
-    { name: 'seconds', label: t('seconds'), type: 'number', visible: windowIs('FIXED', 'ROLLING') },
-    { name: 'anchorAt', label: t('anchorAt'), type: 'datetime-local', hint: t('anchorHint'), visible: windowIs('FIXED') },
+    { name: 'kind', label: t('kind'), type: 'select', options: [...(bundleOffered ? ['BUNDLE'] : []), 'FIXED', 'ROLLING', 'CALENDAR', 'SUPPLIER_SCHEDULE'].map((k) => ({ value: k, label: t(`kinds.${k}`) })) },
+    { name: 'seconds', label: t('seconds'), type: 'number', visible: windowIs('FIXED', 'ROLLING', 'BUNDLE') },
+    { name: 'anchorAt', label: t('anchorAt'), type: 'datetime-local', hintFor: (v) => t(v.kind === 'BUNDLE' ? 'bundleStartHint' : 'anchorHint'), visible: windowIs('FIXED', 'BUNDLE') },
     { name: 'bucketSeconds', label: t('bucketSeconds'), type: 'number', visible: windowIs('ROLLING') },
     { name: 'calendarUnit', label: t('calendarUnit'), type: 'select', options: ['DAY', 'WEEK', 'MONTH'].map((u) => ({ value: u, label: t(`calendar.${u}`) })), visible: windowIs('CALENDAR') },
     { name: 'timeZone', label: t('timeZone'), ltr: true, visible: windowIs('CALENDAR') },
@@ -93,6 +95,8 @@ function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: stri
     { name: 'staleAfterSeconds', label: t('staleAfter'), type: 'number' },
     { name: 'stalePolicy', label: t('stalePolicy'), type: 'select', options: STALE_POLICIES.map((p) => ({ value: p, label: t(`stale.${p}`) })) },
     { name: 'safetyMargin', label: t('safetyMargin'), type: 'number' },
+    { name: 'reportTolerance', label: t('reportTolerance'), type: 'number', hint: t('reportToleranceHint') },
+    { name: 'overflowMetered', label: t('overflowMetered'), type: 'checkbox', hint: t('overflowMeteredHint') },
   ];
   return (
     <ActionDialog
@@ -102,9 +106,10 @@ function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: stri
       title={t('add')}
       description={t('addHint')}
       fields={fields}
-      initial={{ unit: 'REQUESTS', kind: 'FIXED', seconds: '18000', calendarUnit: 'MONTH', timeZone: 'UTC', stalePolicy: 'REDUCE_WHEN_STALE', safetyMargin: '20' }}
+      initial={{ unit: 'REQUESTS', kind: 'FIXED', seconds: '18000', calendarUnit: 'MONTH', timeZone: 'UTC', stalePolicy: 'REDUCE_WHEN_STALE', safetyMargin: '20', reportTolerance: '1' }}
       toBody={(v) => {
         const margin = integer(v, 'safetyMargin');
+        const tolerance = integer(v, 'reportTolerance');
         return {
           scope,
           scopeId,
@@ -122,6 +127,8 @@ function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: stri
           staleAfterSeconds: integer(v, 'staleAfterSeconds'),
           stalePolicy: text(v, 'stalePolicy'),
           safetyMarginBps: margin === null ? undefined : margin * 100,
+          reportToleranceBps: tolerance === null ? undefined : tolerance * 100,
+          overflowMetered: v.overflowMetered === true,
         };
       }}
       schema={quotaFormSchema}
@@ -132,7 +139,7 @@ function CreateDefinition({ scope, scopeId }: { scope: QuotaScope; scopeId: stri
   );
 }
 
-export function QuotaDefinitions({ scope, scopeId }: { scope: QuotaScope; scopeId: string }) {
+export function QuotaDefinitions({ scope, scopeId, bundleOffered = true }: { scope: QuotaScope; scopeId: string; bundleOffered?: boolean }) {
   const t = useTranslations('supply.quotaAdmin');
   const tc = useTranslations('supply.common');
   const label = useValueLabel();
@@ -140,7 +147,7 @@ export function QuotaDefinitions({ scope, scopeId }: { scope: QuotaScope; scopeI
   const n = (value: string | number) => formatInteger(value, locale);
   return (
     <Card>
-      <CardHeader title={t('title')} actions={<CreateDefinition scope={scope} scopeId={scopeId} />} />
+      <CardHeader title={t('title')} actions={<CreateDefinition scope={scope} scopeId={scopeId} bundleOffered={bundleOffered} />} />
       <PagedTable<QuotaDefinitionDto>
         label={t('title')}
         queryKey={['admin', 'supply', 'quota-definitions', scope, scopeId]}
@@ -154,7 +161,9 @@ export function QuotaDefinitions({ scope, scopeId }: { scope: QuotaScope; scopeI
           {
             header: t('kind'),
             cell: (q) =>
-              q.window.kind === 'FIXED' || q.window.kind === 'ROLLING'
+              q.window.kind === 'FIXED' && q.window.renews === false
+                ? `${t('kinds.BUNDLE')} · ${t('secondsValue', { count: n(q.window.seconds) })}`
+                : q.window.kind === 'FIXED' || q.window.kind === 'ROLLING'
                 ? `${t(`kinds.${q.window.kind}`)} · ${t('secondsValue', { count: n(q.window.seconds) })}`
                 : q.window.kind === 'CALENDAR'
                   ? `${t(`kinds.${q.window.kind}`)} · ${t(`calendar.${q.window.unit}`)}`
@@ -235,7 +244,12 @@ function Readings({ account }: { account: SupplyAccountDto }) {
           rowKey={(r) => r.id}
           columns={[
             { header: t('reportedAt'), cell: (r) => formatDateTime(r.asOf, locale) },
-            { header: t('kind'), cell: (r) => t(`reconciliationKinds.${r.kind}`) },
+            { header: t('kind'), cell: (r) => (
+              <span className="grid justify-items-start gap-1">
+                {t(`reconciliationKinds.${r.kind}`)}
+                {r.beyondTolerance && <Badge tone="warning">{t('beyondTolerance')}</Badge>}
+              </span>
+            ) },
             { header: t('previous'), cell: (r) => figure(r.previousConsumed) },
             { header: t('consumed'), cell: (r) => figure(r.reportedConsumed) },
             { header: t('result'), cell: (r) => figure(r.resultingConsumed) },

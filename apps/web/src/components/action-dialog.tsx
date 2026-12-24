@@ -1,5 +1,7 @@
 'use client';
 
+import { ApiError } from '@/lib/api/client';
+
 // One dialog for every "fill a few fields and send" action. The body built from the fields is
 // validated with the contract's request schema before it is sent.
 import { formatNanoUsd, usdDecimalToNano } from '@muxai/contracts';
@@ -46,6 +48,8 @@ export interface FieldDef {
   hintFor?: (values: Values) => ReactNode;
   /** Shown instead of the generic text when the value is rejected. */
   invalidMessage?: string;
+  /** Error codes that are about this field: their sentence is shown here instead of above the button. */
+  refusals?: readonly string[];
 }
 
 /** Typed text of a field, with Persian digits converted. */
@@ -168,6 +172,7 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
   const [loaded] = useState(values);
   const [key] = useState(() => crypto.randomUUID());
   const [invalid, setInvalid] = useState<string[]>([]);
+  const [refused, setRefused] = useState<{ name: string; text: string } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [violations, setViolations] = useState<PriceViolation[]>([]);
   const [busy, setBusy] = useState(false);
@@ -178,7 +183,7 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
     setValues((v) => ({ ...v, [name]: value, ...props.derive?.(name, value) }));
 
   const fieldsAt = (paths: string[]) =>
-    props.fields.map((f) => f.name).filter((n) => paths.some((p) => p === n || p.endsWith(`.${n}`)));
+    props.fields.map((f) => f.name).filter((n) => paths.some((p) => p === n || p.startsWith(`${n}.`) || p.endsWith(`.${n}`)));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -186,6 +191,7 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
     setCause(null);
     setViolations([]);
     setInvalid([]);
+    setRefused(null);
     let body = props.toBody(values, key);
     if (props.changesOnly) {
       const changed = changedFields(body as object, props.toBody(loaded, key) as object);
@@ -212,10 +218,14 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
     } catch (error) {
       const step = props.recover?.(error, body, close);
       if (step) return setRecovery(step);
+      const at = props.fields.find((f) => error instanceof ApiError && f.refusals?.includes(error.code));
+      if (at) return setRefused({ name: at.name, text: message(error) });
       setCause(error);
       setFailure(message(error));
       setViolations(priceViolations(error));
-      setInvalid(fieldsAt(invalidPaths(error)));
+      // A refusal that is not a validation error can name the field it is about.
+      const named = error instanceof ApiError && typeof error.details?.field === 'string' ? [error.details.field] : [];
+      setInvalid(fieldsAt([...invalidPaths(error), ...named]));
     } finally {
       setBusy(false);
     }
@@ -238,7 +248,8 @@ function ActionForm<R>({ close, ...props }: ActionDialogProps<R> & { close: () =
         .filter((f) => f.visible?.(values) ?? true)
         .map((field) => {
           const id = `${prefix}-${field.name}`;
-          const error = invalid.includes(field.name) ? (field.invalidMessage ?? t('invalidField')) : undefined;
+          const error =
+            refused?.name === field.name ? refused.text : invalid.includes(field.name) ? (field.invalidMessage ?? t('invalidField')) : undefined;
           const common = { id, name: field.name, 'aria-invalid': error ? true : undefined };
           const value = values[field.name]!;
           // Checkboxes and lists are not inside a `Field`, so they are tied to their texts here.

@@ -37,6 +37,7 @@ import { QueryState } from '@/components/page';
 import { useUiLocale } from '@/lib/locale';
 import { studioApi } from './api.ts';
 import { toFailure, useStudioError } from './errors.ts';
+import { firstUsable, ModelSelect, ModelUnavailable } from './model-select.tsx';
 import { DemoLabel } from './meta.tsx';
 
 const active = (job: MediaJobDto) => job.status === 'QUEUED' || job.status === 'RUNNING';
@@ -94,7 +95,7 @@ function MediaForm({
   const locale = useUiLocale();
   const describe = useStudioError();
   const client = useQueryClient();
-  const [modelId, setModelId] = useState(models[0]!.id);
+  const [modelId, setModelId] = useState(() => firstUsable(models));
   const [prompt, setPrompt] = useState('');
   const [count, setCount] = useState('1');
   const [size, setSize] = useState('');
@@ -148,21 +149,16 @@ function MediaForm({
       void client.invalidateQueries({ queryKey: ['ws', workspaceId, 'studio', 'media-jobs', operation] });
     },
   });
-  const ready = operation === 'transcription' ? audio !== null : request !== null;
+  const ready = !model.unavailable && (operation === 'transcription' ? audio !== null : request !== null);
 
   return (
     <Card>
       <CardHeader title={t(`title.${operation}`)} actions={model.demo ? <DemoLabel /> : undefined} />
       <CardBody className="grid gap-3">
         <Field id={`${operation}-model`} label={studio('model')}>
-          <Select id={`${operation}-model`} dir="ltr" value={model.id} onChange={(e) => setModelId(e.target.value)}>
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.displayName}
-              </option>
-            ))}
-          </Select>
+          <ModelSelect id={`${operation}-model`} models={models} value={model.id} onChange={(e) => setModelId(e.target.value)} />
         </Field>
+        <ModelUnavailable model={model} />
         {operation === 'transcription' ? (
           <>
             <Field id="media-audio" label={t('audioFile')} hint={t('audioHint')}>

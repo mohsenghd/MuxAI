@@ -24,7 +24,18 @@ import { apiData, apiPage } from '@/lib/api/client';
 import { BASE, decimal, list, options, orNull, seg, useAdminModels, useAgreements, useProviders, useValueLabel, useWorkspaces } from './shared.tsx';
 import { offersTakeOver, TakeOverStep } from './take-over.tsx';
 
-export function AccountDialog({ account }: { account?: SupplyAccountDto }) {
+export function AccountDialog({
+  account,
+  connection,
+}: {
+  account?: SupplyAccountDto;
+  /** Adding to one connection: its agreement, provider and supply type are not asked again. */
+  connection?: { providerId: string; agreementId: string; supplyType: string; bundle?: boolean; referenceRequired?: boolean };
+}) {
+  // Asked for where all keys of a seller account share its allowance, or the server says it is missing.
+  const needsReference = connection?.referenceRequired || account?.allowedActions?.some((a) => a.disabledReason?.code === 'REFERENCE_MISSING');
+  // The server refuses automatic renewal for a usage bundle, so it is not offered.
+  const bundle = connection?.bundle ?? (account ? isBundle(account) : false);
   const t = useTranslations('supply.accounts');
   const tc = useTranslations('supply.common');
   const label = useValueLabel();
@@ -35,10 +46,10 @@ export function AccountDialog({ account }: { account?: SupplyAccountDto }) {
   const plans = useQuery({ queryKey: ['admin', 'supply', 'plan-options'], queryFn: async () => (await apiPage(`${BASE}/plans`, supplyPlanSchema, { limit: 100 })).data });
   const groups = useQuery({ queryKey: ['admin', 'supply', 'quota-groups'], queryFn: () => apiData(`${BASE}/quota-groups`, z.array(supplyQuotaGroupSchema)) });
   const none = { value: '', label: tc('none') };
-  const supplierOf = (agreementId: string) => agreements.data?.find((a) => a.id === agreementId)?.supplierId ?? account?.supplierId;
+  const supplierOf = (agreementId: string) => agreements.data?.find((a) => a.id === (agreementId || connection?.agreementId))?.supplierId ?? account?.supplierId;
   const fields: FieldDef[] = [
     { name: 'displayName', label: t('displayName') },
-    ...(account
+    ...(account || connection
       ? []
       : ([
           { name: 'agreementId', label: t('agreement'), type: 'select', hint: t('agreementHint'), options: [none, ...options(agreements.data, (a) => a.id, (a) => `${a.supplierName} — ${a.name} (${label(a.status)})`)] },
@@ -53,21 +64,25 @@ export function AccountDialog({ account }: { account?: SupplyAccountDto }) {
       hintFor: (v) => (supplierOf(text(v, 'agreementId')) ? undefined : t('planHint')),
       options: [none, ...options(plans.data?.filter((p) => !account || p.supplierId === account.supplierId), (p) => p.id, (p) => `${p.supplierName} — ${p.name}`)],
     },
-    { name: 'supplierAccountReference', label: t('supplierReference'), ltr: true },
+    { name: 'supplierAccountReference', label: t('supplierReference'), ltr: true, ...(needsReference ? { hint: t('supplierReferenceShared') } : {}) },
     { name: 'accountEmail', label: t('email'), type: 'email', hint: account?.maskedEmail ? t('emailKeep', { masked: account.maskedEmail }) : t('emailHint') },
     { name: 'dedicatedWorkspaceId', label: t('dedicatedWorkspace'), type: 'select', options: [none, ...options(workspaces.data, (w) => w.id, (w) => w.name)] },
     { name: 'quotaGroupId', label: t('quotaGroup'), type: 'select', options: [none, ...options(groups.data?.filter((g) => !account || g.agreementId === account.agreementId), (g) => g.id, (g) => g.name)] },
     { name: 'maxConcurrency', label: t('maxConcurrency'), type: 'number', hint: tc('emptyUnlimited') },
     { name: 'allModels', label: t('allModels'), type: 'checkbox' },
     { name: 'supportedModelIds', label: t('models'), type: 'multi', visible: (v) => v.allModels !== true, options: options(models.data, (m) => m.id, (m) => m.displayName) },
-    { name: 'autoRenewal', label: t('autoRenewal'), type: 'checkbox', hint: t('autoRenewalHint') },
+    ...(bundle ? [] : ([{ name: 'autoRenewal', label: t('autoRenewal'), type: 'checkbox', hint: t('autoRenewalHint') }] as FieldDef[])),
     { name: 'renewalDate', label: t('renewalDate'), type: 'date' },
     { name: 'warningDays', label: t('warningDays'), hint: t('warningDaysHint'), ltr: true },
     { name: 'notes', label: tc('notes'), type: 'textarea' },
   ];
   const toBody = (v: Values) => ({
     displayName: text(v, 'displayName'),
-    ...(account ? {} : { agreementId: text(v, 'agreementId'), providerId: text(v, 'providerId'), supplyType: text(v, 'supplyType') }),
+    ...(account
+      ? {}
+      : connection
+        ? { agreementId: connection.agreementId, providerId: connection.providerId, supplyType: connection.supplyType }
+        : { agreementId: text(v, 'agreementId'), providerId: text(v, 'providerId'), supplyType: text(v, 'supplyType') }),
     planId: orNull(v, 'planId'),
     supplierAccountReference: orNull(v, 'supplierAccountReference'),
     // The stored address is masked, so an empty field leaves it unchanged.
@@ -76,7 +91,7 @@ export function AccountDialog({ account }: { account?: SupplyAccountDto }) {
     quotaGroupId: orNull(v, 'quotaGroupId'),
     maxConcurrency: integer(v, 'maxConcurrency'),
     supportedModelIds: v.allModels === true ? null : (v.supportedModelIds as string[]),
-    autoRenewal: v.autoRenewal === true,
+    ...(bundle ? {} : { autoRenewal: v.autoRenewal === true }),
     renewalDate: orNull(v, 'renewalDate'),
     warningDays: text(v, 'warningDays') ? list(v, 'warningDays').map((d) => Number(normalizeDigits(d))) : null,
     notes: orNull(v, 'notes'),
@@ -186,8 +201,12 @@ export function CredentialDialog({ account }: { account: SupplyAccountDto }) {
 
 const AMOUNTS = ['price', 'procurementTax', 'initialVerification', 'repeatedVerification', 'otherCosts'] as const;
 
+/** The server says so on the renewal action: the account's connection sells a usage bundle. */
+export const isBundle = (account: Pick<SupplyAccountDto, 'allowedActions'>): boolean =>
+  (account.allowedActions ?? []).some((a) => a.action === 'renew' && a.disabledReason?.code === 'BUNDLE_DOES_NOT_RENEW');
+
 /** A purchase or a renewal. It is a financial record that cannot be edited, so it is confirmed. */
-export function TermDialog({ accountId, renewal = false }: { accountId: string; renewal?: boolean }) {
+export function TermDialog({ accountId, renewal = false, bundle = false }: { accountId: string; renewal?: boolean; bundle?: boolean }) {
   const t = useTranslations('supply.terms');
   const tc = useTranslations('supply.common');
   const fields: FieldDef[] = [
@@ -221,9 +240,9 @@ export function TermDialog({ accountId, renewal = false }: { accountId: string; 
   return (
     <ActionDialog
       testId="term-form"
-      trigger={renewal ? t('renew') : t('record')}
+      trigger={renewal ? t('renew') : bundle ? t('recordBundle') : t('record')}
       triggerProps={{ size: 'sm', variant: 'secondary' }}
-      title={renewal ? t('renew') : t('record')}
+      title={renewal ? t('renew') : bundle ? t('recordBundle') : t('record')}
       description={t('immutable')}
       fields={fields}
       initial={{ currency: 'USD' }}

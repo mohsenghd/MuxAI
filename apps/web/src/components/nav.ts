@@ -6,6 +6,7 @@ import {
   CreditCard,
   KeyRound,
   LayoutDashboard,
+  Cable,
   Plug,
   Receipt,
   Settings,
@@ -64,6 +65,7 @@ export const adminNav: NavItem[] = [
 export const supplyNav: NavItem[] = [
   { href: '/admin/supply', label: 'supplyOverview', icon: LayoutDashboard },
   { href: '/admin/supply/suppliers', label: 'suppliers', icon: Truck },
+  { href: '/admin/supply/connections', label: 'supplyConnections', icon: Cable },
   { href: '/admin/supply/subscriptions', label: 'supplierSubscriptions', icon: Ticket },
   { href: '/admin/supply/pools', label: 'capacityPools', icon: Boxes },
   { href: '/admin/supply/routing', label: 'supplyRouting', icon: Route },

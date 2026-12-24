@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // All API answers here are stubs; nothing in this file talks to the real API.
-import { quotaWindowSchema, routingDistributionSchema, supplyAccountEconomicsSchema, supplyUsageSchema, type QuotaWindowDto, type SupplyAccountDto, type SupplyAccountEconomicsDto, SUPPLY_NOT_IN_SERVICE_REASONS, SUPPLY_NO_RATE_MODEL_ID } from '@muxai/contracts';
+import { quotaWindowSchema, routingDistributionSchema, supplyAccountEconomicsSchema, supplyUsageSchema, type QuotaWindowDto, type SupplyAccountDto, type SupplyAccountEconomicsDto, SUPPLY_NOT_IN_SERVICE_REASONS, SUPPLY_NO_RATE_MODEL_ID, ROUTE_REFUSAL_REASONS } from '@muxai/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within, fireEvent } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
@@ -10,6 +10,7 @@ import common from '../messages/en/common.json';
 import errors from '../messages/en/errors.json';
 import supply from '../messages/en/supply.json';
 import analytics from '../messages/en/supply-analytics.json';
+import analyticsFa from '../messages/fa/supply-analytics.json';
 import { AccountFigures } from '../src/features/admin/supply-analytics/account-economics.tsx';
 import { accountDrawerTabs } from '../src/features/admin/supply-analytics/account-drawer-tabs.ts';
 import { shareBps } from '../src/features/admin/supply-analytics/figures.ts';
@@ -57,6 +58,9 @@ const window = (extra: Partial<QuotaWindowDto> = {}) =>
     unit: 'REQUESTS',
     windowKind: 'FIXED',
     windowSeconds: 18000,
+    renews: true,
+    overflowMetered: false,
+    lastSyncSource: null,
     calendarUnit: null,
     modelIds: null,
     label: null,
@@ -364,6 +368,44 @@ describe('found in the browser pass', () => {
   });
 });
 
+describe('the last synchronization of a window', () => {
+  it('says whether the supplier reported it or an operator confirmed it', () => {
+    const at = '2026-12-23T01:00:00.000Z';
+    view(
+      <QuotaTable
+        cards
+        windows={[
+          window({ lastSyncAt: at, lastSyncSource: 'SUPPLIER_REPORTED' }),
+          window({ definitionId: 'q2', lastSyncAt: at, lastSyncSource: 'MANUALLY_CONFIRMED' }),
+        ]}
+        owner={(w) => w.definitionId}
+      />,
+    );
+    const [reported, confirmed] = within(screen.getByTestId('quota-cards')).getAllByRole('listitem');
+    const lead = (text: string) => new RegExp(text.replace('{time}', ''));
+    expect(within(reported!).getByText(lead(analytics.quota.syncedSupplier))).toBeTruthy();
+    expect(within(confirmed!).getByText(lead(analytics.quota.syncedManual))).toBeTruthy();
+    expect(within(confirmed!).queryByText(lead(analytics.quota.syncedSupplier))).toBeNull();
+  });
+});
+
+describe('refusal reasons of the routing chart', () => {
+  it('have a text in both languages for every reason of the contract', () => {
+    for (const messages of [analytics, analyticsFa]) {
+      const reasons: Record<string, string> = messages.routing.reasons;
+      expect(ROUTE_REFUSAL_REASONS.filter((reason) => !reasons[reason]?.trim())).toEqual([]);
+    }
+  });
+});
+
+describe('a usage bundle', () => {
+  it('says that it does not renew instead of naming a next reset', () => {
+    view(<QuotaTable cards windows={[window({ renews: false })]} owner={() => 'Bundle account'} />);
+    expect(screen.getByText(supply.quota.bundle)).toBeTruthy();
+    expect(screen.queryByText(new RegExp(`^${analytics.quota.reset}:`))).toBeNull();
+  });
+});
+
 describe('margin breaches and warnings', () => {
   const finding = (accountName: string) => ({
     accountId: accountName,
@@ -388,6 +430,14 @@ describe('margin breaches and warnings', () => {
     expect(warnings.getAllByText(text.warning.badge).length).toBeGreaterThan(0);
     expect(warnings.queryByText('Over account')).toBeNull();
     expect(warnings.getAllByText('Close account').length).toBeGreaterThan(0);
+  });
+
+  it('says on the row when a finding was judged at the metered overflow rate', async () => {
+    view(<MarginFindings />, answer({ breaches: [{ ...finding('Overflow account'), overflowRate: true }], warnings: [finding('Plain account')] }));
+    const breaches = within((await screen.findByRole('heading', { name: text.breach.title })).parentElement!);
+    const warnings = within(screen.getByRole('heading', { name: text.warning.title }).parentElement!);
+    expect(breaches.getAllByText(supply.margin.overflowRate).length).toBeGreaterThan(0);
+    expect(warnings.queryByText(supply.margin.overflowRate)).toBeNull();
   });
 
   it('says there is none of either when both lists are empty', async () => {

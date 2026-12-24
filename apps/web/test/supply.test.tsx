@@ -50,6 +50,7 @@ const window = (extra: Partial<QuotaWindowDto> = {}) =>
     scopeId: 'a1',
     unit: 'REQUESTS',
     windowKind: 'FIXED',
+    renews: true,
     windowSeconds: null,
     calendarUnit: null,
     modelIds: null,
@@ -63,6 +64,8 @@ const window = (extra: Partial<QuotaWindowDto> = {}) =>
     windowEnd: '2026-12-23T05:00:00.000Z',
     nextResetAt: '2026-12-23T05:00:00.000Z',
     lastSyncAt: null,
+    lastSyncSource: null,
+    overflowMetered: false,
     usageSource: 'MEASURED',
     confidence: 'HIGH',
     stale: false,
@@ -347,7 +350,8 @@ describe('quota definition actions', () => {
                 data: [
                   {
                     id: 'q1', scope: 'ACCOUNT', scopeId: 'a1', unit: 'REQUESTS', modelIds: [], coefficients: {}, modelMultipliers: {},
-                    window: { kind: 'FIXED', seconds: 3600, anchorAt: '2026-12-23T00:00:00.000Z' },
+                    window: { kind: 'FIXED', seconds: 3600, anchorAt: '2026-12-23T00:00:00.000Z', renews: true },
+                    overflowMetered: false, reportToleranceBps: 100,
                     allowance: '100', supplierKey: null, label: 'Plan window', syncExpected: false, staleAfterSeconds: null,
                     stalePolicy: 'REDUCE_WHEN_STALE', safetyMarginBps: 2000, createdAt: '2026-12-23T00:00:00.000Z',
                     updatedAt: '2026-12-23T00:00:00.000Z', archivedAt: null,

@@ -41,7 +41,13 @@ export function MarginBreaches() {
             empty={empty}
             columns={[
               { header: t('account'), cell: (b) => <bdi>{b.accountName ?? b.accountId}</bdi> },
-              { header: t('model'), cell: (b) => <bdi>{models.data?.find((m) => m.id === b.modelId)?.displayName ?? b.modelId}</bdi> },
+              { header: t('model'), cell: (b) => (
+                  <span className="grid justify-items-start gap-1">
+                    <bdi>{models.data?.find((m) => m.id === b.modelId)?.displayName ?? b.modelId}</bdi>
+                    {b.overflowRate && <Badge tone="warning">{t('overflowRate')}</Badge>}
+                  </span>
+                ),
+              },
               {
                 header: t('prices'),
                 cell: (b) => (

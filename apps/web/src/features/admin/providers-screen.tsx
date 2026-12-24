@@ -19,6 +19,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
 import { ActionDialog, digits, isoOrNull, text } from '@/components/action-dialog';
+import { BALANCE_KINDS, SupplierBalance } from './supplier-balance.tsx';
 import { ConfirmButton } from '@/components/confirm';
 import { PagedTable, QueryTable } from '@/components/data-table';
 import { PageHeader, QueryState } from '@/components/page';
@@ -131,7 +132,7 @@ function Providers() {
                 },
               },
               { name: 'name', label: t('name') },
-              { name: 'baseUrl', label: t('baseUrl'), ltr: true, hint: t('baseUrlHint') },
+              { name: 'baseUrl', label: t('baseUrl'), ltr: true, hint: t('baseUrlHint'), refusals: ['INTERACTIVE_PLAN_ADDRESS'] },
               // Only needed when the address does not say it (see the notes of the kind).
               { name: 'region', label: t('region'), ltr: true, visible: (v) => v.kind === 'bedrock' },
               { name: 'project', label: t('project'), ltr: true, visible: (v) => v.kind === 'vertex' },
@@ -296,7 +297,7 @@ export function Provider({ id }: { id: string }) {
                       }}
                       fields={[
                         { name: 'name', label: t('name') },
-                        { name: 'baseUrl', label: t('baseUrl'), ltr: true },
+                        { name: 'baseUrl', label: t('baseUrl'), ltr: true, refusals: ['INTERACTIVE_PLAN_ADDRESS'] },
                         { name: 'renewalDate', label: t('renewalDate'), type: 'date' },
                         { name: 'lowBalanceThreshold', label: t('threshold'), type: 'money' },
                       ]}
@@ -457,6 +458,7 @@ export function Provider({ id }: { id: string }) {
                   ]}
                 />
               </Card>
+              {BALANCE_KINDS.includes(p.kind) && <SupplierBalance providerId={p.id} />}
             </>
           );
         }}

@@ -9,6 +9,13 @@ import { useUiLocale } from '@/lib/locale';
 import { useValueLabel } from '../supply/shared.tsx';
 import { isEstimated, SourceMark, Unknown } from './marks.tsx';
 
+/** Whose figure the last synchronization was; `usageSource` is about what was consumed since. */
+const SYNCED_BY = {
+  SUPPLIER_REPORTED: 'syncedSupplier',
+  MANUALLY_CONFIRMED: 'syncedManual',
+  UNSTATED: 'synced',
+} as const;
+
 /** One row per quota window: what is used, held and left, and how sure the figure is. */
 export function QuotaTable({
   windows,
@@ -23,6 +30,7 @@ export function QuotaTable({
   const t = useTranslations('supply-analytics.quota');
   const label = useValueLabel();
   const tv = useTranslations('supply.values');
+  const tq = useTranslations('supply.quota');
   const locale = useUiLocale();
   /** A stored label is free text; identifiers and enum values inside it are put into words. */
   const readable = (text: string): string => {
@@ -56,7 +64,14 @@ export function QuotaTable({
               {[label(w.unit), t(`kinds.${w.windowKind}`), size(w)].filter(Boolean).join(' · ')}
               {w.label && <bdi className="block text-xs text-fg-muted whitespace-normal! [overflow-wrap:anywhere]">{readable(w.label)}</bdi>}
               <span className="block text-xs text-fg-muted">
-                {t('reset')}: {w.nextResetAt ? formatDateTime(w.nextResetAt, locale) : <Unknown />}
+                {/* A bundle has no next reset: nothing is missing, it simply never renews. */}
+                {w.renews === false ? (
+                  tq('bundle')
+                ) : (
+                  <>
+                    {t('reset')}: {w.nextResetAt ? formatDateTime(w.nextResetAt, locale) : <Unknown />}
+                  </>
+                )}
               </span>
             </span>
           ),
@@ -80,7 +95,9 @@ export function QuotaTable({
           cell: (w) => (
             <span className="grid justify-items-start gap-1">
               <SourceMark source={w.usageSource} confidence={w.confidence} />
-              <span className="text-xs text-fg-muted">{w.lastSyncAt ? t('synced', { time: formatDateTime(w.lastSyncAt, locale) }) : t('neverSynced')}</span>
+              <span className="text-xs text-fg-muted">{w.lastSyncAt
+                  ? t(SYNCED_BY[w.lastSyncSource ?? 'UNSTATED'], { time: formatDateTime(w.lastSyncAt, locale) })
+                  : t('neverSynced')}</span>
               {w.stale && <Badge tone="warning">{t('stale')}</Badge>}
               {w.exhaustedUntil && <Badge tone="danger">{t('exhausted', { time: formatDateTime(w.exhaustedUntil, locale) })}</Badge>}
             </span>

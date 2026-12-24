@@ -30,7 +30,7 @@ import { QueryState } from '@/components/page';
 import { useUiLocale } from '@/lib/locale';
 import { studioApi } from './api.ts';
 import { toFailure, useStudioError } from './errors.ts';
-import { ModelSelect } from './model-select.tsx';
+import { firstUsable, ModelSelect, ModelUnavailable } from './model-select.tsx';
 
 export function Assistants({
   workspaceId,
@@ -178,7 +178,7 @@ function AssistantForm({
   const [name, setName] = useState(assistant?.name ?? '');
   const [description, setDescription] = useState(assistant?.description ?? '');
   const [instructions, setInstructions] = useState(assistant?.instructions ?? '');
-  const [model, setModel] = useState(assistant?.model ?? context.models[0]?.id ?? '');
+  const [model, setModel] = useState(() => assistant?.model ?? firstUsable(context.models));
   const [temperature, setTemperature] = useState(assistant?.temperature?.toString() ?? '');
   const [maxTokens, setMaxTokens] = useState(assistant?.maxOutputTokens?.toString() ?? '');
   const [maxSteps, setMaxSteps] = useState(String(assistant?.maxSteps ?? 4));
@@ -232,6 +232,7 @@ function AssistantForm({
       <Field id="as-model" label={t('model')}>
         <ModelSelect id="as-model" models={context.models} value={model} onChange={(e) => setModel(e.target.value)} />
       </Field>
+      <ModelUnavailable model={context.models.find((m) => m.id === model)} />
       <div className="grid gap-3 sm:grid-cols-3">
         <Field id="as-temperature" label={t('temperature')} hint={t('temperatureHint')}>
           <Input id="as-temperature" dir="ltr" inputMode="decimal" value={temperature} onChange={(e) => setTemperature(e.target.value)} />

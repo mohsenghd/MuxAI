@@ -261,6 +261,8 @@ function MarginTable({ kind, rows }: { kind: 'breach' | 'warning'; rows: SupplyM
   const t = useTranslations('supply-analytics.breaches');
   const models = useAdminModels();
   const tp = useTranslations('supply-analytics.prices');
+  // The same words as on the procurement page: one finding, one label.
+  const tm = useTranslations('supply.margin');
   return (
     <DataTable<SupplyMarginBreachDto>
       label={t(`${kind}.title`)}
@@ -274,6 +276,7 @@ function MarginTable({ kind, rows }: { kind: 'breach' | 'warning'; rows: SupplyM
             <span className="grid justify-items-start gap-1">
               <bdi>{b.accountName ?? b.accountId}</bdi>
               <Badge tone={kind === 'breach' ? 'danger' : 'warning'}>{t(`${kind}.badge`)}</Badge>
+              {b.overflowRate && <Badge tone="warning">{tm('overflowRate')}</Badge>}
             </span>
           ),
         },

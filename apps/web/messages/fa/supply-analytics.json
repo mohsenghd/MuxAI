@@ -92,7 +92,9 @@
     "source": "منبع و اطمینان",
     "reset": "بازنشانی بعدی",
     "synced": "آخرین گزارش: {time}",
-    "neverSynced": "گزارشی از تأمین‌کننده نرسیده",
+    "syncedSupplier": "آخرین گزارش تأمین‌کننده: {time}",
+    "syncedManual": "آخرین رقم تأییدشدهٔ دستی: {time}",
+    "neverSynced": "رقمی از بیرون نرسیده؛ فقط شمارش خود MuxAI",
     "stale": "قدیمی",
     "exhausted": "تمام‌شده تا {time}",
     "scopes": {
@@ -373,7 +375,10 @@
       "paused": "متوقف موقت",
       "busy": "مشغول",
       "scope_refused": "دامنه رد شد",
-      "reservation_expired": "رزرو منقضی شد"
+      "reservation_expired": "رزرو منقضی شد",
+      "account_reserve": "سهم نگه‌داشته‌شده در سیاست مخزن",
+      "overage_uncontrolled": "هزینهٔ فراتر از بسته متوقف نمی‌شود",
+      "overflow_cap": "زیر سقف سرریز جا نمی‌شود"
     }
   },
   "differences": {

@@ -14,6 +14,7 @@ import {
 import { Dialog, DialogContent, formatCalendarDate, formatDateTime, formatUsd, formatInteger, formatList, Ltr, Tabs, TabsContent, TabsList, TabsTrigger } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
+import type { ReactNode } from 'react';
 import { z } from 'zod';
 import { ActionDialog, text } from '@/components/action-dialog';
 import { ConfirmButton } from '@/components/confirm';
@@ -21,11 +22,14 @@ import { PagedTable, QueryTable } from '@/components/data-table';
 import { QueryState } from '@/components/page';
 import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
+import { CheckStatus } from './check-status.tsx';
 import { AccountActions } from './account-actions.tsx';
 import { PlanningRateNotice } from './planning-rate-link.tsx';
 import { analyticsTabs } from './account-drawer-tabs.ts';
 import { AccountQuotaAdmin } from './quota-admin.tsx';
 import { BASE, Facts, Gate, options, seg, SupplyStatus, SyntheticBadge, useAdminModels, useValueLabel, useWorkspaces } from './shared.tsx';
+import { ServicePanel } from './service-panel.tsx';
+import { ThreeWay } from './three-way.tsx';
 import { offersTakeOver, TakeOverStep } from './take-over.tsx';
 
 function Overview({ account: a }: { account: SupplyAccountDto }) {
@@ -65,6 +69,7 @@ function Overview({ account: a }: { account: SupplyAccountDto }) {
 
 function Connection({ account: a }: { account: SupplyAccountDto }) {
   const t = useTranslations('supply.connection');
+  const te = useTranslations('supply-connections.attest');
   const tc = useTranslations('supply.common');
   const label = useValueLabel();
   const locale = useUiLocale();
@@ -78,8 +83,15 @@ function Connection({ account: a }: { account: SupplyAccountDto }) {
       <CredentialMoves account={a} />
       <Facts
         rows={[
+          [t('check'), <CheckStatus key="cs" check={a.lastCheck} attestation={a.attestation} />],
+          ...(a.attestation
+            ? ([
+                [te('evidence'), te(a.attestation.evidence)],
+                [te('reference'), <bdi key="er">{a.attestation.reference}</bdi>],
+              ] satisfies [string, ReactNode][])
+            : []),
           [t('lastCheck'), a.lastVerifiedAt ? formatDateTime(a.lastVerifiedAt, locale) : t('never')],
-          [t('result'), a.lastVerificationOk === null ? t('never') : a.lastVerificationOk ? t('ok') : t('failed')],
+          [t('result'), a.lastVerificationOk === null || a.lastCheck?.status === 'VERIFICATION_PENDING' ? t('never') : a.lastVerificationOk ? t('ok') : t('failed')],
           [t('quotaSync'), a.lastQuotaSyncAt ? formatDateTime(a.lastQuotaSyncAt, locale) : t('never')],
           [t('routing'), a.routingEnabled ? tc('enabled') : tc('disabled')],
           [t('address'), a.providerOrigin && <Ltr key="o" className="break-all">{a.providerOrigin}</Ltr>],
@@ -240,6 +252,8 @@ function Body({ account }: { account: SupplyAccountDto }) {
   const own = [
     { id: 'overview', label: t('overview'), content: <Overview account={account} /> },
     ...analyticsTabs.map(({ id, Label, Content }) => ({ id, label: <Label />, content: <Content account={account} /> })),
+    { id: 'service', label: t('service'), content: <ServicePanel account={account} /> },
+    { id: 'reconciliation', label: t('reconciliation'), content: <ThreeWay account={account} /> },
     { id: 'connection', label: t('connection'), content: <Connection account={account} /> },
     { id: 'quota', label: t('quota'), content: <AccountQuotaAdmin account={account} /> },
     { id: 'renewals', label: t('renewals'), content: <Terms account={account} /> },

@@ -51,6 +51,7 @@ export function QuotaBar({ window, compact = false }: { window: QuotaWindowDto; 
         <span className={window.scope === 'ACCOUNT' ? 'text-fg-muted' : 'font-medium text-warning'}>{t(`quota.scopes.${window.scope}`)}</span>
         <span className="text-fg-muted">{compact ? source : `${source} · ${confidence}`}</span>
       </span>
+      {window.renews === false && <span className="text-fg-muted">{t('quota.bundle')}</span>}
       {window.stale && <Badge tone="warning">{t('quota.stale')}</Badge>}
       {window.exhaustedUntil && (
         <Badge tone="danger">{t('quota.exhaustedUntil', { time: formatDateTime(window.exhaustedUntil, locale) })}</Badge>

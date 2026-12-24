@@ -3,6 +3,7 @@
 import {
   createSupplyPoolSchema,
   setPoolMemberSchema,
+  supplyAccountSchema,
   SUPPLY_POOL_STATUSES,
   supplyPoolMemberSchema,
   supplyPoolSchema,
@@ -22,6 +23,7 @@ import { RequireOperator } from '@/components/require';
 import { Link } from '@/i18n/navigation';
 import { apiData, apiPage } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
+import { DistributionPreview, DrainText, PoolShares, useDrain, WeightText } from './distribution.tsx';
 import { WorkspaceProfiles } from './workspace-profiles.tsx';
 import { BASE, Facts, Gate, okSchema, options, orNull, seg, SupplyStatus, useAccountOptions, useAdminModels, useSuppliers, useValueLabel, useWorkspaces } from './shared.tsx';
 
@@ -137,12 +139,13 @@ export function PoolsScreen() {
 function MemberDialog({ pool, member }: { pool: SupplyPoolDto; member?: SupplyPoolMemberDto }) {
   const t = useTranslations('supply.pools');
   const tc = useTranslations('supply.common');
+  const td = useTranslations('supply-connections.distribution');
   const accounts = useAccountOptions();
   const fields: FieldDef[] = [
     ...(member
       ? []
       : [{ name: 'accountId', label: t('account'), type: 'select', options: [{ value: '', label: tc('none') }, ...options(accounts.data, (a) => a.id, (a) => `${a.supplierName} — ${a.displayName}`)] } as FieldDef]),
-    { name: 'weight', label: t('weight'), type: 'number' },
+    { name: 'weight', label: t('weight'), type: 'number', hint: td('weightHint') },
     { name: 'priority', label: t('priority'), type: 'number', hint: t('priorityHint') },
     { name: 'enabled', label: tc('enabled'), type: 'checkbox' },
   ];
@@ -173,6 +176,9 @@ function Pool({ id }: { id: string }) {
   const tc = useTranslations('supply.common');
   const locale = useUiLocale();
   const url = `${BASE}/pools/${seg(id)}`;
+  const td = useTranslations('supply-connections.distribution');
+  const drain = useDrain(id);
+  const drainOf = (accountId: string) => drain.data?.find((a) => a.accountId === accountId);
   const query = useQuery({ queryKey: ['admin', 'supply', 'pool', id], queryFn: () => apiData(url, supplyPoolSchema) });
   const members = useQuery({ queryKey: ['admin', 'supply', 'members', id], queryFn: () => apiData(`${url}/members`, z.array(supplyPoolMemberSchema)) });
   const models = useAdminModels();
@@ -231,13 +237,23 @@ function Pool({ id }: { id: string }) {
                 { header: t('account'), cell: (m) => <bdi>{m.accountName}</bdi> },
                 { header: t('status'), cell: (m) => <SupplyStatus value={m.accountState} /> },
                 { header: t('accountRouting'), cell: (m) => (m.routingEnabled ? tc('enabled') : tc('disabled')) },
-                { header: t('weight'), cell: (m) => formatInteger(m.weight, locale) },
+                { header: t('weight'), cell: (m) => <WeightText weight={m.weight} /> },
                 { header: t('priority'), cell: (m) => formatInteger(m.priority, locale) },
                 { header: t('membership'), cell: (m) => (m.enabled ? tc('enabled') : tc('disabled')) },
+                { header: td('drainColumn'), cell: (m) => <DrainText drain={drainOf(m.accountId)} /> },
               ]}
               actions={(m) => (
                 <>
                   <MemberDialog pool={p} member={m} />
+                  {/* Pausing is open and immediate; resuming asks for the second factor. */}
+                  <ConfirmButton
+                    testId="member-pause"
+                    danger={m.routingEnabled}
+                    label={m.routingEnabled ? td('pause') : td('resume')}
+                    title={m.routingEnabled ? td('pause') : td('resume')}
+                    description={m.routingEnabled ? td('pauseBody', { account: m.accountName }) : td('resumeBody', { account: m.accountName })}
+                    action={() => apiData(`${BASE}/accounts/${seg(m.accountId)}/routing`, supplyAccountSchema, { method: 'POST', body: { enabled: !m.routingEnabled } })}
+                  />
                   <ConfirmButton
                     label={t('remove')}
                     title={t('remove')}
@@ -248,6 +264,8 @@ function Pool({ id }: { id: string }) {
               )}
             />
           </Card>
+          <DistributionPreview pool={p} />
+          <PoolShares pool={p} />
         </div>
       )}
     </QueryState>

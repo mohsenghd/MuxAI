@@ -10,7 +10,7 @@ import {
   updateAgreementSchema,
   type SupplierAgreementDto,
 } from '@muxai/contracts';
-import { Card, CardBody, CardHeader, formatDateTime, formatInteger, formatList, Ltr } from '@muxai/ui';
+import { Card, CardBody, CardHeader, formatDateTime, formatInteger, formatList, formatUsd, Ltr } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
@@ -23,15 +23,19 @@ import { apiData } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 import { QuotaDefinitions } from './quota-admin.tsx';
 import { QuotaGroups } from './quota-groups.tsx';
-import { BASE, Facts, Gate, list, localInput, options, orNull, seg, SupplyStatus, useValueLabel, useWorkspaces } from './shared.tsx';
+import { BASE, decimal, Facts, Gate, list, localInput, options, orNull, seg, SupplyStatus, useValueLabel, useWorkspaces } from './shared.tsx';
 
-function EditAgreement({ agreement: a }: { agreement: SupplierAgreementDto }) {
+export function EditAgreement({ agreement: a }: { agreement: SupplierAgreementDto }) {
   const t = useTranslations('supply.agreements');
   const tc = useTranslations('supply.common');
   const label = useValueLabel();
   const workspaces = useWorkspaces();
   const fields: FieldDef[] = [
     { name: 'name', label: t('name') },
+    { name: 'productReference', label: t('productReference'), ltr: true },
+    { name: 'approvedOrigins', label: t('approvedOrigins'), hint: t('approvedOriginsHint'), ltr: true, invalidMessage: t('approvedOriginsRefused') },
+    { name: 'exclusiveUse', label: t('exclusiveUse'), type: 'checkbox', hint: t('exclusiveUseHint') },
+    { name: 'overflowCap', label: t('overflowCap'), type: 'money', hint: t('overflowCapHint') },
     { name: 'validFrom', label: t('validFrom'), type: 'datetime-local' },
     { name: 'validTo', label: t('validTo'), type: 'datetime-local' },
     { name: 'apiDistributionAllowed', label: t('apiDistribution'), type: 'checkbox' },
@@ -49,6 +53,10 @@ function EditAgreement({ agreement: a }: { agreement: SupplierAgreementDto }) {
   ];
   const toBody = (v: Values) => ({
     name: text(v, 'name'),
+    productReference: orNull(v, 'productReference'),
+    approvedOrigins: list(v, 'approvedOrigins'),
+    exclusiveUse: v.exclusiveUse === true,
+    overflowCap: decimal(v, 'overflowCap') || null,
     validFrom: isoOrNull(v, 'validFrom'),
     validTo: isoOrNull(v, 'validTo'),
     apiDistributionAllowed: v.apiDistributionAllowed === true,
@@ -74,6 +82,10 @@ function EditAgreement({ agreement: a }: { agreement: SupplierAgreementDto }) {
       fields={fields}
       initial={{
         name: a.name,
+        productReference: a.productReference ?? '',
+        approvedOrigins: a.approvedOrigins.join(', '),
+        exclusiveUse: a.exclusiveUse,
+        overflowCap: a.overflowCap ?? '',
         validFrom: localInput(a.validFrom),
         validTo: localInput(a.validTo),
         apiDistributionAllowed: a.apiDistributionAllowed,
@@ -90,6 +102,7 @@ function EditAgreement({ agreement: a }: { agreement: SupplierAgreementDto }) {
         notes: a.notes ?? '',
       }}
       toBody={toBody}
+      changesOnly
       schema={updateAgreementSchema}
       submit={(body) => apiData(`${BASE}/agreements/${seg(a.id)}`, supplierAgreementSchema, { method: 'PATCH', body })}
       submitLabel={tc('save')}
@@ -190,6 +203,10 @@ function Agreement({ id }: { id: string }) {
                   [t('useCases'), joined(a.authorizedUseCases)],
                   [t('strategies'), joined(a.permittedRoutingStrategies.map(label))],
                   [t('geography'), a.geographicAvailability],
+                  [t('productReference'), a.productReference && <bdi>{a.productReference}</bdi>],
+                  [t('approvedOrigins'), a.approvedOrigins.length ? <Ltr className="break-all">{a.approvedOrigins.join(', ')}</Ltr> : null],
+                  [t('exclusiveUse'), yesNo(a.exclusiveUse)],
+                  [t('overflowCap'), a.overflowCap === null ? t('overflowNone') : <Ltr>{formatUsd(a.overflowCap, locale)}</Ltr>],
                   [t('documentRef'), a.documentRef && <Ltr>{a.documentRef}</Ltr>],
                   [tc('notes'), a.notes],
                   [t('version'), formatInteger(a.version, locale)],

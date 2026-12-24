@@ -61,7 +61,8 @@
     "supplyUsage": "Usage",
     "supplyEconomics": "Economics",
     "renewals": "Renewals",
-    "incidents": "Incidents"
+    "incidents": "Incidents",
+    "supplyConnections": "Connections"
   },
   "done": "Done",
   "invalidInput": "Some input is not valid.",
@@ -212,5 +213,9 @@
     "code": "Code",
     "codeHint": "Six digits from the app, or a recovery code.",
     "confirm": "Confirm and continue"
-  }
+  },
+  "managedUnderSupply": "This entry is a supply connection and is managed under <link>Admin > Supply</link>.",
+  "connectionNotRecorded": "This connection has no record under an agreement and cannot serve. <link>Create the connection again under Supply</link>.",
+  "credentialOfProvider": "This key is stored under Providers as an ordinary metered key. A key belongs to one side only: <link>remove it there first</link>, or enter the key that belongs to this agreement.",
+  "providerCredentialsUnreadable": "The stored key of a provider cannot be read, so this key cannot be compared with it. <link>Enter that provider's key again or remove it</link>."
 }

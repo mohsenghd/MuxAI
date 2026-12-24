@@ -41,6 +41,16 @@
   "lockedNoSeat": "This conversation needs a subscription seat to continue.",
   "emptyTitle": "Start a conversation",
   "emptyBody": "Ask a question, or attach a document. Press Enter to send, Shift+Enter for a new line.",
+  "modelUnavailable": {
+    "NOT_PERMITTED_HERE": {
+      "short": "not available in Studio",
+      "notice": "This model is not available in Studio. Choose another model."
+    },
+    "TEMPORARILY_UNAVAILABLE": {
+      "short": "temporarily unavailable",
+      "notice": "This model is temporarily unavailable. Choose another model or try again later."
+    }
+  },
   "noModels": "No model is available",
   "noModelsBody": "Your workspace, membership or plan does not currently allow any chat model.",
   "you": "You",
@@ -83,7 +93,7 @@
     "MODEL_NOT_AVAILABLE": "This model is not available to you.",
     "MODEL_NOT_FOUND": "This model does not exist.",
     "CAPABILITY_UNSUPPORTED": "The selected model does not support this request.",
-    "NO_ELIGIBLE_ROUTE": "No provider is available for this model right now.",
+    "NO_ELIGIBLE_ROUTE": "No provider is available for this model right now. Choose another model or try again later.",
     "UPSTREAM_ERROR": "The model provider returned an error.",
     "UPSTREAM_TIMEOUT": "The model provider did not answer in time.",
     "PROVIDER_NOT_CONFIGURED": "The provider of this model is not configured.",

@@ -4,6 +4,8 @@ import {
   createRoutingPolicySchema,
   HYBRID_POLICIES,
   previewRoutingPolicySchema,
+  QUOTA_UNITS,
+  supplyPoolMemberSchema,
   ROUTING_STRATEGIES,
   routingPlanSchema,
   routingPolicyProblem,
@@ -21,6 +23,7 @@ import { Button, Card, CardBody, CardHeader, formatDateTime, formatInteger, Fiel
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useId, useState, type FormEvent } from 'react';
+import { z } from 'zod';
 import { ActionDialog, digits, integer, text, type FieldDef, type Values } from '@/components/action-dialog';
 import { ConfirmButton } from '@/components/confirm';
 import { PagedTable } from '@/components/data-table';
@@ -52,6 +55,23 @@ export function policyConfig(v: Values): RoutingPolicyConfig {
   }
   if (fallback(strategy)) config.allowFallback = v.allowFallback === true;
   const constraints = Object.fromEntries(CONSTRAINTS.flatMap((c) => (digits(v, c) === '' ? [] : [[c, integer(v, c)]])));
+  const reserves = Object.keys(v)
+    .filter((name) => name.startsWith('reservePct:'))
+    .flatMap((name) => {
+      const accountId = name.slice('reservePct:'.length);
+      const percent = integer(v, name);
+      const amount = digits(v, `reserveAmount:${accountId}`);
+      if (percent === null && amount === '') return [];
+      // Both filled in is sent as both, so that the schema says to give one.
+      return [
+        {
+          accountId,
+          ...(percent === null ? {} : { reserveBps: percent }),
+          ...(amount === '' ? {} : { reserveUnits: { unit: text(v, `reserveUnit:${accountId}`), amount } }),
+        },
+      ];
+    });
+  if (reserves.length) Object.assign(constraints, { accountReserves: reserves });
   if (Object.keys(constraints).length) config.constraints = constraints;
   return config as RoutingPolicyConfig;
 }
@@ -61,6 +81,23 @@ function PolicyDialog({ scope, scopeId, policy }: { scope: RoutingPolicyScope; s
   const tc = useTranslations('supply.common');
   const label = useValueLabel();
   const strategies: readonly string[] = scope === 'POOL' ? ROUTING_STRATEGIES : HYBRID_POLICIES;
+  const members = useQuery({
+    queryKey: ['admin', 'supply', 'members', scopeId],
+    queryFn: () => apiData(`${BASE}/pools/${seg(scopeId)}/members`, z.array(supplyPoolMemberSchema)),
+    enabled: scope === 'POOL',
+    retry: false,
+  });
+  const td = useTranslations('supply-connections.distribution');
+  const saved = policy?.config;
+  const kept = saved?.constraints?.accountReserves ?? [];
+  // The pool's members, and whoever already has a reserve, so that saving never drops one unseen.
+  const reserved = scope === 'POOL' ? [...new Set([...(members.data ?? []).map((m) => m.accountId), ...kept.map((r) => r.accountId)])] : [];
+  const nameOf = (accountId: string) => members.data?.find((m) => m.accountId === accountId)?.accountName ?? accountId;
+  const reserveFields = reserved.flatMap((id): FieldDef[] => [
+    { name: `reservePct:${id}`, label: td('reservePercent', { account: nameOf(id) }), type: 'number', hint: td('reserveHint') },
+    { name: `reserveAmount:${id}`, label: td('reserveAmount', { account: nameOf(id) }), type: 'number' },
+    { name: `reserveUnit:${id}`, label: td('reserveUnit', { account: nameOf(id) }), type: 'select', options: QUOTA_UNITS.map((u) => ({ value: u, label: label(u) })) },
+  ]);
   const fields: FieldDef[] = [
     { name: 'strategy', label: t('strategy'), type: 'select', options: strategies.map((s) => ({ value: s, label: label(s) })) },
     ...WEIGHTS.map((w): FieldDef => ({ name: `weight_${w}`, label: t(`weights.${w}`), type: 'number', visible: (v) => scored(v.strategy) })),
@@ -69,9 +106,11 @@ function PolicyDialog({ scope, scopeId, policy }: { scope: RoutingPolicyScope; s
     ...CONSTRAINTS.filter((c) => scope === 'POOL' || c !== 'capacityReserveBps').map(
       (c): FieldDef => ({ name: c, label: t(`constraints.${c}`), type: 'number', hint: t('notLimited') }),
     ),
+    ...reserveFields,
     { name: 'note', label: t('note'), type: 'textarea' },
   ];
-  const saved = policy?.config;
+  // The fields of the form are fixed when it opens, so the members are read first.
+  if (scope === 'POOL' && members.isLoading) return null;
   return (
     <ActionDialog
       testId={policy ? 'policy-edit' : 'policy-create'}
@@ -86,6 +125,16 @@ function PolicyDialog({ scope, scopeId, policy }: { scope: RoutingPolicyScope; s
         tolerance: saved?.tolerance?.toString() ?? '',
         allowFallback: saved?.allowFallback ?? true,
         ...Object.fromEntries(CONSTRAINTS.map((c) => [c, saved?.constraints?.[c]?.toString() ?? ''])),
+        ...Object.fromEntries(
+          reserved.flatMap((id) => {
+            const r = kept.find((x) => x.accountId === id);
+            return [
+              [`reservePct:${id}`, r?.reserveBps?.toString() ?? ''],
+              [`reserveAmount:${id}`, r?.reserveUnits?.amount ?? ''],
+              [`reserveUnit:${id}`, r?.reserveUnits?.unit ?? QUOTA_UNITS[0]],
+            ];
+          }),
+        ),
         note: policy?.note ?? '',
       }}
       toBody={(v) => {

@@ -20,6 +20,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
+import { aboveBound, useCostBoundHint } from './cost-bound.tsx';
 import { ActionDialog, digits, integer, money, text } from '@/components/action-dialog';
 import { PagedTable, QueryTable } from '@/components/data-table';
 import { DateRange, rangeParams, useDateRange } from '@/components/date-range';
@@ -220,6 +221,9 @@ function Reconciliation() {
   const check = useQuery({ queryKey: ['admin', 'ledger-check'], queryFn: () => apiData(`${BASE}/reconciliation`, ledgerCheckDtoSchema) });
   const usd = (value: string) => <bdi>{formatUsd(value, locale, { precision: 'cost' })}</bdi>;
   const supplierCost = { name: 'supplierCost', label: t('supplierCost'), type: 'money' as const, hint: t('supplierCostHint') };
+  const boundHint = useCostBoundHint();
+  const costField = (row: ReconciliationUsageDto | ReconciliationHoldDto) => ({ ...supplierCost, hint: [supplierCost.hint, boundHint(row)].filter(Boolean).join(' ') });
+  const resolve = (path: string) => (body: unknown) => apiData(`${BASE}/reconciliation/${path}/resolve`, resolvedDtoSchema, { method: 'POST', body });
   const reasonList = (codes: string[]) => formatList(codes.map((c) => (t.has(`reasonCodes.${c}`) ? t(`reasonCodes.${c}`) : c)), locale);
   return (
     <>
@@ -291,9 +295,10 @@ function Reconciliation() {
                   type: 'number' as const,
                   visible: (v: Record<string, unknown>) => v.action === 'settle',
                 })),
-                supplierCost,
+                costField(h),
                 { name: 'reason', label: t('reason'), type: 'textarea' },
               ]}
+              recover={aboveBound(resolve(`holds/${h.reservationId}`))}
               toBody={(v) => ({
                 action: v.action,
                 ...(v.action === 'settle'
@@ -334,17 +339,19 @@ function Reconciliation() {
           ]}
           actions={(u) => (
             <ActionDialog
-              trigger={t('resolve')}
+              trigger={u.reasons.includes('OVERAGE_SPLIT_UNKNOWN') ? t('stateCost') : t('resolve')}
               triggerProps={{ size: 'sm', variant: 'secondary' }}
-              title={t('resolve')}
-              submitLabel={t('resolve')}
+              title={u.reasons.includes('OVERAGE_SPLIT_UNKNOWN') ? t('stateCost') : t('resolve')}
+              description={u.reasons.includes('OVERAGE_SPLIT_UNKNOWN') ? t('stateCostBody') : undefined}
+              submitLabel={u.reasons.includes('OVERAGE_SPLIT_UNKNOWN') ? t('stateCost') : t('resolve')}
               danger
               success={t('saved')}
               fields={[
-                supplierCost,
+                costField(u),
                 { name: 'collectUncharged', label: t('collect'), type: 'checkbox' },
                 { name: 'reason', label: t('reason'), type: 'textarea' },
               ]}
+              recover={aboveBound(resolve(`usage/${u.usageRecordId}`))}
               toBody={(v) => ({
                 supplierCost: money(v, 'supplierCost'),
                 collectUncharged: v.collectUncharged,

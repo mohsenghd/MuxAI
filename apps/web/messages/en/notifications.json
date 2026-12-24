@@ -41,11 +41,13 @@
     "supply": {
       "expiring": "Supplier subscription {accountName} ends in {daysLeft} days ({expiresAt}).",
       "expired": "Supplier subscription {accountName} ended on {expiredAt}.",
-      "rates_republished": "A renewal changed the price: the planning rates of {accountName} were recomputed from the previous allowance. Review them if the plan or the term length changed.",
-      "stated_rate_kept": "A renewal changed the price: the rate an operator stated for {accountName} was left as it is. Review it.",
+      "rates_republished": "A new term or bundle was recorded for {accountName}: the planning rates were recomputed from the previous allowance. Review it if the size, the plan or the term length changed.",
+      "stated_rate_kept": "A new term or bundle was recorded for {accountName}: the rate an operator stated was left as it is. Review it if the size, the plan or the term length changed.",
       "no_rate_after_term": "After the new term, no planning rate follows for {accountName}: models without a stated rate cannot be routed until a rate is published.",
       "margin_breach": "Margin breach: {accountName} costs too much for model {modelId}; it is not used on the affected price lists.",
-      "margin_warning": "Margin warning: {accountName} is close to the target margin for model {modelId}."
+      "margin_warning": "Margin warning: {accountName} is close to the target margin for model {modelId}.",
+      "usage_difference": "The seller’s usage figure and MuxAI’s count for {accountName} differ beyond the tolerance. {adopted, select, true {The seller’s figure was adopted.} other {MuxAI’s count was kept.}}",
+      "balance_low": "The {currency} balance at the seller for {accountName} is below your threshold. This is money at the seller, not a quota."
     },
     "holds": {
       "customer_waiting": "{count, plural, one {# customer request waits} other {# customer requests wait}} for your decision. The oldest since {oldestSince}.",

@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ATTESTATION_EVIDENCE,
   SUPPLY_ACCOUNT_STATES,
   supplyAccountSchema,
   supplyReasonSchema,
@@ -14,8 +15,11 @@ import { useTranslations } from 'next-intl';
 import { z } from 'zod';
 import { ActionDialog, text } from '@/components/action-dialog';
 import { ConfirmButton } from '@/components/confirm';
+import { Link } from '@/i18n/navigation';
 import { apiData } from '@/lib/api/client';
-import { AccountDialog, CredentialDialog, TermDialog } from './account-forms.tsx';
+import { FailureText } from '@/components/failure-text';
+import { AccountDialog, CredentialDialog, isBundle, TermDialog } from './account-forms.tsx';
+import { Note } from './connection-common.tsx';
 import { BASE, Gate, seg, useReasonText, useValueLabel } from './shared.tsx';
 
 const verification = z.object({ ok: z.boolean(), failureClass: z.string().nullable(), detail: z.string().nullable(), account: supplyAccountSchema });
@@ -65,35 +69,95 @@ function Transition({ account }: { account: SupplyAccountDto }) {
   );
 }
 
+/**
+ * For a seller with no free check: the operator vouches for the stored key and names the evidence.
+ * The check stays pending; the server asks for the second factor.
+ */
+function Attest({ account }: { account: SupplyAccountDto }) {
+  const tattest = useTranslations('supply-connections.attest');
+  return (
+    <ActionDialog
+      testId="account-attest"
+      trigger={tattest('action')}
+      triggerProps={{ size: 'sm', variant: 'secondary' }}
+      title={tattest('action')}
+      description={tattest('body')}
+      fields={[
+        { name: 'evidence', label: tattest('evidence'), type: 'select', options: [{ value: '', label: tattest('choose') }, ...ATTESTATION_EVIDENCE.map((value) => ({ value, label: tattest(value) }))] },
+        { name: 'reference', label: tattest('reference'), hint: tattest('referenceHint') },
+        { name: 'reason', label: tattest('reason'), type: 'textarea' },
+      ]}
+      toBody={(v) => ({ to: 'READY', reason: text(v, 'reason'), attestation: { evidence: text(v, 'evidence'), reference: text(v, 'reference') } })}
+      schema={transitionAccountSchema}
+      submit={(body) => apiData(`${BASE}/accounts/${seg(account.id)}/transition`, supplyAccountSchema, { method: 'POST', body })}
+      submitLabel={tattest('submit')}
+    />
+  );
+}
+
+const ATTEST_REASONS = ['ATTESTATION_NOT_NEEDED', 'CREDENTIAL_MISSING', 'CONNECTION_NOT_VERIFIED'];
+
 /** Every operation the server offers on one account; disabled ones carry the server's reason. */
 export function AccountActions({ account }: { account: SupplyAccountDto }) {
   const t = useTranslations('supply.accounts');
   const tc = useTranslations('supply.common');
   const tt = useTranslations('supply.terms');
   const tcred = useTranslations('supply.credential');
+  const tcheck = useTranslations('supply-connections.check');
+  const treason = useTranslations('supply-connections.reason');
+  const tattest = useTranslations('supply-connections.attest');
+  const errors = useTranslations('errors');
   const url = `${BASE}/accounts/${seg(account.id)}`;
   const actions = account.allowedActions;
+  // A usage bundle never renews: another bundle is another purchase, recorded as a term.
+  const bundle = isBundle(account);
   const verify = async () => {
     const result: SupplyVerificationDto = await apiData(`${url}/verify`, verification, { method: 'POST' });
-    if (result.ok) toast.success(t('verifyOk'));
+    if (result.account.lastCheck?.status === 'VERIFICATION_PENDING') toast.info(tcheck('VERIFICATION_PENDING'));
+    else if (result.ok) toast.success(t('verifyOk'));
     else toast.error(t('verifyFailed', { detail: result.detail ?? result.failureClass ?? '' }));
   };
   const refreshQuota = async () => {
     const result: SupplyQuotaRefreshDto = await apiData(`${url}/refresh-quota`, refresh, { method: 'POST' });
     if (result.supported) toast.success(t('refreshed'));
-    else toast.info(t('refreshUnsupported', { reason: result.reason ?? '' }));
+    else toast.info(t('refreshUnsupported', { reason: result.reason && treason.has(result.reason) ? treason(result.reason) : (result.reason ?? '') }));
   };
   return (
     <div className="flex flex-wrap items-start gap-2">
+      {actions.some((a) => a.disabledReason?.code === 'REFERENCE_MISSING') && (
+        <div className="w-full" data-testid="reference-missing">
+          <Note tone="warning">
+            {t('referenceMissing')} {t('supplierReferenceShared')}{' '}
+            <Link className="underline" href={`/admin/supply/subscriptions?account=${seg(account.id)}`}>
+              {t('referenceRemedy')}
+            </Link>
+          </Note>
+        </div>
+      )}
+      {actions.some((a) => a.disabledReason?.code === 'CONNECTION_NOT_RECORDED') && (
+        <div className="w-full" data-testid="connection-not-recorded">
+          <Note tone="warning">
+            <FailureText text={errors('CONNECTION_NOT_RECORDED')} />
+          </Note>
+        </div>
+      )}
       <Gate actions={actions} action="edit" label={tc('edit')}>
         <AccountDialog account={account} />
       </Gate>
-      <Gate actions={actions} action="set_credential" label={tcred('set')}>
-        <CredentialDialog account={account} />
+      {/* A portal login is inventory only: there is no key to store, so no field is offered. */}
+      {account.accessMethod !== 'PORTAL_LOGIN_ONLY' && (
+        <Gate actions={actions} action="set_credential" label={tcred('set')}>
+          <CredentialDialog account={account} />
+        </Gate>
+      )}
+      <Gate actions={actions} action="add_term" label={tt(bundle ? 'recordBundle' : 'record')}>
+        <TermDialog accountId={account.id} bundle={bundle} />
       </Gate>
-      <Gate actions={actions} action="add_term" label={tt('record')}>
-        <TermDialog accountId={account.id} />
-      </Gate>
+      {!bundle && (
+        <Gate actions={actions} action="renew" label={tt('renew')}>
+          <TermDialog accountId={account.id} renewal />
+        </Gate>
+      )}
       <Gate actions={actions} action="verify" label={t('verify')}>
         <ConfirmButton testId="account-verify" danger={false} label={t('verify')} title={t('verify')} description={t('verifyBody')} action={verify} />
       </Gate>
@@ -113,6 +177,12 @@ export function AccountActions({ account }: { account: SupplyAccountDto }) {
           />
         </Gate>
       ))}
+      {/* Offered when allowed, or refused for a reason worth telling; a lifecycle refusal is not. */}
+      {actions.some((a) => a.action === 'attest' && (a.allowed || ATTEST_REASONS.includes(a.disabledReason?.code ?? ''))) && (
+        <Gate actions={actions} action="attest" label={tattest('action')}>
+          <Attest account={account} />
+        </Gate>
+      )}
       <Transition account={account} />
       <Gate actions={actions} action="archive" label={t('archive')}>
         <ActionDialog

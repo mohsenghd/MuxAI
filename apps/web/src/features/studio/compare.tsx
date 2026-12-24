@@ -32,7 +32,7 @@ export function Compare({ workspaceId, context }: { workspaceId: string; context
   const locale = useUiLocale();
   const number = new Intl.NumberFormat(useLocale(), { maximumFractionDigits: 1 });
   const describe = useStudioError();
-  const [selected, setSelected] = useState(() => context.models.slice(0, 2).map((m) => m.id));
+  const [selected, setSelected] = useState(() => context.models.filter((m) => !m.unavailable).slice(0, 2).map((m) => m.id));
   const [system, setSystem] = useState('');
   const [prompt, setPrompt] = useState('');
   const [maxTokens, setMaxTokens] = useState('512');
@@ -124,10 +124,13 @@ export function Compare({ workspaceId, context }: { workspaceId: string; context
                     type="checkbox"
                     className="size-4 accent-primary"
                     checked={selected.includes(model.id)}
-                    disabled={running || (!selected.includes(model.id) && selected.length >= MAX_COMPARE_MODELS)}
+                    disabled={running || !!model.unavailable || (!selected.includes(model.id) && selected.length >= MAX_COMPARE_MODELS)}
                     onChange={(e) => toggle(model.id, e.target.checked)}
                   />
                   <Ltr>{model.displayName}</Ltr>
+                  {model.unavailable && (
+                    <span className="text-xs text-fg-muted">({studio(`modelUnavailable.${model.unavailable}.short`)})</span>
+                  )}
                 </label>
               ))}
             </div>

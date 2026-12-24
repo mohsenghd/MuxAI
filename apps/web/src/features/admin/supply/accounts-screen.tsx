@@ -1,5 +1,6 @@
 'use client';
 
+import { CheckStatus } from './check-status.tsx';
 import {
   accountQuotaSchema,
   SUPPLY_ACCOUNT_STATES,
@@ -210,7 +211,7 @@ function Accounts() {
                   <SupplyStatus value={a.state} />
                   <span className="text-xs text-fg-muted">{a.routingEnabled ? t('routingOn') : t('routingOff')}</span>
                   <span className="text-xs text-fg-muted">
-                    {a.lastVerificationOk === null ? t('notChecked') : a.lastVerificationOk ? t('checkOk') : t('checkFailed')}
+                    {a.attestation && a.lastCheck?.status !== 'VERIFIED' ? <CheckStatus check={a.lastCheck} attestation={a.attestation} /> : a.lastVerificationOk === null || a.lastCheck?.status === 'VERIFICATION_PENDING' ? t('notChecked') : a.lastVerificationOk ? t('checkOk') : t('checkFailed')}
                   </span>
                   <span className="text-xs text-fg-muted">
                     {t('expiration')}: {a.currentTerm ? formatDate(a.currentTerm.endsAt, locale) : t('noTerm')}

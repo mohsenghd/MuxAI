@@ -505,8 +505,11 @@
       "SUPPLIER_COST_ESTIMATED": "Supply cost estimated",
       "UNPRICED_DIMENSION": "Usage with no price",
       "WRITTEN_OFF": "Part of the charge was written off",
-      "SETTLED_AFTER_RELEASE": "Settled after the hold was released"
-    }
+      "SETTLED_AFTER_RELEASE": "Settled after the hold was released",
+      "OVERAGE_SPLIT_UNKNOWN": "Share beyond the bundle unknown"
+    },
+    "stateCost": "State the cost",
+    "stateCostBody": "The seller did not say how much of this request was beyond the bundle, so nothing was booked for it. State the total supplier cost of the request, zero if it was all covered. It is recorded and counted against the overflow cap."
   },
   "health": {
     "title": "System health",
@@ -737,7 +740,39 @@
       "term_landed_cost": "Term landed cost",
       "expense_request_reference": "Request reference of an expense",
       "allocated_cost_as_expense": "Allocated cost booked as expense",
-      "period_allocation": "Period allocation"
+      "period_allocation": "Period allocation",
+      "request_revenue": "Revenue of a request",
+      "overflow_cost": "Overflow cost",
+      "overflow_engine": "Overflow count of the capacity engine"
+    }
+  },
+  "costBound": {
+    "bound": "At most {bound} can have been spent on this request; the unknown part beyond the bundle is at most {exposure} at the metered rate.",
+    "openOnly": "The unknown part of this attempt is at most {exposure}; another attempt is open too, so the total has no bound.",
+    "above": "The stated cost is above the most this request can have cost ({amount}). Nothing was changed. State it only if the seller’s invoice says so.",
+    "confirm": "State it all the same",
+    "heldElsewhere": "The capacity engine already holds a cost for this request; the only figure that can be stated is {amount}.",
+    "notArrived": "The settlement of this request has not arrived yet; try again later.",
+    "stateFigure": "State {amount}"
+  },
+  "supplierBalance": {
+    "title": "Balance at the seller",
+    "hint": "Asks the seller now. Nothing is stored.",
+    "read": "Read balance",
+    "notRead": "The balance was not read.",
+    "granted": "granted",
+    "toppedUp": "topped up",
+    "notQuota": "Balance at the seller, not a quota.",
+    "readAt": "Read {time}.",
+    "unavailableForCalls": "The seller says it cannot serve calls",
+    "reason": {
+      "NOT_DOCUMENTED": "This seller documents no free balance call.",
+      "NOT_CONFIGURED": "No key is stored.",
+      "ADDRESS_NOT_DOCUMENTED": "The address is not one from the seller’s documentation.",
+      "NOT_CALLED_IN_DEMO_MODE": "A real seller’s address is never called in demo mode.",
+      "REFUSED_BY_SUPPLIER": "The seller refused the request.",
+      "UNAVAILABLE": "The seller could not be reached.",
+      "UNREADABLE_ANSWER": "The seller’s answer could not be read."
     }
   }
 }
