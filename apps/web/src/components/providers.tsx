@@ -6,11 +6,12 @@ import { Direction } from 'radix-ui';
 import { useState, type ReactNode } from 'react';
 import { ApiError } from '@/lib/api/client';
 import { ME_KEY } from '@/lib/api/queries';
+import { ConsoleQueryClient } from '@/lib/query-client';
 import { StepUpDialog } from './step-up-dialog.tsx';
 
 export function Providers({ dir, children }: { dir: 'rtl' | 'ltr'; children: ReactNode }) {
   const [client] = useState(() => {
-    const queryClient: QueryClient = new QueryClient({
+    const queryClient: QueryClient = new ConsoleQueryClient({
       // An expired session on any query sends the user back through the sign-in gate.
       queryCache: new QueryCache({
         onError: (error, query) => {

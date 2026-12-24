@@ -368,3 +368,10 @@ Model: claude-sonnet-5-6 (Sonnet 5.6).
 Model: claude-sonnet-5-6 (Sonnet 5.6).
 - CAPACITY_IN_RECONCILE worded (fa, en) with a link to Incidents in the reconciliation dialogs; admin.costBound.openOnly reworded.
 - Web suite 266 passed, typecheck and eslint clean.
+
+## LUNA report — connection accounts while loading; line numbers in Persian digits (Phase 3)
+Model: claude-sonnet-5-6 (Sonnet 5.6).
+- ConsoleQueryClient (src/lib/query-client.ts) cancels reads in flight before every invalidation; a held first read can no longer overwrite a change.
+- Connection page shows loading, not "none yet" (steps 5 and 7-9).
+- Balance, currency, threshold line numbers and step numbers use the locale's digits.
+- Web suite 272 passed, typecheck and eslint clean. tests/e2e journeys.spec.ts line 373 still uses a Latin '1' (ATLAS's).

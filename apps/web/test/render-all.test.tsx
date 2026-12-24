@@ -25,7 +25,7 @@ import {
   type SupplierAgreementDto,
   type SupplyAccountDto,
 } from '@muxai/contracts';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,6 +46,7 @@ import { ProviderScreen, ProvidersScreen } from '../src/features/admin/providers
 import { EditAgreement } from '../src/features/admin/supply/agreement-screen.tsx';
 import { AccountActions } from '../src/features/admin/supply/account-actions.tsx';
 import { ConnectionScreen, PolicyReview } from '../src/features/admin/supply/connection-screen.tsx';
+import { ConfirmStop } from '../src/features/admin/supply/overage.tsx';
 import { ConnectionWizard, ConnectionWizardScreen } from '../src/features/admin/supply/connection-wizard.tsx';
 import { ConnectionsScreen } from '../src/features/admin/supply/connections-screen.tsx';
 import { DistributionPreview, DrainText, PoolShares, PreviewResult, SharesTable, WeightText } from '../src/features/admin/supply/distribution.tsx';
@@ -53,6 +54,7 @@ import { OverageControl } from '../src/features/admin/supply/overage.tsx';
 import { ServicePanel } from '../src/features/admin/supply/service-panel.tsx';
 import { ThreeWay, ThreeWayResult } from '../src/features/admin/supply/three-way.tsx';
 import { ApiError, setCsrfToken } from '../src/lib/api/client.ts';
+import { ConsoleQueryClient } from '../src/lib/query-client.ts';
 
 vi.mock('next/navigation', async (original) => ({ ...(await original<object>()), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/en', useSearchParams: () => new URLSearchParams() }));
 
@@ -232,7 +234,7 @@ function serve(exposureAnswer: Answer = 'ok', all: Answer = 'ok', other: { quota
 
 const view = (locale: Locale, node: ReactNode) =>
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={new ConsoleQueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <NextIntlClientProvider
         locale={locale}
         messages={messages[locale]}
@@ -686,4 +688,69 @@ describe.each(['en', 'fa'] as const)('every Phase 3 supply screen (%s)', (locale
       cleanup();
     }
   }, 30_000);
+});
+
+describe.each(['en', 'fa'] as const)('a connection page while its subscriptions are read (%s)', (locale) => {
+  const supply = messages[locale].supply as { accounts: { create: string; displayName: string } };
+  const cx = messages[locale]['supply-connections'] as { connection: { noAccounts: string; needsAccount: string } };
+
+  /** The accounts list: its first read is held; reads after the create include the new account. */
+  function holdFirstRead() {
+    serve();
+    const base = globalThis.fetch;
+    const state = { reads: 0, created: false, release: () => {} };
+    const made = { ...account, id: 'new', displayName: 'Added while loading' };
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (new URL(String(input), 'http://x').pathname !== '/api/admin/supply/accounts') return base(input, init);
+      if (init?.method === 'POST') {
+        state.created = true;
+        return respond(201, { data: made });
+      }
+      state.reads += 1;
+      const answer = () => respond(200, { data: state.created ? [made] : [], nextCursor: null });
+      if (state.reads > 1) return answer();
+      const before = answer();
+      return new Promise<Response>((resolve) => (state.release = () => resolve(before)));
+    });
+    return state;
+  }
+
+  it('shows loading, never "none yet"', async () => {
+    holdFirstRead();
+    view(locale, <ConnectionScreen id="c1" />);
+    await screen.findByTestId('account-create');
+    expect(screen.queryByText(cx.connection.noAccounts)).toBeNull();
+    expect(screen.queryByText(cx.connection.needsAccount)).toBeNull();
+    expect(screen.getAllByRole('status').length).toBeGreaterThan(0);
+  });
+
+  it('shows a subscription added before the first read answered, without a reload', async () => {
+    const state = holdFirstRead();
+    view(locale, <ConnectionScreen id="c1" />);
+    fireEvent.click(await screen.findByTestId('account-create'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(supply.accounts.displayName), { target: { value: 'Added while loading' } });
+    fireEvent.click(screen.getByTestId('account-create-submit'));
+    await waitFor(() => expect(state.created).toBe(true));
+    await screen.findByRole('region', { name: 'Added while loading' });
+    // The older answer arrives last and changes nothing.
+    state.release();
+    await settle();
+    expect(screen.getByRole('region', { name: 'Added while loading' })).toBeTruthy();
+    expect(screen.queryByText(cx.connection.noAccounts)).toBeNull();
+  });
+});
+
+describe('numbered lines of the balance form', () => {
+  it.each([
+    ['en', 'Currency 1 (ISO code)', 'Balance 1'],
+    ['fa', 'ارز ۱ (کد ISO)', 'موجودی ۱'],
+  ] as const)('uses the digits of the language (%s)', async (locale, currency, total) => {
+    serve();
+    view(locale, <ConfirmStop accountId="acc" kind="SELLER_BALANCE" />);
+    fireEvent.click(screen.getByTestId('confirm-balance'));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText(currency, { exact: true })).toBeTruthy();
+    expect(within(dialog).getByLabelText(total, { exact: true })).toBeTruthy();
+  });
 });

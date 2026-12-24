@@ -12,7 +12,7 @@ import {
   type SupplyAccountDto,
   type SupplyConnectionDto,
 } from '@muxai/contracts';
-import { Badge, Button, Card, CardBody, CardHeader, Checkbox, formatDate, formatList, formatUsd, Input, Ltr, Select, toast } from '@muxai/ui';
+import { Badge, Button, Card, CardBody, CardHeader, Checkbox, formatDate, formatInteger, formatList, formatUsd, Input, Ltr, Select, SkeletonRows, toast } from '@muxai/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
@@ -35,9 +35,10 @@ import { BASE, Facts, Gate, seg, useAdminModels, useAgreements, useValueLabel } 
 
 function Step({ n, title, hint, children }: { n: number; title: string; hint?: string; children: ReactNode }) {
   const t = useTranslations('supply-connections.wizard');
+  const locale = useUiLocale();
   return (
     <Card>
-      <CardHeader title={t('step', { n, title })} description={hint} />
+      <CardHeader title={t('step', { n: formatInteger(n, locale), title })} description={hint} />
       <CardBody className="grid gap-3">{children}</CardBody>
     </Card>
   );
@@ -98,7 +99,9 @@ function ReceiveKey({ connection: c, profile }: { connection: SupplyConnectionDt
   );
 }
 
-function Accounts({ connection: c, accounts }: { connection: SupplyConnectionDto; accounts: SupplyAccountDto[] }) {
+/** `accounts` is undefined until the server has answered: that is loading, not "none yet". */
+function Accounts({ connection: c, accounts }: { connection: SupplyConnectionDto; accounts: SupplyAccountDto[] | undefined }) {
+  const tl = useTranslations('common');
   const t = useTranslations('supply-connections.connection');
   const ts = useTranslations('supply.accounts');
   const portal = c.accessMethod === 'PORTAL_LOGIN_ONLY';
@@ -120,8 +123,9 @@ function Accounts({ connection: c, accounts }: { connection: SupplyConnectionDto
         <div>
           <AccountDialog connection={{ providerId: c.id, agreementId: c.agreementId, supplyType: c.supplyType, bundle: c.commercialMode === 'BUNDLE', referenceRequired: sharedKeys }} />
         </div>
-        {accounts.length === 0 && <Note>{t('noAccounts')}</Note>}
-        {accounts.map((a) => (
+        {accounts === undefined && <SkeletonRows rows={2} label={tl('loading')} />}
+        {accounts?.length === 0 && <Note>{t('noAccounts')}</Note>}
+        {accounts?.map((a) => (
           <section key={a.id} className="grid min-w-0 gap-2 rounded-md border border-border p-3" aria-label={a.displayName}>
             <h3 className="flex flex-wrap items-center gap-2 font-medium">
               <bdi className="min-w-0 break-words">{a.displayName}</bdi>
@@ -316,6 +320,9 @@ export function ConnectionView({ connection: c }: { connection: SupplyConnection
   const profiles = useProfiles();
   const profile = profiles.data?.find((p) => p.id === c.profile.id);
   const rows = accounts.data?.accounts ?? [];
+  const tl = useTranslations('common');
+  // Steps 7 to 9 say an account is needed only once the list has been read and is empty.
+  const noRows = accounts.data ? rows.length === 0 && <Note>{t('needsAccount')}</Note> : !accounts.error && <SkeletonRows rows={1} label={tl('loading')} />;
   const url = `${BASE}/connections/${seg(c.id)}`;
   const setEnabled = (enabled: boolean) => apiData(`${url}/enabled`, supplyConnectionSchema, { method: 'POST', body: setConnectionEnabledSchema.parse({ enabled }) });
   return (
@@ -345,13 +352,13 @@ export function ConnectionView({ connection: c }: { connection: SupplyConnection
         </CardBody>
       </Card>
 
-      {accounts.error ? <Absent error={accounts.error} retry={() => void accounts.refetch()} /> : <Accounts connection={c} accounts={rows} />}
+      {accounts.error ? <Absent error={accounts.error} retry={() => void accounts.refetch()} /> : <Accounts connection={c} accounts={accounts.data?.accounts} />}
       {accounts.data?.more && <Note tone="warning">{t('moreAccounts')}</Note>}
 
       <ModelMapping key={c.updatedAt} connection={c} profile={profile} />
 
       <Step n={7} title={t('quotas')} hint={t('quotasHint')}>
-        {rows.length === 0 && <Note>{t('needsAccount')}</Note>}
+        {noRows}
         {rows.map((a) => (
           <QuotaOfAccount key={a.id} account={a} bundleOffered={c.commercialMode === 'BUNDLE' || c.commercialMode === 'HYBRID'} />
         ))}
@@ -363,7 +370,7 @@ export function ConnectionView({ connection: c }: { connection: SupplyConnection
       </Step>
 
       <Step n={8} title={t('terms')} hint={t('termsHint')}>
-        {rows.length === 0 && <Note>{t('needsAccount')}</Note>}
+        {noRows}
         {rows.map((a) => (
           <p key={a.id} className="flex flex-wrap gap-2 text-sm">
             <bdi className="font-medium">{a.displayName}</bdi>
@@ -376,7 +383,7 @@ export function ConnectionView({ connection: c }: { connection: SupplyConnection
       </Step>
 
       <Step n={9} title={t('validate')} hint={t('validateHint')}>
-        {rows.length === 0 && <Note>{t('needsAccount')}</Note>}
+        {noRows}
         {rows.map((a) => (
           <p key={a.id} className="flex flex-wrap items-center gap-2 text-sm">
             <bdi className="font-medium">{a.displayName}</bdi>

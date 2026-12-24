@@ -20,7 +20,7 @@ import {
   type SupplyAccountDto,
   type SupplyOverageDto,
 } from '@muxai/contracts';
-import { Badge, formatDateTime, formatUsd, Ltr } from '@muxai/ui';
+import { Badge, formatDateTime, formatInteger, formatUsd, Ltr } from '@muxai/ui';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { z } from 'zod';
@@ -48,6 +48,7 @@ const accountUrl = (id: string) => `${BASE}/accounts/${seg(id)}`;
 
 export function ConfirmStop({ accountId, kind }: { accountId: string; kind: 'HARD_STOP_ENABLED' | 'SELLER_BALANCE' }) {
   const t = useTranslations('supply-connections.overage');
+  const locale = useUiLocale();
   const balance = kind === 'SELLER_BALANCE';
   const fields: FieldDef[] = [
     { name: 'asOf', label: t('asOf'), type: 'datetime-local', hint: t('asOfHint') },
@@ -55,8 +56,8 @@ export function ConfirmStop({ accountId, kind }: { accountId: string; kind: 'HAR
     ...(balance
       ? ([
           ...ROWS.flatMap((n): FieldDef[] => [
-            { name: `currency${n}`, label: t('currency', { n }), ltr: true, visible: (v) => rowShown(v, n, 'total'), ...(n > 1 ? { hint: t('optional') } : {}) },
-            { name: `total${n}`, label: t('total', { n }), ltr: true, visible: (v) => rowShown(v, n, 'total'), ...(n === 1 ? { hint: t('totalHint') } : {}) },
+            { name: `currency${n}`, label: t('currency', { n: formatInteger(n, locale) }), ltr: true, visible: (v) => rowShown(v, n, 'total'), ...(n > 1 ? { hint: t('optional') } : {}) },
+            { name: `total${n}`, label: t('total', { n: formatInteger(n, locale) }), ltr: true, visible: (v) => rowShown(v, n, 'total'), ...(n === 1 ? { hint: t('totalHint') } : {}) },
           ]),
           { name: 'exposure', label: t('exposure'), type: 'money', hint: t('exposureHint') },
           // Three statements of the operator; each is ticked by hand.
@@ -313,8 +314,8 @@ export function Thresholds({ accountId, thresholds }: { accountId: string; thres
           title={t('editThresholds')}
           description={t('thresholdsReplace')}
           fields={ROWS.flatMap((n): FieldDef[] => [
-            { name: `currency${n}`, label: t('currency', { n }), ltr: true, visible: (v) => rowShown(v, n, 'threshold') },
-            { name: `threshold${n}`, label: t('threshold', { n }), ltr: true, visible: (v) => rowShown(v, n, 'threshold') },
+            { name: `currency${n}`, label: t('currency', { n: formatInteger(n, locale) }), ltr: true, visible: (v) => rowShown(v, n, 'threshold') },
+            { name: `threshold${n}`, label: t('threshold', { n: formatInteger(n, locale) }), ltr: true, visible: (v) => rowShown(v, n, 'threshold') },
           ])}
           // Every stored line is in the form: saving replaces the set, so a line left out would be deleted.
           initial={Object.fromEntries(thresholds.flatMap((line, i) => [[`currency${i + 1}`, line.currency], [`threshold${i + 1}`, line.threshold]]))}
