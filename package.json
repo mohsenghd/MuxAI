@@ -19,7 +19,8 @@
     "operator:create": "node apps/api/dist/create-operator.js",
     "dev:api": "pnpm --filter @muxai/api run dev",
     "dev:worker": "pnpm --filter @muxai/api run dev:worker",
-    "dev:web": "pnpm --filter @muxai/web run dev"
+    "dev:web": "pnpm --filter @muxai/web run dev",
+    "smoke:live": "node tests/live-smoke/cli.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

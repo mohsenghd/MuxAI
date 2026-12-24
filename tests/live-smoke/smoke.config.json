@@ -1,0 +1,11 @@
+{
+  "profileId": "",
+  "region": "",
+  "model": "",
+  "budgetNanoUsd": "0",
+  "inputNanoUsdPerMillionTokens": "0",
+  "outputNanoUsdPerMillionTokens": "0",
+  "requests": 1,
+  "retries": 0,
+  "maxOutputTokens": 16
+}
