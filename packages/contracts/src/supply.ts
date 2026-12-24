@@ -642,7 +642,16 @@ export type CapacityRefusalReason = Extract<
 >;
 
 export type CapacityReserveResult =
-  | { ok: true; reservationId: string; expiresAt: string }
+  | {
+      ok: true;
+      reservationId: string;
+      expiresAt: string;
+      /**
+       * Worst-case metered cost held against the overflow caps for this request; absent = nothing
+       * may overflow. Lets a settlement that never arrives show its real exposure (0.3.5).
+       */
+      overflowHeldCost?: NanoUsd;
+    }
   | { ok: false; reason: CapacityRefusalReason; limitedBy: QuotaRef; resetsAt: string | null };
 
 export interface CapacityReserveInput {

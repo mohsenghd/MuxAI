@@ -231,6 +231,8 @@ export const CONNECTION_CHECK_STATUSES = [
   'SHARED_QUOTA_EXHAUSTED',
   /** The product is interactive-only or the credential belongs to such a product. */
   'PRODUCT_NOT_PERMITTED',
+  /** The seller's own account report says the account is restricted or suspended (0.3.5). */
+  'ACCOUNT_RESTRICTED',
   /** Timeout, malformed or unexpected answer: nothing is concluded about the account. */
   'UNKNOWN_UPSTREAM_RESULT',
 ] as const;

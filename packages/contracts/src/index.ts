@@ -62,6 +62,7 @@
 //        rejection reasons overage_uncontrolled and overflow_cap, QuotaRef overflow_cap,
 //        QuotaWindowView.renews, SupplyConnectionPort.fetchBalance, events supply.usage_difference
 //        and supply.balance_low. D-P3-6 amended, D-P3-16 added.
+// 0.3.5  CapacityReserveResult.overflowHeldCost (NOVA's proposal); check status ACCOUNT_RESTRICTED.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
