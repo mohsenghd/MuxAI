@@ -328,3 +328,37 @@ Output: .local/atlas-runs/supply-e2e-final.log. No spec or product file changed.
 Model: Sonnet 5.6 (claude-sonnet-5-6). Docs only, nothing run. README.fa.md brought in line with
 README.md (sections reordered, documents table, developing section, supply and second-factor text,
 limitations); operations.md and api-reference.md name the actions left open and the pool-member case.
+
+## ATLAS report — Phase 3 Wave 1: contracted fixture and live smoke command
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). Fixture: "contracted" mode under `/contracted/v1` (wire:
+tests/fixtures/synthetic-supplier/README.md), `src/contracted.ts`, `test/contracted.test.ts`.
+Live smoke: tests/live-smoke (`pnpm smoke:live`, refuses by default), tests in
+apps/api/test/ops/live-smoke.test.ts. Fixture 34 tests passed, smoke 30 passed, typecheck of the
+fixture and eslint of my files clean. apps/api typecheck failed in capacity and inventory files
+of other owners (work in progress). No seller called, nothing spent. Open: the demo seed step for
+a contracted connection waits for the connection service (ORION) and adapter and profile (NOVA).
+
+Follow-up: the profile registry export changed (`supplierProfiles(mode)`); the command asks for the
+live list through `tests/live-smoke/registry.ts`. 30 smoke tests passed; `pnpm smoke:live` refuses, exit 2.
+
+## ATLAS report — Phase 3 Wave 2, part 1: provider matrix and integration guide
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). New docs/PROVIDER_MATRIX.md; docs/SUPPLIER_INTEGRATION.md
+rewritten for Phase 3. GLM profile rows and the contracted fixture profile are "pending NOVA".
+Parts not committed are marked "(in progress)". `pnpm --filter @muxai/gateway test`: 457 passed,
+1 failed (provider-matrix check on `contracted_supplier`, no source). Found: without a free check
+(Z.ai, Alibaba) only an operator's manual PENDING_VERIFICATION -> READY moves an account on.
+
+## ATLAS report — Phase 3 Wave 2: D-P3-16 and amended D-P3-6 in the documents, journeys, seed
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). SUPPLIER_INTEGRATION.md and PROVIDER_MATRIX.md updated.
+Written, not run: tests/e2e/specs/supply/connections.spec.ts (3 journeys, 4 projects) and the seeded
+contracted connection in apps/api/src/domains/ops/seed/supply.ts (switched off, mapping off, no
+account; skipped while the database has no `supply_connections` table: no migration yet).
+The wizard has no way to point a SYNTHETIC profile at another port than 4500; the journey sets the
+address with PATCH.
+
+Address note: TODO(ORION) comments mark the fixture address step in the journey and the seed.
+
+Filled the GLM and contracted-fixture rows of PROVIDER_MATRIX.md from the committed gateway package; Providers refusals added to SUPPLIER_INTEGRATION.md. Docs only.

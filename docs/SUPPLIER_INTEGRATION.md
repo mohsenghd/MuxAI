@@ -1,10 +1,13 @@
 # Integrating a supplier
 
-**No real supplier is integrated.** No contract, credential or documentation of any real supplier
-was available, and no real supplier was contacted. The only working capacity source is the
-synthetic supplier (`tests/fixtures/synthetic-supplier`), a local fixture that imitates a
-subscription supplier and runs in demo mode and tests only. It proves the platform's behaviour, not
-that any real supplier behaves this way.
+**No real supplier is integrated or verified live.** No contract, credential or account of any
+seller is on file and no seller's API was called. Profiles of some official products were written
+from their public documentation ([PROVIDER_MATRIX.md](PROVIDER_MATRIX.md)); that is not an
+integration. The capacity sources that work today are local synthetic fixtures
+(`tests/fixtures/synthetic-supplier`).
+
+Phase 3 is being built. A part marked **(in progress)** is not finished and committed yet: treat its
+description as the decided design (`docs/planning/phase3/T01-plan.md`), not as something to use.
 
 ## Rules that decide whether a supplier can be used at all
 
@@ -12,94 +15,226 @@ that any real supplier behaves this way.
 - Only supplier-documented programmatic credentials: `API_KEY`, `OAUTH_CLIENT`, `SERVICE_ACCOUNT`
   or `DOCUMENTED_TOKEN`. Never a portal password, browser session, cookie or copied token.
 - Never to get around a supplier's limit or enforcement decision.
+- A product limited to a person's interactive use (consumer and coding plans) is never routed,
+  whatever agreement record exists.
 - One account at the supplier is one subscription in MuxAI. A key belongs to one subscription only;
-  several subscriptions behind one key are one account with several terms and quota definitions.
+  several keys of one account never add capacity.
 - If a supplier offers no programmatic interface, its capacity cannot be integrated.
 
-## What a real supplier must provide
+## Supplier profiles
 
-Collect all of these before any engineering. An empty row blocks the integration.
+A **profile** describes one product of one seller: where it is called, which credential it takes,
+what its answers look like, and what the seller's documents say about quota, overage and permitted
+use. The type is `SupplierProfile` in `packages/contracts/src/supply-profiles.ts`.
+
+- It is an allowlisted file in `packages/gateway/src/supply/profiles/`, versioned and reviewed like
+  any other code. A changed fact raises the version; a connection keeps the version it was made
+  with.
+- It is data read by fixed code: no script, no executed template, no free-form path, no browser
+  session, no portal password. The header scheme (`AUTHORIZATION_BEARER`, `X_API_KEY`, `API_KEY`)
+  and the response parsers are chosen from fixed lists.
+- The address comes from the profile's regions or, for a negotiated product without one, from the
+  `approvedOrigins` of the agreement (https only, approved with the second factor; changing the
+  list needs a new approval). An operator never types a free address.
+- A fact the seller does not document is `null` and shown as missing. No guessed endpoint, model
+  id, balance call or reset time. Every fact has a dated source.
+- Channel: `OFFICIAL_API`, `NEGOTIATED_CAPACITY` or `SYNTHETIC`. Live mode never loads a synthetic
+  profile.
+- A model name does not identify the seller: an agreement is with the seller of the profile.
+
+The one adapter that reads profiles (provider kind `contracted_supplier`) is used
+only through Admin > Supply and always under an agreement. Pay-as-you-go use without an agreement
+record stays an ordinary provider kind under Providers (`zai`, `moonshot`, `deepseek`, `qwen`).
+In demo mode no seller outside this computer is ever called.
+
+The Providers section refuses **(in progress)**:
+
+| Refusal | When |
+|---|---|
+| 409 `MANAGED_UNDER_SUPPLY` | Changing a contracted connection, its credentials, routes or costs |
+| 409 `CREDENTIAL_BELONGS_TO_SUPPLY` | Storing a key that the supply inventory knows |
+| 400 `INTERACTIVE_PLAN_KEY` | Storing a key of an interactive-only plan |
+
+## What a new seller must provide
+
+Collect all of these before any engineering. An item the seller cannot give stays `null` in the
+profile and limits what the connection may do; without items 1 to 3 there is no connection.
 
 | # | Item | Content | Where it goes |
 |---|---|---|---|
-| 1 | Written authorization | A signed document that allows use through this platform: API distribution and/or Studio use, sharing between customers, permitted customers or segments, data requirements, permitted routing, start and end | Agreement record; `documentRef` at approval |
-| 2 | Integration specification | Base URL, API version, operations, request and response formats, streaming, with a source document for each | Adapter |
-| 3 | Programmatic credentials | Documented type and header; what one key covers (one account or several subscriptions); the account's own reference; rotation and revocation | Credential and supplier account reference of the account |
-| 4 | Quota and usage endpoints | Windows, units, scopes (account, group, contract), reset times; a usage report if any, and whether usage is in each answer | Quota definitions; `quotaReport`, `usageInResponse` |
-| 5 | Enforcement semantics | The exact answers for: wrong credential, expired term, policy restriction, unknown model, exhausted quota (whose, until when), too many parallel requests | `classifyFailure` |
-| 6 | Connection check | A free call that proves the credential works, or a statement that there is none | `nonBillableHealthCheck` |
-| 7 | Commercial terms | Price, currency, term, renewal and cancellation, refunds, fees per use, allowance | Terms, expenses, cost rate |
-| 8 | Data handling | Retention, training use, region | Agreement data requirements |
+| 1 | Written authorization | Signed; API distribution and/or Studio use, sharing between customers, permitted customers, data requirements, start and end; exclusive use through MuxAI or not; overflow and its ceiling | Agreement record; `documentRef` at approval |
+| 2 | Actual seller and product | Legal or trade name, product or SKU as on the seller's documents, channel, permitted commercial use | Profile; agreement product reference |
+| 3 | Integration specification | Base URL(s) and regions, chat path, request, response and stream formats, header scheme, model ids, with a source for each | Profile; approved origins |
+| 4 | Credentials | Documented type; what one key covers; the account's own reference; key prefixes of interactive products; rotation and revocation | Credential and account reference; `refusedKeyPrefixes` |
+| 5 | Commercial mode and bundle | Unit, amount, price, validity; reset rule or "never" | Commercial mode, terms, quota definitions |
+| 6 | Overage behaviour | Refuses when used up, or charges on; any switch to stop it; the prices | `overage`, `supplierHardStopAvailable`, overflow authorization |
+| 7 | Usage and quota reporting | Usage in the answer and stream; quota, balance and identity calls; whether each is free | Profile endpoints and parsers |
+| 8 | Error answers | Wrong credential, expired term, unknown model, rate limit, used-up quota (whose, until when), policy refusal | Profile error rules |
+| 9 | Commercial terms and data handling | Price, currency, term, renewal, refunds; retention, training use, region | Terms, expenses, cost rate, data requirements |
 
-## Onboarding checklist
+## Adding a seller's product
 
-Operator work, in order. Screens are under **Supply** in the operator console; the routes are under
-`/api/admin/supply` (see [the contract](../packages/contracts/src/http/supply.ts)). Steps marked
-(2FA) ask for a fresh second-factor code when the operator has one enrolled.
+1. Put the documents of items 1 to 9 on file, outside this repository.
+2. Write the profile file with the facts and their sources. Missing facts are `null`.
+   A call may be marked `free: true` when the seller documents it as part of its API and its price
+   list does not charge for it, with the price list among the sources and a note that says so
+   (D-P3-15). An inference endpoint is never used as a check.
+3. Choose parsers from the fixed sets (`supply-profiles.ts`):
 
-1. Items 1 to 8 above are on file, outside this repository.
-2. An adapter exists and passes contract tests (next section).
-3. **Suppliers**: add the supplier; add the agreement with exactly the permissions of item 1;
-   submit it; approve it with the document reference (2FA). A working connection is not an approval.
-4. Add the plan, then the account (**Subscriptions**), choosing the technical connection (provider).
-   One account per account at the supplier (per key), with the supplier's own reference for it.
-5. Set the credential (2FA). It is write-only and stored encrypted. A key that another subscription
-   has, or had, is refused; only an archived account's key can be taken over, with a reason
-   ([what the operator sees](operations.md#supplier-accounts-and-their-keys)).
-6. Record the term and its price (**Record purchase or renewal**). Record other costs as expenses (2FA).
-7. Define every limit the supplier states (quota definitions). An account without one never routes.
-8. Publish a cost rate (2FA). Without one the margin guard treats the source as cost unknown and
-   does not use it.
-9. Verify the account (connectivity only), move it to ACTIVE, add it to a pool, enable routing.
-10. Check with the routing simulator, which reserves and sends nothing.
-11. Compare the first served requests with the supplier's own figures (usage screen, account quota,
-    economics). Only then call the adapter verified.
+   | Function | Parsers |
+   |---|---|
+   | Usage | `openai_usage`, `deepseek_usage` |
+   | Errors | `openai_error`, `zai_error`, `dashscope_error`, `moonshot_error` |
+   | Balance | `deepseek_user_balance`, `moonshot_users_me_balance` |
+   | Quota | `synthetic_quota_v1` |
+   | Identity | `synthetic_account_v1` |
 
-## Adapter development guide
+   An answer of another shape needs a new parser in code, reviewed like any other code.
+4. Write a wire-contract test from the seller's documented samples, without secrets: success,
+   stream, usage, timeout, invalid credential, 429, malformed answer. Examples:
+   `packages/gateway/test/supply/{deepseek,qwen,kimi}/`.
+5. Register the profile in the registry and add its rows to the provider matrix.
+6. Run the gateway tests (`pnpm --filter @muxai/gateway test`) and the full gate of `CLAUDE.md`.
+7. Do the onboarding below and the acceptance run of the profile: routing simulator, one authorized
+   test request, comparison with the seller's own usage or billing page. Only then call the route
+   verified live.
 
-Start from `packages/gateway/src/supply/adapter-template.ts`. It implements `SupplySourceAdapter`
-(`packages/contracts/src/supply.ts`) and refuses every call until filled in.
+## Onboarding in the console
 
-An adapter only talks to the supplier through the documented interface. Agreements, quotas,
-reservations, cost, health and reconciliation are platform services; an adapter implements none.
+Operator work, in order, under **Supply**; routes are under `/api/admin/supply`
+(see [the contract](../packages/contracts/src/http/supply.ts)). Steps marked (2FA) ask for a fresh
+second-factor code when the operator has one enrolled.
 
-Answer these from the supplier's documents first, and keep the source of each answer in the file
-header: (1) base URL, API version; (2) credential type and header, per account or agreement;
-(3) request, response, streaming, where usage is reported; (4) the error answers of item 5 above;
-(5) the free connection check and the usage report.
+1. **Suppliers**: add the supplier and the agreement with exactly the permissions of item 1; submit;
+   approve with the document reference (2FA). A working connection is not an approval.
+2. **Connections** **(in progress)**: choose the profile, the commercial mode and access method
+   (they belong to the connection: one product of one seller under one agreement), region or
+   approved origin, and map the models (2FA). A new connection is switched off.
+3. Add the plan and the account (**Subscriptions**) on that connection.
+4. Set the credential (2FA). It is write-only and stored encrypted.
+5. Record the term and its price; record other costs as expenses (2FA).
+6. Define every limit the supplier states (quota definitions). An account without one never routes.
+7. Publish a cost rate (2FA). Without one the margin guard does not use the source.
+8. Check the connection (below), move the account to ACTIVE, add it to a pool, enable routing, and
+   switch the connection on **(in progress)** (2FA).
+9. Try the routing simulator, which reserves and sends nothing; then compare the first served
+   requests with the supplier's figures.
 
-Then:
+## Connection check
 
-1. Copy the file to `<supplier>.ts`.
-2. Propose a `ProviderKind` in the contracts and add a provider matrix entry with its sources.
-3. Implement `chat` (and `embed` or `media` only if documented), `validateConnection`,
-   `quotaSnapshot` (only if documented) and `classifyFailure`.
-4. Set the four capability flags (`quotaReport`, `accountInfo`, `usageInResponse`,
-   `nonBillableHealthCheck`). All are `false` in the template; `false` is the safe answer.
-5. Register it in `apps/api/src/domains/gateway/adapters.provider.ts`.
-6. Write contract tests from the supplier's documented samples. Error `detail` must be a stable
-   code, never the supplier's message or body, and never anything containing a credential.
-7. Label it "Implemented but unverified" until a real request has been served and compared.
+The check only calls a free, documented endpoint. It never sends a billable request. It proves
+connectivity, not authorization.
 
-Default failure classes by status (`supply-adapter.ts`); override them where the supplier's
-documentation says otherwise:
-
-| Answer | Class |
+| Status | Meaning |
 |---|---|
-| 401 | `AUTHENTICATION` |
-| 402 | `SUBSCRIPTION_EXPIRED` |
-| 403 | `POLICY_RESTRICTION` |
-| 404 | `UNSUPPORTED_MODEL` |
-| 429 | `CAPACITY_UNAVAILABLE` (the adapter must say `QUOTA_EXHAUSTED` itself) |
-| not configured | `INVALID_CONFIGURATION` |
-| timeout | `NETWORK_TIMEOUT` |
-| other upstream failure | `TEMPORARY_UPSTREAM` |
+| `VERIFIED` | A free call answered for this credential |
+| `VERIFICATION_PENDING` | The seller documents no free check. **Not a pass** |
+| `NOT_CONFIGURED` | No credential, no address or an incomplete profile reference |
+| `PENDING_TECHNICAL_ACCESS` | A portal login only: nothing stored, nothing called |
+| `INVALID_SECRET` | The credential was refused |
+| `INVALID_SECRET_OR_REGION` | Refused where keys are bound to regions: the key may be of another one |
+| `TERM_EXPIRED` | The seller says the term is over |
+| `INSUFFICIENT_BALANCE` | The account has no balance or package left |
+| `RATE_LIMITED` | Too many requests; try later |
+| `SHARED_QUOTA_EXHAUSTED` | A quota shared with others is used up |
+| `PRODUCT_NOT_PERMITTED` | An interactive-only product or its key |
+| `UNKNOWN_UPSTREAM_RESULT` | Timeout or unreadable answer: nothing is concluded |
 
-The synthetic adapter (`synthetic-subscription.ts`) is a worked example against the fixture's
-protocol, described in
-[its README](../tests/fixtures/synthetic-supplier/README.md).
+The check through profiles is **(in progress)**.
 
-## Missing information per supplier
+### "Verification pending": the authorized, isolated test
 
-No real supplier has been named to this build. For each one, the list above (items 1 to 8) is what
-is missing.
+Where there is no free check (today: Z.ai and Alibaba Cloud), the automated check does not move the
+account on. To establish that the credential works:
+
+1. The owner authorizes one test, by name, for that day.
+2. Outside customer traffic, send a synthetic prompt with a hard budget: the live smoke command
+   below, where the profile publishes its address. It does not cover a negotiated address.
+3. Compare with the seller's own usage or billing page and keep the evidence.
+4. Put the account in service by hand **(in progress)**: it needs the second factor, an audited
+   reason and a reference to the evidence, which is the authorized live smoke run or the seller's
+   written confirmation (D-P3-16).
+
+This is an attestation, not a pass. The connection check stays `VERIFICATION_PENDING`, the console
+says "not checked by MuxAI; attested by an operator on <date>", and nothing shows the account as
+verified.
+
+A billable health probe is never substituted and a check is never faked.
+
+## Bundles and use beyond them
+
+MuxAI's own count cannot bound money where the seller charges on by itself and reports nothing:
+use outside MuxAI, counting differences, a model the bundle does not cover and an expired bundle
+all bill without MuxAI seeing it. So **bundle only** (mode `BUNDLE` or `FIXED`) needs the **seller**
+to stop (D-P3-6, **in progress**). On a product that charges on, or does not say
+(`AUTOMATIC_METERED`, `UNKNOWN`), activation is refused unless one of these holds:
+
+- (a) the profile says `HARD_STOP`;
+- (b) an operator confirmed that the seller's own stop setting is on;
+- (c) an operator confirmed, and the confirmation is still fresh, that the seller account holds a
+  zero cash balance, has no automatic recharge and no credit line, so the seller's refusal is the
+  stop.
+
+Confirmations (b) and (c) are dated, audited, ask for the second factor and expire: 24 hours by
+default, 7 days at most. A positive cash balance is hybrid in fact: it needs the overflow
+authorization below and a cap not below that balance.
+
+**Z.ai API usage bundle.** The public product uses the bundle first and then charges pay as you go
+automatically, and no page read names a switch or a usage call. It therefore **cannot be activated
+bundle-only without (b) or (c)**; (b) exists only if Z.ai gives the account such a setting.
+
+The other gaps apply on top. Activation is refused (`OVERAGE_CONTROL`, with the gaps listed) while a
+blocking one stands:
+
+| Gap | Meaning |
+|---|---|
+| `NO_SUPPLIER_HARD_STOP` | The seller charges beyond the bundle and none of (a) to (c) holds |
+| `NO_BOUNDING_QUOTA` | An enabled model has no quota definition that bounds it |
+| `STALE_SNAPSHOT_ALLOWED` | The bounding quota lets requests through on a stale snapshot, or expects none |
+| `NOT_EXCLUSIVE_USE` | The agreement does not say the seller account is used through MuxAI only |
+| `NO_SUPPLIER_USAGE_REPORT` | Standing warning, shown beside the route: the seller reports no usage, so MuxAI's count and the operator's manual confirmation are the only evidence |
+
+The gate runs at activation **and inside every reservation**: when a confirmation expires, the
+route goes out of service (`overage_uncontrolled`). The request's worst case is reserved before
+dispatch. A metered Providers entry may not use the same seller account as a bundle-only
+connection. The console never calls a route safe while a gap stands.
+
+**Hybrid** (overflow allowed) **(in progress)** needs, separately: the overflow clause of the
+agreement, a cap in supplier-cost money and the second factor. There are two limits (D-P3-13): the
+agreement's `overflowCap` is the authorization and the ceiling for all its accounts over its whole
+life, raised only by a new approval; caps per account or group, with a period, are operating limits
+that can only be tighter. Both are enforced before dispatch. The worst-case overflow cost is held
+against the cap; the actual cost is posted once. A request is never both prepaid and metered; where
+the split is unknown it is flagged for reconciliation.
+
+A **balance** (DeepSeek, Kimi) is not a quota: it is shown and used for warnings, never turned into
+allowance, and nothing converts its currency without an operator's rate **(in progress)**.
+
+## Pending technical access
+
+A seller that issues only a portal login is inventory only (D-P3-8): no secret is stored, the
+connection can never leave setup, and it is shown as "Pending technical access" **(in progress)**.
+Ask the seller for: a documented programmatic credential, the API address and specification, and
+the items of the table above. A later delivery of a portal login only is its own connection.
+
+## Live smoke command
+
+`pnpm smoke:live` checks by hand that a seller answers a synthetic prompt. It can spend money, is
+off by default and is part of nothing (not start, verify, tests or CI); it has not been run against
+any seller. All of this must hold: `MUXAI_LIVE_SMOKE_AUTHORIZATION=<profileId>:<today, UTC>`;
+a profile that is neither synthetic nor interactive-only, with a published https address; an
+`agreementReference` for agreement-only products; a budget above zero and at most 1 USD with both
+prices; `MUXAI_LIVE_SMOKE_API_KEY`; not in CI. One budget covers all requests and retries. Details:
+[tests/live-smoke/README.md](../tests/live-smoke/README.md). Today it calls the seller directly;
+going through the gateway adapter is **(in progress)**.
+
+## Adapter development
+
+A seller whose protocol no profile can describe needs its own adapter. Start from
+`packages/gateway/src/supply/adapter-template.ts` (`SupplySourceAdapter`, it refuses every call
+until filled in). An adapter only talks to the supplier; agreements, quotas, reservations, cost,
+health and reconciliation are platform services. Keep the source of every answer in the file
+header, keep error `detail` a stable code (never the supplier's text or a credential), set
+capability flags to `false` unless documented, write contract tests from documented samples, and
+label it "implemented but unverified" until a real request has been compared. Default failure
+classes by status are in `supply-adapter.ts`.
