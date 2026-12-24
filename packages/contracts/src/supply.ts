@@ -10,6 +10,7 @@ import type { NanoUsd } from './money.ts';
 import type { UnitPrices } from './billing.ts';
 import type { NormalizedUsage } from './usage.ts';
 import type { ProviderAdapter, RouteAttempt, UpstreamContext } from './gateway.ts';
+import type { CommercialMode, OverageSplit } from './supply-profiles.ts';
 
 // ---------- 1. Vocabulary ----------
 
@@ -458,6 +459,8 @@ export interface SupplyAccountSummary {
   poolIds: string[];
   quotaGroupIds: string[];
   archivedAt: string | null;
+  /** How the capacity is paid for (0.3.1). Absent = FIXED, every Phase 2 account. */
+  commercialMode?: CommercialMode;
 }
 
 export interface TransitionCause {
@@ -629,6 +632,34 @@ export interface CapacitySettlement {
   /** `null` when released. */
   usageSource: UsageSource | null;
   confidence: UsageConfidence | null;
+  /** Absent = everything was prepaid capacity (0.3.1). */
+  overage?: CapacityOverage;
+}
+
+/**
+ * The part of a request beyond the prepaid amount (HYBRID connections, D-P3-7). A request is
+ * never both prepaid and metered: `usage` is only the part beyond the prepaid amount.
+ */
+export interface CapacityOverage {
+  split: OverageSplit;
+  /** The overflow part; set only when `split` is KNOWN. UNKNOWN goes to reconciliation. */
+  usage: NormalizedUsage | null;
+  /** Worst-case supplier cost that was held against the overflow cap before dispatch. */
+  heldCost: NanoUsd;
+}
+
+/** The state of the separately authorized overflow of one account, in supplier-cost nano-USD. */
+export interface OverflowState {
+  authorized: boolean;
+  capCost: NanoUsd;
+  /** Posted at settlement. */
+  spentCost: NanoUsd;
+  /** Held by requests in flight. */
+  heldCost: NanoUsd;
+  /** Waiting for reconciliation (split unknown): exposure, not fact. */
+  openCost: NanoUsd;
+  periodStart: string | null;
+  periodEnd: string | null;
 }
 
 export interface QuotaWindowView {
@@ -761,6 +792,8 @@ export interface SupplyCapacityPort {
   ): Promise<ScopeLimitsInForce[]>;
   /** S05 §8. Zero rows is the invariant. */
   invariants(): Promise<CapacityInvariantDifference[]>;
+  /** Overflow cap and its use per account; accounts without an overflow cap are left out (0.3.1). */
+  overflow(accountIds: readonly string[]): Promise<Map<string, OverflowState>>;
 }
 
 // ---------- 6. Cost port (economics, TERRA) ----------
@@ -774,6 +807,8 @@ export interface EffectiveUnitCosts {
   /** Per-usage fees the supplier really charges on top of the fixed price; usually all zero. */
   incrementalUnitCosts: UnitPrices;
   costRateId: string;
+  /** The metered rate the seller charges beyond the prepaid amount; `null` = none on file (0.3.1). */
+  overflowUnitCosts?: UnitPrices | null;
 }
 
 export interface TermExpenseLine {

@@ -50,6 +50,9 @@
 // 0.3.0  Phase 3 (docs/PHASE3_SPEC.md): supply-profiles.ts (SupplierProfile, ProfileRef, connection
 //        check statuses, SupplierBalanceReport, ProfileSupplyFunctions, overage vocabulary);
 //        ProviderKind 'zai', 'moonshot', 'contracted_supplier'.
+// 0.3.1  Overflow split (TERRA's proposal): CapacityOverage, CapacitySettlement.overage,
+//        RouteAttempt.overage, EffectiveUnitCosts.overflowUnitCosts, SupplyAccountSummary.commercialMode,
+//        OverflowState and SupplyCapacityPort.overflow.
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

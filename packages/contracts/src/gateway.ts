@@ -4,7 +4,7 @@ import type { Principal } from './principal.ts';
 import type { NormalizedUsage } from './usage.ts';
 import type { Funding, RateLimitWindow, UnitPrices } from './billing.ts';
 import type { GatewayError } from './errors.ts';
-import type { CostBasis, SupplyFailureClass } from './supply.ts';
+import type { CapacityOverage, CostBasis, SupplyFailureClass } from './supply.ts';
 
 export const PROVIDER_KINDS = [
   'demo',
@@ -212,6 +212,12 @@ export interface RouteAttempt {
   costRateId?: string | null;
   capacityReservationId?: string | null;
   failureClass?: SupplyFailureClass | null;
+  /**
+   * The part of the attempt beyond the prepaid amount, with the metered rate it is costed at
+   * (0.3.1). Absent = all prepaid. Billing posts usage × unitCosts once; with split UNKNOWN or
+   * unitCosts null nothing is posted and the usage goes to reconciliation.
+   */
+  overage?: (CapacityOverage & { unitCosts: UnitPrices | null }) | null;
 }
 
 export interface ModelCapabilities {
