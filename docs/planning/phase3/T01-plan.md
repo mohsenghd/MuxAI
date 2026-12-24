@@ -132,3 +132,10 @@ against the seller's own billing or usage evidence.
 - **D-P3-14 Access method and commercial mode belong to the connection** (one product of one
   seller under one agreement); its accounts show them. A purchase delivered with a portal login
   only is its own connection.
+- **D-P3-15 An unpriced account query counts as free.** A balance, identity or usage-report call
+  that the seller documents as part of its API and that its price list does not charge for is
+  marked `free: true`, with the price list among the profile's sources and a note that says so.
+  It may then serve as the connection check and for synchronization. An inference endpoint is
+  never used as a check.
+- Refused key prefixes are profile data (`refusedKeyPrefixes`, contracts 0.3.3), tied to the
+  seller of the profile, not to a model family: a model name does not identify the seller.

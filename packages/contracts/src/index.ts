@@ -54,6 +54,8 @@
 //        RouteAttempt.overage, EffectiveUnitCosts.overflowUnitCosts, SupplyAccountSummary.commercialMode,
 //        OverflowState and SupplyCapacityPort.overflow.
 // 0.3.2  AgreementView gains optional productReference, approvedOrigins, exclusiveUse, overflowCap.
+// 0.3.3  SupplierProfile.refusedKeyPrefixes (documented prefixes of interactive-only products);
+//        ProfileEndpoint.free covers unpriced account queries (D-P3-15).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';

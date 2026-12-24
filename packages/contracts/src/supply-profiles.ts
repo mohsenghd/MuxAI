@@ -111,7 +111,12 @@ export interface ProfileEndpoint<Parser extends string> {
   method: 'GET';
   path: string;
   parser: Parser;
-  /** True only when the seller documents that the call costs nothing. */
+  /**
+   * True when the call costs nothing at the seller: either the seller says so, or it is an account
+   * query (balance, identity, usage report) that the seller documents as part of its API and that
+   * its price list does not charge for (D-P3-15); the profile's sources then name that price list.
+   * An inference endpoint is never free.
+   */
   free: boolean;
 }
 
@@ -182,6 +187,12 @@ export interface SupplierProfile {
   reset: { kind: 'NEVER' | 'SUPPLIER_SCHEDULE' | 'CALENDAR'; timezone: string | null; note: string } | null;
   /** Whether several keys of one account draw on one quota (they never add capacity). */
   keysShareAccountQuota: boolean;
+  /**
+   * Key prefixes this seller documents for its interactive-only products (0.3.3). A credential
+   * that starts with one is refused before any network call (PRODUCT_NOT_PERMITTED). Only
+   * documented prefixes, each with its source; a prefix is never guessed.
+   */
+  refusedKeyPrefixes?: { prefix: string; product: string; source: ProfileSource }[];
   /** What must be on file before the connection can serve. Shown in the wizard. */
   requires: string[];
   sources: ProfileSource[];
