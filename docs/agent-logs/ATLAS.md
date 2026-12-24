@@ -430,3 +430,32 @@ Model: Sonnet 5.6, `claude-sonnet-5-6`.
 - `PROVIDER_MATRIX.md`: capability table by family, suites, link to limits.
 - `COMMERCIAL_READINESS.md`: Phase 3 section (8). `RUNBOOK.fa.md`: modes, margin refusal, stating a cost.
 - Documents only: no test, stack or browser run.
+
+## ATLAS report — documents after D-P3-17
+
+Model: Sonnet 5.6, `claude-sonnet-5-6`.
+
+- `QUOTA_MANAGEMENT`, `SUPPLIER_INTEGRATION`, `PROVIDER_MATRIX`, `RUNBOOK.fa`,
+  `COMMERCIAL_READINESS` section 8: the UNKNOWN split rules of D-P3-17, closing an attempt the engine
+  held as prepaid, confirmation author, browser pass passed. One wording on plan keys corrected.
+- The ten statements were checked by reading code; no test, build or stack run.
+
+## ATLAS report — documents for D-P3-18
+
+Model: Sonnet 5.6, `claude-sonnet-5-6`.
+
+- `QUOTA_MANAGEMENT`, `SUPPLIER_INTEGRATION`, `PROVIDER_MATRIX`, `COMMERCIAL_READINESS` section 8,
+  `RUNBOOK.fa`: no overflow without a worst case (`NO_OVERFLOW_RATE`), lost requests counted as
+  open, capacity resolve before stating a cost, known limits.
+- Open: the billing refusal during RECONCILE (TERRA), marked `TO CONFIRM` in two places of the
+  English documents and one in the runbook.
+- Documents only: no test, build or stack run.
+
+## ATLAS report — the billing refusal during RECONCILE
+
+Model: Sonnet 5.6, `claude-sonnet-5-6`.
+
+- The `TO CONFIRM (TERRA)` marks in `QUOTA_MANAGEMENT`, `SUPPLIER_INTEGRATION` and `RUNBOOK.fa`
+  replaced by `CAPACITY_IN_RECONCILE` and the place to resolve it; order added to `operations.md`;
+  the "not shown in advance" limit added to `COMMERCIAL_READINESS` section 8.
+- Confirmed by reading `sideOfEngine`; no test, build or stack run.

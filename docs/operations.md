@@ -488,6 +488,13 @@ The operator sees held requests under **Financial Reports** and, for each, eithe
 the usage from the provider's console or **releases** it. Both need a reason, can state the supplier
 cost, and cannot be undone. The same page lists usage whose supplier cost is still unknown.
 
+**Order for a request on supplier capacity.** Where its capacity reservation is still in `RECONCILE`,
+resolve the reservation first (**Incidents**, list **Attempts awaiting reconciliation**), then state
+the cost. Until then a cost stated for a split that is still unknown answers 409
+`CAPACITY_IN_RECONCILE` (details `reservationIds`) and books nothing; a held request can still be
+released without a cost. The financial report does not show in advance that a request waits for its
+capacity.
+
 Customers see their holds too: in the usage list (`hold`, and `reviewed` once an operator has decided
 the charge), in the usage CSV (`held_usd`, `held_reason`, `reviewed`) and at `GET /api/billing/holds`
 with a signed-in session (an admin sees the workspace's, a member their own; API keys get 401). The

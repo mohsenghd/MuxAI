@@ -129,7 +129,7 @@ second-factor code when the operator has one enrolled.
 
 | Code | Cause | Remedy |
 |---|---|---|
-| `INTERACTIVE_PLAN_KEY` | A Providers entry was given a key of a plan limited to interactive use (by provider kind, key prefix or address) | Use a key of an API product |
+| `INTERACTIVE_PLAN_KEY` | A Providers entry was given a key with a documented interactive-plan prefix, for that seller's provider kind or address | Use a key of an API product |
 | `INTERACTIVE_PLAN_ADDRESS` | A Providers entry was created, edited, given a key or enabled with the address or host of such a plan | Use the address of the API product |
 | `PROVIDER_CREDENTIALS_UNREADABLE` (503) | One stored provider key cannot be decrypted, so MuxAI cannot rule out that the new supply key is the same one. No supply credential can be stored | Enter or remove that key under Providers |
 | `CREDENTIAL_OF_PROVIDER` | The key is already stored under Providers | One key is never a provider key and a supply key at once: remove it there, or use another key |
@@ -214,7 +214,8 @@ to stop (D-P3-6). On a product that charges on, or does not say
 Confirmations (b) and (c) are dated, audited, ask for the second factor and expire: 24 hours by
 default, 7 days at most, counted from the time the figures were read. A later balance report of the
 seller with a nonzero figure ends (c), and an operator can withdraw a confirmation
-(`POST accounts/:id/overage/confirmations`, `.../overage/withdraw`). A positive cash balance is
+(`POST accounts/:id/overage/confirmations`, `.../overage/withdraw`). Each shows who recorded it
+(`createdBy`: the name, or only the ID when the name is unknown). A positive cash balance is
 hybrid in fact: it needs the overflow authorization below and a cap not below that balance.
 
 **Z.ai API usage bundle.** The public product uses the bundle first and then charges pay as you go
@@ -228,9 +229,11 @@ blocking one stands:
 |---|---|
 | `NO_SUPPLIER_HARD_STOP` | The seller charges beyond the bundle and none of (a) to (c) holds |
 | `NO_BOUNDING_QUOTA` | An enabled model has no quota definition that bounds it |
+| `NO_OVERFLOW_RATE` | The seller charges beyond a limit and no metered rate (or no price for a kind of usage the model bills) is on file, so no worst case can be held. The account serves nothing. Enter it in **Set planning rate** (account or per-model overflow rate), or archive a wrongly marked quota and add it again unmarked; confirming the seller's stop does not help |
 | `STALE_SNAPSHOT_ALLOWED` | The bounding quota lets requests through on a stale snapshot, or expects none |
 | `NOT_EXCLUSIVE_USE` | The agreement does not say the seller account is used through MuxAI only |
 | `NO_SUPPLIER_USAGE_REPORT` | Standing warning, shown beside the route: the seller reports no usage, so MuxAI's count and the operator's manual confirmation are the only evidence |
+
 
 The gate runs at activation **and inside every reservation**: when a confirmation expires, the
 route goes out of service (`overage_uncontrolled`). The request's worst case is reserved before
@@ -243,18 +246,35 @@ The console never calls a route safe while a gap stands.
 agreement, a cap in supplier-cost money and the second factor. There are two limits (D-P3-13): the
 agreement's `overflowCap` is the authorization and the ceiling for all its accounts over its whole
 life, raised only by a new approval; caps per account or group, with a period, are operating limits
-that can only be tighter. Both are enforced before dispatch. The worst-case overflow cost is held
+that can only be tighter. Both are enforced before dispatch. The metered overflow rate is needed as
+well (**Set planning rate**, with "The seller charges for use beyond the prepaid amount"; the rate
+table shows "Not set" where it is missing); without it the account serves nothing (D-P3-18). The worst-case overflow cost is held
 against the cap; the actual cost is posted once. A request is never both prepaid and metered; where
 the split is unknown, as for a request that crosses the end of the bundle, nothing is booked until
 an operator states the supplier's cost.
 
-Requests still in flight when the bundle runs out are flagged `UNKNOWN`: their worst case stays held
-against the cap (`open` in `accounts/:id/exposure`), and the account's three-way reconciliation says
-`INCOMPLETE` with `openRequests`. The operator closes each with the seller's bill: **Financial
+As a bundle runs out, requests whose split cannot be known are flagged `UNKNOWN`: their worst case
+stays held against the cap (`open` in `accounts/:id/exposure`), the doubtful part is counted on the
+bundle too, and the account's three-way reconciliation says `INCOMPLETE` with `openRequests`. Under
+concurrent load more requests end up here, by design (D-P3-17;
+[QUOTA_MANAGEMENT.md](QUOTA_MANAGEMENT.md#where-a-metered-overflow-is-possible)). The operator closes each with the seller's bill: **Financial
 reports** (`/admin/reports`), tab **Reconciliation**, list **Usage to reconcile**, button **State
 the cost** (`POST /api/admin/billing/reconciliation/usage/:id/resolve`, second factor). In the lead's
 run on the synthetic fixture 215 requests were served, the seller billed 98,050 nano-USD and 3
-requests stayed open with 1,410 held; after resolving, both books said 98,050.
+requests stayed open with 1,410 held; after resolving, both books said 98,050. That run predates
+D-P3-17, which makes more requests `UNKNOWN` in the same situation.
+
+A request that the invoice holds as `UNKNOWN` while the capacity engine had closed it as all prepaid,
+or never opened it, is closed the same way: the stated cost is booked on the request and nothing
+moves on the cap.
+
+For a lost request, resolve the capacity reservation first and then state the cost
+([QUOTA_MANAGEMENT.md](QUOTA_MANAGEMENT.md#the-reconcile-state)).
+Until then the cost is refused with 409 `CAPACITY_IN_RECONCILE` (details `reservationIds`), and
+nothing is booked. Resolve the reservation under **Incidents**, list **Attempts awaiting
+reconciliation**.
+For a request without a metered rate the list shows no worst case and takes the stated cost without
+a second confirmation.
 
 Caps: `/api/admin/supply/overflow-caps`.
 
@@ -287,6 +307,17 @@ the items of the table above. A later delivery of a portal login only is its own
 - `https://api.z.ai` is accepted as an approved origin because the ordinary API shares the host with
   the Coding Plan; the adapter checks the full address at call time.
 - The account list reads the capacity view account by account.
+- A quota marked metered while an unpriced request is already on its way, and reservations made
+  before D-P3-18, can still end `UNKNOWN` with no amount on any cap; the stated cost is booked on
+  the request, not on a cap.
+- An account without a supplier profile that has a metered-marked quota can still be activated; its
+  requests are refused and the Service tab says it is not eligible.
+- A single unpriced kind of usage (an image, for example) is found only when a request arrives.
+- A quota's "charges beyond this limit" marking cannot be changed; archive it and add it again.
+- "Set planning rate" does not pre-fill stated planning rates or per-model fees, and pre-fills
+  overflow rates from the first 100 rate rows only.
+- After several lost requests on one bundle more requests are `UNKNOWN` than strictly needed (the
+  safe side).
 
 ## Live smoke command
 

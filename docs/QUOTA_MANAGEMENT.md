@@ -57,6 +57,33 @@ before any content counts one request plus the input estimate. Broken-off stream
 So an aborted stream books its `max_tokens` against the limit. A hold that crosses a window boundary is taken off the old window and the
 usage counted in the window current at settle.
 
+### Where a metered overflow is possible
+
+On a limit that the seller charges beyond (hybrid), an attempt's split is `KNOWN` only when nothing
+open can still change it (D-P3-17):
+
+- Certainly prepaid is what fits beside the holds of other requests.
+- Metered and `KNOWN` needs a limit that is fully consumed, a measured usage and figures that are
+  not stale.
+- In between, or when the request was sent beyond a limit that got new room before the result was
+  booked (next window, top-up, rolling use aged out), or an attempt admitted without overflow used
+  more than its estimate, the split is `UNKNOWN`: the worst case stays open on the cap until an
+  operator states the seller's cost. The doubtful part is counted on the bundle as well, so the
+  prepaid amount never shows more room than the seller has.
+
+So under concurrent load more requests are `UNKNOWN` as a bundle runs out; this is by design. A late
+result after an operator's decision changes nothing.
+
+No metered overflow without a computable worst case (D-P3-18). Where the seller charges on beyond a
+limit (a definition marked `overflowMetered`, or a `HYBRID` account with a cap and no documented
+hard stop) and the metered rate, or a price for a kind of usage the request bills, is missing, the
+account serves nothing: every reservation is refused with `overage_uncontrolled`, also one that
+would fit, and activation, switching routing or the connection on and the Service tab report the gap
+`NO_OVERFLOW_RATE`. A confirmed seller stop does not override it. A metered limit of a group takes
+the bundle-only accounts of that group out of service until a worst case can be held. The remedy is
+the overflow rate in **Set planning rate** (`POST cost-rates`, `overflowUnitCosts`), or, where the
+seller really stops at the limit, to archive the definition and add it again unmarked.
+
 ### Where the engine is stricter than S05
 
 1. Holds crossing a boundary keep limiting the new window until settled.
@@ -88,8 +115,8 @@ removed, or the workspace or model taken off the pool; the connection or the map
 switched off; a seller-stop confirmation the admission relied on was withdrawn or ran out; or the
 seller reported money after an operator had confirmed there was none.
 
-A stop made after that mark does not recall the request. Measured on the build machine (not a
-guarantee), the time from hold to mark was 14 to 24 ms with 1 client, 92 to 154 ms median with 20,
+A stop made after that mark does not recall the request. Measured on the build machine (VEGA's
+run as recorded by the lead, not a guarantee), the time from hold to mark was 14 to 24 ms with 1 client, 92 to 154 ms median with 20,
 484 to 842 ms median with 60, and 1286 ms at the longest.
 
 ## The RECONCILE state
@@ -107,6 +134,21 @@ consumption until a late result or an operator replaces it. See them with
 
 Only an attempt in `RECONCILE` can be resolved (409 `CAPACITY_NOT_IN_RECONCILE`), and the decision is
 audited. It moves no customer money. The metrics count the waiting ones.
+
+On a metered limit the estimate of a lost request counts as open, like a hold: later requests are
+`NONE` if they fit beside the whole estimate, `UNKNOWN` if they use room that only the estimate
+occupies, and `KNOWN` if the bundle is used up whatever the lost request did. The bundle can show
+more used than its allowance meanwhile. This ends with the late result, the resolution above, a
+newer usage figure from the seller or a new window. Requests already `UNKNOWN` stay so until the
+operator states each cost from the seller's bill.
+
+For a lost request on a hybrid account, resolve the capacity reservation **first**, then state the
+cost in billing.
+Until then a cost stated for the request's unknown split, on either reconciliation route (usage or
+held request), answers 409 `CAPACITY_IN_RECONCILE` (details `reservationIds`) and books nothing. A
+held request can still be released without a cost, so the customer's money never waits for it. The
+reservations are resolved under **Incidents**, list **Attempts awaiting reconciliation**, button
+**Resolve**. The reconciliation list does not show in advance that a request waits for its capacity.
 
 ## Supplier figures and confidence
 

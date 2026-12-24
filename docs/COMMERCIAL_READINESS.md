@@ -252,8 +252,10 @@ contracted fixture:
 - The synthetic profile is offered in demo mode and not in live mode; the live smoke command
   refuses without authorization.
 
-Not complete at the time of writing: the lead's browser pass, and the two connection browser
-journeys of `tests/e2e/specs/supply/`, which are written and not run in their current form.
+The lead's browser pass in Persian and English passed (04:36Z), after one defect (the Service tab
+crashed on a reset time) was fixed and seen fixed. Not complete at the time of writing: the
+connection browser journeys of `tests/e2e/specs/supply/`, which are written and not run in their
+current form.
 
 ### Blocked, and by what
 
@@ -283,4 +285,12 @@ The full list is in `SUPPLIER_INTEGRATION.md`, "What a new seller must provide".
    may it be called commercially tested.
 
 Known limits are listed in `SUPPLIER_INTEGRATION.md`; the operator rules of section 5 still apply,
-since a key MuxAI does not know can still be entered under Providers.
+since a key MuxAI does not know can still be entered under Providers. One more for hybrid supply: at
+the end of a bundle under concurrent load more requests are `UNKNOWN` and wait for an operator to
+state the seller's cost. The split is never guessed, and the cap is not understated, at the price of
+manual work, with one known exception: a quota marked metered while an unpriced request is already
+on its way, and reservations made before that rule, can end `UNKNOWN` with no amount on any cap (the
+stated cost is then booked on the request, not on a cap). Without a metered rate on file a hybrid
+account serves nothing (D-P3-18). The reconciliation list does not show in advance that a request
+waits for its capacity reservation; the operator learns it from the refusal
+`CAPACITY_IN_RECONCILE`.
