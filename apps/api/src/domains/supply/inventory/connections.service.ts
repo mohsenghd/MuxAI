@@ -35,7 +35,7 @@ import {
   WITHOUT_ACCESS,
   type ConnectionFacts,
 } from './connection-facts.ts';
-import { blockingGaps, OverageControlService } from './overage-control.service.ts';
+import { blockingGaps, gapsIn, OverageControlService } from './overage-control.service.ts';
 import { connectRefusal, METERED_KINDS } from './profiles.service.ts';
 import { lockProviders } from './provider-origin.ts';
 import {
@@ -394,13 +394,10 @@ export class ConnectionsService {
         orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
       }),
     ]);
-    const controlled = accounts.filter((account) =>
-      needsOverageControl(facts.get(account.providerId) ?? null),
-    );
     const gaps =
-      controlled.length === 0
+      accounts.length === 0
         ? new Map<string, OverageControlGap[]>()
-        : await this.overage.gapsOf(controlled.map((account) => account.id));
+        : await this.overage.gapsOf(accounts.map((account) => account.id));
     return rows.flatMap((row) => {
       const own = facts.get(row.providerId);
       const provider = providers.find(({ id }) => id === row.providerId);
@@ -507,17 +504,17 @@ export class ConnectionsService {
           : 'NONE',
       chargeUnits: [...profile.chargeUnits],
       keysShareAccountQuota: profile.keysShareAccountQuota,
-      overageControl: needsOverageControl(facts)
-        ? accounts.map(({ id, displayName }) => {
-            const found = gaps?.get(id) ?? null;
-            return {
-              accountId: id,
-              accountName: displayName,
-              gaps: found,
-              blocking: blockingGaps(found ?? []),
-            };
-          })
-        : [],
+      overageControl: accounts.flatMap(({ id, displayName }) => {
+        const found = gapsIn(gaps, facts, id);
+        // Outside the bundle-only gate an account is listed only when something is wrong.
+        if (found?.length === 0 && !needsOverageControl(facts)) return [];
+        return {
+          accountId: id,
+          accountName: displayName,
+          gaps: found,
+          blocking: blockingGaps(found ?? []),
+        };
+      }),
     };
   }
 }

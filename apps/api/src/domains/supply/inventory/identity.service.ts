@@ -403,7 +403,12 @@ async function referencesOf(tx: Tx) {
   ].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-/** Every comparison and what follows from it: one at a time in the whole installation. */
+/**
+ * Every comparison and what follows from it: one at a time in the whole installation, whatever the
+ * suppliers and sellers. So a claim has no lock per scope that two claims could take in different
+ * order, and it locks no supplier row. Before it come the rows of the account and the providers,
+ * after it the secrets (sorted, see `lockSecrets`) and the counters (all in one call).
+ */
 async function lock(tx: Tx): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('muxai:supply-identity', 0))`;
 }

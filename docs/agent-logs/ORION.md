@@ -426,3 +426,103 @@ Checked SPEC 7, 8 (API keys), 19 and the operator tools against code and test na
 
 - Guarded: `PATCH api-keys/:id` with any field but `name`; `PATCH pools/:id` with a status other than PAUSED or ARCHIVED, with `authorizedWorkspaceIds` or `dedicatedWorkspaceId`, or with `sharedOverflowAllowed` other than false; `PUT pools/:id/members/:accountId` unless `enabled` is exactly false; bulk `add_to_pool`; `PATCH accounts/:id` with `dedicatedWorkspaceId`, whatever its value; `PUT workspace-profiles/:workspaceId`. Open by ASTRA's decision, as limits: `quotaGroupId` and `maxConcurrency` of an account, `PATCH quota-groups/:id`.
 - Tests: `test/supply/inventory/pool-second-factor.test.ts`, `test/identity/api-key-second-factor.test.ts`. Not run when handed back.
+
+## ORION report — Phase 3 Wave 1, first hand-back: credentialInInventory and the DTOs
+
+- `SupplyDirectoryPort.credentialInInventory`: `IdentityService.isKnown` compares every value on its own under the identity lock, past keys and archived accounts included. Inside a provider transaction the order stays provider, then identity.
+- DTOs in the ORION section of `http/supply.ts`: `supplierProfileSchema`, connection create/update/models/enabled/read with `policy`, `supplyAccountServiceSchema` (reasons, remediation, draining), the account additions and the agreement additions.
+- Temporary, until the migration: the agreement service answers 503 `NOT_AVAILABLE_YET` to `productReference`, `approvedOrigins`, `exclusiveUse`, `overflowCap`; reads give their empty values. The routes `profiles`, `connections/**` and `accounts/:id/service` are not registered yet.
+- Planned storage: own table `supply_connections` (key = provider ID: agreement, profile, commercial mode, access method, host labels); address and `enabled` stay on the provider row, `profileId`, `profileVersion`, `region` at the top level of its options.
+- Next: items 3 to 7 of the task.
+
+## ORION report — Phase 3 Wave 1, items 3 to 7, migration, D-P3-16 (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- Migration `20261224003850_phase3_supply_connections` (final, never edit). Proof: `node .local/p2-upgrade.mjs <n>`, `node .local/p2-upgrade-compare.mjs muxai_test_upgrade_<n>` for Phase 1, `node .local/orion/upgrade-p2.mjs <database with seven migrations>` for Phase 2 data. VEGA has added `supply_overflow_corrections` since: that is a second additive migration, on ASTRA's word. Until then test databases need `--push`.
+- `supply_connections` (key = provider ID) holds agreement, mode and access method; address, switch and profile reference stay on the provider row. `ConnectionsService` is the only writer of `contracted_supplier` rows. Rules are pure functions in `connection-facts.ts`; services and `allowedActions` use the same ones.
+- The address is never typed: regions of the profile, an approved origin of the agreement, or `SYNTHETIC_SUPPLIER_URL` for the fixture. A new approval switches off connections its terms no longer cover.
+- Portal login only: refused by the service, by the lifecycle for every caller, and a credential also by a database trigger.
+- D-P3-16: `attestation` with `to: READY`, only for a profile without a free check and without a failed check; it ends with the credential. Behind a profile READY and ACTIVE need a passed check or an attestation. Phase 2 providers keep the free hand move.
+- Overage gate: `OverageControlService` asks `SupplyCapacityPort.overageControlGaps` for BUNDLE and FIXED; no answer refuses. Asked by transition to ACTIVE, routing on, connection on. Only NO_SUPPLIER_USAGE_REPORT is a warning.
+- Bundles (mode BUNDLE): no `autoRenewal`, no `renewals` route, not in the renewal lists, no expiry warning; the notice that it has ended stays. Every term is a PURCHASE. The lists go by the mode the connection has now.
+- `refresh-quota` reads the balance too and records it through `SUPPLY_BALANCE_PORT`; a failure there is `lastError`, not a failed request.
+- `capacityScopes` runs once per request and is one raw query for account, term and connection: QUERY_BUDGET in `slice.test.ts` is at its limit.
+- Second migration `20261224010518_phase3_standby_and_overflow_corrections`: `supply_pool_members_weight` is `weight >= 0` (0 = standby, `standby` in the member DTO) and VEGA's table `supply_overflow_corrections`. Same proofs. `--push` is no longer needed.
+- Overage gate: `needsOverageControl` selects the same accounts as VEGA's `underGate` (HARD_STOP profiles are out, HYBRID without an approved cap is in); a test compares them over every combination. An account that needs control and has no entry is refused with `gaps: UNKNOWN`.
+
+## ORION report: several keys of one seller account (Phase 3, Wave 2 item)
+
+- Routing of an account behind a profile with `keysShareAccountQuota` needs `supplierAccountReference`
+  (`REFERENCE_MISSING`, pure rule `referenceRefusal` in `account-lifecycle.ts`). While routing is on the
+  reference can be changed, not removed. Activation is refused while routing is on without one.
+- One live account per supplier and reference stays the rule, without an exception for a common quota
+  group (the reason is at `IdentityService.assertSole`).
+- No comparison with the seller: no real profile has an identity call and no parser or port returns an
+  account identifier. No schema change; accounts without a profile are unchanged.
+- `test/supply/inventory`: 126 passed. NOVA's `contracted.test.ts` and VEGA's `activation.test.ts` need
+  a reference on their accounts.
+
+## ORION report: the last synchronization of an account (Phase 3, Wave 2 follow-up)
+
+- `lastQuotaSyncAt` and `lastSyncAt` of `SupplyAccountDto` include the newest `lastSyncAt` of the
+  account's limits from `SupplyCapacityPort.availability`, so reports read by the job count. Shared
+  limits count for every member. The column alone knows only an operator's refresh.
+- `connection-check.ts`: the fallback to `validate` is gone, `checkConnection` is called directly.
+- `test/supply/inventory` 127 passed, `test/supply/routing/slice.test.ts` 22 passed.
+- The port view does not say whether a figure was reported or confirmed by hand.
+
+## ORION report: one seller account, VEGA's four defects (Phase 3, Wave 2)
+
+- `inventory/reference.ts`: normalized comparison (NFKC, invisible/Cf/Cc removed, spaces collapsed, case
+  folded); the text is stored as entered. Used by claim, routing check, reconciliation and import.
+- A reference is one account at the MuxAI supplier AND at the profile's seller. Former references stay
+  with a live account. After archive: free under another agreement while nothing stands (used bundle
+  always stands); inside the same agreement never.
+- `ConnectionLookup.of` also finds `contracted_supplier` rows without a record (`unrecorded`):
+  `CONNECTION_NOT_RECORDED` everywhere, and `overageFacts` answers facts that pass no gate.
+- No migration: the advisory lock serializes every claim. Two assertions of existing tests followed the
+  new decision (`identity.test.ts`, `single-connection.test.ts`).
+- one-seller-account 14, inventory 132, slice 22 passed. SOL's `contracted-supply.test.ts` needs
+  recorded connections.
+
+## ORION report: one key on one side, and addresses on an agreement (Phase 3, Wave 2)
+
+- `IdentityService.claimCredential` (set and link): identity lock, then a lock per secret value, own
+  checks, then `ProviderCredentialPort.credentialInProviders` in the transaction. `CREDENTIAL_OF_PROVIDER`,
+  or 503 without the port. `isKnown` takes the same locks.
+- The port is looked up on use (`ModuleRef`): the gateway depends on the inventory.
+- `test/identity/helpers.ts` has a stand-in for the port while the gateway does not provide it. Remove
+  `standInForProviderCredentials` when NOVA's part is in.
+- `approvedOrigins`: `assertPublic` in `agreements.service.ts`, 400 `ADDRESS_NOT_ALLOWED`.
+
+## ORION report: stand-in removed, hosts of plans for people (Phase 3, Wave 2)
+
+- `standInForProviderCredentials` is gone from `test/identity/helpers.ts`; the suites use NOVA's port.
+- `approvedOrigins` refuses `isInteractivePlanAddress` hosts (400 `ADDRESS_NOT_ALLOWED`). `api.z.ai` stays
+  possible: the API shares the host, and an origin has no path.
+- 503 `PROVIDER_CREDENTIALS_UNREADABLE` passes through the credential PUT unchanged; nothing is stored.
+
+## ORION report: the deadlocks on `suppliers` (Phase 3, Wave 2)
+
+- They are made on purpose: `test/supply/inventory/database-conflict.test.ts` (since Phase 2) collides two
+  transactions on two supplier rows to prove that a deadlock answers 409. 4 per run, half in raw SQL and
+  half through the ORM. No claim locks a supplier row.
+- Lock order of a claim: account row, group links, provider rows, the ONE identity lock of the
+  installation, secret locks (sorted), counters (one call), group row.
+- Tests of simultaneous claims now assert the refusal code; new ones cross references between suppliers,
+  imports in opposite order, and different secrets on both sides.
+- Proof: three fresh databases, 143 inventory and 14 one-seller-account tests passed each time; 12 real
+  deadlocks in the log, all from the deliberate test. `identity.test.ts` also passes again on a used
+  database (one test had a constant key).
+
+## ORION report: activation and the Service tab ask the overage gate for every profiled account (Phase 3)
+
+- `gapsIn` (`overage-control.service.ts`) is the one place that reads the engine's answer: a missing entry is
+  UNKNOWN under the bundle-only gate (`needsOverageControl` = `underGate`, unchanged), and "no gap" elsewhere
+  (HYBRID with a cap, HARD_STOP, METERED). No answer at all is UNKNOWN for every account with a profile.
+- `assertControlled` (activation, routing on, connection enable) and the Service tab use it for every
+  account with a profile. The connection's policy lists such an account only when something is wrong.
+- The Service tab also shows OVERAGE_CONTROL (UNKNOWN) when only the availability view refuses with
+  `overage_uncontrolled`: an account without a profile whose limit is marked overflowMetered.
+- Open: that account can still be activated, because the port has no entry for it. An account without a
+  rate card has no gap either (NO_PLANNING_RATE says so). A dimension without a price is known per request only.
+- Tests: `connections.test.ts` (30); the other ten files that activate or read a connection pass.

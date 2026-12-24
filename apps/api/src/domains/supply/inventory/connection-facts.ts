@@ -223,7 +223,8 @@ export async function bundleProviders(
 /**
  * Something has to assure that nothing is charged beyond the prepaid capacity: always, unless the
  * seller stops by itself or the metered overflow is authorized. The capacity engine selects the same
- * accounts (`underGate`, from `overageFacts`); a test holds the two together.
+ * accounts (`underGate`, from `overageFacts`); a test holds the two together. For these the engine
+ * owes an answer. The others are asked about too, see `gapsIn`.
  */
 export function needsOverageControl(facts: ConnectionFacts | null): boolean {
   if (facts?.unrecorded) return true;

@@ -20,12 +20,11 @@ import {
   callRefusal,
   ConnectionLookup,
   isPending,
-  needsOverageControl,
   serviceRefusal,
   type ConnectionFacts,
 } from './connection-facts.ts';
 import { SupplyDirectoryService } from './directory.service.ts';
-import { blockingGaps, OverageControlService } from './overage-control.service.ts';
+import { blockingGaps, gapsIn, OverageControlService } from './overage-control.service.ts';
 import { InventoryWork } from './support.ts';
 
 type Entry = SupplyAccountServiceDto['reasons'][number];
@@ -116,8 +115,8 @@ export class ServiceStatusService {
     addCapacity(found, view);
 
     let warnings: SupplyAccountServiceDto['warnings'] = [];
-    if (needsOverageControl(connection)) {
-      const gaps = (await this.overage.gapsOf([accountId]))?.get(accountId);
+    if (connection) {
+      const gaps = gapsIn(await this.overage.gapsOf([accountId]), connection, accountId);
       const blocking = blockingGaps(gaps ?? []);
       // Without an answer nothing is called safe.
       if (!gaps || blocking.length > 0)
@@ -195,6 +194,8 @@ function addCapacity(
   const { reason, resetsAt } = view.refusal;
   if (reason === 'no_quota_defined') found.set('NO_QUOTA_DEFINED', undefined);
   if (reason === 'quota_stale') found.set('QUOTA_STALE', undefined);
+  // The gaps by name replace it, where the engine names them.
+  if (reason === 'overage_uncontrolled') found.set('OVERAGE_CONTROL', { gaps: 'UNKNOWN' });
   if (reason === 'concurrency') found.set('CONCURRENCY_FULL', undefined);
   if (reason === 'capacity') found.set('QUOTA_USED_UP', resetsAt ? { resetsAt } : undefined);
 }

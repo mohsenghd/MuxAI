@@ -25,6 +25,14 @@ import {
 const HOUR = 3_600_000;
 const takeOver = { reason: 'the subscription continues here' };
 
+/** With the code: a conflict that the database had to end is no answer to the question. */
+function outcome(res: Awaited<ReturnType<Inventory['operator']['request']>>): string {
+  const { error } = res.json<{
+    error?: { code: string; details?: { reason?: { code: string } } };
+  }>();
+  return [res.statusCode, error?.details?.reason?.code ?? error?.code].filter(Boolean).join(' ');
+}
+
 describe('identity at the supplier', () => {
   let i: Inventory;
   let agreementId: string;
@@ -237,7 +245,10 @@ describe('identity at the supplier', () => {
     );
     expect(inside).toBe(true);
 
-    const document = JSON.stringify({ client_email: 'a@b.test', private_key: 'K1\nK2' });
+    const document = JSON.stringify({
+      client_email: 'a@b.test',
+      private_key: `K1\n${randomUUID()}`,
+    });
     const service = await newAccount(i, agreementId);
     await put(service.id, {
       credential: { kind: 'SERVICE_ACCOUNT', fields: { serviceAccountKey: document } },
@@ -254,7 +265,7 @@ describe('identity at the supplier', () => {
         i.operator.request('PUT', `/api/admin/supply/accounts/${id}/credential`, key),
       ),
     );
-    expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 409]);
+    expect(answers.map(outcome).sort()).toEqual(['200', '409 CREDENTIAL_OF_OTHER_ACCOUNT']);
   });
 
   it('stores nothing while a key under Providers cannot be read', async () => {
@@ -588,7 +599,90 @@ describe('identity at the supplier', () => {
         }),
       ),
     );
-    expect(answers.map((res) => res.statusCode).sort()).toEqual([201, 409, 409]);
+    expect(answers.map(outcome).sort()).toEqual([
+      '201',
+      '409 REFERENCE_TAKEN',
+      '409 REFERENCE_TAKEN',
+    ]);
+  });
+
+  it('lets one of two operators give their account a reference, whoever is first', async () => {
+    const agreements = [agreementId, await secondAgreement()];
+    for (let round = 0; round < 5; round += 1) {
+      const pair = await Promise.all(agreements.map((agreement) => newAccount(i, agreement)));
+      const supplierAccountReference = `pair-${randomUUID()}`;
+      const answers = await Promise.all(
+        pair.map(({ id }) =>
+          i.operator.request('PATCH', `/api/admin/supply/accounts/${id}`, {
+            supplierAccountReference,
+          }),
+        ),
+      );
+      expect(answers.map(outcome).sort()).toEqual(['200', '409 REFERENCE_TAKEN']);
+    }
+  });
+
+  it('imports each reference once when two files have them in opposite order', async () => {
+    const references = Array.from({ length: 8 }, () => `file-${randomUUID().slice(0, 8)}`);
+    const files = [
+      { agreement: agreementId, own: references },
+      { agreement: await secondAgreement(), own: references.toReversed() },
+    ];
+    const results = await Promise.all(
+      files.map(({ agreement, own }) =>
+        i.ok<SupplyImportResultDto>('POST', '/accounts/import', {
+          csv: [
+            'supplierAccountReference,displayName,agreementId,providerId,supplyType',
+            ...own.map((ref) => `${ref},Row,${agreement},provider-x,SUBSCRIPTION_CAPACITY`),
+          ].join('\n'),
+          dryRun: false,
+        }),
+      ),
+    );
+    const rows = results.flatMap((result) => result.rows);
+    expect(rows.filter(({ ok }) => ok)).toHaveLength(references.length);
+    expect(rows.flatMap(({ ok, code }) => (ok ? [] : [code]))).toEqual(
+      references.map(() => 'REFERENCE_TAKEN'),
+    );
+  });
+
+  it('stores different keys of different suppliers at once, beside keys under Providers', async () => {
+    const strange = await approved(i);
+    const accounts = await Promise.all(
+      [agreementId, strange.id].flatMap((agreement) => [
+        newAccount(i, agreement),
+        newAccount(i, agreement),
+      ]),
+    );
+    const providers = await Promise.all(
+      [0, 1].map(() =>
+        i.t.db.gatewayProvider.create({
+          data: {
+            kind: 'openai_compatible',
+            name: `Beside ${randomUUID()}`,
+            baseUrl: 'https://metered.example/v1',
+          },
+        }),
+      ),
+    );
+    for (let round = 0; round < 5; round += 1) {
+      const answers = await Promise.all([
+        ...accounts.map(({ id }) =>
+          i.operator.request('PUT', `/api/admin/supply/accounts/${id}/credential`, {
+            credential: {
+              kind: 'OAUTH_CLIENT',
+              fields: { clientId: 'the-same-client', clientSecret: `s-${randomUUID()}` },
+            },
+          }),
+        ),
+        ...providers.map(({ id }) =>
+          i.operator.request('PUT', `/api/admin/providers/${id}/credentials`, {
+            credentials: { apiKey: `k-${randomUUID()}` },
+          }),
+        ),
+      ]);
+      expect(answers.map(outcome)).toEqual(answers.map(() => '200'));
+    }
   });
 
   it('keeps a former reference with its account until that is archived', async () => {

@@ -1,5 +1,6 @@
-// Asks the capacity engine whether bundle-only use of an account is assured, and refuses the
-// activation when it is not.
+// Asks the capacity engine whether what the seller charges beyond the prepaid capacity is under
+// control: excluded for bundle-only use, held on a cap where metered overflow is authorized. Refuses
+// the activation when it is not, because the engine would refuse every request.
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   SUPPLY_CAPACITY_PORT,
@@ -13,6 +14,20 @@ import { refused, requirePort, type Tx } from './support.ts';
 const WARNINGS: readonly OverageControlGap[] = ['NO_SUPPLIER_USAGE_REPORT'];
 export const blockingGaps = (gaps: readonly OverageControlGap[]): OverageControlGap[] =>
   gaps.filter((gap) => !WARNINGS.includes(gap));
+
+/**
+ * What the engine says about one account; `null` = nothing is known, which is never "safe". The
+ * engine leaves out an account that has no gap and is not under the bundle-only gate, so a missing
+ * entry is "no gap" there (a hybrid with a cap, say), and no answer for an account under that gate.
+ */
+export function gapsIn(
+  answers: ReadonlyMap<string, OverageControlGap[]> | null,
+  connection: ConnectionFacts | null,
+  accountId: string,
+): OverageControlGap[] | null {
+  if (!connection) return []; // no profile, so nothing the engine could judge
+  return answers && (answers.get(accountId) ?? (needsOverageControl(connection) ? null : []));
+}
 
 @Injectable()
 export class OverageControlService {
@@ -38,12 +53,11 @@ export class OverageControlService {
     connection: ConnectionFacts | null,
     accountIds: readonly string[],
   ): Promise<void> {
-    if (!needsOverageControl(connection) || accountIds.length === 0) return;
+    if (!connection || accountIds.length === 0) return;
     const capacity = requirePort(this.capacity, 'SupplyCapacityPort');
     const found = await capacity.overageControlGaps(accountIds, { transaction: tx });
     for (const accountId of accountIds) {
-      // The gate covers these accounts, so it has an answer for each: without one nothing is known.
-      const answer = found.get(accountId);
+      const answer = gapsIn(found, connection, accountId);
       const gaps = answer ? blockingGaps(answer) : ['UNKNOWN'];
       if (gaps.length > 0)
         throw refused(action, {

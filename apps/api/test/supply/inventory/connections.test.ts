@@ -941,6 +941,42 @@ describe('supplier profiles and connections', () => {
     }
   });
 
+  it('gives one reference of a seller to one account when two suppliers claim at once', async () => {
+    const sides = await Promise.all(
+      [approved(i), approved(i)].map(async (agreement) => {
+        const { id } = await agreement;
+        const { id: providerId } = await connect(id);
+        return { id, providerId };
+      }),
+    );
+    for (let round = 0; round < 5; round += 1) {
+      const references = [unique('org'), unique('org')];
+      // Every account of one side wants what one of the other side wants, in opposite order.
+      const claims = await Promise.all(
+        sides.flatMap(({ id, providerId }, side) =>
+          (side === 0 ? references : references.toReversed()).map(async (reference) => ({
+            reference,
+            account: await newAccount(i, id, { providerId }),
+          })),
+        ),
+      );
+      const answers = await Promise.all(
+        claims.map(({ account, reference }) =>
+          i.operator.request('PATCH', `${BASE}/accounts/${account.id}`, {
+            supplierAccountReference: reference,
+          }),
+        ),
+      );
+      for (const wanted of references)
+        expect(
+          answers
+            .filter((_, n) => claims[n]!.reference === wanted)
+            .map((res) => res.json<{ error?: { code: string } }>().error?.code ?? 'stored')
+            .sort(),
+        ).toEqual(['REFERENCE_TAKEN', 'stored']);
+    }
+  });
+
   it('puts nothing into service behind a connection without its record', async () => {
     const agreement = await approved(i);
     const { id: recorded } = await connect(agreement.id);
@@ -1197,10 +1233,99 @@ describe('supplier profiles and connections', () => {
       behaviour: 'METERED_UP_TO_CAP',
       cap: '50.000000000',
     });
-    expect(asked).toEqual([]);
+    // Its overflow has to be under control as well: activation, routing and enabling asked.
+    expect(asked.slice(0, 3)).toEqual([[id], [id], [id]]);
     // Without the clause the next approval stops the connection.
     await reapprove(agreement, { overflowCap: null });
     expect((await read(providerId)).enabled).toBe(false);
+  });
+
+  it('puts a hybrid with a cap into service only when its overflow has a rate', async () => {
+    const target = i.t.app.get(OverageControlService) as unknown as { capacity: object };
+    const answers = target.capacity;
+    target.capacity = realGate;
+    try {
+      const agreement = await approved(i, { overflowCap: '50' });
+      const { id: providerId } = await connect(agreement.id, { commercialMode: 'HYBRID' });
+      await map(providerId);
+      const { id } = await readyAccount(agreement.id, providerId);
+      const path = `/accounts/${id}`;
+      const plain = await newAccount(i, agreement.id);
+      await i.ok('POST', `/accounts/${plain.id}/terms`, term(i));
+      for (const scopeId of [id, plain.id])
+        await i.ok('POST', '/quota-definitions', {
+          scope: 'ACCOUNT',
+          scopeId,
+          unit: 'TOKENS_TOTAL',
+          window: { kind: 'FIXED', renews: false, anchorAt: i.at(0), seconds: 30 * 86_400 },
+          overflowMetered: true,
+          allowance: '1000000',
+        });
+      // Without a profile the engine names no gap, but it refuses every request.
+      expect((await service(plain.id)).reasons).toContainEqual(
+        expect.objectContaining({ code: 'OVERAGE_CONTROL', params: { gaps: 'UNKNOWN' } }),
+      );
+      const pool = await i.ok<{ id: string }>('POST', '/pools', { name: unique('Pool') });
+      await i.ok('PUT', `/pools/${pool.id}/members/${id}`, { weight: 1 });
+      const { id: termId } = await i.t.db.supplyTerm.findFirstOrThrow({
+        where: { accountId: id },
+      });
+      const price = { input: 1n, cachedInput: 1n, cacheWrite: 1n, output: 1n };
+      const publish = (overflow: object) =>
+        i.t.db.supplyCostRate.create({
+          data: {
+            versionId: randomUUID(),
+            accountId: id,
+            ...price,
+            ...overflow,
+            termId,
+            landedCost: 1n,
+            allowance: 1n,
+            allowanceUnit: 'TOKENS_TOTAL',
+            targetUtilizationBps: 10_000,
+            validFrom: i.t.clock.now(),
+            createdByUserId: 'op',
+          },
+        });
+      await publish({});
+
+      const named = ['NO_OVERFLOW_RATE'];
+      const gap = { code: 'OVERAGE_CONTROL', params: { gaps: 'NO_OVERFLOW_RATE' } };
+      const refusal = { code: gap.code, params: { accountId: id, ...gap.params } };
+      expect(await reason('POST', `${path}/transition`, activate)).toEqual(refusal);
+      expect(await reason('POST', `${path}/routing`, { enabled: true })).toEqual(refusal);
+      const before = await service(id);
+      expect(before.eligible).toBe(false);
+      expect(before.reasons).toContainEqual(expect.objectContaining(gap));
+      expect((await read(providerId)).policy?.overageControl).toEqual([
+        expect.objectContaining({ accountId: id, gaps: named, blocking: named }),
+      ]);
+
+      await publish({
+        overflowInput: 1n,
+        overflowCachedInput: 1n,
+        overflowCacheWrite: 1n,
+        overflowOutput: 1n,
+      });
+      await i.ok('POST', `${path}/transition`, activate);
+      await i.ok('POST', `${path}/routing`, { enabled: true });
+      expect((await turn(providerId, true)).policy?.overageControl).toEqual([]);
+      expect(await service(id)).toMatchObject({ eligible: true, reasons: [], warnings: [] });
+
+      // A newer rate card without it: the account is active, and the tab says why it serves nothing.
+      await publish({});
+      expect(await service(id)).toMatchObject({
+        eligible: false,
+        reasons: [expect.objectContaining(gap)],
+      });
+      // The engine not answering is not "no gap" either.
+      target.capacity = { overageControlGaps: () => Promise.reject(new Error('down')) };
+      expect((await service(id)).reasons).toContainEqual(
+        expect.objectContaining({ code: 'OVERAGE_CONTROL', params: { gaps: 'UNKNOWN' } }),
+      );
+    } finally {
+      target.capacity = answers;
+    }
   });
 
   it('treats a usage bundle as something bought again, never renewed', async () => {
