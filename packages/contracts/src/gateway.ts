@@ -4,7 +4,7 @@ import type { Principal } from './principal.ts';
 import type { NormalizedUsage } from './usage.ts';
 import type { Funding, RateLimitWindow, UnitPrices } from './billing.ts';
 import type { GatewayError } from './errors.ts';
-import type { CapacityOverage, CostBasis, SupplyFailureClass } from './supply.ts';
+import type { CapacityOverage, CostBasis, SupplyFailureClass, SupplySurface } from './supply.ts';
 
 export const PROVIDER_KINDS = [
   'demo',
@@ -139,11 +139,32 @@ export interface MediaFile {
 
 export type CanonicalMediaRequest =
   /** `source` makes it an edit; `size` is 'WxH'. */
-  | { type: 'image'; model: string; prompt: string; count: number; size?: string; source?: MediaFile; mask?: MediaFile }
+  | {
+      type: 'image';
+      model: string;
+      prompt: string;
+      count: number;
+      size?: string;
+      source?: MediaFile;
+      mask?: MediaFile;
+    }
   | { type: 'speech'; model: string; text: string; voice?: string }
   /** `durationSeconds` is measured on the server, never taken from the client. */
-  | { type: 'transcription'; model: string; audio: MediaFile; durationSeconds: number; language?: string }
-  | { type: 'video'; model: string; prompt: string; durationSeconds: number; size?: string; source?: MediaFile };
+  | {
+      type: 'transcription';
+      model: string;
+      audio: MediaFile;
+      durationSeconds: number;
+      language?: string;
+    }
+  | {
+      type: 'video';
+      model: string;
+      prompt: string;
+      durationSeconds: number;
+      size?: string;
+      source?: MediaFile;
+    };
 
 export interface CanonicalMediaResult {
   files: MediaFile[];
@@ -251,7 +272,8 @@ export interface GatewayCallOptions {
   /** Unique per logical request; idempotency key for billing. */
   requestId: string;
   signal?: AbortSignal;
-  surface?: 'studio_chat' | 'studio_playground' | 'studio_compare' | 'studio_assistant' | 'studio_media';
+  surface?:
+    'studio_chat' | 'studio_playground' | 'studio_compare' | 'studio_assistant' | 'studio_media';
 }
 
 export interface MediaCallOptions extends GatewayCallOptions {
@@ -259,6 +281,15 @@ export interface MediaCallOptions extends GatewayCallOptions {
 }
 
 /** Used in-process by AI Studio. Runs the full authorize -> route -> settle sequence. */
+/**
+ * Why a listed model cannot be used on the asked surface. Coarse on purpose: a workspace learns
+ * nothing about suppliers. NOT_PERMITTED_HERE = no source may serve this surface for this
+ * workspace (agreement or policy); TEMPORARILY_UNAVAILABLE = sources exist but none can serve now.
+ */
+export type ListedModel = ModelDescriptor & {
+  unavailable?: 'NOT_PERMITTED_HERE' | 'TEMPORARILY_UNAVAILABLE';
+};
+
 export interface GatewayClient {
   chat(
     req: CanonicalChatRequest,
@@ -270,7 +301,12 @@ export interface GatewayClient {
     principal: Principal,
     opts: GatewayCallOptions,
   ): Promise<CanonicalEmbeddingResult>;
-  listModels(principal: Principal): Promise<ModelDescriptor[]>;
+  /**
+   * With `surface`, every listed model is checked the way a request of that surface would be
+   * (same expansion and verdicts, nothing recorded, nothing held), and a model no route may serve
+   * there carries `unavailable` (0.3.6). Without it the list is as before.
+   */
+  listModels(principal: Principal, options?: { surface?: SupplySurface }): Promise<ListedModel[]>;
   estimate(req: CanonicalChatRequest, principal: Principal, funding: Funding): Promise<NanoUsd>;
   /** One call for image, speech, transcription and video. Reserve -> execute -> settle like chat. */
   media(
@@ -278,7 +314,11 @@ export interface GatewayClient {
     principal: Principal,
     opts: MediaCallOptions,
   ): Promise<CanonicalMediaResult>;
-  estimateMedia(req: CanonicalMediaRequest, principal: Principal, funding: Funding): Promise<NanoUsd>;
+  estimateMedia(
+    req: CanonicalMediaRequest,
+    principal: Principal,
+    funding: Funding,
+  ): Promise<NanoUsd>;
 }
 
 /**

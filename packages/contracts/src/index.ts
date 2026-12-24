@@ -63,6 +63,8 @@
 //        QuotaWindowView.renews, SupplyConnectionPort.fetchBalance, events supply.usage_difference
 //        and supply.balance_low. D-P3-6 amended, D-P3-16 added.
 // 0.3.5  CapacityReserveResult.overflowHeldCost (NOVA's proposal); check status ACCOUNT_RESTRICTED.
+// 0.3.6  GatewayClient.listModels takes a surface and marks models no route may serve there
+//        (ListedModel.unavailable; SOL's proposal).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
