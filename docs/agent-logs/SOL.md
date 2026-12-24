@@ -361,3 +361,4 @@ the Persian calendar; start refusals show date and time. No browser run or build
 - contracted-supply.test.ts builds its connections through the operator routes (one connection per agreement, account reference, seller-stop confirmation); 6 of 6, three times on a fresh muxai_test_sol.
 - Routing chart reasons: account_reserve, overage_uncontrolled, overflow_cap (en, fa), with a test over ROUTE_REFUSAL_REASONS.
 - Planning rate form takes metered overflow rates (account and per model), pre-filled from the rate in force; the rate table shows them or 'Not set'. en and fa tests.
+- contracted-supply.test.ts restores the fixture route, the rate limit rules and switches its own connections off in afterAll; then slice.test.ts passes on the same database (6 + 24).

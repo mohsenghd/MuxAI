@@ -65,6 +65,11 @@ let member: Member;
 let outsider: Member;
 let apiKey: string;
 const connections = {} as Record<Case, Connection>;
+// What `afterAll` puts back: other suites share these fixture rows on the same database, and the
+// synthetic catalog leaves operator changes alone.
+const made: string[] = [];
+let switchedOff: string[] = [];
+let rateRules: Awaited<ReturnType<TestApp['db']['gatewayRateLimitRule']['findMany']>> = [];
 const seller = () => syntheticControl(supplier.url, TOKEN).contracted;
 const witness = async (name: Case) =>
   (await seller().state()).accounts.find((a) => a.id === connections[name].sellerId)!;
@@ -190,6 +195,7 @@ beforeAll(async () => {
   operator = await login(t, await createUser(t, { isPlatformOperator: true }));
   const billing = await setUpBilling(t.app);
   await t.app.get(SyntheticCatalogService).ensure();
+  rateRules = await t.db.gatewayRateLimitRule.findMany();
   await t.db.gatewayRateLimitRule.deleteMany();
   await t.app
     .get(PricingService)
@@ -246,6 +252,7 @@ beforeAll(async () => {
       commercialMode: 'BUNDLE',
       accessMethod: 'PROGRAMMATIC_CREDENTIAL',
     });
+    made.push(provider);
     await ok('PUT', `/connections/${provider}/models`, {
       models: [{ modelId, upstreamModel: UPSTREAM, enabled: true }],
     });
@@ -304,16 +311,40 @@ beforeAll(async () => {
     .get(PricingService)
     .publishPublicPrice(null, { modelId: API_MODEL!.id, prices: API_MODEL!.suggestedPrices });
   // Its built-in fixture route is off, so the connection made here is the only source.
+  const builtIn = await t.db.providerRoute.findMany({
+    where: { modelId: API_MODEL!.id, enabled: true },
+    select: { id: true },
+  });
+  switchedOff = builtIn.map(({ id }) => id);
   await t.db.providerRoute.updateMany({
-    where: { modelId: API_MODEL!.id },
+    where: { id: { in: switchedOff } },
     data: { enabled: false },
   });
   const lone = await connect('loneApiOnly', cases.apiOnly, API_MODEL!.id);
   await ok('POST', `/accounts/${lone.account}/routing`, { enabled: true });
 }, 120_000);
 afterAll(async () => {
-  await t?.app.close();
-  await supplier?.close();
+  try {
+    if (t) {
+      await t.db.providerRoute.updateMany({
+        where: { id: { in: switchedOff } },
+        data: { enabled: true },
+      });
+      // The connections of this file point at a fixture that is gone after it: none stays a source.
+      await t.db.providerRoute.updateMany({
+        where: { providerId: { in: made } },
+        data: { enabled: false },
+      });
+      await t.db.gatewayProvider.updateMany({
+        where: { id: { in: made } },
+        data: { enabled: false },
+      });
+      await t.db.gatewayRateLimitRule.createMany({ data: rateRules, skipDuplicates: true });
+    }
+  } finally {
+    await t?.app.close();
+    await supplier?.close();
+  }
 });
 beforeEach(() => seller().faults({}));
 
