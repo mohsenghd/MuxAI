@@ -690,7 +690,9 @@ export interface CapacityReserveInput {
    * locked counters with the holds of requests in flight, so requests that start at the same moment
    * cannot take the reserve together. A request beyond it is refused, never turned into metered
    * overflow. Absent or null = nothing is kept back from this request (the workspace the account
-   * or its pool is dedicated to). Exactly one of the two fields.
+   * or its pool is dedicated to). One field or both; with both, each is checked (0.3.11): the
+   * share a pool keeps free on every window (`capacityReserveBps`) and the amount kept back on
+   * this account. An object with neither field keeps nothing back.
    */
   keepBack?: { bps?: number; units?: { unit: QuotaUnit; amount: bigint } } | null;
 }

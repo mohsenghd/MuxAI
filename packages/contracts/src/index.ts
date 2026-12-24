@@ -73,6 +73,8 @@
 // 0.3.10 CapacityReserveInput.keepBack and rejection reason account_reserve: an account reserve of
 //        a routing policy is a promise kept by the capacity engine, not a preference of the planner
 //        (VEGA's finding: a burst took the whole reserve).
+// 0.3.11 keepBack may carry bps and units together, so that the share a pool keeps free
+//        (capacityReserveBps) is kept by the engine as well (NOVA's finding).
 export * from './money.ts';
 export * from './principal.ts';
 export * from './usage.ts';
