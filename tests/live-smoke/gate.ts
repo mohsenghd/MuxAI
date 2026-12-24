@@ -1,7 +1,19 @@
 // The opt-in live smoke check (acceptance A10): everything that decides whether, and how far, a
-// request may go to a seller. It holds no transport: `cli.ts` supplies the real one, tests supply
-// a fake. Money is integer nano-USD. Read README.md before changing a rule.
+// request may go to a seller. Every call goes through MuxAI's own gateway adapter in live mode, so
+// a pass says something about the product's path. Money is integer nano-USD. Read README.md before
+// changing a rule.
 import type { SupplierProfile } from '../../packages/contracts/src/supply-profiles.ts';
+import type { UpstreamContext } from '../../packages/contracts/src/index.ts';
+import {
+  createContractedSupplierAdapter,
+  createMeteredVendorAdapter,
+  hostLabelsOf,
+  refusedInteractiveKey,
+  resolveBaseUrl,
+  UpstreamError,
+  wireOptions,
+} from '../../packages/gateway/src/index.ts';
+import type { HostLookup } from '../../packages/gateway/src/index.ts';
 
 /** `<profileId>:<today, UTC>`. Set by the owner, in the shell, for one day. */
 export const AUTHORIZATION_VARIABLE = 'MUXAI_LIVE_SMOKE_AUTHORIZATION';
@@ -39,13 +51,20 @@ export interface SmokeConfig {
   maxOutputTokens: number;
   /** Required for a product sold only under an agreement: its reference. */
   agreementReference?: string;
+  /**
+   * Which of the product's two paths is checked: the supply connection (default) or the provider
+   * registered under Providers, which only the metered `zai` and `moonshot` kinds have of their own.
+   */
+  adapterPath?: 'connection' | 'provider';
 }
 
 export interface SmokePlan {
-  profileId: string;
-  url: string;
+  profile: SupplierProfile;
+  region: string;
+  baseUrl: string;
+  /** `null` = the supply connection's adapter; else the metered provider kind. */
+  meteredKind: 'zai' | 'moonshot' | null;
   model: string;
-  authScheme: SupplierProfile['auth'];
   credential: string;
   budget: bigint;
   inputPrice: bigint;
@@ -108,15 +127,33 @@ export function decide(input: {
         : 'the configured region is not one of the profile',
     );
   }
-  let base = region.baseUrls[0] ?? '';
-  if (base.includes('{')) {
-    if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(config.hostLabel ?? '')) {
-      return refuse('the address needs hostLabel, a single DNS label');
-    }
-    base = base.replace(/\{[^}]*\}/, config.hostLabel!);
+  const wanted = config.hostLabel ? 1 : 0;
+  const template = region.baseUrls.find((address) => hostLabelsOf(address).length === wanted);
+  if (template === undefined) {
+    return refuse(
+      wanted ? 'the configured region takes no hostLabel' : 'the address needs hostLabel',
+    );
   }
-  if (!base.startsWith('https://') || base.includes('{')) {
+  const [name] = hostLabelsOf(template);
+  const address = resolveBaseUrl(
+    profile,
+    region.id,
+    name === undefined ? {} : { [name]: config.hostLabel! },
+  );
+  if (!address.ok) return refuse('hostLabel must be a single DNS label (lower case)');
+  if (!address.baseUrl.startsWith('https://')) {
     return refuse('the profile address is not a usable https address');
+  }
+
+  let meteredKind: SmokePlan['meteredKind'] = null;
+  if (config.adapterPath !== undefined && config.adapterPath !== 'connection') {
+    const kind = { glm: 'zai', kimi: 'moonshot' } as Partial<
+      Record<SupplierProfile['family'], 'zai' | 'moonshot'>
+    >;
+    meteredKind = kind[profile.family] ?? null;
+    if (config.adapterPath !== 'provider' || meteredKind === null) {
+      return refuse('adapterPath "provider" exists for the zai and moonshot kinds only');
+    }
   }
   if (!profile.models.some((m) => m.upstreamModel === config.model)) {
     return refuse('the configured model is not one of the profile');
@@ -137,14 +174,18 @@ export function decide(input: {
   }
   const credential = env[CREDENTIAL_VARIABLE];
   if (!credential) return refuse(`${CREDENTIAL_VARIABLE} is not set`);
+  if (refusedInteractiveKey(profile, credential) !== null) {
+    return refuse('the credential is a key of a plan for interactive use only');
+  }
 
   return {
     ok: true,
     plan: {
-      profileId: profile.id,
-      url: `${base.replace(/\/+$/, '')}${profile.chatPath}`,
+      profile,
+      region: region.id,
+      baseUrl: address.baseUrl,
+      meteredKind,
       model: config.model,
-      authScheme: profile.auth,
       credential,
       budget,
       inputPrice,
@@ -167,48 +208,82 @@ export function worstCase(plan: SmokePlan, prompt: string): bigint {
   return priceOf(plan, inputBound, BigInt(plan.maxOutputTokens));
 }
 
-export interface TransportRequest {
-  url: string;
-  headers: Record<string, string>;
-  body: string;
-}
-export type Transport = (request: TransportRequest) => Promise<{ status: number; text: string }>;
-
 export interface RunResult {
+  /** Chat attempts. The free connection check is not one. */
   attempts: number;
   succeeded: number;
   /** What the run counts as spent: reported usage at the configured prices, else the worst case. */
   spent: bigint;
-  stopped: 'done' | 'budget' | 'failure' | 'over_estimate';
+  stopped: 'done' | 'budget' | 'failure' | 'over_estimate' | 'connection';
   /** Status codes and outcomes only: never a body, a header or the credential. */
   log: string[];
 }
 
-const authHeader = (plan: SmokePlan): Record<string, string> =>
-  plan.authScheme === 'X_API_KEY'
-    ? { 'x-api-key': plan.credential }
-    : plan.authScheme === 'API_KEY'
-      ? { 'api-key': plan.credential }
-      : { authorization: `Bearer ${plan.credential}` };
-
-function reportedUsage(text: string): { input: bigint; output: bigint } | null {
-  try {
-    const usage = (JSON.parse(text) as { usage?: Record<string, unknown> }).usage;
-    const input = usage?.prompt_tokens;
-    const output = usage?.completion_tokens;
-    if (!between(input, 0, 1_000_000_000) || !between(output, 0, 1_000_000_000)) return null;
-    return { input: BigInt(input), output: BigInt(output) };
-  } catch {
-    return null;
-  }
+export interface RunOptions {
+  /** Test seam for DNS; the destination rules of live mode are applied to what it answers. */
+  lookup?: HostLookup;
 }
+
+const TIMEOUT_MS = 60_000;
+
+/** The adapter the product would use for this profile, in live mode: never a fixture, never demo. */
+function adapterOf(plan: SmokePlan, { lookup }: RunOptions) {
+  const config = { mode: 'live' as const, ...(lookup ? { lookup } : {}) };
+  if (plan.meteredKind !== null) {
+    return {
+      connection: null,
+      chat: createMeteredVendorAdapter({ ...config, kind: plan.meteredKind }),
+    };
+  }
+  const connection = createContractedSupplierAdapter({ ...config, profiles: [plan.profile] });
+  return { connection, chat: connection };
+}
+
+function contextOf(plan: SmokePlan, requestId: string): UpstreamContext {
+  const { profile } = plan;
+  return {
+    providerId: 'live-smoke',
+    routeId: 'live-smoke',
+    baseUrl: plan.baseUrl,
+    upstreamModel: plan.model,
+    credentials: { apiKey: plan.credential },
+    // The connection's adapter takes the profile reference; the provider path its wire options.
+    options:
+      plan.meteredKind === null
+        ? { profileId: profile.id, profileVersion: profile.version, region: plan.region }
+        : wireOptions(profile),
+    timeoutMs: TIMEOUT_MS,
+    requestId,
+  };
+}
+
+/** Only a server error or silence may be repeated; anything else is the seller's or our answer. */
+function mayRepeat({ answeredStatus, code, detail }: UpstreamError): boolean {
+  if (answeredStatus !== null) return answeredStatus >= 500;
+  return code === 'upstream_timeout' || (detail?.startsWith('network error') ?? false);
+}
+
+const described = (error: UpstreamError): string =>
+  error.answeredStatus !== null ? `HTTP ${error.answeredStatus}` : error.code;
 
 /**
  * One budget for every request and retry of the run. An attempt's worst case is taken from it
  * before the attempt starts and is given back only as far as the seller's own usage proves less.
  */
-export async function run(plan: SmokePlan, transport: Transport): Promise<RunResult> {
+export async function run(plan: SmokePlan, options: RunOptions = {}): Promise<RunResult> {
   const result: RunResult = { attempts: 0, succeeded: 0, spent: 0n, stopped: 'done', log: [] };
+  const adapter = adapterOf(plan, options);
+
+  // Only a check the profile documents as free; a chat request is never sent as a check.
+  if (adapter.connection && plan.profile.connectionCheck?.free) {
+    const check = await adapter.connection.checkConnection(contextOf(plan, 'live-smoke-check'));
+    result.log.push(`connection check: ${check.status}`);
+    if (!check.ok) {
+      result.stopped = 'connection';
+      return result;
+    }
+  }
+
   for (let request = 0; request < plan.requests; request += 1) {
     const prompt = PROMPTS[request % PROMPTS.length]!;
     let answered = false;
@@ -221,30 +296,45 @@ export async function run(plan: SmokePlan, transport: Transport): Promise<RunRes
       }
       result.spent += held;
       result.attempts += 1;
-      let status: number;
-      let text: string;
+
+      let usage: { input: bigint; output: bigint } | null = null;
+      let failure: UpstreamError | null = null;
+      const events = adapter.chat.chat(
+        {
+          model: plan.model,
+          messages: [{ role: 'user', content: prompt }],
+          maxOutputTokens: plan.maxOutputTokens,
+          stream: true,
+        },
+        contextOf(plan, `live-smoke-${request + 1}-${attempt + 1}`),
+      );
       try {
-        ({ status, text } = await transport({
-          url: plan.url,
-          headers: { ...authHeader(plan), 'content-type': 'application/json' },
-          body: JSON.stringify({
-            model: plan.model,
-            messages: [{ role: 'user', content: prompt }],
-            max_tokens: plan.maxOutputTokens,
-            stream: false,
-          }),
-        }));
-      } catch {
-        result.log.push(`request ${request + 1}: no answer (network or timeout)`);
+        for await (const event of events) {
+          if (event.type === 'error') {
+            failure =
+              event.error instanceof UpstreamError
+                ? event.error
+                : new UpstreamError('upstream_error', 'The call failed.');
+          } else if (event.type === 'usage') {
+            const u = event.usage;
+            // Cached and cache-write tokens count at the full input price.
+            usage = {
+              input: BigInt(u.inputTokens + u.cachedInputTokens + u.cacheWriteTokens),
+              output: BigInt(u.outputTokens),
+            };
+          }
+        }
+      } catch (error) {
+        failure =
+          error instanceof UpstreamError
+            ? error
+            : new UpstreamError('upstream_error', 'The call failed.');
+      }
+      if (failure) {
+        result.log.push(`request ${request + 1}: ${described(failure)}`);
+        if (!mayRepeat(failure)) break;
         continue;
       }
-      if (status !== 200) {
-        result.log.push(`request ${request + 1}: HTTP ${status}`);
-        // Only a server error may be repeated; a refusal is the seller's answer.
-        if (status < 500) break;
-        continue;
-      }
-      const usage = reportedUsage(text);
       if (!usage) {
         result.log.push(`request ${request + 1}: answered without readable usage`);
         result.stopped = 'failure';

@@ -1,7 +1,11 @@
 # Integrating a supplier
 
-**No real supplier is integrated or verified live.** No contract, credential or account of any
-seller is on file and no seller's API was called. Profiles of some official products were written
+**No real supplier is integrated or verified live.** The owner reports agreements with independent
+suppliers to distribute subscription capacity through MuxAI keys; none has been entered into this
+installation as an agreement record, and no seller's technical specification (address,
+authentication, models, usage report, reset, overage rule) has been given to the build, so no
+negotiated profile exists yet. No credential or account of any seller is on file and no seller's
+API was called. Profiles of some official products were written
 from their public documentation ([PROVIDER_MATRIX.md](PROVIDER_MATRIX.md)); that is not an
 integration. The capacity sources that work today are local synthetic fixtures
 (`tests/fixtures/synthetic-supplier`).
@@ -224,9 +228,10 @@ off by default and is part of nothing (not start, verify, tests or CI); it has n
 any seller. All of this must hold: `MUXAI_LIVE_SMOKE_AUTHORIZATION=<profileId>:<today, UTC>`;
 a profile that is neither synthetic nor interactive-only, with a published https address; an
 `agreementReference` for agreement-only products; a budget above zero and at most 1 USD with both
-prices; `MUXAI_LIVE_SMOKE_API_KEY`; not in CI. One budget covers all requests and retries. Details:
-[tests/live-smoke/README.md](../tests/live-smoke/README.md). Today it calls the seller directly;
-going through the gateway adapter is **(in progress)**.
+prices; `MUXAI_LIVE_SMOKE_API_KEY`; not in CI. One budget covers all requests and retries. Every
+call goes through MuxAI's own gateway adapter in live mode; its tests run that adapter against a
+faked connection, not against a seller. Details:
+[tests/live-smoke/README.md](../tests/live-smoke/README.md).
 
 ## Adapter development
 

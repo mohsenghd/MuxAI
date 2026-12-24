@@ -2,7 +2,7 @@
 // owner's authorization for the day. Nothing else in this repository runs it. See README.md.
 import { readFileSync } from 'node:fs';
 import { decide, run } from './gate.ts';
-import type { SmokeConfig, Transport } from './gate.ts';
+import type { SmokeConfig } from './gate.ts';
 import { liveProfiles } from './registry.ts';
 
 const config = JSON.parse(
@@ -16,26 +16,14 @@ const decision = decide({
   now: new Date(),
 });
 
-const send: Transport = async ({ url, headers, body }) => {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers,
-    body,
-    // The credential never follows a redirect.
-    redirect: 'error',
-    signal: AbortSignal.timeout(60_000),
-  });
-  return { status: response.status, text: await response.text() };
-};
-
 if (!decision.ok) {
   console.error(`live smoke refused: ${decision.reason}. Nothing was called.`);
   process.exitCode = 2;
 } else {
-  const result = await run(decision.plan, send);
+  const result = await run(decision.plan);
   for (const line of result.log) console.warn(line);
   console.warn(
-    `live smoke ${decision.plan.profileId}: ${result.succeeded} of ${decision.plan.requests} ` +
+    `live smoke ${decision.plan.profile.id}: ${result.succeeded} of ${decision.plan.requests} ` +
       `answered, ${result.attempts} attempt(s), counted spend ${result.spent} nano-USD of ` +
       `${decision.plan.budget}, ended: ${result.stopped}`,
   );

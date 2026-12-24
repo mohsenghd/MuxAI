@@ -362,3 +362,14 @@ address with PATCH.
 Address note: TODO(ORION) comments mark the fixture address step in the journey and the seed.
 
 Filled the GLM and contracted-fixture rows of PROVIDER_MATRIX.md from the committed gateway package; Providers refusals added to SUPPLIER_INTEGRATION.md. Docs only.
+
+## ATLAS report — Phase 3: agreement wording, live smoke through MuxAI's adapter
+
+Model: Sonnet 5.6 (claude-sonnet-5-6). PROVIDER_MATRIX.md and SUPPLIER_INTEGRATION.md now say that
+the owner reports agreements, none is entered as an agreement record, and no seller specification
+was given; "Contract" column "None entered". `tests/live-smoke` calls through the gateway adapter in
+live mode (contracted adapter, or the metered `zai`/`moonshot` one with `adapterPath: provider`),
+runs a documented free check first, and keeps every earlier refusal and the budget.
+`vitest run test/ops/live-smoke.test.ts`: 46 passed (adapter real, `upstreamFetch` and DNS faked).
+`@muxai/api` typecheck and eslint clean. `pnpm smoke:live` without environment: exit 2. No seller
+was called.
