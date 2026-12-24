@@ -4,6 +4,7 @@ import '../../gateway/harness.ts'; // Points DATABASE_URL at the private test da
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { SessionPrincipal } from '@muxai/contracts';
+import { SYNTHETIC_MODELS } from '@muxai/gateway';
 import { SyntheticCatalogService } from '../../../src/domains/gateway/synthetic-catalog.service.ts';
 import { SupplyIncidentsService } from '../../../src/domains/gateway/supply/supply-incidents.service.ts';
 import type { SessionClient, TestApp } from '../../identity/helpers.ts';
@@ -274,9 +275,9 @@ it('nothing is created switched on, and setting up again switches nothing on', a
   expect((await t.db.providerRoute.findUniqueOrThrow(where(route.id))).enabled).toBe(false);
 
   // The fixtures of the demo are written without `enabled`; what is there stays as it is.
-  const fixture = await t.db.providerRoute.findFirstOrThrow({ where: { modelId: SMALL_MODEL } });
+  const { routeId } = SYNTHETIC_MODELS.find(({ id }) => id === SMALL_MODEL)!;
   const urls = [
-    `/api/admin/routes/${fixture.id}`,
+    `/api/admin/routes/${routeId}`,
     `/api/admin/models/${SMALL_MODEL}`,
     `/api/admin/providers/${w.providerId}`,
   ];
@@ -284,7 +285,7 @@ it('nothing is created switched on, and setting up again switches nothing on', a
     for (const url of urls) expect(await send(['PATCH', url, { enabled: false }]), url).toBe('OK');
     await t.app.get(SyntheticCatalogService).ensure();
     const states = [
-      await t.db.providerRoute.findUniqueOrThrow(where(fixture.id)),
+      await t.db.providerRoute.findUniqueOrThrow(where(routeId)),
       await t.db.aiModel.findUniqueOrThrow(where(SMALL_MODEL)),
       await t.db.gatewayProvider.findUniqueOrThrow(where(w.providerId)),
     ];

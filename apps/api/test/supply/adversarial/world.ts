@@ -4,7 +4,12 @@
 import { randomUUID } from 'node:crypto';
 import { expect } from 'vitest';
 import { SUPPLY_CAPACITY_PORT } from '@muxai/contracts';
-import type { SessionPrincipal, SupplyAccountDto, SupplyCapacityPort } from '@muxai/contracts';
+import type {
+  RoutingCandidateDto,
+  SessionPrincipal,
+  SupplyAccountDto,
+  SupplyCapacityPort,
+} from '@muxai/contracts';
 import type { Env } from '@muxai/config';
 import { SYNTHETIC_MODELS } from '@muxai/gateway';
 import {
@@ -89,6 +94,13 @@ export class World {
     const t = await startTestApp({ env: { SYNTHETIC_SUPPLIER_URL: supplier.url, ...env } });
     const operator = await login(t, await createUser(t, { isPlatformOperator: true }));
     const { providerId } = await t.app.get(SyntheticCatalogService).ensure();
+    // `ensure` leaves what is there as it is, also what another suite switched off.
+    const on = { data: { enabled: true } };
+    await t.db.gatewayProvider.updateMany({ where: { id: providerId }, ...on });
+    for (const { id, routeId } of SYNTHETIC_MODELS) {
+      await t.db.aiModel.updateMany({ where: { id }, ...on });
+      await t.db.providerRoute.updateMany({ where: { id: routeId }, ...on });
+    }
     await t.db.gatewayRateLimitRule.deleteMany();
     for (const model of SYNTHETIC_MODELS) {
       await t.app
@@ -315,6 +327,17 @@ export class World {
       headers: { authorization: `Bearer ${customer.apiKey}` },
       payload: chatBody(extra),
     });
+  }
+
+  /** Why the newest request of the customer went where it did, for the message of a failed check. */
+  async why({ workspaceId }: Pick<Customer, 'workspaceId'>, accountIds: string[]): Promise<string> {
+    const decision = await this.t.db.supplyRoutingDecision.findFirst({
+      where: { workspaceId },
+      orderBy: { createdAt: 'desc' },
+    });
+    const candidates = (decision?.candidates ?? []) as unknown as RoutingCandidateDto[];
+    const own = candidates.filter((c) => c.accountId === null || accountIds.includes(c.accountId));
+    return JSON.stringify({ model: decision?.modelId, outcome: decision?.outcome, own });
   }
 
   /** Both clocks, as time passes everywhere. */

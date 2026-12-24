@@ -119,16 +119,26 @@ it('rates published among fifty requests change none that was served, and each h
 it('a rate for later begins at its instant, and one for a single model prices no other', async () => {
   const { accounts } = await w.supply(customer, 1);
   const id = accounts[0]!;
+  const answers = async (model: string, expected: number) => {
+    const res = await w.chat(customer, { model });
+    const seen =
+      res.statusCode === expected ? '' : `${res.body} ${await w.why(customer, accounts)}`;
+    expect(res.statusCode, seen).toBe(expected);
+  };
   await publish(id, HEALTHY);
   await publish(id, RUINOUS, { validFrom: at(1 / 24) });
-  expect(await status()).toBe(200);
+  // Both are served now, so what refuses one of them later is its rate.
+  await answers(MODEL, 200);
+  await answers(SMALL_MODEL, 200);
   await w.advance(3_600_000 - 30_000);
   expect(await status()).toBe(200);
   await w.advance(30_000 + 5_000);
   expect(await status()).toBe(503);
   // A later version for one model replaces the whole version, so the other one has no rate at all.
   await publish(id, HEALTHY, { allModels: false, models: [{ modelId: MODEL }] });
-  expect([await status(), await status({ model: SMALL_MODEL })]).toEqual([200, 503]);
+  await answers(MODEL, 200);
+  await answers(SMALL_MODEL, 503);
   await publish(id, HEALTHY);
-  expect([await status(), await status({ model: SMALL_MODEL })]).toEqual([200, 200]);
+  await answers(MODEL, 200);
+  await answers(SMALL_MODEL, 200);
 });

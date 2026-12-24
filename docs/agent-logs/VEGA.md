@@ -534,3 +534,15 @@
 - New, part of defect 1: `release` without a cost answered 200 and left no usage record, so the open worst case could not be closed.
 - Before TERRA's fix: all six tests failed on the defects (the "engine had settled itself" case only after its figures were made to differ).
 - On TERRA's fix (file unchanged during the run): crash 44, books 8, overflow-money, open-split and waiting-holds 18: all passed, fresh databases.
+
+## VEGA report — Phase 3, the one failure of the full gate: planning-rates (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- Cause: `test/studio/contracted-supply.test.ts:307` (SOL) switches off the fixture route of `synthetic-chat-small` and leaves it off. A suite after it
+  on the same database gets `no_eligible_route`, reason `disabled`. The order of the files follows their recorded durations, so it changes
+  from run to run. Not a product defect.
+- Reproduced in two files on one database, same line 133. 150 rounds of the test alone: passed.
+- `World.start()` puts the synthetic provider, models and routes in service. `planning-rates` first proves that both models are served, so the
+  expected 503 is about the rate; `World.why()` prints the reasons of the newest decision when an answer is not the expected one.
+- `restart.test.ts` failed in that order too (it took the first route of the model, the one Studio left behind); it names the fixture route now.
+- After contracted-supply on one database: planning-rates 4, restart 7, in-service 6, paths 8: all passed. The whole directory was not run again.
+- For SOL: put the route back in `afterAll`.
