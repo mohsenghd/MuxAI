@@ -2,10 +2,13 @@
 import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import {
   createRoutingPolicySchema,
+  poolSharesQuerySchema,
+  previewDistributionSchema,
   previewRoutingPolicySchema,
   resolveSupplyIncidentSchema,
   routingDecisionQuerySchema,
   routingDistributionQuerySchema,
+  routingDrainQuerySchema,
   routingPolicyQuerySchema,
   simulateRoutingSchema,
   supplyIncidentQuerySchema,
@@ -13,9 +16,14 @@ import {
   updateRoutingPolicySchema,
 } from '@muxai/contracts';
 import type {
+  AccountDrainDto,
   ApiData,
   ApiPage,
   CreateRoutingPolicy,
+  DistributionPreviewDto,
+  PoolSharesDto,
+  PoolSharesQuery,
+  PreviewDistribution,
   PreviewRoutingPolicy,
   Principal,
   ResolveSupplyIncident,
@@ -23,6 +31,7 @@ import type {
   RoutingDecisionQuery,
   RoutingDistributionDto,
   RoutingDistributionQuery,
+  RoutingDrainQuery,
   RoutingPlanDto,
   RoutingPolicyDto,
   RoutingPolicyQuery,
@@ -43,8 +52,10 @@ import {
 import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { DecisionsService } from './decisions.service.ts';
+import { DistributionPreviewService } from './distribution-preview.service.ts';
 import { IncidentsService } from './incidents.service.ts';
 import { PoliciesService } from './policies.service.ts';
+import { PoolOperationsService } from './pool-operations.service.ts';
 import { SimulatorService } from './simulator.service.ts';
 import { SourceHealthService } from './source-health.service.ts';
 
@@ -54,6 +65,8 @@ export class SupplyRoutingController {
   constructor(
     private readonly policies: PoliciesService,
     private readonly simulator: SimulatorService,
+    private readonly distributions: DistributionPreviewService,
+    private readonly pools: PoolOperationsService,
     private readonly decisions: DecisionsService,
     private readonly incidents: IncidentsService,
     private readonly health: SourceHealthService,
@@ -123,6 +136,30 @@ export class SupplyRoutingController {
     @Body(new OperatorTextPipe(simulateRoutingSchema)) input: SimulateRouting,
   ): Promise<ApiData<RoutingPlanDto>> {
     return { data: await this.simulator.simulate(input) };
+  }
+
+  /** A POST for its body only: it changes nothing. */
+  @Post('routing/preview-distribution')
+  @HttpCode(200)
+  async previewDistribution(
+    @Body(new OperatorTextPipe(previewDistributionSchema)) input: PreviewDistribution,
+  ): Promise<ApiData<DistributionPreviewDto>> {
+    return { data: await this.distributions.preview(input) };
+  }
+
+  @Get('routing/pools/:poolId/shares')
+  async shares(
+    @Param('poolId') poolId: string,
+    @Query(new ZodPipe(poolSharesQuerySchema)) query: PoolSharesQuery,
+  ): Promise<ApiData<PoolSharesDto>> {
+    return { data: await this.pools.shares(poolId, query) };
+  }
+
+  @Get('routing/drain')
+  async drain(
+    @Query(new ZodPipe(routingDrainQuerySchema)) query: RoutingDrainQuery,
+  ): Promise<ApiData<AccountDrainDto[]>> {
+    return { data: await this.pools.drain(query) };
   }
 
   @Get('routing/decisions')

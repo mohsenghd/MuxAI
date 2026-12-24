@@ -131,6 +131,9 @@ describe('gateway and routing on a single database connection', () => {
     await admin('PATCH', path, { baseUrl: `${supplier.url}/v1` });
     await admin('PUT', `${path}/credentials`, { credentials: { apiKey: 'test-value-3' } });
     expect(await admin('POST', `${path}/check`)).toMatchObject({ ok: false });
+    expect(await admin('POST', `${path}/supplier-balance`)).toMatchObject({
+      reason: 'NOT_DOCUMENTED',
+    });
     for (const read of [
       '/provider-kinds',
       '/providers',
@@ -232,6 +235,7 @@ describe('gateway and routing on a single database connection', () => {
       await admin('GET', path);
     }
     await admin('POST', '/supply/routing/simulate', request);
+    await admin('POST', '/supply/routing/preview-distribution', { ...request, requests: 5 });
     for (const read of ['routing/policies', 'routing/distribution', 'health'])
       await admin('GET', `/supply/${read}`);
   });

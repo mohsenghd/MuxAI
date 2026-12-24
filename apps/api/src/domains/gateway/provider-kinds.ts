@@ -6,6 +6,7 @@ const AVAILABILITY = {
   live_unverified: 'available',
   demo: 'demo_only',
   planned: 'planned',
+  by_profile: 'planned',
 } as const;
 
 type CredentialField = ProviderKindDto['credentialFields'][number];
@@ -25,8 +26,13 @@ const CREDENTIAL_FIELDS: Partial<Record<ProviderKind, CredentialField[]>> = {
   ],
 };
 
+/** Capacity under an agreement: created and changed under Admin > Supply only (D-P3-1). */
+export const isContractedKind = (kind: string): boolean => kind === 'contracted_supplier';
+
 /** What this build can connect to. A kind without an adapter is listed as planned, never faked. */
-export const PROVIDER_KIND_LIST: readonly ProviderKindDto[] = PROVIDER_KINDS.map((kind) => {
+export const PROVIDER_KIND_LIST: readonly ProviderKindDto[] = PROVIDER_KINDS.filter(
+  (kind) => !isContractedKind(kind),
+).map((kind) => {
   const facts = PROVIDER_MATRIX[kind];
   return {
     kind,
@@ -47,6 +53,8 @@ export function effectiveOptions(
   kind: string,
   ...options: Record<string, unknown>[]
 ): Record<string, unknown> {
+  // The connection's own reference to its profile; a route cannot point it at another one.
+  if (isContractedKind(kind)) return { ...options[0] };
   const known = Object.hasOwn(PROVIDER_MATRIX, kind) ? PROVIDER_MATRIX[kind as ProviderKind] : null;
   return Object.assign({}, known?.options, ...options) as Record<string, unknown>;
 }

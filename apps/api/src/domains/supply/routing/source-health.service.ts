@@ -57,7 +57,7 @@ export class SourceHealthService {
     const [providers, traffic, checks, incidents, capacity, agreements] = await Promise.all([
       client.gatewayProvider.findMany({
         where: { id: { in: [...new Set(accounts.map((account) => account.providerId))] } },
-        select: { id: true, kind: true, routes: { select: { id: true } } },
+        select: { id: true, kind: true, options: true, routes: { select: { id: true } } },
       }),
       this.traffic(ids),
       client.supplySourceCheck.findMany({ where: { accountId: { in: ids } } }),

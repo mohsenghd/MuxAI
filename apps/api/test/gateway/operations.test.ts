@@ -42,8 +42,11 @@ describe('provider kinds', () => {
     const { data } = await call<ProviderKindDto[]>('GET', '/provider-kinds');
     const of = (kind: string) => data.find((entry) => entry.kind === kind);
     // Phase 2 added a second local fixture kind; every other kind is a live adapter, as before.
+    // Contracted supply is set up under Supply and is not offered here (Phase 3, D-P3-1).
+    expect(of('contracted_supplier')).toBeUndefined();
     const live = PROVIDER_KINDS.filter(
-      (kind) => kind !== 'demo' && kind !== 'synthetic_subscription',
+      (kind) =>
+        kind !== 'demo' && kind !== 'synthetic_subscription' && kind !== 'contracted_supplier',
     );
     for (const kind of live) {
       expect(of(kind)).toMatchObject({ availability: 'available', verification: 'unverified' });
@@ -59,7 +62,7 @@ describe('provider kinds', () => {
       defaultBaseUrl: null,
       credentialFields: [],
     });
-    expect(live).toHaveLength(12);
+    expect(live).toHaveLength(14);
     const required = (kind: string) =>
       of(kind)
         ?.credentialFields.filter((field) => field.required)

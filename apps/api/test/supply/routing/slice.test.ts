@@ -1,10 +1,14 @@
 // The vertical slice with nothing replaced: the operator's HTTP calls set up the supply, a customer
 // streams through it, and the real inventory, capacity, economics and billing domains agree.
 import { randomUUID } from 'node:crypto';
+import type { Redis } from 'ioredis';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { SUPPLY_CAPACITY_PORT } from '@muxai/contracts';
 import type {
+  AccountDrainDto,
+  DistributionPreviewDto,
+  PoolSharesDto,
   RoutingDecisionDto,
   RoutingPreviewDto,
   SessionPrincipal,
@@ -21,13 +25,13 @@ import {
   type AccountSpec,
   type SyntheticSupplier,
 } from '../../../../../tests/fixtures/synthetic-supplier/src/index.ts';
+import { REDIS } from '../../../src/common/tokens.ts';
 import { ReconciliationService } from '../../../src/domains/billing/ledger/reconciliation.service.ts';
 import { ReservationsService } from '../../../src/domains/billing/charging/reservations.service.ts';
 import { PaymentsService } from '../../../src/domains/billing/payments/payments.service.ts';
 import { PricingService } from '../../../src/domains/billing/pricing/pricing.service.ts';
 import { InterruptedRequestsJob } from '../../../src/domains/gateway/jobs/interrupted-requests.job.ts';
 import { RequestLogService } from '../../../src/domains/gateway/request-log.service.ts';
-import { SyntheticCatalogService } from '../../../src/domains/gateway/synthetic-catalog.service.ts';
 import { ApiKeyService } from '../../../src/domains/identity/api-keys/api-key.service.ts';
 import { PoliciesService } from '../../../src/domains/supply/routing/policies.service.ts';
 import { CapacityReservationsService } from '../../../src/domains/supply/capacity/capacity-reservations.service.ts';
@@ -41,6 +45,7 @@ import {
   type SessionClient,
   type TestApp,
 } from '../../identity/helpers.ts';
+import { startAlone } from './leftovers.ts';
 
 const DAY = 86_400_000;
 /** For one served request on supply capacity, every domain included. Lower it with every saving. */
@@ -54,6 +59,7 @@ let operator: SessionClient;
 let apiKey: string;
 let workspaceId: string;
 let providerId: string;
+let brokenInvariants: () => Promise<string[]>;
 const at = (days: number) => new Date(Date.now() + days * DAY).toISOString();
 const control = () => syntheticControl(supplier.url, TOKEN);
 
@@ -71,7 +77,7 @@ beforeAll(async () => {
   supplier = await startSyntheticSupplier({ port: 0, controlToken: TOKEN });
   t = await startTestApp({ env: { SYNTHETIC_SUPPLIER_URL: supplier.url } });
   operator = await login(t, await createUser(t, { isPlatformOperator: true }));
-  ({ providerId } = await t.app.get(SyntheticCatalogService).ensure());
+  ({ providerId, brokenInvariants } = await startAlone(t));
   await t.db.gatewayRateLimitRule.deleteMany();
   await t.app
     .get(PricingService)
@@ -250,7 +256,7 @@ it('serves a customer from purchased capacity, and stops when the approval does'
   const views = await capacity.availability(accounts);
   for (const id of accounts)
     expect(views.get(id)?.windows).toMatchObject([{ consumed: 2n, reserved: 0n }]);
-  expect(await capacity.invariants()).toEqual([]);
+  expect(await brokenInvariants()).toEqual([]);
 
   // One charge per request; the fixed price of the terms is not booked again.
   const charges = await t.db.usageRecord.findMany({ where: { requestId: { in: requestIds } } });
@@ -309,7 +315,7 @@ it('stops the whole agreement after a restriction, until an operator has looked 
     where: { scopeId: { in: [failed, agreementId] } },
   });
   expect(holds.map((hold) => hold.scope).sort()).toEqual(['ACCOUNT', 'AGREEMENT']);
-  expect(await t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT).invariants()).toEqual([]);
+  expect(await brokenInvariants()).toEqual([]);
   expect(await t.app.get(ReconciliationService).findDifferences()).toEqual([]);
   // Nothing was delivered, so nothing was charged.
   const records = await t.db.usageRecord.findMany({ where: { requestId } });
@@ -368,7 +374,7 @@ it('routes by a policy, predicts it and explains it, with the real engine and pr
   });
   const health = await ok<SupplySourceHealthDto[]>('GET', `/health?poolId=${poolId}`);
   expect(health.map((source) => source.capacity?.admits)).toEqual([true, true]);
-  expect(await t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT).invariants()).toEqual([]);
+  expect(await brokenInvariants()).toEqual([]);
 
   // An operator suspends the account: the very next request does not reach it.
   await ok('POST', `/accounts/${fresh}/transition`, { to: 'SUSPENDED', reason: 'under review' });
@@ -418,7 +424,7 @@ it('serves 20 duplicates of one Idempotency-Key once: one charge, one hold, one 
     'x-request-id': requestId,
     'x-muxai-original-charge-nano-usd': String(hold.charged),
   });
-  expect(await t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT).invariants()).toEqual([]);
+  expect(await brokenInvariants()).toEqual([]);
   expect(await t.app.get(ReconciliationService).findDifferences()).toEqual([]);
 });
 
@@ -506,7 +512,7 @@ it('keeps one usage figure for a request whose supplier reported none', async ()
     await control().faults({});
   }
   await expectBothReports();
-  expect(await t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT).invariants()).toEqual([]);
+  expect(await brokenInvariants()).toEqual([]);
   expect(await t.app.get(ReconciliationService).findDifferences()).toEqual([]);
 });
 
@@ -600,7 +606,7 @@ const recordOf = async (requestId: string) => ({
   ).map(({ state, stateReason }) => [state, stateReason]),
 });
 async function expectBooksInOrder(): Promise<void> {
-  expect(await engine().invariants()).toEqual([]);
+  expect(await brokenInvariants()).toEqual([]);
   expect(await t.app.get(ReconciliationService).findDifferences()).toEqual([]);
 }
 const RELEASED = { status: 'RELEASED', charged: 0n };
@@ -852,6 +858,183 @@ it('tries a pool policy with the first model the pool serves, and names it', asy
       details: { action: 'preview', reason: { code: 'POOL_SERVES_NO_MODEL' } },
     },
   });
+});
+
+/** Every row of every table and every Redis key of this suite with its value. */
+async function everything(): Promise<Record<string, unknown>> {
+  const all: Record<string, unknown> = {};
+  const tables = await t.db.$queryRaw<{ name: string }[]>`
+    SELECT quote_ident(table_schema) || '.' || quote_ident(table_name) AS name
+      FROM information_schema.tables
+     WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')`;
+  expect(tables.length).toBeGreaterThan(50);
+  for (const { name } of tables) {
+    // The heartbeat of the queue library: one row per running process, written by its own clock.
+    if (name === 'pgboss.instance') continue;
+    const [row] = await t.db.$queryRawUnsafe<{ rows: number; hash: string }[]>(
+      `SELECT count(*)::int AS rows, md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) AS hash FROM ${name} x`,
+    );
+    all[name] = row;
+  }
+  const redis = t.app.get<Redis>(REDIS);
+  const prefix = t.env.REDIS_KEY_PREFIX;
+  for (const full of (await redis.keys(`${prefix}*`)).sort()) {
+    const key = full.slice(prefix.length);
+    const type = await redis.type(key);
+    if (type === 'string') all[full] = await redis.get(key);
+    else if (type === 'hash') all[full] = await redis.hgetall(key);
+    else if (type === 'zset') all[full] = await redis.zrange(key, 0, -1, 'WITHSCORES');
+    else if (type === 'set') all[full] = (await redis.smembers(key)).sort();
+    else throw new Error(`a key of type ${type}: extend this test`);
+  }
+  return all;
+}
+
+it('predicts a hundred requests without a trace, then the pool shows what they did', async () => {
+  const { account: a, agreementId, poolId } = await onlySupply();
+  const [b, c] = [await newAccount(agreementId, poolId), await newAccount(agreementId, poolId)];
+  for (const id of [b, c]) await activate(id);
+  for (const [id, weight] of [
+    [a, 50],
+    [b, 30],
+    [c, 20],
+  ] as const)
+    await ok('PUT', `/pools/${poolId}/members/${id}`, { weight });
+  const { id: policyId } = await ok('POST', '/routing/policies', {
+    scope: 'POOL',
+    scopeId: poolId,
+    strategy: 'WEIGHTED',
+  });
+  await ok('POST', `/routing/policies/${policyId}/activate`);
+  for (let i = 0; i < 3; i += 1) expect((await chat()).statusCode).toBe(200);
+
+  const accepted = async () =>
+    (await control().state()).accounts.reduce((sum, account) => sum + account.accepted, 0);
+  const [before, sent] = [await everything(), await accepted()];
+  expect(Object.keys(before).some((key) => key.includes('gw:rr:'))).toBe(true);
+  const plan = await ok<DistributionPreviewDto>('POST', '/routing/preview-distribution', {
+    modelId: MODEL,
+    workspaceId,
+    requests: 20,
+    inputTokens: 20,
+    maxOutputTokens: 60,
+  });
+  expect(await everything()).toEqual(before);
+  expect(await accepted()).toBe(sent);
+
+  const predicted = new Map(
+    plan.rows.filter((row) => row.poolId === poolId).map((row) => [row.accountId, row.requests]),
+  );
+  expect(Object.fromEntries(predicted)).toEqual({ [a]: 10, [b]: 6, [c]: 4 });
+  // Accounts of the other suites and tests are listed too, each with its reason.
+  expect(plan.rows.every((row) => row.requests > 0 || row.excluded !== null)).toBe(true);
+  for (let i = 0; i < 17; i += 1) expect((await chat()).statusCode).toBe(200);
+
+  // Two whole cycles of ten: exactly the weights. Tolerance 0 one after another.
+  const shares = await ok<PoolSharesDto>('GET', `/routing/pools/${poolId}/shares?hours=24`);
+  expect(shares).toMatchObject({
+    observedRequests: 20,
+    policy: { policyId, strategy: 'WEIGHTED' },
+  });
+  expect(shares.changedAt).not.toBeNull();
+  expect(shares.rows).toMatchObject([
+    { accountId: a, configuredShareBps: 5_000, observedShareBps: 5_000, deviationBps: 0 },
+    { accountId: b, configuredShareBps: 3_000, observedShareBps: 3_000, deviationBps: 0 },
+    { accountId: c, configuredShareBps: 2_000, observedShareBps: 2_000, deviationBps: 0 },
+  ]);
+  expect(shares.rows.every((row) => row.viaFailover === 0)).toBe(true);
+  expect(
+    (await operator.request('GET', '/api/admin/supply/routing/pools/none/shares')).statusCode,
+  ).toBe(404);
+
+  // Weight zero: no turn of its own, not switched off, and there when the others cannot.
+  await ok('PUT', `/pools/${poolId}/members/${c}`, { weight: 0 });
+  const servedByC = () =>
+    t.db.gatewayAttempt.count({ where: { supplyAccountId: c, result: 'success' } });
+  for (let i = 0; i < 10; i += 1) expect((await chat()).statusCode).toBe(200);
+  expect(await servedByC()).toBe(4);
+  const after = await ok<PoolSharesDto>('GET', `/routing/pools/${poolId}/shares?hours=24`);
+  expect(after.rows.find((row) => row.accountId === c)).toMatchObject({
+    receiving: true,
+    weight: 0,
+    configuredShareBps: 0,
+  });
+  for (const id of [a, b]) await ok('POST', `/accounts/${id}/routing`, { enabled: false });
+  expect((await chat()).statusCode).toBe(200);
+  expect(await servedByC()).toBe(5);
+});
+
+it('pauses an account at once and lets its request in flight finish and settle', async () => {
+  const { account, agreementId, poolId } = await onlySupply();
+  const drain = async () =>
+    (await ok<AccountDrainDto[]>('GET', `/routing/drain?accountId=${account}`))[0];
+  expect(await drain()).toMatchObject({ selectable: true, inFlight: 0, drained: false });
+
+  await control().faults({ latencyMs: { min: 2_000, max: 2_000 } });
+  const running = chat();
+  await waitFor(async () => (await drain())?.inFlight === 1);
+  await ok('POST', `/accounts/${account}/routing`, { enabled: false });
+  expect(await drain()).toMatchObject({
+    selectable: false,
+    stoppedBy: ['ROUTING_DISABLED'],
+    inFlight: 1,
+    drained: false,
+  });
+  expect((await chat()).json()).toMatchObject({ error: { code: 'no_eligible_route' } });
+
+  const finished = await running;
+  expect(finished.statusCode).toBe(200);
+  const requestId = String(finished.headers['x-request-id']);
+  await waitFor(async () => (await drain())?.inFlight === 0);
+  expect(await drain()).toMatchObject({ selectable: false, drained: true });
+  expect(await t.db.supplyCapacityReservation.findMany({ where: { requestId } })).toMatchObject([
+    { accountId: account, state: 'SETTLED' },
+  ]);
+  expect(await t.db.usageRecord.count({ where: { requestId } })).toBe(1);
+
+  await control().faults({});
+  await ok('POST', `/accounts/${account}/routing`, { enabled: true });
+  expect(await drain()).toMatchObject({ selectable: true, stoppedBy: [] });
+  expect((await chat()).statusCode).toBe(200);
+  // An account that is only added serves nothing and is not a drained one of the pool's past.
+  const added = await newAccount(agreementId, poolId);
+  expect(await ok('GET', `/routing/drain?accountId=${added}`)).toMatchObject([
+    { selectable: false, stoppedBy: expect.arrayContaining(['ROUTING_DISABLED']) },
+  ]);
+});
+
+it('gives a second key of an account neither quota, nor a turn, nor another account', async () => {
+  const { account, agreementId, poolId } = await onlySupply();
+  for (let i = 0; i < 2; i += 1) expect((await chat()).statusCode).toBe(200);
+  const used = async () =>
+    (await t.app.get<SupplyCapacityPort>(SUPPLY_CAPACITY_PORT).availability([account])).get(account)
+      ?.windows;
+  expect(await used()).toMatchObject([{ consumed: 2n }]);
+  // The supplier replaces the key: the same account, with what it has already used.
+  const supplierId = account.replaceAll(/[^a-z0-9]/gi, '');
+  const [again] = await control().accounts({ accounts: [{ id: supplierId }] });
+  await ok('PUT', `/accounts/${account}/credential`, {
+    credential: { kind: 'API_KEY', fields: { apiKey: again!.apiKey } },
+  });
+  expect(await used()).toMatchObject([{ consumed: 2n }]);
+
+  // Entered as if it were another account, it gets no traffic of its own.
+  const { id: twin } = await ok<SupplyAccountDto>('POST', '/accounts', {
+    displayName: `Twin ${randomUUID()}`,
+    agreementId,
+    providerId,
+    supplyType: 'SUBSCRIPTION_CAPACITY',
+  });
+  await operator.request('PUT', `/api/admin/supply/accounts/${twin}/credential`, {
+    credential: { kind: 'API_KEY', fields: { apiKey: again!.apiKey } },
+  });
+  await operator.request('PUT', `/api/admin/supply/pools/${poolId}/members/${twin}`, { weight: 1 });
+  const enabled = await operator.request('POST', `/api/admin/supply/accounts/${twin}/routing`, {
+    enabled: true,
+  });
+  expect(enabled.statusCode).toBeGreaterThanOrEqual(400);
+  for (let i = 0; i < 3; i += 1) await chat();
+  expect(await t.db.gatewayAttempt.count({ where: { supplyAccountId: twin } })).toBe(0);
 });
 
 it('keeps the number of queries of a request within its budget, whatever the pool size', async () => {

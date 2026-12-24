@@ -26,3 +26,10 @@ export function defined<T extends object>(value: T): { [K in keyof T]: Exclude<T
     [K in keyof T]: Exclude<T[K], undefined>;
   };
 }
+
+/** A connection under a supplier agreement is not an ordinary metered provider (D-P3-1). */
+export const managedUnderSupply = (): AppError =>
+  AppError.conflict(
+    'MANAGED_UNDER_SUPPLY',
+    'This connection belongs to a supplier agreement. Change it under Supply.',
+  );

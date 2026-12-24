@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Env } from '@muxai/config';
 import {
   ACCESS_PORT,
+  AppError,
   CLOCK,
   isCapacitySupplyType,
   mediaSupportSchema,
@@ -18,20 +19,34 @@ import type {
   ModelDescriptor,
   PricingPort,
   Principal,
+  ProviderCredentialPort,
   RouteCost,
   RouteCostPort,
   SupplySourceRef,
   UnitPrices,
 } from '@muxai/contracts';
-import type { AiModel, GatewayProvider, ProviderRoute, RouteCostVersion } from '@muxai/database';
-import type { AdapterRegistry, RouteCandidate } from '@muxai/gateway';
+import type {
+  AiModel,
+  GatewayProvider,
+  Prisma,
+  ProviderRoute,
+  RouteCostVersion,
+} from '@muxai/database';
+import {
+  findProfile,
+  isInteractivePlanAddress,
+  isInteractivePlanKey,
+  profileRefOf,
+  type AdapterRegistry,
+  type RouteCandidate,
+} from '@muxai/gateway';
 import { PrismaService } from '../../common/prisma.service.ts';
 import { defined } from './admin/support.ts';
 import { ENV } from '../../common/tokens.ts';
 import { ADAPTERS } from './adapters.provider.ts';
 import type { CredentialVault } from './credential-vault.ts';
 import { DemoCatalogService } from './demo-catalog.service.ts';
-import { effectiveOptions, hasRequiredCredentials } from './provider-kinds.ts';
+import { effectiveOptions, hasRequiredCredentials, isContractedKind } from './provider-kinds.ts';
 import { CREDENTIAL_VAULT } from './tokens.ts';
 
 const flag = z.boolean().default(false);
@@ -80,7 +95,7 @@ type ModelRow = AiModel & { routes: RouteRow[] };
 const MAX_REMEMBERED = 1_000;
 
 @Injectable()
-export class CatalogService implements RouteCostPort {
+export class CatalogService implements RouteCostPort, ProviderCredentialPort {
   private readonly logger = new Logger('Catalog');
   /** Rows by model, with the stamp they were loaded under. Used only while the stamp is the same. */
   private readonly remembered = new Map<string, { stamp: string; row: Promise<ModelRow | null> }>();
@@ -275,6 +290,37 @@ export class CatalogService implements RouteCostPort {
     }
   }
 
+  /**
+   * Whether one of these values is a stored key under Providers (contracts 0.3.9). Every value is
+   * compared on its own, whatever its field is called. What cannot be opened cannot be ruled out.
+   */
+  async credentialInProviders(
+    credentials: Readonly<Record<string, string>>,
+    { transaction }: { transaction?: unknown } = {},
+  ): Promise<boolean> {
+    const wanted = new Set(Object.values(credentials).map(comparableSecret));
+    wanted.delete('');
+    if (wanted.size === 0) return false;
+    const db = (transaction ?? this.prisma.client) as Prisma.TransactionClient;
+    const providers = await db.gatewayProvider.findMany({
+      where: { encryptedCredentials: { not: null } },
+    });
+    let unreadable = false;
+    for (const provider of providers) {
+      const stored = this.credentialsOf(provider);
+      if (!stored) unreadable = true;
+      else if (Object.values(stored).some((value) => wanted.has(comparableSecret(value))))
+        return true;
+    }
+    if (unreadable)
+      throw new AppError(
+        503,
+        'PROVIDER_CREDENTIALS_UNREADABLE',
+        'The stored key of a provider cannot be read, so it cannot be ruled out that this is the same key. Enter or remove that key under Providers first.',
+      );
+    return false;
+  }
+
   private modeFilter(): { demo?: false } {
     return this.env.MUXAI_MODE === 'live' ? { demo: false } : {};
   }
@@ -286,9 +332,37 @@ export function isCapacityProvider(provider: Pick<GatewayProvider, 'supplyType'>
   return type.success && isCapacitySupplyType(type.data);
 }
 
+/** Two copies of a service account's key file are the same key, however they are written. */
+function comparableSecret(value: string): string {
+  try {
+    const { private_key: key } = JSON.parse(value) as { private_key?: unknown };
+    if (typeof key === 'string' && key.trim() !== '') return key.replaceAll(/\s/g, '');
+  } catch {
+    // Not a key file.
+  }
+  return value.trim();
+}
+
+/** A key of a plan that its seller limits to interactive use, in any field. */
+export const holdsPlanKey = (
+  provider: Pick<GatewayProvider, 'kind' | 'baseUrl'>,
+  credentials: Readonly<Record<string, string>> | null,
+): boolean =>
+  Object.values(credentials ?? {}).some((value) => isInteractivePlanKey(provider, value));
+
 /** Built-in supply that no supplier stands behind. */
-export const isDemoProvider = ({ kind }: Pick<GatewayProvider, 'kind'>): boolean =>
-  kind === 'demo' || kind === 'synthetic_subscription';
+export const isDemoProvider = (provider: Pick<GatewayProvider, 'kind' | 'options'>): boolean =>
+  provider.kind === 'demo' || isSyntheticSupply(provider);
+
+/** The local synthetic supplier, in either of its modes. */
+export function isSyntheticSupply({
+  kind,
+  options,
+}: Pick<GatewayProvider, 'kind' | 'options'>): boolean {
+  if (!isContractedKind(kind)) return kind === 'synthetic_subscription';
+  const ref = profileRefOf(objectSchema.catch({}).parse(options));
+  return ref !== null && findProfile(ref, 'demo')?.channel === 'SYNTHETIC';
+}
 
 /** `undefined` = plain metered supply without an agreement, exactly as in Phase 1. */
 function sourceOf(route: RouteRow): SupplySourceRef | undefined {
@@ -335,12 +409,16 @@ function toCandidate(
     upstreamModel: route.upstreamModel,
     baseUrl: route.provider.baseUrl,
     credentials: credentials ?? {},
-    configured: hasRequiredCredentials(route.provider.kind, options, credentials),
+    configured:
+      hasRequiredCredentials(route.provider.kind, options, credentials) &&
+      !holdsPlanKey(route.provider, credentials),
     options,
     priority: route.priority,
     enabled:
       route.enabled &&
       route.provider.enabled &&
+      // Refused when it is entered; a row from before that rule does not serve either.
+      !isInteractivePlanAddress(route.provider.baseUrl) &&
       kind.success &&
       supplyTypeSchema.safeParse(route.provider.supplyType).success,
     healthy: route.provider.healthStatus !== 'UNHEALTHY',

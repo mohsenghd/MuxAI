@@ -28,6 +28,7 @@ import {
   updateRouteSchema,
 } from '@muxai/contracts';
 import type {
+  SupplierBalanceReadDto,
   AdminModelDto,
   AdminRouteDto,
   ApiData,
@@ -184,6 +185,13 @@ export class ProvidersController {
   @HttpCode(200)
   async check(@Param('id') id: string): Promise<ApiData<ProviderCheckDto>> {
     return { data: await this.providers.check(id) };
+  }
+
+  /** One free call to the supplier; nothing is stored. */
+  @Post('providers/:id/supplier-balance')
+  @HttpCode(200)
+  async supplierBalance(@Param('id') id: string): Promise<ApiData<SupplierBalanceReadDto>> {
+    return { data: await this.providers.supplierBalance(id) };
   }
 
   @Get('providers/:id/health-history')

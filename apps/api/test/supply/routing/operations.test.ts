@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Logger } from '@nestjs/common';
-import { SUPPLY_CONNECTION_PORT, SUPPLY_RELIABILITY_PORT } from '@muxai/contracts';
+import { emptyUsage, SUPPLY_CONNECTION_PORT, SUPPLY_RELIABILITY_PORT } from '@muxai/contracts';
 import type {
   GatewayHealthDto,
   RoutingDecisionDto,
@@ -717,5 +717,78 @@ describe('what a stopped process leaves behind', () => {
         ],
       },
     ]);
+  });
+});
+
+describe('an account that may go beyond its bundle', () => {
+  const PLANNING = { input: 7n, cachedInput: 7n, cacheWrite: 7n, output: 7n };
+  const METERED = { input: 40n, cachedInput: 40n, cacheWrite: 40n, output: 90n };
+  beforeEach(async () => {
+    await s.members({ a: { agreementId: 'agr_hybrid' } });
+    const terms = agreement({ id: 'agr_hybrid', overflowCap: 1_000_000n });
+    s.directory.agreements.set(terms.id, terms);
+    s.directory.hybrid.add('a');
+    s.cost.costs = {
+      unitCosts: PLANNING,
+      incrementalUnitCosts: ZERO,
+      costRateId: 'rate_7',
+      overflowUnitCosts: METERED,
+    };
+  });
+  const settledLate = async () => {
+    s.h.billing.settleFailures = 3;
+    const res = await chat();
+    expect(res.statusCode, res.payload).toBe(200);
+    expect(s.h.billing.settled).toEqual([]);
+    s.h.fakes.now = new Date(Date.now() + 2 * 60_000);
+    await s.h.app.get(GatewayJobsService).confirmSettlements();
+    s.h.fakes.now = null;
+    const [attempt] = s.h.billing.settled[0]!.attempts;
+    expect(attempt).toMatchObject({
+      costBasis: 'FIXED_CAPACITY',
+      supplyAccountId: 'a',
+      capacityReservationId: `cap:${idOf(res)}:0`,
+    });
+    return attempt!;
+  };
+
+  it('is billed with its split and rate, at once and when the settlement comes late', async () => {
+    const overage = {
+      split: 'KNOWN' as const,
+      usage: { ...emptyUsage('provider'), outputTokens: 3 },
+      heldCost: 900n,
+    };
+    s.capacity.overage = overage;
+    const expected = { ...overage, unitCosts: METERED };
+    const res = await chat();
+    expect(s.capacity.reserves[0]?.overflow).toEqual({ unitCosts: METERED, costRateId: 'rate_7' });
+    expect(s.h.billing.settled[0]?.attempts[0]).toMatchObject({
+      overage: expected,
+      capacityReservationId: `cap:${idOf(res)}:0`,
+    });
+    s.h.billing.reset();
+    expect((await settledLate()).overage).toEqual(expected);
+  });
+
+  it('is billed as unknown when the engine never answered, also when it comes late', async () => {
+    s.capacity.settleFails = true;
+    expect((await settledLate()).overage).toEqual({
+      split: 'UNKNOWN',
+      usage: null,
+      heldCost: 0n,
+      unitCosts: METERED,
+    });
+  });
+
+  it('is held against the margin at the metered rate, not only at the planning rate', async () => {
+    s.h.billing.maxLandedUnitCosts = METERED;
+    expect((await chat()).statusCode).toBe(200);
+    // Above the planning rate, one unit below the metered one.
+    s.h.billing.maxLandedUnitCosts = { ...METERED, output: METERED.output - 1n };
+    expect((await chat()).json()).toMatchObject({ error: { code: 'no_eligible_route' } });
+    // Without a permission to go beyond, only the bundle counts.
+    s.directory.hybrid.clear();
+    expect((await chat()).statusCode).toBe(200);
+    expect(s.capacity.reserves.at(-1)).not.toHaveProperty('overflow');
   });
 });

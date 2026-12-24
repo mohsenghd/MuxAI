@@ -24,7 +24,10 @@ import {
   RoutingPoliciesService,
   type PolicyBook,
 } from '../../gateway/supply/routing-policies.service.ts';
-import { SupplyPlannerService } from '../../gateway/supply/supply-planner.service.ts';
+import {
+  SupplyPlannerService,
+  type PlanInput,
+} from '../../gateway/supply/supply-planner.service.ts';
 import { SupplyPorts } from '../../gateway/supply/supply-ports.service.ts';
 import { SupplySourcesService } from '../../gateway/supply/supply-sources.service.ts';
 import { PoliciesService } from './policies.service.ts';
@@ -89,7 +92,11 @@ export class SimulatorService {
     return null;
   }
 
-  async simulate(input: SimulateRouting, book?: PolicyBook): Promise<RoutingPlanDto> {
+  /** What the router would be given for this request. Reads only. */
+  async planInput(
+    input: SimulateRouting,
+    book?: PolicyBook,
+  ): Promise<PlanInput & { marginGuard: RoutingPlanDto['marginGuard'] }> {
     const { modelId, workspaceId, surface, inputTokens, maxOutputTokens } = input;
     const [workspace, model] = await Promise.all([
       this.workspaces.getWorkspace(workspaceId),
@@ -102,21 +109,24 @@ export class SimulatorService {
       this.sources.expand(model, { workspaceId, surface }, book),
       this.pricesOf(modelId, workspaceId),
     ]);
-    const plan = await this.planner.plan(
-      {
-        expanded,
-        required: [],
-        contextTokens: inputTokens + maxOutputTokens,
-        estimate,
-        maxLandedUnitCosts: prices?.maxLandedUnitCosts ?? null,
-        unitPrices: prices?.unitPrices ?? null,
-      },
-      { dry: true },
-    );
+    return {
+      expanded,
+      required: [],
+      contextTokens: inputTokens + maxOutputTokens,
+      estimate,
+      maxLandedUnitCosts: prices?.maxLandedUnitCosts ?? null,
+      unitPrices: prices?.unitPrices ?? null,
+      marginGuard: prices ? 'applied' : 'unknown',
+    };
+  }
+
+  async simulate(input: SimulateRouting, book?: PolicyBook): Promise<RoutingPlanDto> {
+    const { marginGuard, ...request } = await this.planInput(input, book);
+    const plan = await this.planner.plan(request, { dry: true });
     await Promise.all(
       plan.routes.map(async (route) => {
         const entry = plan.candidateOf.get(route);
-        if (entry) entry.skipped = await this.refusal(route, input, estimate);
+        if (entry) entry.skipped = await this.refusal(route, input, request.estimate);
       }),
     );
     const names = await this.names(plan.candidates.map(({ providerId }) => providerId));
@@ -147,13 +157,13 @@ export class SimulatorService {
           ([accountId, requests]) => ({ poolId: group.poolId, accountId, requests }),
         ),
       ),
-      marginGuard: prices ? 'applied' : 'unknown',
+      marginGuard,
       routable: plan.candidates.some(({ eligible, skipped }) => eligible && skipped === null),
     };
   }
 
   /** Whether the source would refuse this very moment, although it is eligible. */
-  private async refusal(
+  async refusal(
     route: RouteCandidate,
     { modelId, workspaceId }: SimulateRouting,
     estimate: UsageEstimate,
@@ -174,6 +184,7 @@ export class SimulatorService {
       workspaceId,
       estimate: capacityEstimate(estimate),
       holdForMs: route.totalTimeoutMs,
+      ...(route.overflow ? { overflow: route.overflow } : {}),
       dryRun: true,
     });
     return answer.ok ? null : answer.reason;
@@ -203,11 +214,11 @@ export class SimulatorService {
     };
   }
 
-  private async names(providerIds: string[]) {
+  async names(providerIds: string[]) {
     const [providers, accounts] = await Promise.all([
       this.prisma.client.gatewayProvider.findMany({
         where: { id: { in: [...new Set(providerIds)] } },
-        select: { id: true, name: true, kind: true },
+        select: { id: true, name: true, kind: true, options: true },
       }),
       this.ports.directory?.accountSummaries(),
     ]);

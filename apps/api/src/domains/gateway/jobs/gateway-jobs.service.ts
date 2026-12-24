@@ -17,6 +17,7 @@ import type {
 import type { GatewayAttempt, GatewayRequest } from '@muxai/database';
 import { describeError } from '../../../common/logging/redact.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
+import { readOverage } from '../overage.ts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../common/tokens.ts';
 import { ProviderBalanceService } from '../admin/provider-balance.service.ts';
 import { ProviderHealthService } from '../admin/provider-health.service.ts';
@@ -127,6 +128,7 @@ export class GatewayJobsService implements OnModuleInit {
               costRateId: attempt.costRateId,
               supplyAccountId: attempt.supplyAccountId,
               capacityReservationId: attempt.capacityReservationId,
+              ...(attempt.overage === null ? {} : { overage: readOverage(attempt.overage) }),
             }
           : { landedUnitCosts: costs.get(attempt.costVersionId ?? '') ?? null }),
       })),

@@ -15,12 +15,14 @@ import type {
   UpdateRoute,
 } from '@muxai/contracts';
 import { Prisma } from '@muxai/database';
+import type { AiModel, GatewayProvider, ProviderRoute, RouteCostVersion } from '@muxai/database';
 import { SYNTHETIC_MODEL_PREFIX } from '@muxai/gateway';
-import type { AiModel, ProviderRoute, RouteCostVersion } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import {
   capabilitiesSchema,
   isCapacityProvider,
+  isDemoProvider,
+  isSyntheticSupply,
   mediaOf,
   overridesSchema,
   supplierPricesOf,
@@ -28,8 +30,9 @@ import {
 } from '../catalog.service.ts';
 import { DemoCatalogService } from '../demo-catalog.service.ts';
 import { toPricesDto } from '../mappers.ts';
+import { isContractedKind } from '../provider-kinds.ts';
 import { AuditedChanges } from './audited-changes.service.ts';
-import { defined, uniqueOr } from './support.ts';
+import { defined, managedUnderSupply, uniqueOr } from './support.ts';
 
 type RouteRow = ProviderRoute & { provider: { name: string }; costVersions: RouteCostVersion[] };
 type ModelRow = AiModel & { routes: RouteRow[] };
@@ -94,10 +97,8 @@ export class CatalogAdminService {
       this.prisma.client.gatewayProvider.findUnique({ where: { id: input.providerId } }),
     ]);
     if (!provider) throw AppError.notFound('Provider not found');
-    // A real model name must not be answered by the demo provider, nor the other way round.
-    const synthetic = provider.kind === 'synthetic_subscription';
-    if (model.demo !== (provider.kind === 'demo' || synthetic)) throw demoFixture();
-    if (model.id.startsWith(SYNTHETIC_MODEL_PREFIX) !== synthetic) throw demoFixture();
+    if (isContractedKind(provider.kind)) throw managedUnderSupply();
+    if (!fitsProvider(model, provider)) throw demoFixture();
     const { modelId, providerId, upstreamModel, disabledCapabilities, options, ...fields } = input;
     const id = await uniqueOr(
       'ROUTE_EXISTS',
@@ -130,6 +131,7 @@ export class CatalogAdminService {
 
   async updateRoute(principal: Principal, id: string, input: UpdateRoute): Promise<AdminRouteDto> {
     const current = await this.getRoute(id);
+    await this.assertNotContracted(current.providerId);
     if (input.enabled && !current.currentCost && !(await this.isCapacityRoute(id))) {
       throw AppError.conflict(
         'ROUTE_COST_MISSING',
@@ -173,7 +175,7 @@ export class CatalogAdminService {
     routeId: string,
     input: CreateRouteCost,
   ): Promise<RouteCostDto> {
-    await this.getRoute(routeId);
+    await this.assertNotContracted((await this.getRoute(routeId)).providerId);
     const now = this.clock.now();
     const effectiveFrom = input.effectiveFrom ? new Date(input.effectiveFrom) : now;
     if (effectiveFrom.getTime() < now.getTime() - PAST_TOLERANCE_MS) {
@@ -243,6 +245,14 @@ export class CatalogAdminService {
     return toRouteDto(route);
   }
 
+  private async assertNotContracted(providerId: string): Promise<void> {
+    const provider = await this.prisma.client.gatewayProvider.findUnique({
+      where: { id: providerId },
+      select: { kind: true },
+    });
+    if (isContractedKind(provider?.kind ?? '')) throw managedUnderSupply();
+  }
+
   /** Its cost is the planning rate of each supply account, not a cost of the route. */
   private async isCapacityRoute(id: string): Promise<boolean> {
     const route = await this.prisma.client.providerRoute.findUnique({
@@ -264,6 +274,14 @@ export class CatalogAdminService {
     } satisfies Prisma.ProviderRouteInclude;
   }
 }
+
+/** A real model name must not be answered by a demo provider, nor the other way round. */
+const fitsProvider = (
+  model: Pick<AiModel, 'id' | 'demo'>,
+  provider: Pick<GatewayProvider, 'kind' | 'options'>,
+): boolean =>
+  model.demo === isDemoProvider(provider) &&
+  model.id.startsWith(SYNTHETIC_MODEL_PREFIX) === isSyntheticSupply(provider);
 
 const demoFixture = (): AppError =>
   AppError.conflict(

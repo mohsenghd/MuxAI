@@ -10,9 +10,10 @@ import type {
   GatewayCallOptions,
   GatewayClient,
   MediaCallOptions,
-  ModelDescriptor,
+  ListedModel,
   NanoUsd,
   Principal,
+  SupplySurface,
 } from '@muxai/contracts';
 import { CatalogService } from './catalog.service.ts';
 import { OrchestratorService } from './orchestrator.service.ts';
@@ -85,9 +86,18 @@ export class GatewayClientService implements GatewayClient {
     return this.orchestrator.estimateMedia(req, principal, funding);
   }
 
-  async listModels(principal: Principal): Promise<ModelDescriptor[]> {
+  async listModels(
+    principal: Principal,
+    { surface }: { surface?: SupplySurface } = {},
+  ): Promise<ListedModel[]> {
     const models = await this.catalog.listModels(principal);
-    return models.map(({ createdAt: _createdAt, kind: _kind, ...descriptor }) => descriptor);
+    const unavailable = surface
+      ? await this.orchestrator.unavailableModels(models, principal.workspaceId, surface)
+      : null;
+    return models.map(({ createdAt: _createdAt, kind: _kind, ...descriptor }) => {
+      const why = unavailable?.get(descriptor.id);
+      return why ? { ...descriptor, unavailable: why } : descriptor;
+    });
   }
 
   estimate(req: CanonicalChatRequest, principal: Principal, funding: Funding): Promise<NanoUsd> {

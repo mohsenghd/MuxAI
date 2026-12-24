@@ -1,6 +1,7 @@
 // Turns the routes of a model into the sources a request may be dispatched to: a capacity-type
 // route becomes one candidate per supply account and pool. Metered routes pass through untouched.
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import type { Env } from '@muxai/config';
 import { CLOCK, isCapacitySupplyType } from '@muxai/contracts';
 import type {
   AgreementView,
@@ -12,6 +13,7 @@ import type {
   SupplyWorkspaceProfile,
 } from '@muxai/contracts';
 import {
+  connectionOf,
   supplyRejection,
   type RouteCandidate,
   type SupplyCriteria,
@@ -19,7 +21,9 @@ import {
 } from '@muxai/gateway';
 import { describeError } from '../../../common/logging/redact.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
+import { ENV } from '../../../common/tokens.ts';
 import type { CatalogModel, CatalogRoute } from '../catalog.service.ts';
+import { isContractedKind } from '../provider-kinds.ts';
 import { RoutingPoliciesService, type PolicyBook } from './routing-policies.service.ts';
 import { SupplyPorts } from './supply-ports.service.ts';
 
@@ -34,6 +38,8 @@ export interface ExpandedRoutes {
   policies: PolicyBook;
   /** The workspace has capacity of its own and may fall back to shared supply. */
   dedicatedFirst: boolean;
+  /** What the workspace may use could not be read, so everything shared is refused for now. */
+  profileUnreadable: boolean;
 }
 
 type Block = NonNullable<SupplyFacts['blockedBy']>;
@@ -51,6 +57,7 @@ export class SupplySourcesService {
     private readonly prisma: PrismaService,
     private readonly policies: RoutingPoliciesService,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(ENV) private readonly env: Env,
   ) {}
 
   /**
@@ -93,6 +100,9 @@ export class SupplySourcesService {
             view,
             strategy: policies.pool(view.pool.poolId).strategy,
             ...(blockedBy ? { blockedBy } : {}),
+            ...(isContractedKind(route.providerKind)
+              ? { connection: connectionOf(route, this.env.MUXAI_MODE) }
+              : {}),
           };
           return candidateOn(route, view, facts);
         });
@@ -103,6 +113,7 @@ export class SupplySourcesService {
       criteria,
       policies,
       dedicatedFirst: profile?.dedicatedMode === 'DEDICATED_WITH_SHARED_FALLBACK',
+      profileUnreadable: profile === null && this.ports.directory !== null,
     };
   }
 
@@ -216,6 +227,17 @@ export class SupplySourcesService {
         : null;
     const accountIds = [...new Set(routes.flatMap((route) => accountOf(route) ?? []))];
     const costs = await this.costsOf(accountIds, criteria);
+    const hybrid = await this.hybridOf(
+      routes.flatMap((route) => {
+        const accountId = accountOf(route);
+        const agreement = route.supply === 'unavailable' ? undefined : route.supply?.agreement;
+        const possible =
+          accountId !== null &&
+          (agreement?.overflowCap ?? null) !== null &&
+          costs.get(accountId)?.overflowUnitCosts;
+        return possible ? [accountId] : [];
+      }),
+    );
     return routes.map((route) => {
       const cost = costs.get(accountOf(route) ?? '');
       if (!cost) return route;
@@ -224,8 +246,29 @@ export class SupplySourcesService {
         landedUnitCosts: cost.incrementalUnitCosts,
         planningUnitCosts: cost.unitCosts,
         costRateId: cost.costRateId,
+        ...(hybrid.has(accountOf(route) ?? '') && cost.overflowUnitCosts
+          ? { overflow: { unitCosts: cost.overflowUnitCosts, costRateId: cost.costRateId } }
+          : {}),
       };
     });
+  }
+
+  /**
+   * Accounts that may go on beyond their bundle at the seller's metered rate. Asked only where the
+   * agreement has a cap and a rate is on file. A failed read lets nothing overflow.
+   */
+  private async hybridOf(accountIds: readonly string[]): Promise<ReadonlySet<string>> {
+    const { directory } = this.ports;
+    if (!directory || accountIds.length === 0) return new Set();
+    try {
+      const facts = await directory.overageFacts([...new Set(accountIds)]);
+      return new Set(
+        [...facts].flatMap(([id, { commercialMode }]) => (commercialMode === 'HYBRID' ? [id] : [])),
+      );
+    } catch (error) {
+      this.logger.error(`overflow facts not readable: ${describeError(error)}`);
+      return new Set();
+    }
   }
 
   /** Without a rate a source is not used, so a failed read refuses all of them. */

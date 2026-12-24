@@ -2,10 +2,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import { AppError, CLOCK, EVENT_BUS } from '@muxai/contracts';
 import type { Clock, EventBus, ProviderHealthHistoryDto, ProviderKind } from '@muxai/contracts';
 import type { GatewayProvider } from '@muxai/database';
-import type { AdapterRegistry } from '@muxai/gateway';
+import { isInteractivePlanAddress, type AdapterRegistry } from '@muxai/gateway';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { ADAPTERS } from '../adapters.provider.ts';
-import { CatalogService, isCapacityProvider } from '../catalog.service.ts';
+import { CatalogService, holdsPlanKey, isCapacityProvider } from '../catalog.service.ts';
 import { effectiveOptions, hasRequiredCredentials } from '../provider-kinds.ts';
 
 const CHECK_TIMEOUT_MS = 10_000;
@@ -41,6 +41,8 @@ export class ProviderHealthService {
     // Its credentials belong to supply accounts, which are checked one by one.
     if (isCapacityProvider(provider)) return null;
     if (!hasRequiredCredentials(provider.kind, options, credentials)) return null;
+    if (isInteractivePlanAddress(provider.baseUrl) || holdsPlanKey(provider, credentials))
+      return null;
     const { ok, latencyMs, detail } = await adapter.healthCheck({
       providerId: provider.id,
       routeId: 'health-check',

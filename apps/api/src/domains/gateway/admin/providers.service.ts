@@ -14,27 +14,38 @@ import type {
   ProviderDto,
   ProviderKind,
   ProviderStatus,
+  SupplierBalanceReadDto,
   SupplyType,
   SetCredentials,
   UpdateProvider,
 } from '@muxai/contracts';
 import { Prisma } from '@muxai/database';
 import type { GatewayProvider } from '@muxai/database';
-import { assertUpstreamAllowed, type AdapterRegistry } from '@muxai/gateway';
+import {
+  assertUpstreamAllowed,
+  isInteractivePlanAddress,
+  readVendorBalance,
+  type AdapterRegistry,
+} from '@muxai/gateway';
 import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { ENV } from '../../../common/tokens.ts';
 import { ADAPTERS } from '../adapters.provider.ts';
-import { isCapacityProvider, isDemoProvider } from '../catalog.service.ts';
+import {
+  CatalogService,
+  holdsPlanKey,
+  isCapacityProvider,
+  isDemoProvider,
+} from '../catalog.service.ts';
 import { credentialHint, type CredentialVault } from '../credential-vault.ts';
 import { DemoCatalogService } from '../demo-catalog.service.ts';
-import { hasRequiredCredentials, PROVIDER_KIND_LIST } from '../provider-kinds.ts';
+import { hasRequiredCredentials, isContractedKind, PROVIDER_KIND_LIST } from '../provider-kinds.ts';
 import { SupplyPorts } from '../supply/supply-ports.service.ts';
 import { CREDENTIAL_VAULT } from '../tokens.ts';
 import { AuditedChanges, type Note } from './audited-changes.service.ts';
 import { ProviderBalanceService } from './provider-balance.service.ts';
 import { ProviderHealthService } from './provider-health.service.ts';
-import { defined, uniqueOr, type Tx } from './support.ts';
+import { defined, managedUnderSupply, uniqueOr, type Tx } from './support.ts';
 
 const NO_CREDENTIALS = {
   encryptedCredentials: null,
@@ -64,6 +75,7 @@ export class ProvidersService {
     @Inject(ADAPTERS) private readonly adapters: AdapterRegistry,
     @Inject(CREDENTIAL_VAULT) private readonly vault: CredentialVault,
     private readonly supply: SupplyPorts,
+    private readonly catalog: CatalogService,
   ) {}
 
   async list(): Promise<ProviderDto[]> {
@@ -159,6 +171,7 @@ export class ProvidersService {
             ? defined(input.options)
             : (current.options as Record<string, unknown>);
           const enabled = moved ? false : (input.enabled ?? current.enabled);
+          if (enabled) assertNoPlanAddress(baseUrl ?? current.baseUrl);
           if (
             enabled &&
             !isCapacityProvider(supply) &&
@@ -220,6 +233,14 @@ export class ProvidersService {
           },
         );
       }
+      assertNoPlanAddress(current.baseUrl);
+      if (holdsPlanKey(current, input.credentials)) {
+        throw AppError.badRequest(
+          'INTERACTIVE_PLAN_KEY',
+          'This key belongs to a plan that its seller limits to interactive use. It was not stored.',
+        );
+      }
+      await this.assertNotInInventory(tx, input.credentials);
       const updated = await tx.gatewayProvider.update({
         where: { id },
         data: {
@@ -268,6 +289,19 @@ export class ProvidersService {
         'This provider has no check: credentials, adapter or health check are missing.',
       );
     return { ...result, provider: await this.get(id) };
+  }
+
+  /** Asks the supplier now. The answer is shown beside our own figures and changes none of them. */
+  async supplierBalance(id: string): Promise<SupplierBalanceReadDto> {
+    const provider = await this.find(id);
+    const { kind, baseUrl } = provider;
+    const answer = await readVendorBalance(
+      { kind, baseUrl, apiKey: this.catalog.credentialsOf(provider)?.apiKey ?? null },
+      { mode: this.env.MUXAI_MODE },
+    );
+    return answer.ok
+      ? { report: answer.report, reason: null }
+      : { report: null, reason: answer.reason };
   }
 
   async creditEntries(id: string, page: PageQuery): Promise<ApiPage<ProviderCreditEntryDto>> {
@@ -328,6 +362,7 @@ export class ProvidersService {
   /** Shared by the list, the health page and the settings page. */
   status(provider: GatewayProvider): ProviderStatus {
     if (!this.adapters.has(provider.kind as ProviderKind)) return 'unavailable';
+    if (isInteractivePlanAddress(provider.baseUrl)) return 'not_configured';
     const options = provider.options as Record<string, unknown>;
     if (
       !isCapacityProvider(provider) &&
@@ -345,6 +380,7 @@ export class ProvidersService {
     entry: Omit<Prisma.ProviderCreditEntryUncheckedCreateInput, 'providerId'>,
   ): Promise<ProviderDto> {
     const provider = await this.find(providerId);
+    if (isContractedKind(provider.kind)) throw managedUnderSupply();
     await this.changes.run(principal, async (tx, note) => {
       await tx.providerCreditEntry.create({
         data: { ...entry, providerId, createdByUserId: userOf(principal) },
@@ -380,6 +416,7 @@ export class ProvidersService {
       await tx.$queryRaw`SELECT id FROM gateway_providers WHERE id = ${id} FOR UPDATE`;
       const current = await tx.gatewayProvider.findUnique({ where: { id } });
       if (!current) throw AppError.notFound('Provider not found');
+      if (isContractedKind(current.kind)) throw managedUnderSupply();
       return action(tx, current, note);
     });
   }
@@ -412,8 +449,30 @@ export class ProvidersService {
     }
   }
 
+  /**
+   * A key bought under a supplier agreement must not be used as an ordinary metered key (D-P3-2).
+   * Asked after the provider row is locked. When the inventory cannot say, its own error stands:
+   * not knowing is never taken as "not in the inventory".
+   */
+  private async assertNotInInventory(
+    tx: Tx,
+    credentials: Readonly<Record<string, string>>,
+  ): Promise<void> {
+    const known = await this.supply.directory?.credentialInInventory(credentials, {
+      transaction: tx,
+    });
+    if (known) {
+      throw AppError.conflict(
+        'CREDENTIAL_BELONGS_TO_SUPPLY',
+        'This credential belongs to capacity under a supplier agreement and cannot be used here.',
+      );
+    }
+  }
+
   private async allowedUrl(value: string, providerId?: string): Promise<string> {
     if (providerId && (await this.find(providerId)).kind === 'demo') throw demoFixture();
+    // Before the name is looked up: nothing about such an address is asked anywhere.
+    assertNoPlanAddress(value);
     try {
       const url = await assertUpstreamAllowed(value, this.env.MUXAI_MODE);
       return url.href.replace(/\/+$/, '');
@@ -496,6 +555,15 @@ function assertAgreementPlace(input: {
       'Capacity supply takes its agreement from the supply account.',
     );
   }
+}
+
+/** No agreement of this platform covers such a product, so it has no place under Providers. */
+function assertNoPlanAddress(address: string): void {
+  if (isInteractivePlanAddress(address))
+    throw AppError.badRequest(
+      'INTERACTIVE_PLAN_ADDRESS',
+      'This address belongs to a plan that its seller limits to interactive use. It cannot serve a backend.',
+    );
 }
 
 const demoFixture = (): AppError =>

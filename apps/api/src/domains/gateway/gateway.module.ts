@@ -5,6 +5,7 @@ import type { Env } from '@muxai/config';
 import {
   GATEWAY_CLIENT,
   GATEWAY_DISPATCH,
+  PROVIDER_CREDENTIAL_PORT,
   RATE_LIMIT_PORT,
   ROUTE_COST_PORT,
 } from '@muxai/contracts';
@@ -111,6 +112,8 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
     { provide: GATEWAY_CLIENT, useExisting: GatewayClientService },
     { provide: GATEWAY_DISPATCH, useExisting: RequestLogService },
     { provide: ROUTE_COST_PORT, useExisting: CatalogService },
+    // For the supply inventory, which stores no key that is an ordinary provider's.
+    { provide: PROVIDER_CREDENTIAL_PORT, useExisting: CatalogService },
     { provide: RATE_LIMIT_PORT, useExisting: RateLimitService },
   ],
   exports: [
@@ -118,6 +121,7 @@ import { CREDENTIAL_VAULT } from './tokens.ts';
     GATEWAY_DISPATCH,
     RATE_LIMIT_PORT,
     ROUTE_COST_PORT,
+    PROVIDER_CREDENTIAL_PORT,
     // For the supply inventory (contracts: CREDENTIAL_VAULT_PORT).
     CREDENTIAL_VAULT,
     // For supply/routing, the other half of this owner's work.

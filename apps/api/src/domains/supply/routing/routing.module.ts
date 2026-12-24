@@ -9,9 +9,11 @@ import {
 } from '@muxai/contracts';
 import { SupplyHealthProbeJob } from '../jobs/routing/health-probe.job.ts';
 import { DecisionsService } from './decisions.service.ts';
+import { DistributionPreviewService } from './distribution-preview.service.ts';
 import { HealthProbeService } from './health-probe.service.ts';
 import { IncidentsService } from './incidents.service.ts';
 import { PoliciesService } from './policies.service.ts';
+import { PoolOperationsService } from './pool-operations.service.ts';
 import { ReliabilityService } from './reliability.service.ts';
 import { SupplyRoutingController } from './routing.controller.ts';
 import { SimulatorService } from './simulator.service.ts';
@@ -27,6 +29,8 @@ import { SupplyHealthService } from './supply-health.service.ts';
     SupplyConnectionService,
     PoliciesService,
     SimulatorService,
+    DistributionPreviewService,
+    PoolOperationsService,
     DecisionsService,
     IncidentsService,
     SourceHealthService,

@@ -5,7 +5,9 @@ import {
   SUPPLY_CAPACITY_PORT,
   SUPPLY_COST_PORT,
   SUPPLY_DIRECTORY_PORT,
+  type AccountOverageFacts,
   type AgreementView,
+  type CapacityOverage,
   type CapacityRefusalReason,
   type EnforcementHoldCause,
   type QuotaWindowView,
@@ -67,6 +69,8 @@ export class FakeDirectory {
   profile: Partial<SupplyWorkspaceProfile> = {};
   transitions: { accountId: string; to: SupplyAccountState; cause: TransitionCause }[] = [];
   usage = { accounts: 0, credentials: 0 };
+  /** Accounts that may go on beyond their bundle. */
+  hybrid = new Set<string>();
   broken = false;
   /** The profile of the workspace alone cannot be read. */
   profileBroken = false;
@@ -99,6 +103,13 @@ export class FakeDirectory {
       return { apiKey };
     },
     agreement: async (id) => this.agreements.get(id) ?? null,
+    overageFacts: async (ids) => {
+      const commercialMode = (id: string) =>
+        this.hybrid.has(id) ? ('HYBRID' as const) : ('PREPAID_BUNDLE' as const);
+      return new Map(
+        ids.map((id) => [id, { commercialMode: commercialMode(id) } as AccountOverageFacts]),
+      );
+    },
     workspaceProfile: async (workspaceId) => {
       if (this.profileBroken) throw new Error('inventory is down');
       return this.workspace(workspaceId);
@@ -176,10 +187,23 @@ export class FakeCapacity {
   /** What `availability` answers; an account that is not here has no figures. */
   figures = new Map<
     string,
-    { utilizationBps?: number; available?: bigint; allowance?: bigint; inFlight?: number }
+    {
+      utilizationBps?: number;
+      available?: bigint;
+      allowance?: bigint;
+      inFlight?: number;
+      /** Windows of requests instead of the one of the account; the same ID is the same window. */
+      windows?: Pick<
+        QuotaWindowView,
+        'definitionId' | 'available' | 'usableAllowance' | 'renews' | 'overflowMetered'
+      >[];
+    }
   >();
   /** The sweeper took the reservation before the dispatch. */
   sweeps = false;
+  /** What `settle` says about the part beyond the bundle. */
+  overage: CapacityOverage | null = null;
+  settleFails = false;
 
   readonly port: Partial<SupplyCapacityPort> = {
     reserve: async (input) => {
@@ -201,9 +225,15 @@ export class FakeCapacity {
       return true;
     },
     settle: async (input) => {
+      if (this.settleFails) throw new Error('engine is down');
       this.settles.push(input);
       this.closings.get(input.reservationId)?.push('settle');
-      return { state: 'SETTLED', usageSource: 'SUPPLIER_RESPONSE' as never, confidence: 'HIGH' };
+      return {
+        state: 'SETTLED',
+        usageSource: 'SUPPLIER_RESPONSE' as never,
+        confidence: 'HIGH',
+        ...(this.overage ? { overage: this.overage } : {}),
+      };
     },
     release: async (id) => {
       if (this.dispatched.has(id)) throw new Error(`${id} released after its dispatch`);
@@ -217,9 +247,16 @@ export class FakeCapacity {
             allowance = 1_000n,
             available = allowance,
             inFlight = 0,
+            windows,
           } = this.figures.get(accountId) ?? {};
           const reason = this.refuse.get(accountId);
-          const window = { unit: 'REQUESTS', available, usableAllowance: allowance } as const;
+          const own = {
+            definitionId: `q_${accountId}`,
+            available,
+            usableAllowance: allowance,
+            renews: true,
+            overflowMetered: false,
+          };
           return [
             accountId,
             {
@@ -230,7 +267,10 @@ export class FakeCapacity {
                 : null,
               inFlight,
               maxConcurrency: null,
-              windows: [{ ...window, lastSyncAt: null } as unknown as QuotaWindowView],
+              windows: (windows ?? [own]).map(
+                (window) =>
+                  ({ ...window, unit: 'REQUESTS', lastSyncAt: null }) as unknown as QuotaWindowView,
+              ),
               tightest: { definitionId: 'q', remaining: available, utilizationBps },
               confidence: 'HIGH' as const,
               holds: this.holds.flatMap(({ scopeId, cause }, i) =>
@@ -434,6 +474,7 @@ export async function startSupply(
         profile: {},
         transitions: [],
         usage: { accounts: 0, credentials: 0 },
+        hybrid: new Set(),
         broken: false,
         profileBroken: false,
         emptyPools: [],
@@ -448,6 +489,8 @@ export async function startSupply(
         figures: new Map(),
         reserveFails: false,
         sweeps: false,
+        overage: null,
+        settleFails: false,
       });
       capacity.closings.clear();
       capacity.dispatched.clear();

@@ -13,6 +13,7 @@ import type {
 } from '@muxai/contracts';
 import { Prisma } from '@muxai/database';
 import { PrismaService } from '../../common/prisma.service.ts';
+import { storedOverage } from './overage.ts';
 import { IdempotencyService, KeyTakenError, type IdempotencyKey } from './idempotency.service.ts';
 
 /** Error code of a request given up because its process died before dispatch. */
@@ -190,6 +191,7 @@ export class RequestLogService implements GatewayDispatchPort {
                 incrementalUnitCosts: storedUnitCosts(attempt.landedUnitCosts),
                 planningUnitCosts: storedUnitCosts(attempt.planningUnitCosts ?? null),
                 costRateId: attempt.costRateId ?? null,
+                ...(attempt.overage ? { overage: storedOverage(attempt.overage) } : {}),
               }
             : {}),
         })),

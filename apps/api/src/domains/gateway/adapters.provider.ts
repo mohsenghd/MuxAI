@@ -3,8 +3,10 @@ import type { ProviderAdapter, ProviderKind } from '@muxai/contracts';
 import {
   createAnthropicAdapter,
   createBedrockAdapter,
+  createContractedSupplierAdapter,
   createDemoAdapter,
   createGeminiAdapter,
+  createMeteredVendorAdapter,
   createOpenAiCompatibleAdapter,
   createSyntheticSubscriptionAdapter,
   createVertexAdapter,
@@ -32,6 +34,10 @@ export function createAdapterRegistry(env: Pick<Env, 'MUXAI_MODE'>): AdapterRegi
   const mode = env.MUXAI_MODE;
   const adapters: ProviderAdapter[] = [
     ...OPENAI_COMPATIBLE.map((kind) => createOpenAiCompatibleAdapter({ mode, kind })),
+    createMeteredVendorAdapter({ mode, kind: 'zai' }),
+    createMeteredVendorAdapter({ mode, kind: 'moonshot' }),
+    // Knows the profiles of its mode only: no fixture in live mode.
+    createContractedSupplierAdapter({ mode }),
     createAnthropicAdapter({ mode }),
     createGeminiAdapter({ mode }),
     createBedrockAdapter({ mode }),

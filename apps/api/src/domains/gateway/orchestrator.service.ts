@@ -22,6 +22,7 @@ import type {
   CanonicalStreamEvent,
   FinishReason,
   Funding,
+  ListedModel,
   NanoUsd,
   NormalizedUsage,
   Principal,
@@ -30,6 +31,7 @@ import type {
   RoutingCandidateDto,
   Settlement,
   SettleInput,
+  SupplySurface,
   UsageEstimate,
 } from '@muxai/contracts';
 import { supplierCost } from '@muxai/billing';
@@ -96,6 +98,15 @@ const MEDIA_KIND = {
   transcription: 'AUDIO',
   video: 'VIDEO',
 } as const satisfies Record<CanonicalMediaRequest['type'], CatalogModel['kind']>;
+/** Models checked side by side for a list: it must not take the connections of the requests. */
+const LISTED_AT_ONCE = 4;
+/** Refusals that waiting does not change: agreement, dedication or pool membership. */
+const NOT_PERMITTED: readonly Verdict['reason'][] = [
+  'agreement_scope',
+  'data_requirements',
+  'not_dedicated_to_workspace',
+  'pool_workspace',
+];
 const SETTLE_RETRY_DELAYS_MS = [100, 400];
 
 export interface CallDescription {
@@ -652,6 +663,65 @@ export class OrchestratorService {
       }),
     );
     throw this.noRoute(model, candidates);
+  }
+
+  /**
+   * The models of a list that a request of this surface would be refused for, by the check that
+   * `requireRoute` makes. Nothing is recorded, held or counted. Quota is not looked at: whether
+   * the engine admits a request is known only for a request.
+   */
+  async unavailableModels(
+    models: readonly { id: string }[],
+    workspaceId: string,
+    surface: SupplySurface,
+  ): Promise<Map<string, NonNullable<ListedModel['unavailable']>>> {
+    const found = new Map<string, NonNullable<ListedModel['unavailable']>>();
+    for (let i = 0; i < models.length; i += LISTED_AT_ONCE)
+      await Promise.all(
+        models.slice(i, i + LISTED_AT_ONCE).map(async ({ id }) => {
+          const why = await this.whyUnavailable(id, workspaceId, surface);
+          if (why) found.set(id, why);
+        }),
+      );
+    return found;
+  }
+
+  private async whyUnavailable(
+    modelId: string,
+    workspaceId: string,
+    surface: SupplySurface,
+  ): Promise<ListedModel['unavailable'] | null> {
+    try {
+      const model = await this.catalog.findModel(modelId);
+      if (!model) return 'TEMPORARILY_UNAVAILABLE'; // switched off since the list was read
+      const expanded = await this.sources.expand(model, { workspaceId, surface });
+      // Studio always streams a chat.
+      const streams = surface === 'studio' && model.kind === 'CHAT' && model.capabilities.streaming;
+      const verdicts = this.planner
+        .verdicts({
+          expanded,
+          required: streams ? ['streaming'] : [],
+          contextTokens: 0,
+          estimate: { inputTokens: 0, maxOutputTokens: 0 },
+          maxLandedUnitCosts: null,
+          unitPrices: null,
+        })
+        .filter(({ reason }) => reason !== 'disabled');
+      if (verdicts.some(({ reason }) => reason === null)) return null;
+      const forbidden = verdicts.every(
+        ({ reason, clause }) =>
+          NOT_PERMITTED.includes(reason) ||
+          // Without a clause the agreement was not found out to be out of force, only not read.
+          (reason === 'agreement_inactive' && clause !== null),
+      );
+      return forbidden && verdicts.length > 0 && !expanded.profileUnreadable
+        ? 'NOT_PERMITTED_HERE'
+        : 'TEMPORARILY_UNAVAILABLE';
+    } catch (error) {
+      // A request would fail the same way; the other models of the list are not affected.
+      this.logger.error(`model=${modelId} not checked for the list: ${describeError(error)}`);
+      return 'TEMPORARILY_UNAVAILABLE';
+    }
   }
 
   private noRoute(model: CatalogModel, candidates: readonly RoutingCandidateDto[]): GatewayError {
