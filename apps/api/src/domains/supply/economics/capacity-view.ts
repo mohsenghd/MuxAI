@@ -3,6 +3,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   SUPPLY_CAPACITY_PORT,
   type AvailabilityView,
+  type OverflowState,
   type QuotaWindowView,
   type SupplyCapacityFigureDto,
   type SupplyCapacityPort,
@@ -27,6 +28,17 @@ export class SupplyCapacityLookup {
       return await this.port.availability(accountIds);
     } catch (error) {
       this.logger.error(`capacity not readable: ${describeError(error)}`);
+      return null;
+    }
+  }
+
+  /** Accounts without an authorized overflow are not in the answer. */
+  async overflow(accountIds: readonly string[]): Promise<Map<string, OverflowState> | null> {
+    if (!this.port) return null;
+    try {
+      return await this.port.overflow(accountIds);
+    } catch (error) {
+      this.logger.error(`overflow not readable: ${describeError(error)}`);
       return null;
     }
   }

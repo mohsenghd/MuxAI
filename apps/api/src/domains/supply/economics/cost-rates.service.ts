@@ -29,6 +29,8 @@ import {
   feesOf,
   formatUnitCosts,
   MAX_UNIT_COST,
+  overflowColumns,
+  overflowCostsOf,
   parseUnitCosts,
   planningCostsOf,
 } from './unit-costs.ts';
@@ -84,6 +86,7 @@ export class CostRatesService {
     if (!(await this.directory.account(accountId))) throw unknownReference('accountId');
     const allowance = BigInt(body.allowance);
     const fees = body.incrementalUnitCosts ? parseUnitCosts(body.incrementalUnitCosts) : NO_FEES;
+    const overflow = body.overflowUnitCosts ? parseUnitCosts(body.overflowUnitCosts) : null;
     const versionId = randomUUID();
 
     const replaced = await this.prisma.client.$transaction(async (tx) => {
@@ -124,7 +127,12 @@ export class CostRatesService {
         { landedCost, allowance, targetUtilizationBps },
         allowanceUnit,
       );
-      const row = (modelId: string | null, own?: UnitPrices, ownFees?: UnitPrices) => {
+      const row = (
+        modelId: string | null,
+        own?: UnitPrices,
+        ownFees?: UnitPrices,
+        ownOverflow?: UnitPrices,
+      ) => {
         const costs = own ?? computed;
         if (!costs) {
           throw AppError.badRequest(
@@ -143,6 +151,7 @@ export class CostRatesService {
           modelId,
           ...costs,
           ...feeColumns(ownFees ?? fees),
+          ...overflowColumns(ownOverflow ?? overflow),
           overridden: own !== undefined,
           termId,
           landedCost,
@@ -163,6 +172,7 @@ export class CostRatesService {
               model.modelId,
               model.unitCosts && parseUnitCosts(model.unitCosts),
               model.incrementalUnitCosts && parseUnitCosts(model.incrementalUnitCosts),
+              model.overflowUnitCosts && parseUnitCosts(model.overflowUnitCosts),
             ),
           ),
         ],
@@ -234,6 +244,7 @@ export class CostRatesService {
 }
 
 function toDto(row: SupplyCostRate, current: Set<string>): SupplyCostRateDto {
+  const overflow = overflowCostsOf(row);
   return {
     id: row.id,
     versionId: row.versionId,
@@ -241,6 +252,7 @@ function toDto(row: SupplyCostRate, current: Set<string>): SupplyCostRateDto {
     modelId: row.modelId,
     unitCosts: formatUnitCosts(planningCostsOf(row)),
     incrementalUnitCosts: formatUnitCosts(feesOf(row)),
+    overflowUnitCosts: overflow && formatUnitCosts(overflow),
     overridden: row.overridden,
     inputs: {
       termId: row.termId,

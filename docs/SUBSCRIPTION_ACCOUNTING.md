@@ -86,12 +86,12 @@ the 40 % default target margin, the lowest price of each model (cached input) al
 
 ## Cost of a request
 
-| Supply | Cost of the request |
-|---|---|
-| Metered | supplier usage at the supplier's price, as in Phase 1 |
-| Fixed capacity, all fees zero | exactly 0, also when usage is unknown |
-| Fixed capacity, a fee set, usage unknown (or fees unknown) | unknown |
-| Fixed capacity, fee set, usage known | the fee |
+| Supply                                                     | Cost of the request                                   |
+| ---------------------------------------------------------- | ----------------------------------------------------- |
+| Metered                                                    | supplier usage at the supplier's price, as in Phase 1 |
+| Fixed capacity, all fees zero                              | exactly 0, also when usage is unknown                 |
+| Fixed capacity, a fee set, usage unknown (or fees unknown) | unknown                                               |
+| Fixed capacity, fee set, usage known                       | the fee                                               |
 
 An attempt the supplier refused before any answer (429 or another definitive error) carries the
 estimate the capacity engine books: no fee and no open cost, unless the supplier reports usage for the
@@ -102,6 +102,76 @@ or an error without a usage figure, stays unknown.
 
 `allocated_cost` on a usage attempt is the planning value of what was consumed; without a planning
 rate it is null. It is an estimate, not an expense.
+
+## Bundles and metered overflow (Phase 3)
+
+**A bundle is a prepaid purchase that is used up.** Its price is recorded once, as the expenses of a
+term whose service period is the validity of the bundle. It does not renew: it is in no list of
+renewals and in no renewal budget; the procurement plan advises how many bundles to buy and counts
+all that is left as available now, not spread over the validity. A bundle without an expiry date gets the end of
+the agreement as its end.
+
+It is **recognized by time**, straight-line like every term, not by consumption:
+
+- The expense then rests on the book alone. By consumption it would rest on usage, which some sellers never
+  report and operators correct later, and a closed month cannot be corrected.
+- What is not used by the end of the validity is an expense by then, without a special rule.
+- The planning rate stays analytic. By consumption it would become the booking rate.
+- The price of this choice: a bundle used up early goes on as an expense until its validity ends. The
+  exposure view shows both figures, value left at the planning rate and cost not recognized yet.
+
+**Overflow.** Each attempt on a connection with authorized overflow says how it divides:
+
+| Split                   | Supplier cost of the attempt                               | Planning figure  |
+| ----------------------- | ---------------------------------------------------------- | ---------------- |
+| `NONE`, or nothing said | usual fees                                                 | all of it        |
+| `KNOWN`                 | part beyond × metered rate + usual fees of the part inside | part inside only |
+| `UNKNOWN`               | none booked; reason `OVERAGE_SPLIT_UNKNOWN`                | none             |
+
+- The metered cost is rounded half up once and stored in `usage_attempts.overflow_cost`, a part of
+  `supplier_cost`. The settlement happens once per request, so it is booked once. No expense entry is
+  written for it: do **not** record the seller's overflow invoice as `INCREMENTAL_USAGE` as well,
+  only what it charges beyond the booked cost.
+- A split that does not add up (more beyond than in total, no part, no rate) counts as `UNKNOWN`.
+- `UNKNOWN` shows the most it may have cost as exposure: all of the seller-reported usage at the metered rate,
+  or the hold when the usage is an estimate or missing. It is in no total. An operator states the real cost
+  in the reconciliation list; the exposure is closed then. The list shows the exposure and the most the
+  whole request can have cost (exposure plus the known attempts). A higher figure is refused with 409
+  `SUPPLIER_COST_ABOVE_BOUND` until it is repeated with `confirmAboveBound`; the audit log then says
+  `aboveBound`. While another attempt of the request has no cost either, there is no bound.
+- The capacity engine takes the stated cost in the same transaction. A cost it had metered itself (split
+  known there, not in billing) can be corrected once. After that, and while its settlement has not arrived,
+  the answer is 409 `OVERFLOW_NOT_OPEN` and nothing changes; `details.supplierCost` is the total that agrees
+  with the engine, null = try again later.
+- The metered rate is part of the rate card (`overflowUnitCosts`). Without one nothing may overflow.
+- The list of margin breaches judges a HYBRID account whose agreement has an overflow cap at the dearer of
+  bundle rate and metered rate per dimension, as the router does (`overflowRate` in the finding).
+- A purchase does not state how much a bundle holds. So every new bundle on an account with a rate card
+  raises `supply.rates_after_term`, also at the same price: the card is published again from the previous
+  allowance, or a stated rate is kept, and an operator corrects it when the size changed.
+
+**What an account can still cost** (`GET accounts/:id/exposure`) keeps four figures apart that must
+not be added up: the prepaid rest (analytic, at most the term cost), the overflow cap with spent, held
+and open amounts, the open requests of the account, and the seller's balance.
+
+**Balances of sellers** are decimal text per currency from the wire to the screen
+(`supply_balance_snapshots`, append-only). Nothing converts them. They are no quota and no expense.
+
+## Three sides of one period (`GET accounts/:id/reconciliation`)
+
+| Side             | Source                                                                         |
+| ---------------- | ------------------------------------------------------------------------------ |
+| Journal          | ledger postings to usage revenue per request; expense book                     |
+| Customer charges | usage records and their attempts                                               |
+| Seller           | reported or manually confirmed quota figures; movement of the reported balance |
+
+- Requests are compared one by one, so two mistakes that cancel out in the sum are both listed.
+- A quota figure is compared with the usage records of every account under that quota, from the start of
+  its window to the time of the report. A request that ran at that moment can appear as a difference.
+  For units with coefficients or model multipliers the count is rounded up per model and customer, the
+  capacity engine rounds per attempt: a few units can differ.
+- A balance is compared only in USD and only when no money came in between the reports.
+- `INCOMPLETE` = nothing differs, but evidence is missing. It is never shown as agreement.
 
 ## Months, allocation and results
 
@@ -132,13 +202,13 @@ rate it is null. It is an estimate, not an expense.
 Measured on the development machine (PostgreSQL 18, 128 MB shared buffers): 200 accounts with three open
 months each, about 490,000 requests in all, statistics up to date.
 
-| Requests in the account-month | Time to close |
-|---|---|
-| almost none | 6 ms |
-| 200 | 29 ms on average, 1.0 s at most |
-| 2,000 | 0.20 s on average, 0.39 s at most |
-| 50,000 | 2.7 s for its usage query; the whole close was not timed |
-| 200,000 | 7.2 s |
+| Requests in the account-month | Time to close                                            |
+| ----------------------------- | -------------------------------------------------------- |
+| almost none                   | 6 ms                                                     |
+| 200                           | 29 ms on average, 1.0 s at most                          |
+| 2,000                         | 0.20 s on average, 0.39 s at most                        |
+| 50,000                        | 2.7 s for its usage query; the whole close was not timed |
+| 200,000                       | 7.2 s                                                    |
 
 This one transaction may last 5 minutes instead of 15 s. By extrapolation that is several million
 requests in one account-month. Only the account's book is locked meanwhile: customers' requests do not
@@ -173,14 +243,14 @@ What depends on the single request (model, workspace, a blocked model) is not ju
 Account economics and the summary carry `capacityComparison` for the same range as their figures.
 An attempt can be in several counts; all zero means both sides count the same attempts.
 
-| Field | Meaning |
-| --- | --- |
-| `unrecordedAttempts` | counted by the engine, no usage record (the process stopped before billing heard of the request). Part of `unknownUsageAttempts`; nothing was charged |
-| `unrecordedTokens` | their tokens as the engine measured or estimated them; upper bounds excluded |
-| `upperBoundAttempts` | nobody counted: the engine holds the most they may have used, economics less |
-| `parkedHolds` | the customer's credit is still held, so revenue may still come |
-| `operatorCorrections` | an operator decided the usage in the engine only; billing does not follow |
-| `acrossRangeEdge` | counted inside the range by one side and outside it by the other |
+| Field                 | Meaning                                                                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unrecordedAttempts`  | counted by the engine, no usage record (the process stopped before billing heard of the request). Part of `unknownUsageAttempts`; nothing was charged |
+| `unrecordedTokens`    | their tokens as the engine measured or estimated them; upper bounds excluded                                                                          |
+| `upperBoundAttempts`  | nobody counted: the engine holds the most they may have used, economics less                                                                          |
+| `parkedHolds`         | the customer's credit is still held, so revenue may still come                                                                                        |
+| `operatorCorrections` | an operator decided the usage in the engine only; billing does not follow                                                                             |
+| `acrossRangeEdge`     | counted inside the range by one side and outside it by the other                                                                                      |
 
 A running request can count as unrecorded for a moment between the two settlements. Unrecorded
 attempts lower the confidence of the figures. A closed month keeps its split without a flag, and the
@@ -197,5 +267,7 @@ rejected.
 ## Checks
 
 The procurement reconciliation compares the stored figures with the entries, including the closed
-months (`period_allocation`). It is part of `reconcile.ts` and the operator's metrics; see
+months (`period_allocation`), the ledger against each request a supply account served
+(`request_revenue`), and metered overflow against its quantities (`overflow_cost`) and against the
+capacity engine (`overflow_engine`). It is part of `reconcile.ts` and the operator's metrics; see
 [operations.md](operations.md#reconciliation). Zero differences is the invariant.

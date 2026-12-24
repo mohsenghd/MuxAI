@@ -12,6 +12,7 @@ import {
   supplyExpenseQuerySchema,
   supplyMarginBreachQuerySchema,
   supplyProcurementPlanQuerySchema,
+  supplyThreeWayQuerySchema,
   type Clock,
   type CreateSupplyCostRate,
   type Principal,
@@ -25,6 +26,7 @@ import {
   type SupplyMarginBreachQuery,
   type SupplyProcurementPlanQuery,
   type SupplyReconciliationDto,
+  type SupplyThreeWayQuery,
 } from '@muxai/contracts';
 import {
   asSession,
@@ -36,6 +38,7 @@ import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { AccountEconomicsService } from './account-economics.service.ts';
 import { AllocationsService } from './allocations.service.ts';
+import { CostExposureService } from './cost-exposure.service.ts';
 import { CostRatesService } from './cost-rates.service.ts';
 import { ExpensesService } from './expenses.service.ts';
 import { MarginBreachesService } from './margin-breaches.service.ts';
@@ -43,6 +46,7 @@ import { SupplyOverviewService } from './overview.service.ts';
 import { ProcurementPlanService } from './procurement-plan.service.ts';
 import { ProcurementReconciliationService } from './procurement-reconciliation.service.ts';
 import { SupplySummaryService } from './summary.service.ts';
+import { ThreeWayService } from './three-way.service.ts';
 
 @RequireOperator()
 @Controller('api/admin/supply')
@@ -57,6 +61,8 @@ export class SupplyEconomicsController {
     private readonly breaches: MarginBreachesService,
     private readonly plans: ProcurementPlanService,
     private readonly reconciliation: ProcurementReconciliationService,
+    private readonly exposures: CostExposureService,
+    private readonly threeWay: ThreeWayService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -104,6 +110,19 @@ export class SupplyEconomicsController {
     @Query(new ZodPipe(supplyAccountEconomicsQuerySchema)) query: SupplyAccountEconomicsQuery,
   ) {
     return { data: await this.economics.forAccount(id, query) };
+  }
+
+  @Get('accounts/:id/exposure')
+  async accountExposure(@Param('id') id: string) {
+    return { data: await this.exposures.forAccount(id) };
+  }
+
+  @Get('accounts/:id/reconciliation')
+  async accountReconciliation(
+    @Param('id') id: string,
+    @Query(new ZodPipe(supplyThreeWayQuerySchema)) query: SupplyThreeWayQuery,
+  ) {
+    return { data: await this.threeWay.forAccount(id, query) };
   }
 
   @Get('accounts/:id/allocations')

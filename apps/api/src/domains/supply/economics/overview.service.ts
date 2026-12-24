@@ -16,7 +16,7 @@ import {
 import { consumedUnits, dailyAverage, ratioBps } from '@muxai/billing';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { TRAILING_DAYS } from './account-economics.service.ts';
-import { AccountUsageService, sumUsage } from './account-usage.service.ts';
+import { AccountUsageService, prepaidQuantities, sumUsage } from './account-usage.service.ts';
 import { governingWindow, SupplyCapacityLookup } from './capacity-view.ts';
 import {
   addFigures,
@@ -159,7 +159,7 @@ export class SupplyOverviewService {
     );
     return units.map(({ unit, accountIds, windows }) => {
       const own = lines.filter((line) => accountIds.includes(line.accountId));
-      const observed = consumedUnits(sumUsage(own).quantities, unit);
+      const observed = consumedUnits(prepaidQuantities(sumUsage(own)), unit);
       const available = add([...windows.values()], 'available');
       return {
         unit,

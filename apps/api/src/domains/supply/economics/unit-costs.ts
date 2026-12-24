@@ -19,6 +19,8 @@ export type RateColumns = Pick<
   | OptionalDimension
   | `fee${Capitalize<Dimension>}`
   | `fee${Capitalize<OptionalDimension>}`
+  | `overflow${Capitalize<Dimension>}`
+  | `overflow${Capitalize<OptionalDimension>}`
 >;
 
 const OPTIONAL = ['perImage', 'perAudioSecond', 'perVideoSecond', 'perRequest'] as const;
@@ -73,6 +75,33 @@ export const feeColumns = (fees: UnitPrices) => ({
   feePerRequest: fees.perRequest ?? null,
 });
 
+/** The metered rate beyond the prepaid amount; `null` = none is on file, so nothing may overflow. */
+export function overflowCostsOf(row: RateColumns): UnitPrices | null {
+  const { overflowInput: input, overflowCachedInput: cachedInput } = row;
+  const { overflowCacheWrite: cacheWrite, overflowOutput: output } = row;
+  if (input === null || cachedInput === null || cacheWrite === null || output === null) return null;
+  return unitCosts(
+    { input, cachedInput, cacheWrite, output },
+    {
+      perImage: row.overflowPerImage,
+      perAudioSecond: row.overflowPerAudioSecond,
+      perVideoSecond: row.overflowPerVideoSecond,
+      perRequest: row.overflowPerRequest,
+    },
+  );
+}
+
+export const overflowColumns = (costs: UnitPrices | null) => ({
+  overflowInput: costs?.input ?? null,
+  overflowCachedInput: costs?.cachedInput ?? null,
+  overflowCacheWrite: costs?.cacheWrite ?? null,
+  overflowOutput: costs?.output ?? null,
+  overflowPerImage: costs?.perImage ?? null,
+  overflowPerAudioSecond: costs?.perAudioSecond ?? null,
+  overflowPerVideoSecond: costs?.perVideoSecond ?? null,
+  overflowPerRequest: costs?.perRequest ?? null,
+});
+
 export const parseUnitCosts = (dto: {
   [K in keyof PriceListDto]: PriceListDto[K] | undefined;
 }): UnitPrices =>
@@ -85,12 +114,19 @@ export const formatUnitCosts = (costs: UnitPrices): PriceListDto =>
     Object.entries(costs).map(([key, value]) => [key, formatNanoUsd(value as NanoUsd)]),
   ) as PriceListDto;
 
-/** What the margin guard compares with a price: planning rate plus fee, per dimension. */
-export function effectiveCostsOf(row: RateColumns): UnitPrices {
+/**
+ * What the margin guard compares with a price: planning rate plus fee, per dimension. With
+ * `beyond` the dearer of that and the metered rate, as `marginUnitCosts` of the router: any unit of
+ * a request may land beyond the bundle.
+ */
+export function effectiveCostsOf(row: RateColumns, beyond: UnitPrices | null = null): UnitPrices {
   const planning = planningCostsOf(row);
   const fees = feesOf(row);
-  const dimensions = [...Object.keys(planning), ...Object.keys(fees)] as (keyof UnitPrices)[];
+  const dimensions = Object.keys({ ...planning, ...fees, ...beyond }) as (keyof UnitPrices)[];
   return Object.fromEntries(
-    dimensions.map((key) => [key, (planning[key] ?? 0n) + (fees[key] ?? 0n)]),
+    dimensions.map((key) => {
+      const [inside, outside] = [(planning[key] ?? 0n) + (fees[key] ?? 0n), beyond?.[key] ?? 0n];
+      return [key, inside > outside ? inside : outside];
+    }),
   ) as unknown as UnitPrices;
 }

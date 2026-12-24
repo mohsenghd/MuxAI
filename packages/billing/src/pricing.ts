@@ -93,6 +93,14 @@ export function supplierCostOf(quantities: BillableQuantities, unitCosts: UnitPr
   return divHalfUp(costNumerator(quantities, unitCosts), TOKENS_PER_PRICE_UNIT);
 }
 
+/** The same, rounded up: a bound that is held before the usage is known. */
+export function supplierCostCeiling(
+  quantities: BillableQuantities,
+  unitCosts: UnitPrices,
+): NanoUsd {
+  return divCeil(costNumerator(quantities, unitCosts), TOKENS_PER_PRICE_UNIT);
+}
+
 function estimateQuantities(estimate: UsageEstimate): BillableQuantities {
   return {
     inputTokens: countToBigInt(estimate.inputTokens, 'estimate.inputTokens'),

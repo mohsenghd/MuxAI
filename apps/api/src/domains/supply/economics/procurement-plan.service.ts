@@ -34,7 +34,12 @@ import type { SupplyCostRate } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { optionalPort } from '../../billing/gateway-ports.ts';
 import { wholeDays } from './account-economics.service.ts';
-import { AccountUsageService, sumUsage, type UsageLine } from './account-usage.service.ts';
+import {
+  AccountUsageService,
+  prepaidQuantities,
+  sumUsage,
+  type UsageLine,
+} from './account-usage.service.ts';
 import { ExpenseBook, type RecordedTerm } from './expense-book.ts';
 import {
   addFigures,
@@ -63,6 +68,8 @@ interface Capacity {
   rate: SupplyCostRate | null;
   /** End of the last paid term. */
   paidUntil: Date | null;
+  /** Used up, not renewed. */
+  bundle: boolean;
 }
 
 /** Allowance a term is expected to give, at the target utilization of the rate card. */
@@ -99,7 +106,8 @@ export class ProcurementPlanService {
       (account) => account.archivedAt === null && isCapacitySupplyType(account.supplyType),
     );
     const until = new Date(now.getTime() + 1);
-    const [terms, rates, history, observed, reliability] = await Promise.all([
+    const [bundles, terms, rates, history, observed, reliability] = await Promise.all([
+      this.directory.bundles(accounts),
       this.book.terms(this.prisma.client, null),
       this.newestRates(),
       this.figures.between(new Date(0), until),
@@ -120,10 +128,11 @@ export class ProcurementPlanService {
         terms: own,
         rate: rates.get(account.id) ?? null,
         paidUntil: ends.at(-1) ?? null,
+        bundle: bundles.has(account.id),
       };
     });
-    const groups = groupBy(capacities, ({ account, rate }) =>
-      JSON.stringify([account.supplierId, account.planId, rate?.allowanceUnit ?? null]),
+    const groups = groupBy(capacities, ({ account, rate, bundle }) =>
+      JSON.stringify([account.supplierId, account.planId, rate?.allowanceUnit ?? null, bundle]),
     );
     return {
       asOf: now.toISOString(),
@@ -160,7 +169,7 @@ export class ProcurementPlanService {
     },
   ): Promise<SupplyProcurementGroupDto> {
     const { query, now, horizon } = at;
-    const [{ account: first, rate: anyRate }] = members as [Capacity];
+    const [{ account: first, rate: anyRate, bundle }] = members as [Capacity];
     const unit = (anyRate?.allowanceUnit ?? null) as QuotaUnit | null;
     const lines = at.observed.flatMap((period) => period.usage);
 
@@ -195,19 +204,22 @@ export class ProcurementPlanService {
     let demand: bigint | null = null;
     let available: bigint | null = null;
     const reference = referenceOf(members);
+    // All of a bundle can be used at once; a subscription brings its allowance over its term.
     const unitsPerSubscription =
       reference &&
-      allowanceWithin(
-        usable(reference.rate),
-        {
-          start: now,
-          end: new Date(
-            now.getTime() + reference.term.end.getTime() - reference.term.start.getTime(),
-          ),
-        },
-        now,
-        horizon,
-      );
+      (bundle
+        ? usable(reference.rate)
+        : allowanceWithin(
+            usable(reference.rate),
+            {
+              start: now,
+              end: new Date(
+                now.getTime() + reference.term.end.getTime() - reference.term.start.getTime(),
+              ),
+            },
+            now,
+            horizon,
+          ));
     if (enough && units !== null) {
       demand = projectForward(units, { from: observedFrom, to: now }, horizon);
       if (season !== null) demand = divFloor(demand * season, FULL_BPS);
@@ -230,6 +242,7 @@ export class ProcurementPlanService {
       planId: first.planId,
       planName: first.planName,
       accountIds: members.map(({ account }) => account.id),
+      ...(bundle ? { bundle } : {}),
       unit,
       history: {
         recognizedExpense: history.recognizedExpense,
@@ -292,13 +305,13 @@ export class ProcurementPlanService {
 
   /** Expected usable units of the paid terms inside the horizon. */
   private async available(capacity: Capacity, now: Date, horizon: Date): Promise<bigint> {
-    const { account, terms, rate } = capacity;
+    const { account, terms, rate, bundle } = capacity;
     if (!rate) return 0n;
     let units = 0n;
     for (const term of terms) {
       if (term.end <= now || term.start >= horizon) continue;
       if (term.start > now) {
-        units += allowanceWithin(usable(rate), term, now, horizon);
+        units += bundle ? usable(rate) : allowanceWithin(usable(rate), term, now, horizon);
         continue;
       }
       // Of the running term, what it has left, spread evenly over its remaining days.
@@ -308,8 +321,13 @@ export class ProcurementPlanService {
         term.start,
         new Date(now.getTime() + 1),
       );
-      const left = usable(rate) - (unitsOf(lines, rate.allowanceUnit as QuotaUnit) ?? 0n);
-      if (left > 0n) units += allowanceWithin(left, { start: now, end: term.end }, now, horizon);
+      const used = consumedUnits(
+        prepaidQuantities(sumUsage(lines)),
+        rate.allowanceUnit as QuotaUnit,
+      );
+      const left = usable(rate) - (used ?? 0n);
+      if (left <= 0n) continue;
+      units += bundle ? left : allowanceWithin(left, { start: now, end: term.end }, now, horizon);
     }
     return units;
   }
@@ -420,6 +438,7 @@ function renewals(
   let requiredBudget = 0n;
   let unknownCosts = 0;
   const items = capacities
+    .filter(({ bundle }) => !bundle)
     .flatMap(({ account, terms, paidUntil }) => {
       const last = terms.at(-1);
       const termId = last?.termId ?? account.currentTermId;

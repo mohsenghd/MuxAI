@@ -31,7 +31,7 @@ import {
 } from '../../billing/supply-ports.ts';
 import { groupBy } from './group-by.ts';
 import { SupplyDirectoryLookup } from './supply-directory.ts';
-import { effectiveCostsOf } from './unit-costs.ts';
+import { effectiveCostsOf, overflowCostsOf } from './unit-costs.ts';
 
 /** WARNING = still used by the router, but inside the warning margin of the settings. */
 type Severity = 'BREACH' | 'WARNING';
@@ -146,6 +146,9 @@ export class MarginBreachesService implements MarginWatchPort {
     const limits = groupBy(await priceLimits.limits(modelIds, at), (limit) => limit.modelId);
     const routes = await this.routesOf([...limits.keys()]);
     const accounts = new Map((await this.directory.accounts()).map((a) => [a.id, a]));
+    const overflowing = await this.directory.mayOverflow(
+      [...new Set(rates.map((rate) => rate.accountId))].flatMap((id) => accounts.get(id) ?? []),
+    );
     const findings: Finding[] = [];
     for (const [accountId, card] of groupBy(rates, (rate) => rate.accountId)) {
       const account = accounts.get(accountId);
@@ -157,7 +160,8 @@ export class MarginBreachesService implements MarginWatchPort {
         const serving = routesThrough(account, routes?.get(modelId), routes === null);
         // A model the account's provider has no route for is not sold from this account.
         if (!rate || serving === 'none') continue;
-        const costs = effectiveCostsOf(rate);
+        const beyond = overflowing.has(accountId) ? overflowCostsOf(rate) : null;
+        const costs = effectiveCostsOf(rate, beyond);
         const above = (bound: (limit: PriceLimit) => UnitPrices | undefined) =>
           ofModel.flatMap((limit) => {
             const maximum = bound(limit);
@@ -182,6 +186,7 @@ export class MarginBreachesService implements MarginWatchPort {
           costRateId: rate.id,
           routeIds: serving,
           prices,
+          ...(beyond ? { overflowRate: true as const } : {}),
         });
       }
     }

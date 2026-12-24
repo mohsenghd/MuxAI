@@ -257,12 +257,11 @@ export class AdminBillingController {
       asSession(principal),
       id,
       body.action === 'release'
-        ? { action: 'release', supplierCost, reason: body.reason }
+        ? { ...body, supplierCost }
         : {
-            action: 'settle',
+            ...body,
             usage: { ...body.usage, reasoningTokens: 0, source: 'provider' },
             supplierCost,
-            reason: body.reason,
           },
     );
     return { data: toResolvedDto(resolved) };

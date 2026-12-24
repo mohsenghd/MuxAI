@@ -12,14 +12,17 @@ import {
   BillingError,
   CLOCK,
   emptyUsage,
+  formatNanoUsd,
   type AuditPort,
   GATEWAY_DISPATCH,
+  SUPPLY_CAPACITY_PORT,
   type Clock,
   type GatewayDispatchPort,
   type NanoUsd,
   type NormalizedUsage,
   type Principal,
   type SettleInput,
+  type SupplyCapacityPort,
   type Settlement,
   type UnitPrices,
 } from '@muxai/contracts';
@@ -28,6 +31,7 @@ import type {
   AllowanceMeter,
   Prisma,
   Reservation,
+  UsageAttempt,
   UsageOutcome,
   UsageRecord,
 } from '@muxai/database';
@@ -39,7 +43,8 @@ import { available, platform, reserved } from '../ledger/accounts.ts';
 import { CreditService } from '../ledger/credit.service.ts';
 import { LedgerService, type Leg, type LockedWallets } from '../ledger/ledger.service.ts';
 import { PricingService } from '../pricing/pricing.service.ts';
-import { assess, type AttemptCost } from './assessment.ts';
+import { assess, type AttemptCost, type AttemptOverflow } from './assessment.ts';
+import { assertWithinBound, isOpenOverflow } from './cost-bound.ts';
 
 type Target = Reservation & { keyLimit: NanoUsd | null };
 type ReservationWithUsage = Reservation & { usageRecord: UsageRecord | null };
@@ -74,12 +79,16 @@ interface Collected {
 }
 const NOTHING_CHARGED: Collected = { charged: 0n, writtenOff: 0n, paid: 0n, promo: 0n };
 
-export type HoldResolution =
-  | { action: 'release'; supplierCost: NanoUsd | null; reason: string }
-  | { action: 'settle'; usage: NormalizedUsage; supplierCost: NanoUsd | null; reason: string };
+export type HoldResolution = {
+  supplierCost: NanoUsd | null;
+  confirmAboveBound?: boolean;
+  reason: string;
+} & ({ action: 'release' } | { action: 'settle'; usage: NormalizedUsage });
 
 export interface UsageResolution {
   supplierCost: NanoUsd;
+  /** Books a cost above the worst case of an open overflow. */
+  confirmAboveBound?: boolean;
   collectUncharged: boolean;
   reason: string;
 }
@@ -246,11 +255,16 @@ export class ReservationsService {
           previous,
         );
       }
+      const aboveBound =
+        record !== null &&
+        supplierCost !== null &&
+        (await this.closeOverflow(tx, operator, record.id, { ...decision, supplierCost }));
       await this.auditResolution(tx, operator, closed, 'reconciliation.hold_resolved', {
         action: decision.action,
         charged: collected.charged.toString(),
         writtenOff: collected.writtenOff.toString(),
         supplierCost: supplierCost?.toString() ?? null,
+        ...(aboveBound ? { aboveBound } : {}),
         reason: decision.reason,
       });
       return {
@@ -326,10 +340,12 @@ export class ReservationsService {
           reconciliation: 'RESOLVED',
         },
       });
+      const aboveBound = await this.closeOverflow(tx, operator, record.id, decision);
       await this.auditResolution(tx, operator, reservation, 'reconciliation.usage_resolved', {
         collected: collected.charged.toString(),
         writtenOff: collected.writtenOff.toString(),
         supplierCost: decision.supplierCost.toString(),
+        ...(aboveBound ? { aboveBound } : {}),
         reason: decision.reason,
       });
       return {
@@ -339,6 +355,92 @@ export class ReservationsService {
         reconciliation: 'none',
       };
     });
+  }
+
+  /**
+   * The stated cost of a request answers what its open overflow cost. The known attempts keep theirs;
+   * the rest belongs to the open attempt that served, or failed last, as in every report. Another open
+   * attempt keeps what the capacity engine metered for it, if it did. The engine hears the same figure
+   * in this transaction, so its cap and these books cannot differ.
+   * Returns whether a confirmed figure is above the worst case.
+   */
+  private async closeOverflow(
+    tx: Tx,
+    operator: Principal,
+    usageRecordId: string,
+    {
+      supplierCost,
+      reason,
+      confirmAboveBound = false,
+    }: Pick<UsageResolution, 'supplierCost' | 'reason' | 'confirmAboveBound'>,
+  ): Promise<boolean> {
+    const attempts = await tx.usageAttempt.findMany({
+      where: { usageRecordId },
+      orderBy: { position: 'desc' },
+    });
+    const open = attempts.filter(isOpenOverflow);
+    if (open.length === 0) return false;
+    const aboveBound = assertWithinBound(attempts, supplierCost, confirmAboveBound);
+    const known = attempts.reduce((sum, attempt) => sum + (attempt.supplierCost ?? 0n), 0n);
+    const uncosted = attempts.filter((attempt) => attempt.supplierCost === null);
+    const holder = uncosted.find(({ result }) => result === 'success') ?? uncosted[0];
+    const rest = supplierCost > known ? supplierCost - known : 0n;
+    const metered = await this.meteredByEngine(tx, open);
+    let left = rest;
+    const costs = new Map<string, NanoUsd>();
+    for (const { id } of open) {
+      if (id === holder?.id) continue;
+      const own = metered.get(id) ?? 0n;
+      const cost = own < left ? own : left;
+      costs.set(id, cost);
+      left -= cost;
+    }
+    // Always present where an account is in service; without it the cap would stay wrong unnoticed.
+    const engine = optionalPort<SupplyCapacityPort>(this.moduleRef, SUPPLY_CAPACITY_PORT);
+    const operatorUserId = 'userId' in operator ? operator.userId : null;
+    for (const attempt of open) {
+      const cost = costs.get(attempt.id) ?? left;
+      await tx.usageAttempt.update({
+        where: { id: attempt.id },
+        data: { overflowResolvedCost: cost },
+      });
+      if (!attempt.capacityReservationId) continue;
+      if (!engine || !operatorUserId) {
+        throw new AppError(503, 'supply_port_unavailable', 'The capacity engine is not available', {
+          port: 'capacity',
+        });
+      }
+      const { capacityReservationId: reservationId } = attempt;
+      try {
+        await engine.resolveOverflow(
+          { reservationId, cost, operatorUserId, reason },
+          { transaction: tx },
+        );
+      } catch (error) {
+        throw notResolvable(error, open, metered, known);
+      }
+    }
+    return aboveBound;
+  }
+
+  /** What the capacity engine booked against its cap, by attempt. Read only: the table is its own. */
+  private async meteredByEngine(
+    tx: Tx,
+    attempts: readonly UsageAttempt[],
+  ): Promise<Map<string, NanoUsd>> {
+    const reservationIds = attempts.flatMap((a) => a.capacityReservationId ?? []);
+    if (reservationIds.length === 0) return new Map();
+    const rows = await tx.supplyOverflowUsage.findMany({
+      where: { reservationId: { in: reservationIds }, cost: { not: null } },
+      select: { reservationId: true, cost: true },
+    });
+    const byReservation = new Map(rows.map(({ reservationId, cost }) => [reservationId, cost]));
+    return new Map(
+      attempts.flatMap(({ id, capacityReservationId }) => {
+        const cost = byReservation.get(capacityReservationId ?? '') ?? null;
+        return cost === null ? [] : [[id, cost] as const];
+      }),
+    );
   }
 
   private auditResolution(
@@ -497,7 +599,7 @@ export class ReservationsService {
         reconciliation: reasons.length > 0 ? 'PENDING' : 'NONE',
         createdAt: now,
         attempts: {
-          create: finding.attempts.map(({ attempt, cost, allocated }, position) => ({
+          create: finding.attempts.map(({ attempt, cost, allocated, overflow }, position) => ({
             position,
             routeId: attempt.routeId,
             providerId: attempt.providerId,
@@ -514,6 +616,8 @@ export class ReservationsService {
             costBasis: attempt.costBasis ?? 'METERED',
             allocatedCost: allocated,
             costRateId: attempt.costRateId ?? null,
+            capacityReservationId: attempt.capacityReservationId ?? null,
+            ...overflowColumns(overflow),
           })),
         },
       },
@@ -599,9 +703,44 @@ function pricesToJson(prices: UnitPrices): Prisma.InputJsonObject {
   );
 }
 
+function overflowColumns(overflow: AttemptOverflow | null) {
+  if (!overflow) return {};
+  if (overflow.split === 'NONE') return { overflowSplit: overflow.split };
+  const { split, unitCosts } = overflow;
+  return {
+    overflowSplit: split,
+    ...(unitCosts ? { overflowUnitCosts: pricesToJson(unitCosts) } : {}),
+    ...(split === 'KNOWN'
+      ? { overflowUsage: { ...overflow.usage }, overflowCost: overflow.cost }
+      : { overflowExposure: overflow.exposure }),
+  };
+}
+
 /** A tiny charge against a large cost has an extreme negative ratio; the column is INTEGER. */
 function clampToInt32(bps: bigint | null): number | null {
   if (bps === null) return null;
   const min = -2_147_483_648n;
   return Number(bps < min ? min : bps); // non-money: basis points
+}
+
+/**
+ * The engine takes no cost for this overflow: its settlement has not arrived yet (`split` HELD), or
+ * its figure was corrected before and stands. The operator is told the total that agrees with it.
+ */
+function notResolvable(
+  error: unknown,
+  open: readonly UsageAttempt[],
+  metered: ReadonlyMap<string, NanoUsd>,
+  known: NanoUsd,
+): unknown {
+  if (!(error instanceof AppError) || error.code !== 'OVERFLOW_NOT_OPEN') return error;
+  const complete = open.every(({ id }) => metered.has(id));
+  const total = open.reduce((sum, { id }) => sum + (metered.get(id) ?? 0n), known);
+  return AppError.conflict(
+    'OVERFLOW_NOT_OPEN',
+    complete
+      ? 'The capacity engine holds a corrected cost for this request that no longer changes'
+      : 'The capacity engine has not settled this request yet: try again later',
+    { ...error.details, supplierCost: complete ? formatNanoUsd(total) : null },
+  );
 }

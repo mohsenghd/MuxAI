@@ -2,15 +2,19 @@
 import {
   customerCharge,
   isZeroUsage,
+  meteredCost,
   supplierCost,
   unpricedDimensions,
   billableQuantities,
+  withoutPart,
+  type BillableQuantities,
 } from '@muxai/billing';
 import {
   emptyUsage,
   normalizedUsageSchema,
   type NanoUsd,
   type NormalizedUsage,
+  type OverageSplit,
   type RouteAttempt,
   type SettleInput,
   type UnitPrices,
@@ -22,6 +26,8 @@ export type ReconciliationReason =
   | 'PROVIDER_OUTCOME_UNKNOWN'
   | 'SUPPLIER_COST_UNKNOWN'
   | 'SUPPLIER_COST_ESTIMATED'
+  /** Prepaid capacity ran out around this request: what of it was metered is not known. */
+  | 'OVERAGE_SPLIT_UNKNOWN'
   | 'UNPRICED_DIMENSION'
   | 'WRITTEN_OFF'
   | 'SETTLED_AFTER_RELEASE';
@@ -35,7 +41,25 @@ export interface AttemptCost {
    * `null` for metered attempts and when the usage or the rate is not known.
    */
   allocated: NanoUsd | null;
+  /** Capacity with authorized overflow only; `null` = all prepaid, nothing was said about overflow. */
+  overflow: AttemptOverflow | null;
 }
+
+export type AttemptOverflow =
+  | { split: Extract<OverageSplit, 'NONE'> }
+  /** `cost` is a part of the attempt's cost, never on top of it. */
+  | {
+      split: Extract<OverageSplit, 'KNOWN'>;
+      usage: NormalizedUsage;
+      unitCosts: UnitPrices;
+      cost: NanoUsd;
+    }
+  /** Nothing is booked. `exposure` = the most it may have cost. */
+  | {
+      split: Extract<OverageSplit, 'UNKNOWN'>;
+      unitCosts: UnitPrices | null;
+      exposure: NanoUsd;
+    };
 
 export interface Assessment {
   /**
@@ -105,15 +129,68 @@ function costOfAttempt(attempt: RouteAttempt): { cost: NanoUsd | null; estimated
  * planning rate leaves only the analytic figure open.
  */
 function costOfFixedAttempt(attempt: RouteAttempt): { cost: NanoUsd | null; estimated: boolean } {
-  const fees = attempt.landedUnitCosts;
-  if (!fees) return { cost: null, estimated: false };
-  const complete: UnitPrices = { ...fees };
-  complete.perImage ??= 0n;
-  complete.perAudioSecond ??= 0n;
-  complete.perVideoSecond ??= 0n;
-  complete.perRequest ??= 0n;
+  const complete = completeFees(attempt);
+  if (!complete) return { cost: null, estimated: false };
   if (Object.values(complete).every((fee) => fee === 0n)) return { cost: 0n, estimated: false };
   return costOfAttempt({ ...attempt, landedUnitCosts: complete });
+}
+
+function completeFees({ landedUnitCosts: fees }: RouteAttempt): UnitPrices | null {
+  return (
+    fees && {
+      ...fees,
+      perImage: fees.perImage ?? 0n,
+      perAudioSecond: fees.perAudioSecond ?? 0n,
+      perVideoSecond: fees.perVideoSecond ?? 0n,
+      perRequest: fees.perRequest ?? 0n,
+    }
+  );
+}
+
+/** A malformed rate or quantity must not block a settlement: it is an unknown cost. */
+function costOrUnknown(quantities: BillableQuantities, prices: UnitPrices | null): NanoUsd | null {
+  if (!prices) return null;
+  try {
+    return meteredCost(quantities, prices);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An attempt that went beyond the prepaid amount. The part beyond costs the metered rate, the part
+ * inside its usual fees: no unit is both. Whatever does not add up is an unknown split.
+ */
+function costOfOverflow(
+  attempt: RouteAttempt,
+  overage: NonNullable<RouteAttempt['overage']>,
+): Pick<AttemptCost, 'cost' | 'allocated' | 'overflow'> & { estimated: boolean } {
+  const { unitCosts } = overage;
+  const usage = validUsage(attempt.usage);
+  const known = usage && usage.source !== 'unknown' ? billableQuantities(usage) : null;
+  const beyond = overage.split === 'KNOWN' ? validUsage(overage.usage) : null;
+  const inside = known && beyond && withoutPart(known, billableQuantities(beyond));
+  if (inside && beyond && unitCosts) {
+    const metered = costOrUnknown(billableQuantities(beyond), unitCosts);
+    const fees = costOrUnknown(inside, completeFees(attempt));
+    if (metered !== null && fees !== null) {
+      return {
+        cost: metered + fees,
+        allocated: costOrUnknown(inside, attempt.planningUnitCosts ?? null),
+        overflow: { split: 'KNOWN', usage: beyond, unitCosts, cost: metered },
+        estimated: usage?.source === 'estimated',
+      };
+    }
+  }
+  // At most all of it was metered. An estimate of ours is no upper bound, the hold is.
+  const whole = known && usage?.source === 'provider' ? costOrUnknown(known, unitCosts) : null;
+  const exposure = whole ?? (overage.heldCost > 0n ? overage.heldCost : 0n);
+  return {
+    cost: null,
+    allocated: null,
+    overflow: { split: 'UNKNOWN', unitCosts, exposure },
+    estimated: false,
+  };
 }
 
 /** Usage at the planning rate, that of a refusal included: it took capacity. `null` = not known. */
@@ -132,15 +209,29 @@ export function assess(input: Omit<SettleInput, 'reservationId'>, prices: UnitPr
   let known = 0n;
   for (const attempt of input.attempts) {
     const fixed = attempt.costBasis === 'FIXED_CAPACITY';
-    const { cost, estimated } = isRefusedFreeOfCharge(attempt)
-      ? { cost: 0n, estimated: false }
-      : fixed
-        ? costOfFixedAttempt(attempt)
-        : costOfAttempt(attempt);
+    const refused = isRefusedFreeOfCharge(attempt);
+    const overage = fixed ? (attempt.overage ?? null) : null;
+    const beyond =
+      overage && overage.split !== 'NONE' && attempt.reachedProvider && !refused
+        ? costOfOverflow(attempt, overage)
+        : null;
+    const { cost, estimated } =
+      beyond ??
+      (refused
+        ? { cost: 0n, estimated: false }
+        : fixed
+          ? costOfFixedAttempt(attempt)
+          : costOfAttempt(attempt));
+    if (beyond?.overflow?.split === 'UNKNOWN') reasons.add('OVERAGE_SPLIT_UNKNOWN');
     if (cost === null) reasons.add('SUPPLIER_COST_UNKNOWN');
     else known += cost;
     if (estimated) reasons.add('SUPPLIER_COST_ESTIMATED');
-    attempts.push({ attempt, cost, allocated: fixed ? allocatedCost(attempt) : null });
+    attempts.push({
+      attempt,
+      cost,
+      allocated: beyond ? beyond.allocated : fixed ? allocatedCost(attempt) : null,
+      overflow: beyond ? beyond.overflow : overage && { split: 'NONE' },
+    });
   }
   const costUnknown = attempts.some((a) => a.cost === null);
 

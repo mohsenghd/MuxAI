@@ -3,6 +3,7 @@
 import { Injectable } from '@nestjs/common';
 import type { NanoUsd, SupplyReconciliationDto } from '@muxai/contracts';
 import { fixedExpenseBefore } from '@muxai/billing';
+import { Prisma } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { closedMonthsTotal } from './allocations.service.ts';
 import type { Tx } from './database.ts';
@@ -21,6 +22,22 @@ export interface LateCost {
   closedUntil: string;
   amount: NanoUsd;
 }
+
+const REVENUE = 'platform:REVENUE_USAGE';
+/** What the ledger collected for the request of `u`, less refunds. A write-off collected nothing. */
+export const NET_REVENUE = Prisma.sql`COALESCE((
+  SELECT SUM(CASE WHEN g.to_account_id = ${REVENUE} THEN g.amount ELSE -g.amount END)
+  FROM ledger_transactions t JOIN ledger_legs g ON g.transaction_id = t.id
+  WHERE t.related_request_id = u.request_id
+    AND (g.to_account_id = ${REVENUE} OR g.from_account_id = ${REVENUE})
+    AND g.from_account_id <> 'platform:WRITE_OFF' AND g.to_account_id <> 'platform:WRITE_OFF'), 0)`;
+
+const priced = (price: string) =>
+  Prisma.sql`COALESCE((a.overflow_unit_costs->>${price})::numeric, 0)`;
+const metered = (quantity: string, price: string) =>
+  Prisma.sql`(a.overflow_usage->>${quantity})::numeric * ${priced(price)}`;
+const meteredMs = (quantity: string, price: string) =>
+  Prisma.sql`round((a.overflow_usage->>${quantity})::numeric * 1000) * ${priced(price)}`;
 
 @Injectable()
 export class ProcurementReconciliationService {
@@ -78,7 +95,36 @@ export class ProcurementReconciliationService {
           GROUP BY u.id
           HAVING BOOL_OR(a.cost_basis::text = 'FIXED_CAPACITY')
              AND (u.known_supplier_cost <> COALESCE(SUM(a.supplier_cost), 0)
-                  OR u.supplier_cost IS DISTINCT FROM u.known_supplier_cost)`;
+                  OR u.supplier_cost IS DISTINCT FROM u.known_supplier_cost)
+          UNION ALL
+          -- Every request a supply account served: what the ledger collected for it is what its
+          -- record says. Two mistakes that cancel out in a wallet are two rows here.
+          SELECT 'request_revenue', u.id, ${NET_REVENUE}::text, (u.charged - u.refunded)::text
+          FROM usage_records u
+          WHERE u.funding::text = 'WALLET'
+            AND EXISTS (SELECT 1 FROM usage_attempts a
+                        WHERE a.usage_record_id = u.id AND a.supply_account_id IS NOT NULL)
+            AND ${NET_REVENUE} <> u.charged - u.refunded
+          UNION ALL
+          -- The metered part, again from its quantities and the rate it was served with.
+          SELECT 'overflow_cost', a.id, x.cost::text, a.overflow_cost::text
+          FROM usage_attempts a CROSS JOIN LATERAL (
+            SELECT floor((2 * (
+              ${metered('inputTokens', 'input')} + ${metered('cachedInputTokens', 'cachedInput')}
+              + ${metered('cacheWriteTokens', 'cacheWrite')} + ${metered('outputTokens', 'output')}
+              + 1000000 * (${metered('images', 'perImage')} + ${metered('requests', 'perRequest')})
+              + 1000 * (${meteredMs('audioSeconds', 'perAudioSecond')}
+                        + ${meteredMs('videoSeconds', 'perVideoSecond')})
+            ) + 1000000) / 2000000) AS cost
+          ) x
+          WHERE a.overflow_split = 'KNOWN' AND a.overflow_cost <> x.cost
+          UNION ALL
+          -- The same metered part as the capacity engine counted it against the cap.
+          SELECT 'overflow_engine', a.id, COALESCE(o.cost, 0)::text,
+                 COALESCE(a.overflow_cost, a.overflow_resolved_cost, 0)::text
+          FROM usage_attempts a
+          JOIN supply_overflow_usages o ON o.reservation_id = a.capacity_reservation_id
+          WHERE COALESCE(o.cost, 0) <> COALESCE(a.overflow_cost, a.overflow_resolved_cost, 0)`;
 
         const terms = await tx.$queryRaw<{ termId: string; landed: string }[]>`
           SELECT term_id AS "termId",

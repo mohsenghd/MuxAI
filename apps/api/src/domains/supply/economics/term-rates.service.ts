@@ -25,7 +25,14 @@ import { PrismaService } from '../../../common/prisma.service.ts';
 import type { Tx } from './database.ts';
 import { ExpenseBook, lockForEntry } from './expense-book.ts';
 import { MarginBreachesService } from './margin-breaches.service.ts';
-import { feeColumns, feesOf, MAX_UNIT_COST } from './unit-costs.ts';
+import { isBundle } from './supply-directory.ts';
+import {
+  feeColumns,
+  feesOf,
+  MAX_UNIT_COST,
+  overflowColumns,
+  overflowCostsOf,
+} from './unit-costs.ts';
 
 /** How long an announcement asks for the end of a transaction; no caller takes this long. */
 const GIVE_UP_MS = 15 * 60_000;
@@ -209,7 +216,9 @@ export class TermRatesService implements OnModuleDestroy {
       const before = previous
         ? (await this.book.landedCosts(tx, [previous.id])).get(previous.id)
         : replaced.landedCost;
-      if (before === landedCost) return null;
+      // Nobody states the size of a bundle with its purchase: at the same price it may hold less.
+      // So its card is published again, or announced as kept, and an operator looks at it.
+      if (before === landedCost && !(await isBundle(tx, accountId))) return null;
     }
     // Nothing to publish for a later term; its operators were told when it was recorded.
     if (term.successorOf && derived.length === 0) return null;
@@ -340,10 +349,11 @@ export class TermRatesService implements OnModuleDestroy {
 
 const NOTHING = { input: 0n, cachedInput: 0n, cacheWrite: 0n, output: 0n };
 
-/** What a derivation starts from; the fees are the supplier's own and stay. */
+/** What a derivation starts from; the fees and the metered rate are the supplier's own and stay. */
 const inputsOf = (row: SupplyCostRate) => ({
   modelId: row.modelId,
   ...feeColumns(feesOf(row)),
+  ...overflowColumns(overflowCostsOf(row)),
   overridden: false,
   allowance: row.allowance,
   allowanceUnit: row.allowanceUnit,

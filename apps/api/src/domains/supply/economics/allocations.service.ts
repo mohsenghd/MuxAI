@@ -21,7 +21,7 @@ import {
 } from '@muxai/billing';
 import type { SupplyExpense, SupplyRevenueAllocation } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
-import { AccountUsageService, type UsageLine } from './account-usage.service.ts';
+import { AccountUsageService, prepaidQuantities, type UsageLine } from './account-usage.service.ts';
 import type { Reader, Tx } from './database.ts';
 import { lockAccounts } from './expense-book.ts';
 import { SupplyDirectoryLookup } from './supply-directory.ts';
@@ -57,13 +57,16 @@ export function splitCost(
   usage: readonly UsageLine[],
   allowanceUnit: QuotaUnit,
 ): Split {
-  const measurable = usage.every((line) => consumedUnits(line.quantities, allowanceUnit) !== null);
+  const measurable = usage.every(
+    (line) => consumedUnits(prepaidQuantities(line), allowanceUnit) !== null,
+  );
   const unit: AllocationUnit = measurable ? allowanceUnit : 'PLANNING_VALUE';
   const lines = usage
     .map((line) => ({
       line,
       id: JSON.stringify([line.modelId, line.workspaceId]),
-      consumedUnits: consumedUnits(line.quantities, allowanceUnit) ?? line.allocated,
+      // Metered overflow has a cost of its own: it carries nothing of the prepaid one.
+      consumedUnits: consumedUnits(prepaidQuantities(line), allowanceUnit) ?? line.allocated,
     }))
     .filter((share) => share.consumedUnits > 0n || share.line.revenue !== 0n);
   const { allocations, unusedCapacityCost } = allocateRecognizedCost(

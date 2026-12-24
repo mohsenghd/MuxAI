@@ -2,7 +2,7 @@
 // capacity engine counted that has no such record. Reads only.
 import { Injectable } from '@nestjs/common';
 import type { NanoUsd, SupplyCapacityComparisonDto } from '@muxai/contracts';
-import type { BillableQuantities } from '@muxai/billing';
+import { withoutPart, type BillableQuantities } from '@muxai/billing';
 import { Prisma } from '@muxai/database';
 import type { Reader } from './database.ts';
 
@@ -32,6 +32,20 @@ export interface UsageLine {
   unallocated: number;
   /** Of those, attempts whose usage is known: no planning rate covered them. */
   unrated: number;
+  /** Absent = nothing went beyond the prepaid amount. */
+  overflow?: OverflowUse;
+}
+
+/** Metered use beyond the prepaid amount. */
+export interface OverflowUse {
+  /** Known to be metered; a part of the quantities of the line. */
+  quantities: BillableQuantities;
+  /** At the metered rate, and what operators established for splits nobody knew; a part of `fees`. */
+  cost: NanoUsd;
+  /** Requests whose split nobody has established yet. */
+  openCount: number;
+  /** The most those may have cost. Exposure: in no total. */
+  exposure: NanoUsd;
 }
 
 export type UsageTotals = Omit<UsageLine, 'accountId' | 'modelId' | 'workspaceId'>;
@@ -49,6 +63,21 @@ const NO_QUANTITIES: BillableQuantities = {
 const DIMENSIONS = Object.keys(NO_QUANTITIES) as (keyof BillableQuantities)[];
 const COUNTS = ['unknownUsage', 'estimatedUsage', 'pending', 'unallocated', 'unrated'] as const;
 const AMOUNTS = ['revenue', 'promo', 'subscription', 'fees', 'allocated'] as const;
+
+const addOverflow = (a: OverflowUse | undefined, b: OverflowUse): OverflowUse => {
+  const quantities = { ...b.quantities };
+  if (a) for (const key of DIMENSIONS) quantities[key] += a.quantities[key];
+  return {
+    quantities,
+    cost: (a?.cost ?? 0n) + b.cost,
+    openCount: (a?.openCount ?? 0) + b.openCount,
+    exposure: (a?.exposure ?? 0n) + b.exposure,
+  };
+};
+
+/** What was taken from the prepaid amount. A split that is still open counts here in full. */
+export const prepaidQuantities = ({ quantities, overflow }: UsageTotals): BillableQuantities =>
+  (overflow && withoutPart(quantities, overflow.quantities)) ?? quantities;
 
 export function sumUsage(lines: readonly UsageTotals[]): UsageTotals {
   const total: UsageTotals = {
@@ -68,6 +97,7 @@ export function sumUsage(lines: readonly UsageTotals[]): UsageTotals {
     for (const key of DIMENSIONS) total.quantities[key] += line.quantities[key];
     for (const key of COUNTS) total[key] += line[key];
     for (const key of AMOUNTS) total[key] += line[key];
+    if (line.overflow) total.overflow = addOverflow(total.overflow, line.overflow);
   }
   return total;
 }
@@ -89,6 +119,9 @@ type Unrecorded = Pick<UsageLine, 'accountId' | 'modelId' | 'workspaceId'> & { a
 type Row = Record<keyof BillableQuantities | (typeof AMOUNTS)[number], string> &
   Record<(typeof COUNTS)[number], number> &
   Pick<UsageLine, 'accountId' | 'modelId' | 'workspaceId'>;
+
+type OverflowRow = Record<keyof BillableQuantities | 'cost' | 'exposure', string> &
+  Pick<UsageLine, 'accountId' | 'modelId' | 'workspaceId'> & { openCount: number };
 
 @Injectable()
 export class AccountUsageService {
@@ -117,6 +150,7 @@ export class AccountUsageService {
                COALESCE(SUM(a.allocated_cost), 0) AS allocated,
                COUNT(*) FILTER (WHERE a.cost_basis::text = 'FIXED_CAPACITY' AND a.allocated_cost IS NULL) AS unallocated,
                COUNT(*) FILTER (WHERE a.cost_basis::text = 'FIXED_CAPACITY' AND a.allocated_cost IS NULL
+                                  AND a.overflow_split IS DISTINCT FROM 'UNKNOWN'
                                   AND a.usage->>'source' IN ('provider', 'estimated')) AS unrated,
                COUNT(*) FILTER (WHERE a.reached_provider AND a.result <> 'rate_limited'
                                   AND COALESCE(a.usage->>'source', 'unknown') = 'unknown') AS unknown_usage,
@@ -202,6 +236,17 @@ export class AccountUsageService {
         unrated: row.unrated,
       };
     });
+    for (const { accountId, modelId, workspaceId, overflow } of await this.overflow(
+      db,
+      accountIds,
+      from,
+      to,
+    )) {
+      const line = lines.find(
+        (l) => l.accountId === accountId && l.modelId === modelId && l.workspaceId === workspaceId,
+      );
+      if (line) line.overflow = overflow;
+    }
     for (const { attempts, ...key } of await this.unrecorded(db, accountIds, from, to)) {
       const line = lines.find(
         ({ accountId, modelId, workspaceId }) =>
@@ -211,6 +256,56 @@ export class AccountUsageService {
       else lines.push({ ...key, ...sumUsage([]), unknownUsage: attempts });
     }
     return lines;
+  }
+
+  /** What went beyond the prepaid amounts, per account, model and customer. */
+  private async overflow(
+    db: Reader,
+    accountIds: readonly string[] | null,
+    from: Date,
+    to: Date,
+  ): Promise<
+    (Pick<UsageLine, 'accountId' | 'modelId' | 'workspaceId'> & { overflow: OverflowUse })[]
+  > {
+    const only = accountIds
+      ? Prisma.sql`AND a.supply_account_id = ANY(${[...accountIds]})`
+      : Prisma.empty;
+    const beyond = (key: string) =>
+      Prisma.sql`COALESCE(SUM((a.overflow_usage->>${key})::numeric), 0)::text`;
+    const beyondMs = (key: string) =>
+      Prisma.sql`COALESCE(SUM(round((a.overflow_usage->>${key})::numeric * 1000)), 0)::text`;
+    // An operator who states the cost of a request closes its open split.
+    const open = Prisma.sql`a.overflow_split = 'UNKNOWN' AND a.overflow_resolved_cost IS NULL`;
+    const rows = await db.$queryRaw<OverflowRow[]>`
+      SELECT a.supply_account_id AS "accountId", u.model_id AS "modelId", u.workspace_id AS "workspaceId",
+             ${beyond('inputTokens')} AS "inputTokens",
+             ${beyond('cachedInputTokens')} AS "cachedInputTokens",
+             ${beyond('cacheWriteTokens')} AS "cacheWriteTokens",
+             ${beyond('outputTokens')} AS "outputTokens", ${beyond('images')} AS images,
+             ${beyond('requests')} AS requests, ${beyondMs('audioSeconds')} AS "audioMs",
+             ${beyondMs('videoSeconds')} AS "videoMs",
+             COALESCE(SUM(COALESCE(a.overflow_cost, a.overflow_resolved_cost)), 0)::text AS cost,
+             (COUNT(DISTINCT u.id) FILTER (WHERE ${open}))::int AS "openCount",
+             COALESCE(SUM(a.overflow_exposure) FILTER (WHERE ${open}), 0)::text AS exposure
+      FROM usage_attempts a JOIN usage_records u ON u.id = a.usage_record_id
+      WHERE a.overflow_split IN ('KNOWN', 'UNKNOWN') ${only}
+        AND a.supply_account_id IS NOT NULL AND u.created_at >= ${from} AND u.created_at < ${to}
+      GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`;
+    return rows.map((row) => {
+      const quantities = { ...NO_QUANTITIES };
+      for (const key of DIMENSIONS) quantities[key] = BigInt(row[key]);
+      return {
+        accountId: row.accountId,
+        modelId: row.modelId,
+        workspaceId: row.workspaceId,
+        overflow: {
+          quantities,
+          cost: BigInt(row.cost),
+          openCount: row.openCount,
+          exposure: BigInt(row.exposure),
+        },
+      };
+    });
   }
 
   /**

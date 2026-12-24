@@ -2,12 +2,15 @@
 import {
   emptyUsage,
   SUPPLY_CAPACITY_PORT,
+  SUPPLY_CONNECTION_PORT,
   SUPPLY_COST_PORT,
   SUPPLY_DIRECTORY_PORT,
   SUPPLY_RELIABILITY_PORT,
   type AgreementView,
   type AuthorizeInput,
   type AvailabilityView,
+  type CapacityScopes,
+  type OverflowState,
   type RecordTermExpensesInput,
   type RouteAttempt,
   type SourceReliability,
@@ -20,6 +23,7 @@ import {
   type TermExpenseLine,
   type UnitPrices,
 } from '@muxai/contracts';
+import { SupplyCapacityModule } from '../../../src/domains/supply/capacity/capacity.module.ts';
 import { SupplyEconomicsModule } from '../../../src/domains/supply/economics/economics.module.ts';
 import { ServiceFactsLookup } from '../../../src/domains/supply/economics/service-facts.ts';
 import { ProcurementReconciliationService } from '../../../src/domains/supply/economics/procurement-reconciliation.service.ts';
@@ -45,23 +49,56 @@ export interface SupplyHarness extends Harness {
   accounts: Map<string, SupplyAccountSummary>;
   /** Answers of the capacity engine; an account without one is unknown to it. */
   capacity: Map<string, AvailabilityView>;
+  /** Its answer about authorized overflow; an account without one has none. */
+  overflow: Map<string, OverflowState>;
+  /** Open splits billing told the engine to close. */
+  resolved: Parameters<SupplyCapacityPort['resolveOverflow']>[0][];
   /** What routing measured; an account without an entry was never attempted. */
   reliability: Map<string, SourceReliability>;
+  /** What the real engine learns about an account. */
+  scopes: Map<string, CapacityScopes>;
   /** Overrides of the approved default. */
   agreements: Map<string, Partial<AgreementView>>;
 }
 
-export async function startSupplyHarness(): Promise<SupplyHarness> {
+/** `realEngine`: VEGA's capacity engine instead of the double; it reads the accounts in `scopes`. */
+export async function startSupplyHarness({ realEngine = false } = {}): Promise<SupplyHarness> {
+  const scopes = new Map<string, CapacityScopes>();
   const accounts = new Map<string, SupplyAccountSummary>();
   const capacity = new Map<string, AvailabilityView>();
+  const overflow = new Map<string, OverflowState>();
+  const resolved: SupplyHarness['resolved'] = [];
   const reliability = new Map<string, SourceReliability>();
   const agreements = new Map<string, Partial<AgreementView>>();
   const engine: Partial<SupplyCapacityPort> = {
     availability: async (ids) =>
       new Map(ids.flatMap((key) => (capacity.has(key) ? [[key, capacity.get(key)!]] : []))),
+    // Writes with the handle it is given, as the engine does: a failure takes both sides back.
+    resolveOverflow: async (input, { transaction }) => {
+      await (transaction as SupplyHarness['prisma']).supplyOverflowUsage.updateMany({
+        where: { reservationId: input.reservationId },
+        data: {
+          cost: input.cost,
+          resolvedAt: harness.fakes.now ?? new Date(),
+          resolvedByUserId: input.operatorUserId,
+          resolutionReason: input.reason,
+        },
+      });
+      if (input.reason === 'the engine fails') throw new Error('no answer');
+      resolved.push(input);
+    },
+    overflow: async (ids) => new Map([...overflow].filter(([key]) => ids.includes(key))),
   };
   const measured: SupplyReliabilityPort = { reliability: async () => reliability };
   const directory: Partial<SupplyDirectoryPort> = {
+    capacityScopes: async (accountId) => scopes.get(accountId) ?? null,
+    overageFacts: async (ids) =>
+      new Map(
+        ids.flatMap((key) => {
+          const facts = scopes.get(key)?.overage;
+          return facts ? [[key, facts] as const] : [];
+        }),
+      ),
     accountSummaries: async (ids) =>
       [...accounts.values()].filter((account) => !ids || ids.includes(account.id)),
     agreement: async (agreementId) => {
@@ -78,10 +115,12 @@ export async function startSupplyHarness(): Promise<SupplyHarness> {
     },
   };
   const harness = await startHarness({
-    modules: [SupplyEconomicsModule],
+    modules: [...(realEngine ? [SupplyCapacityModule] : []), SupplyEconomicsModule],
     ports: [
       { provide: SUPPLY_DIRECTORY_PORT, useValue: directory },
-      { provide: SUPPLY_CAPACITY_PORT, useValue: engine },
+      realEngine
+        ? { provide: SUPPLY_CONNECTION_PORT, useValue: {} } // no supplier is asked
+        : { provide: SUPPLY_CAPACITY_PORT, useValue: engine },
       { provide: SUPPLY_RELIABILITY_PORT, useValue: measured },
     ],
   });
@@ -95,7 +134,10 @@ export async function startSupplyHarness(): Promise<SupplyHarness> {
     costs: harness.app.get<SupplyCostPort>(SUPPLY_COST_PORT),
     procurement: harness.app.get(ProcurementReconciliationService),
     accounts,
+    scopes,
     capacity,
+    overflow,
+    resolved,
     reliability,
     agreements,
   });

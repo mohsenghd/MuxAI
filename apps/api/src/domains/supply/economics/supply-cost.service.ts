@@ -11,7 +11,7 @@ import { PrismaService } from '../../../common/prisma.service.ts';
 import type { Tx } from './database.ts';
 import { ExpenseBook } from './expense-book.ts';
 import { TermRatesService } from './term-rates.service.ts';
-import { feesOf, planningCostsOf, type RateColumns } from './unit-costs.ts';
+import { feesOf, overflowCostsOf, planningCostsOf, type RateColumns } from './unit-costs.ts';
 
 @Injectable()
 export class SupplyCostService implements SupplyCostPort {
@@ -50,7 +50,14 @@ export class SupplyCostService implements SupplyCostPort {
              rate.fee_cached_input AS "feeCachedInput", rate.fee_cache_write AS "feeCacheWrite",
              rate.fee_output AS "feeOutput", rate.fee_per_image AS "feePerImage",
              rate.fee_per_audio_second AS "feePerAudioSecond",
-             rate.fee_per_video_second AS "feePerVideoSecond", rate.fee_per_request AS "feePerRequest"
+             rate.fee_per_video_second AS "feePerVideoSecond", rate.fee_per_request AS "feePerRequest",
+             rate.overflow_input AS "overflowInput",
+             rate.overflow_cached_input AS "overflowCachedInput",
+             rate.overflow_cache_write AS "overflowCacheWrite",
+             rate.overflow_output AS "overflowOutput", rate.overflow_per_image AS "overflowPerImage",
+             rate.overflow_per_audio_second AS "overflowPerAudioSecond",
+             rate.overflow_per_video_second AS "overflowPerVideoSecond",
+             rate.overflow_per_request AS "overflowPerRequest"
         FROM unnest(${ids}::text[]) AS account(id)
        CROSS JOIN LATERAL (
          SELECT version_id FROM supply_cost_rates
@@ -63,14 +70,18 @@ export class SupplyCostService implements SupplyCostPort {
           ORDER BY model_id NULLS LAST LIMIT 1
        ) rate`;
     return new Map(
-      rows.map((row) => [
-        row.accountId,
-        {
-          unitCosts: planningCostsOf(row),
-          incrementalUnitCosts: feesOf(row),
-          costRateId: row.id,
-        },
-      ]),
+      rows.map((row) => {
+        const overflowUnitCosts = overflowCostsOf(row);
+        return [
+          row.accountId,
+          {
+            unitCosts: planningCostsOf(row),
+            incrementalUnitCosts: feesOf(row),
+            costRateId: row.id,
+            ...(overflowUnitCosts ? { overflowUnitCosts } : {}),
+          },
+        ];
+      }),
     );
   }
 

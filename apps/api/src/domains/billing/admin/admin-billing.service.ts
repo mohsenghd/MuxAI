@@ -15,6 +15,7 @@ import {
 } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { afterCursor, NEWEST_FIRST, toPage } from '../database.ts';
+import { BOUND_COLUMNS, boundFields } from '../charging/cost-bound.ts';
 import type { PostedTransaction } from '../ledger/ledger.service.ts';
 import { ReconciliationService } from '../ledger/reconciliation.service.ts';
 import { WalletReportsService } from '../reports/wallet-reports.service.ts';
@@ -95,7 +96,7 @@ export class AdminBillingService {
   async holds(query: PageQuery) {
     const rows = await this.prisma.client.reservation.findMany({
       where: { ...WAITING_HOLDS, ...afterCursor(query.cursor) },
-      include: { usageRecord: { select: { id: true } } },
+      include: { usageRecord: { select: { id: true, attempts: { select: BOUND_COLUMNS } } } },
       orderBy: NEWEST_FIRST,
       take: query.limit + 1,
     });
@@ -111,6 +112,7 @@ export class AdminBillingService {
       reason: row.statusReason,
       createdAt: row.createdAt.toISOString(),
       usageRecordId: row.usageRecord?.id ?? null,
+      ...boundFields(row.usageRecord?.attempts ?? []),
     }));
   }
 
@@ -118,6 +120,7 @@ export class AdminBillingService {
   async pendingUsage(query: PageQuery) {
     const rows = await this.prisma.client.usageRecord.findMany({
       where: { ...WAITING_USAGE, ...afterCursor(query.cursor) },
+      include: { attempts: { select: BOUND_COLUMNS } },
       orderBy: NEWEST_FIRST,
       take: query.limit + 1,
     });
@@ -136,6 +139,7 @@ export class AdminBillingService {
       writtenOff: formatNanoUsd(row.writtenOff),
       supplierCost: row.supplierCost === null ? null : formatNanoUsd(row.supplierCost),
       knownSupplierCost: formatNanoUsd(row.knownSupplierCost),
+      ...boundFields(row.attempts),
     }));
   }
 

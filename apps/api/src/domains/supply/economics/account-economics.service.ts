@@ -27,7 +27,12 @@ import {
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { optionalPort } from '../../billing/gateway-ports.ts';
 import { PRICE_LIMITS_PORT, type PriceLimitsPort } from '../../billing/supply-ports.ts';
-import { AccountUsageService, sumUsage, type UsageTotals } from './account-usage.service.ts';
+import {
+  AccountUsageService,
+  prepaidQuantities,
+  sumUsage,
+  type UsageTotals,
+} from './account-usage.service.ts';
 import { capacityFigure, governingWindow, SupplyCapacityLookup } from './capacity-view.ts';
 import { ExpenseBook, type RecordedTerm } from './expense-book.ts';
 import { certaintyOf, optionalAmount as optional, toBps } from './figures.ts';
@@ -176,7 +181,7 @@ export class AccountEconomicsService {
     if (!rate) return { usage, consumed: null, unit: null, allowance: 0n, utilization: null };
     const unit = rate.allowanceUnit as QuotaUnit;
     const { allowance } = rate;
-    const consumed = consumedUnits(usage.quantities, unit);
+    const consumed = consumedUnits(prepaidQuantities(usage), unit);
     const { usageSource, confidence } = certaintyOf(usage);
     return {
       usage,
@@ -215,7 +220,7 @@ export class AccountEconomicsService {
     const fees =
       atEnd(own.usage.fees, recent.fees) + recognizedIncrementalExpense(entries, term.end);
     const profit = revenue - totalLandedCost(entries) - fees;
-    const units = own.unit && consumedUnits(recent.quantities, own.unit);
+    const units = own.unit && consumedUnits(prepaidQuantities(recent), own.unit);
     let unused: bigint | null = null;
     if (own.consumed !== null && units !== null) {
       const used = atEnd(own.consumed, units);
