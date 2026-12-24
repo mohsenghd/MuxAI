@@ -186,11 +186,19 @@ export function withOverflow<D extends { state: QuotaState; amount: bigint }>(
 /** One metered limit at settlement. */
 export interface Part {
   actual: bigint;
-  /** What the prepaid amount covered; the rest was metered. */
+  /**
+   * What is taken off the prepaid amount: all that nobody has certainly consumed yet. What others
+   * hold, and what lost requests are only estimated to have used, may still be there.
+   */
   counted: bigint;
-  /** The most that may have been beyond the prepaid amount. */
+  /** The request had a part of the limit itself: use of others in its place may be the metered one. */
+  hadShare: boolean;
+  /** The most that may have been beyond the prepaid amount, if all others use what they hold. */
   beyondAtMost: bigint;
-  /** The supplier calls it used up, or its validity ended: what was left does not say who paid. */
+  /**
+   * The supplier calls it used up, its validity ended, or its room came after the request was sent:
+   * what is left does not say who paid.
+   */
   doubtful: boolean;
   /** Old figures are good enough for a request that fits, not to call one metered. */
   stale: boolean;
@@ -216,7 +224,9 @@ export const NOTHING_METERED: Closing = { split: 'NONE', usage: null, cost: 0n, 
 
 /**
  * A request is never both prepaid and metered: one that lies on the boundary is UNKNOWN, with its
- * whole metered cost as the most it can have cost, until somebody reads the seller's bill.
+ * whole metered cost as the most it can have cost, until somebody reads the seller's bill. The
+ * boundary is as wide as what other requests hold or are estimated to have used: KNOWN needs a
+ * limit that is consumed, whatever becomes of them.
  */
 export function splitOf(row: SupplyOverflowUsage, parts: Part[], used: Used): Closing {
   const touched = parts.filter(({ actual }) => actual > 0n);
@@ -230,7 +240,7 @@ export function splitOf(row: SupplyOverflowUsage, parts: Part[], used: Used): Cl
   if (
     metered !== null &&
     touched.every(({ doubtful, stale }) => !doubtful && !stale) &&
-    touched.some(({ counted }) => counted === 0n)
+    touched.some(({ counted, hadShare }) => counted === 0n && !hadShare)
   ) {
     return { split: 'KNOWN', usage: measured, cost: metered, openCost: null };
   }

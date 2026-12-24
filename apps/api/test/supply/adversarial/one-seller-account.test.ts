@@ -179,7 +179,11 @@ describe('a second key of the same seller account', () => {
         w.raw('PATCH', `/accounts/${accountId}`, { supplierAccountReference: ref }),
       ),
     );
+    const answers = named.map(
+      (res) => res.json<{ error?: { code: string } }>().error?.code ?? 'OK',
+    );
     expect(named.map(({ statusCode }) => statusCode).sort()).toEqual([200, 409]);
+    expect(answers.sort()).toEqual(['OK', 'REFERENCE_TAKEN']);
   });
 });
 

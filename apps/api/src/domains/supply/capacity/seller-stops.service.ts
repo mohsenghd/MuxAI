@@ -16,6 +16,7 @@ import type { SupplyOverageControl } from '@muxai/database';
 import { asSession } from '../../../common/auth/decorators.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
+import { AuthorsService } from './authors.service.ts';
 import { confirmationDto } from './capacity.dto.ts';
 import { inTransaction, type Tx } from './database.ts';
 
@@ -26,6 +27,7 @@ export class SellerStopsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly scopes: AccountScopesService,
+    private readonly authors: AuthorsService,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -90,6 +92,7 @@ export class SellerStopsService {
   ): Promise<SellerStopConfirmationDto> {
     await this.scopes.required(accountId);
     const { userId } = asSession(principal);
+    const author = await this.authors.one(userId);
     return inTransaction(this.prisma.client, async (tx) => {
       await lockSellerSide(tx, accountId);
       const last = await tx.supplyOverageControl.findFirst({
@@ -130,7 +133,7 @@ export class SellerStopsService {
         },
         { transaction: tx },
       );
-      return confirmationDto(created, created.id, now);
+      return confirmationDto(created, created.id, author, now);
     });
   }
 

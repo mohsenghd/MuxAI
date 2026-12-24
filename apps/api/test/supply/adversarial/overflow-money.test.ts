@@ -148,14 +148,31 @@ describe('an open split that operators close', () => {
     await w.advance(3 * 3_600_000);
     await w.sweep();
     w.t.clock.reset();
+    const four = () =>
+      Promise.all([resolve(billed), resolve(billed + 100), resolve(billed), resolve(billed + 200)]);
+    if (table) {
+      // Swept, and nobody has decided what the lost settlement took of the bundle: no cost is booked.
+      const { capacityReservationId } = record!.attempts[0]!;
+      const books = async () => [await chargesOf(idOf(res)), await atMuxai(w, own)];
+      const before = await books();
+      const early = await four();
+      expect(early.map(({ statusCode }) => statusCode)).toEqual([409, 409, 409, 409]);
+      for (const answer of early)
+        expect(answer.json()).toMatchObject({
+          error: {
+            code: 'CAPACITY_IN_RECONCILE',
+            details: { reservationIds: [capacityReservationId] },
+          },
+        });
+      expect(await books()).toEqual(before);
+      await w.ok('POST', `/capacity/reservations/${capacityReservationId}/resolve`, {
+        outcome: 'KEEP_ESTIMATE',
+        reason: 'nothing else is known',
+      });
+    }
     const above = await resolve(5_000_000);
     expect(above.statusCode, above.body).toBe(409);
-    const answers = await Promise.all([
-      resolve(billed),
-      resolve(billed + 100),
-      resolve(billed),
-      resolve(billed + 200),
-    ]);
+    const answers = await four();
     expect(answers.map(({ statusCode }) => statusCode).sort()).toEqual([200, 409, 409, 409]);
     const again = await resolve(billed + 300, { confirmAboveBound: true });
     expect(again.statusCode, again.body).toBe(409);

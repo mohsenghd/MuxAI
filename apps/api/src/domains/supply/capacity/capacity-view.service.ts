@@ -3,11 +3,11 @@ import { CLOCK } from '@muxai/contracts';
 import type { AvailabilityView, CapacityScopes, Clock, ScopeLimitsInForce } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
-import { refusal } from './admission.ts';
+import { refusal, uncontrolled } from './admission.ts';
 import type { Tx } from './database.ts';
 import { holdView, openHolds } from './enforcement-holds.service.ts';
 import { fullness } from './exhaustion.ts';
-import { gapsOf, underGate } from './overage-gate.ts';
+import { gapsOf, mayOverflow, underGate } from './overage-gate.ts';
 import { OverageService, sellerSide } from './overage.service.ts';
 import { readCaps, roomOf, tightestCap, withOverflow } from './overflow.ts';
 import { readLimitsInForce } from './limits-in-force.ts';
@@ -82,11 +82,14 @@ export class CapacityViewService {
     const holds = await openHolds(client, scopes);
     const scopeStates = await readScopeStates(client, scopes);
     const { overage: facts } = scopes;
+    const models = modelId === undefined ? facts?.modelIds : [modelId];
+    const gaps = await this.overage.unbounded(client, scopes, facts, definitions, models, now);
+    const unbounded = gaps.length > 0;
     // What a request may cost is not known here, only whether the caps have anything left.
     const beyond =
-      facts?.commercialMode === 'HYBRID' &&
-      facts.overflowCap !== null &&
-      roomOf(tightestCap(await readCaps(client, scopes, facts.overflowCap), now), now) > 0n;
+      !unbounded &&
+      mayOverflow(facts) &&
+      roomOf(tightestCap(await readCaps(client, scopes, facts!.overflowCap!), now), now) > 0n;
     // The smallest possible request.
     const demands = decisive(states, modelId).map((state) => ({ state, amount: 1n }));
     let refused = refusal({
@@ -97,16 +100,10 @@ export class CapacityViewService {
       demands: beyond ? demands.map(withOverflow) : demands,
       now,
     });
+    if (!refused && unbounded) refused = uncontrolled();
     if (!refused && facts && underGate(facts)) {
       const side = await sellerSide(client, accountId, await this.overage.balanceOf(accountId));
-      const models = modelId === undefined ? facts.modelIds : [modelId];
-      if (gapsOf(facts, models, definitions, side, now).length > 0) {
-        refused = {
-          reason: 'overage_uncontrolled',
-          limitedBy: { kind: 'none' },
-          resetsAt: null,
-        };
-      }
+      if (gapsOf(facts, models!, definitions, side, now).length > 0) refused = uncontrolled();
     }
     const tightest = states.reduce<(typeof states)[number] | null>(
       (a, b) => (a && fullness(a) >= fullness(b) ? a : b),

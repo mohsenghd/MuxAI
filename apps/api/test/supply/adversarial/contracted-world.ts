@@ -227,9 +227,31 @@ export async function recover(w: World): Promise<void> {
   await w.t.app.get(GatewayJobsService).confirmSettlements();
 }
 
+/** The engine's count of one account, by what it says about each request; units of the bundle. */
+async function byCertainty(w: World, own: Contracted) {
+  const holds = await w.t.db.supplyCapacityReservationHold.findMany({
+    where: { definitionId: own.definitionId, consumed: { not: null } },
+    include: { reservation: { include: { overflow: true } } },
+  });
+  const sum = (pick: (hold: (typeof holds)[number]) => bigint) =>
+    holds.reduce((total, hold) => total + pick(hold), 0n);
+  const splitOf = (hold: (typeof holds)[number]) => hold.reservation.overflow?.split;
+  return {
+    /** Of requests whose use nobody measured: MuxAI counts what they may have used. */
+    estimated: sum((h) => (h.usageSource === 'MEASURED' ? 0n : h.consumed!)),
+    measured: sum((h) => (h.usageSource === 'MEASURED' ? h.consumed! : 0n)),
+    known: sum((h) => (splitOf(h) === 'KNOWN' ? h.overflowConsumed! : 0n)),
+    knownCost: sum((h) => (splitOf(h) === 'KNOWN' ? h.reservation.overflow!.cost! : 0n)),
+    unknown: sum((h) => (splitOf(h) === 'UNKNOWN' ? h.consumed! + h.overflowConsumed! : 0n)),
+  };
+}
+
 /**
  * Money and capacity of accounts after whatever happened: nothing is held any more, neither the
  * bundle nor a cap has less than the seller took, and both books of MuxAI have one cost per attempt.
+ * What the engine calls certain is certain: as much as it measured on the bundle the seller has there
+ * too, and it calls no more metered than the seller bills. Only estimates of failed requests, for which
+ * this seller bills nothing, can fill the bundle early and stand between the two.
  */
 export async function expectOneTruth(
   w: World,
@@ -242,10 +264,15 @@ export async function expectOneTruth(
     const mine = await atMuxai(w, own);
     expect(mine.reserved, 'nothing held on the bundle').toBe(0n);
     for (const held of mine.held) expect(held, 'nothing held on a cap').toBe(0n);
-    expect(mine.consumed, 'the bundle as the seller counts it').toBeGreaterThanOrEqual(
-      BigInt(seller.bundle.used),
-    );
+    const used = BigInt(seller.bundle.used);
+    expect(mine.consumed, 'the bundle as the seller counts it').toBeGreaterThanOrEqual(used);
+    const { estimated, measured, known, knownCost, unknown } = await byCertainty(w, own);
+    expect(measured, 'measured on the bundle').toBeLessThanOrEqual(used);
+    const metered = BigInt(seller.overflow.units);
+    expect(known, 'certainly metered').toBeLessThanOrEqual(metered + estimated);
+    expect(known + unknown, 'certainly or possibly metered').toBeGreaterThanOrEqual(metered);
     const billed = BigInt(seller.overflow.costNanoUsd);
+    expect(knownCost, 'booked as metered').toBeLessThanOrEqual(billed + estimated * PER_TOKEN);
     if (billed > 0n) expect(mine.counted.length, 'a cap that counts').toBeGreaterThan(0);
     for (const counted of mine.counted)
       expect(counted, 'a cap has what the seller bills').toBeGreaterThanOrEqual(billed);

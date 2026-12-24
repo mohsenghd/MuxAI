@@ -1,12 +1,17 @@
 // (e) Where a request may go: to the address of the profile, or of the approved agreement, and to
-// nothing else. What counts is what left the process: every socket that is opened is written down.
+// nothing else. What counts is what left the process: every request, also one on a connection that is
+// open already, and every socket. The health check calls the sellers of other accounts in the same
+// run, so each call is attributed to the account that is being checked while it is made.
 import '../../gateway/harness.ts'; // Points DATABASE_URL at the private test database.
+import { AsyncLocalStorage } from 'node:async_hooks';
+import diagnostics from 'node:diagnostics_channel';
 import dns from 'node:dns/promises';
 import { createServer, type Server } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import net, { type AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SupplierProfile, UpstreamContext } from '@muxai/contracts';
+import { SUPPLY_CONNECTION_PORT } from '@muxai/contracts';
+import type { SupplierProfile, SupplyConnectionPort, UpstreamContext } from '@muxai/contracts';
 import {
   connectionRefused,
   createContractedSupplierAdapter,
@@ -22,23 +27,44 @@ let w: World;
 let customer: Customer;
 let modelId: string;
 let own: Contracted;
-/** `host:port` of every socket that was opened, without the services of this computer. */
+/** Requests as they were handed to the HTTP client, and `host:port` of the sockets. */
+let sent: string[] = [];
 let opened: string[] = [];
 let asked: string[] = [];
 const connect = net.Socket.prototype.connect;
+/** The database and Redis. */
 const HOME = new Set(['54320', '63790']);
+let port: SupplyConnectionPort;
+let validate: SupplyConnectionPort['validate'];
+/** The account whose connection is being checked; unset for everything else. */
+const checking = new AsyncLocalStorage<string>();
+let forOthers = 0;
+/** Whatever is not certainly for another account counts against this one. */
+const ofAnother = () => {
+  const accountId = checking.getStore();
+  if (accountId === undefined || accountId === own.accountId) return false;
+  forOthers += 1;
+  return true;
+};
+const onRequest = (message: unknown) => {
+  const { request } = message as { request: { origin: unknown; path: string } };
+  if (!ofAnother()) sent.push(`${String(request.origin)}${request.path}`);
+};
+const forget = () => {
+  sent = [];
+  opened = [];
+  asked = [];
+};
 
 beforeAll(async () => {
   w = await World.start();
   customer = await w.customer({ seats: true });
   modelId = await syntheticModel(w);
   own = await contracted(w, { customers: [customer], modelId, bundle: 1_000_000 });
-  // Accounts of suites before this one are probed too, at fixtures that are long gone.
-  for (const { baseUrl } of await w.t.db.gatewayProvider.findMany()) {
-    const url = URL.canParse(baseUrl ?? '') ? new URL(baseUrl!) : null;
-    if (url?.hostname === '127.0.0.1' && url.port !== new URL(w.supplier.url).port)
-      HOME.add(url.port);
-  }
+  // More accounts at the same address than there are idle connections to it.
+  await w.supply(await w.customer(), 8);
+  port = w.t.app.get<SupplyConnectionPort>(SUPPLY_CONNECTION_PORT);
+  validate = port.validate.bind(port);
 });
 afterAll(async () => {
   try {
@@ -48,24 +74,26 @@ afterAll(async () => {
   }
 });
 beforeEach(() => {
-  opened = [];
-  asked = [];
+  forget();
+  diagnostics.subscribe('undici:request:create', onRequest);
+  vi.spyOn(port, 'validate').mockImplementation((id) => checking.run(id, () => validate(id)));
   vi.spyOn(net.Socket.prototype, 'connect').mockImplementation(function (
     this: net.Socket,
     ...args: unknown[]
   ) {
     const [first] = args.flat() as { host?: string; port?: number }[];
     const target = `${first?.host ?? 'localhost'}:${first?.port ?? String(args[0])}`;
-    if (!HOME.has(target.split(':').at(-1)!)) opened.push(target);
+    if (!HOME.has(target.split(':').at(-1)!) && !ofAnother()) opened.push(target);
     return Reflect.apply(connect, this, args) as net.Socket;
   } as never);
   vi.spyOn(dns, 'lookup').mockImplementation(((name: string) => {
-    asked.push(name);
+    if (!ofAnother()) asked.push(name);
     return Promise.reject(new Error('blocked by the test'));
   }) as never);
   syncBuiltinESMExports();
 });
 afterEach(() => {
+  diagnostics.unsubscribe('undici:request:create', onRequest);
   vi.restoreAllMocks();
   syncBuiltinESMExports();
 });
@@ -122,15 +150,22 @@ describe('the fixture', () => {
       '',
     ]) {
       await setRow({ baseUrl: address });
-      opened = [];
-      asked = [];
+      forget();
+      forOthers = 0;
       const [first] = await everyCall(w.t);
-      if (first!.statusCode < 400 || opened.length > 0 || asked.length > 0)
-        wrong.push(`${address}: ${first!.statusCode} ${opened} ${asked}`);
+      if (first!.statusCode < 400 || sent.length + opened.length + asked.length > 0)
+        wrong.push(`${address}: ${first!.statusCode} ${sent} ${opened} ${asked}`);
+      expect(forOthers, 'the other accounts were checked meanwhile').toBeGreaterThanOrEqual(8);
     }
     await setRow({ baseUrl });
     expect(wrong).toEqual([]);
+    // The same witness sees what does belong to this account, by every way that calls a seller.
+    forget();
     expect((await askCustomer(w.t)).statusCode).toBe(200);
+    expect(sent).toEqual([`${baseUrl}/chat/completions`]);
+    forget();
+    await w.t.app.get(HealthProbeService).run();
+    expect(sent.length, 'the health check of this account').toBeGreaterThan(0);
   }, 60_000);
 
   it('cannot send the key somewhere else with a redirect', async () => {
@@ -199,7 +234,7 @@ describe('an official profile in demo mode', () => {
       }
     await setRow({ baseUrl: before.baseUrl!, options: before.options as object });
     expect(tried).toBeGreaterThan(5);
-    expect({ opened, asked }).toEqual({ opened: [], asked: [] });
+    expect({ sent, opened, asked }).toEqual({ sent: [], opened: [], asked: [] });
   }, 120_000);
 });
 
@@ -337,7 +372,7 @@ describe('a negotiated address', () => {
       'https://169.254.169.254',
       'https://localhost',
     ]) {
-      opened = [];
+      forget();
       const ctx: UpstreamContext = {
         providerId: 'p',
         routeId: 'r',
@@ -352,8 +387,8 @@ describe('a negotiated address', () => {
         ({ status }) => status as string,
         () => 'thrown',
       );
-      if (opened.length > 0 || outcome === 'VERIFIED')
-        wrong.push(`${baseUrl}: ${outcome} ${opened}`);
+      if (sent.length + opened.length > 0 || outcome === 'VERIFIED')
+        wrong.push(`${baseUrl}: ${outcome} ${sent} ${opened}`);
     }
     expect(wrong).toEqual([]);
   });

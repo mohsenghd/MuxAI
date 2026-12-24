@@ -188,6 +188,7 @@ describe('what is confirmed about the seller', () => {
       expect(entry).toMatchObject({
         status: 'IN_FORCE',
         byUserId: 'op',
+        createdBy: { userId: 'op', name: 'name of op' },
         validUntil: at(hours * HOUR),
       });
       expect(world.audits.at(-1)).toMatchObject({
@@ -255,9 +256,10 @@ describe('what is confirmed about the seller', () => {
     const sent = held(await capacity.reserve(request(account)));
     expect(await capacity.markDispatched(sent)).toBe(true);
     world.advance(1_000);
-    expect(await call('POST', url, body)).toMatchObject({
+    // Somebody the directory does not know any more keeps the ID and has no name.
+    expect(await call('POST', url, body, { ...operator, userId: 'gone' })).toMatchObject({
       status: 200,
-      data: { status: 'WITHDRAWN' },
+      data: { status: 'WITHDRAWN', createdBy: { userId: 'gone', name: null } },
     });
     expect(await capacity.markDispatched(waiting)).toBe(false);
     expect(await reasonOf(account)).toBe('overage_uncontrolled');
@@ -279,6 +281,13 @@ describe('what is confirmed about the seller', () => {
       'WITHDRAWN',
       'SUPERSEDED',
     ]);
+    const op = { userId: 'op', name: 'name of op' };
+    expect(history.data.map(({ createdBy }) => createdBy)).toEqual([
+      op,
+      { userId: 'gone', name: null },
+      op,
+    ]);
+    expect((await overage(account)).confirmations.map(({ createdBy }) => createdBy)).toEqual([op]);
   });
 
   it('never leaves a request admitted after a withdrawal, twenty times over', async () => {
@@ -346,7 +355,13 @@ describe('overflow caps', () => {
       cap: '70.000000000',
       room: '70.000000000',
       createdByUserId: 'op',
+      createdBy: { userId: 'op', name: 'name of op' },
     });
+    const listed = await call<OverflowCapDto[]>('GET', 'overflow-caps');
+    // Nobody created the counter of the agreement.
+    expect(
+      Object.fromEntries(listed.data.map(({ scope, createdBy }) => [scope, createdBy])),
+    ).toEqual({ ACCOUNT: { userId: 'op', name: 'name of op' }, AGREEMENT: null });
     const { id } = created.data;
     const patch = (input: object) =>
       call<OverflowCapDto>('PATCH', `overflow-caps/${id}`, { reason: 'more', ...input });

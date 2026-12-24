@@ -5,6 +5,7 @@ import { SUPPLY_CAPACITY_PORT } from '@muxai/contracts';
 import { SupplyCapacityJobs } from '../jobs/capacity/capacity-jobs.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
 import { AccountStateService } from './account-state.service.ts';
+import { AuthorsService } from './authors.service.ts';
 import { BalanceThresholdsService } from './balance-thresholds.service.ts';
 import { CapacityInvariantsService } from './capacity-invariants.service.ts';
 import { CapacityReservationsService } from './capacity-reservations.service.ts';
@@ -28,6 +29,7 @@ import { SupplierReportsService } from './supplier-reports.service.ts';
   providers: [
     AccountScopesService,
     AccountStateService,
+    AuthorsService,
     QuotaDefinitionsService,
     CapacityReservationsService,
     OverageService,

@@ -17,6 +17,33 @@ export function underGate(facts: AccountOverageFacts): boolean {
   return facts.commercialMode !== 'METERED';
 }
 
+/** The agreement authorizes metered use beyond the bundle, with a cap for it. */
+export const mayOverflow = (facts: AccountOverageFacts | null): boolean =>
+  facts?.commercialMode === 'HYBRID' && facts.overflowCap !== null;
+
+/** Whether the definition says that the seller goes on beyond it and charges. */
+const goesOn = (d: SupplyQuotaDefinition, modelIds?: readonly string[]): boolean =>
+  d.overflowMetered &&
+  (!modelIds ||
+    modelIds.some(
+      (id) =>
+        (d.modelIds.length === 0 || d.modelIds.includes(id)) &&
+        (d.modelMultipliers as Record<string, string>)[id] !== '0',
+    ));
+
+/**
+ * Whether a request needs a worst case on a cap, even one that fits: an estimate that was too low
+ * is enough for the seller to charge. What was confirmed about its stop does not help against a
+ * limit that says the seller goes on.
+ */
+export const needsWorstCase = (
+  facts: AccountOverageFacts | null,
+  definitions: SupplyQuotaDefinition[],
+  modelIds?: readonly string[],
+): boolean =>
+  definitions.some((definition) => goesOn(definition, modelIds)) ||
+  (mayOverflow(facts) && facts!.overage !== 'HARD_STOP');
+
 export interface SellerSide {
   /** Newest first. */
   controls: SupplyOverageControl[];

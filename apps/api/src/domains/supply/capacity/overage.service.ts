@@ -1,8 +1,9 @@
 // The overage gate and the overflow caps as other areas ask about them.
 import { Inject, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { AppError, AUDIT_PORT, CLOCK } from '@muxai/contracts';
+import { AppError, AUDIT_PORT, CLOCK, OVERAGE_CONTROL_GAPS } from '@muxai/contracts';
 import type {
+  AccountOverageFacts,
   AuditPort,
   CapacityScopes,
   Clock,
@@ -11,11 +12,12 @@ import type {
   SupplierBalanceReport,
   SupplyCapacityPort,
 } from '@muxai/contracts';
+import type { SupplyQuotaDefinition } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { SUPPLY_BALANCE_PORT, type SupplyBalancePort } from '../economics/balance-port.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
 import type { Tx } from './database.ts';
-import { gapsOf, underGate, type SellerSide } from './overage-gate.ts';
+import { gapsOf, mayOverflow, needsWorstCase, underGate, type SellerSide } from './overage-gate.ts';
 import { correctKnown, inPeriod, notOpen, readCaps, resolveOpen, tightestCap } from './overflow.ts';
 import { appliesTo, type AccountScopes } from './quota-state.ts';
 
@@ -42,15 +44,41 @@ export class OverageService {
     const found = new Map<string, OverageControlGap[]>();
     for (const accountId of ids) {
       const about = facts.get(accountId);
-      if (!about || !underGate(about)) continue;
+      if (!about) continue;
       const scopes = tx ? await scopesIn(tx, accountId) : await this.scopes.of(accountId);
       if (!scopes) continue;
       const db = tx ?? this.prisma.client;
       const definitions = await db.supplyQuotaDefinition.findMany({ where: appliesTo(scopes) });
-      const side = await sellerSide(db, accountId, await this.balanceOf(accountId, tx));
-      found.set(accountId, gapsOf(about, about.modelIds, definitions, side, this.clock.now()));
+      const now = this.clock.now();
+      const gated = underGate(about);
+      const side = gated && (await sellerSide(db, accountId, await this.balanceOf(accountId, tx)));
+      const gaps = side ? gapsOf(about, about.modelIds, definitions, side, now) : [];
+      const { modelIds } = about;
+      const missing = await this.unbounded(db, scopes, about, definitions, modelIds, now);
+      const all = [...new Set([...missing, ...gaps])];
+      all.sort((a, b) => OVERAGE_CONTROL_GAPS.indexOf(a) - OVERAGE_CONTROL_GAPS.indexOf(b));
+      if (gated || missing.length > 0) found.set(accountId, all);
     }
     return found;
+  }
+
+  /**
+   * What is missing where the seller can charge beyond the bundle without a worst case on a cap: an
+   * authorization with a cap, the metered rate, or both. As far as known before there is a request: `reserve` decides with the price of each dimension it uses.
+   */
+  async unbounded(
+    db: Tx,
+    { accountId }: Pick<AccountScopes, 'accountId'>,
+    facts: AccountOverageFacts | null,
+    definitions: SupplyQuotaDefinition[],
+    modelIds: readonly string[] | undefined,
+    now: Date,
+  ): Promise<OverageControlGap[]> {
+    if (!needsWorstCase(facts, definitions, modelIds)) return [];
+    const missing: OverageControlGap[] = mayOverflow(facts) ? [] : ['NO_SUPPLIER_HARD_STOP'];
+    if (await lacksMeteredRate(db, accountId, modelIds ?? [], now))
+      missing.push('NO_OVERFLOW_RATE');
+    return missing;
   }
 
   /** A process without economics knows no balance, which closes nothing and opens nothing. */
@@ -137,6 +165,32 @@ export class OverageService {
       { transaction: tx },
     );
   }
+}
+
+/**
+ * Whether the rate card in force has no metered rate for one of the models. An account without any
+ * rate card is not asked about: no request is routed to it. Read only: the table belongs to economics.
+ */
+async function lacksMeteredRate(
+  db: Tx,
+  accountId: string,
+  modelIds: readonly string[],
+  now: Date,
+): Promise<boolean> {
+  const [answer] = await db.$queryRaw<{ lacks: boolean }[]>`
+    WITH card AS (
+      SELECT model_id, overflow_input FROM supply_cost_rates
+       WHERE version_id = (
+         SELECT version_id FROM supply_cost_rates
+          WHERE account_id = ${accountId} AND valid_from <= ${now}
+          ORDER BY valid_from DESC, sequence DESC LIMIT 1))
+    SELECT EXISTS (
+      SELECT 1 FROM unnest(${[...modelIds]}::text[]) AS model(id)
+       CROSS JOIN LATERAL (
+         SELECT overflow_input FROM card WHERE model_id = model.id OR model_id IS NULL
+          ORDER BY model_id NULLS LAST LIMIT 1) rate
+       WHERE rate.overflow_input IS NULL) AS lacks`;
+  return answer!.lacks;
 }
 
 export async function sellerSide(

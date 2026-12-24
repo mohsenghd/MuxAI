@@ -31,6 +31,7 @@ import {
   type TestApp,
 } from '../../identity/helpers.ts';
 import { setUpBilling, type Billing } from '../../studio/subscription.ts';
+import { closeLeftovers } from '../capacity/leftovers.ts';
 
 export const DAY = 86_400_000;
 export const TOKEN = 'adversarial-control-token';
@@ -100,8 +101,12 @@ export class World {
   }
 
   async stop(): Promise<void> {
-    await this.t.app.close();
-    await this.supplier.close();
+    try {
+      await closeLeftovers(this.t, this.operator.me.user.id);
+    } finally {
+      await this.t.app.close();
+      await this.supplier.close();
+    }
   }
 
   get control(): ReturnType<typeof syntheticControl> {

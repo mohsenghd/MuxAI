@@ -329,3 +329,208 @@
 - Writers of `provider_routes` in the product: the create call and the guarded update, the demo and the synthetic catalog (DEMO mode only,
   conflicts skipped, so a stopped fixture stays off). No import, take-over or restructuring writes it, and no raw SQL.
 - NOT RUN: typecheck, ESLint and Prettier only.
+
+## VEGA report — Phase 3 Wave 1, early hand-back: schema, A6, contract proposal (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- Schema and SQL for the one migration are in place: bundle flag `renews`, `overflowMetered`, `reportToleranceBps`, overflow part of a hold,
+  `beyondTolerance`, tables overflow caps, overflow usages, overage controls, balance thresholds. No client was generated.
+- D-P3-13: the agreement's `overflowCap` is the ceiling; the AGREEMENT row in `supply_overflow_caps` only counts against it, for its whole
+  life. Account and group caps are tighter, have a period and admit nothing after it. Balance reports are TERRA's table; my duplicate is gone.
+- `shared-group.test.ts` (A6 on the engine): 100 + 100 under 120, one after another, 200 parallel clients on two engines five times, tokens.
+- `CapacityService.overflow` returns an empty map until the tables exist: no cap can be set. The bundle, the gate, the overflow and the
+  synchronization are NOT implemented yet; they need the migration and the contract fields of the report.
+- Verdict: BLOCK_WHEN_STALE, worst-case reservation and exclusive use do not bound the money when the seller charges automatically and
+  reports nothing. Only a stop on the seller's side does (documented, switched on, or a confirmed zero balance).
+- Run on a database of the new schema: capacity suites; constraints one by one with `.local/vega-sqlcheck.mjs`. Figures in the hand-back.
+- Sources read 2026-12-24: docs.z.ai/api-reference/introduction, docs.z.ai/api-reference/api-code.md.
+- Next: implement after migration and contract; route classes of ORION's connection routes when they are registered.
+
+## VEGA report — Phase 3 Wave 1, step 1: the engine (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- New: `overage-gate.ts` (pure), `overflow.ts` (caps, split, closing), `overage.service.ts` (gate and overflow for other areas). `reserve`,
+  `settle`, `release`, the sweeper and availability use them. Invariant 6: overflow caps against overflow usages.
+- Lock order: reservation, definitions by ID, counters, enforcement holds, overflow caps by ID (last).
+- KNOWN only when the supplier's count is there and nothing of the bundle was left; on the boundary UNKNOWN with the whole metered cost open
+  until billing states it. A KNOWN cost can be corrected once (`supply_overflow_corrections`).
+- Inside a transaction the gate does not see the seller's reported balance (`latest` takes no transaction); `reserve` does, before every request.
+- `route-classes.ts`: connections, attestation, the two read-only POSTs, `confirmAboveBound`.
+- Run, one at a time: capacity 226/226 on a fresh database; overflow, concurrency, bundle, books, shared-group five times 60/60;
+  slice and contracted 30/30; seven adversarial and economics files 116/116; second-factor and operator-enrolment 36/36; constraints 32, 0 unexpected.
+- Traps: two runs on one database give deadlocks and wrong counts (`TRUNCATE` and the schema script take exclusive locks). The runner now
+  takes `.local/vega-run.lock`; `node .local/vega-deadlocks.mjs "<since>"` separates such deadlocks in the server log from real ones.
+  Do not inject defects into files of the shared tree: it broke a typecheck of ASTRA.
+- Next: step 2 (operator routes, one open bundle per limit, caps within the agreement's figure, activation against the real gate), step 3 (synchronization), step 4.
+
+## VEGA report — Phase 3 Wave 1, step 2: operator routes (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- `overage.controller.ts` with `seller-stops`, `overflow-caps`, `balance-thresholds` and `overage-view` services; bundles through the
+  quota-definition routes (`renews`, `overflowMetered`, `reportToleranceBps`), one open bundle per scope, unit and model set.
+- Lowering a cap is a route of its own: the second-factor guard sees only the body and cannot tell lowering from raising.
+- A withdrawal takes an exclusive advisory lock per account, `reserve` under the gate a shared one, after every row lock; `markDispatched`
+  refuses a reservation that is not newer than a withdrawal of its account.
+- The gate reads the seller's balance inside a transaction too (`latest(ids, { transaction })`).
+- `activation.test.ts`: real inventory routes and real gate; only the seller is replaced.
+- Run: capacity 240/240 on a fresh database; second-factor, operator-enrolment, inventory connections, slice, contracted 91/91; after one more
+  activation case activation, overage-routes and bundle 33/33; constraints 32, 0 unexpected.
+- Next: step 3 (usage and balance synchronization), step 4.
+
+## VEGA report — Phase 3 Wave 1, steps 3 and 4: synchronization and the spec cases (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- A usage report beyond `reportToleranceBps` gives a row with `beyondTolerance` and `supply.usage_difference`, once while reports go on
+  disagreeing. A bundle is never lowered by a report, only by an operator's confirmation.
+- Balances: `supply.balance-sync` every 10 minutes for accounts in use, through `fetchBalance` and TERRA's port; `supply.balance_low` once
+  per crossing. A figure an operator sets is compared at once.
+- Every window says when its last figure came and from whom (`lastSyncSource`), beside `overflowMetered`.
+- Step 4: the spec cases were covered by `bundle`, `overflow` and `shared-group`; nothing had to be added.
+- Run: capacity 251/251 on a fresh database; second-factor, expiry, enforcement, one-figure, bundle-overflow, slice, contracted 116/116;
+  constraints 32, 0 unexpected.
+- Next: the attack round.
+
+## VEGA report — Phase 3 attack round, part 1: (a) to (c) (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- New: `contracted-world.ts` (profile capacity for attacks, books against the seller's own counters), `overflow-money.test.ts`,
+  `seller-stop.test.ts`, `one-seller-account.test.ts`.
+- (a) nothing found: every write of a request at the end of a bundle failed in turn, every table failed for a whole request, failover both
+  ways, 30 clients on two accounts, four operators closing one open split.
+- (b) two defects of mine, fixed in `markDispatched`: a confirmation that ran out, or a balance the seller reported after a confirmed zero,
+  between the hold and the call did not stop that request.
+- (c) open, ORION: one seller account counted twice with a second key when the reference is spelled differently, stands under a second supplier
+  record, or was taken off the first account; a `contracted_supplier` row without its connection record is served without the overage gate.
+  Seven tests of `one-seller-account.test.ts` fail until that is decided.
+- Next: (d) to (h).
+
+## VEGA report — Phase 3 attack round, part 2: (d) to (f) (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- Known limit: when a result never reaches the engine, the cap keeps the worst case of the request (1720 nano-USD in the test) while billing
+  shows its own exposure (900) and the seller billed 500. The engine's figure covers the bill; one figure stands in both books after an
+  operator resolves the request. Shown to the operator: `accounts/:id/exposure` has both (`open`, `openExposure`), `accounts/:id/reconciliation`
+  is INCOMPLETE with COST_PENDING and the billing figure, `capacity/reservations?state=RECONCILE` lists it with `resolve`. The `service` answer
+  does not mention it. Held by `open-split.test.ts`.
+- New tests only, no source file changed: `open-split`, `supply-keys` (d), `addresses` (e), `odd-bodies` (f).
+- (d) open: a key that is an ordinary provider key first becomes a supply key as well, also when both are entered at once; plan keys
+  (`sk-kimi-`, `sk-sp-`) are taken by an `openai_compatible` provider at the vendor's own address; providers can be made and switched on at the
+  addresses that our own profiles call interactive only.
+- (e) nothing left the process in any attack. Open, low: an agreement takes loopback, private and metadata addresses as approved origins.
+- (f) nothing found.
+- A test that stores a key must make a new one each run: a key left in the inventory by an earlier run is refused for another reason, and the
+  test then passes for nothing.
+- Next: (g) and (h).
+
+## VEGA report — Phase 3 attack round, part 3: (g), (h) and late stops (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- New tests only: `late-stop`, `supply-pages` (g), `spread` (h). `supply-keys` moved to the codes of contracts 0.3.9; with the fixes of
+  ORION and NOVA `supply-keys` 11/11, `addresses` 8/8, `one-seller-account` 14/14 pass.
+- Open, mine: `markDispatched` does not ask for the pool, the member, the workspace list of the pool, the connection or the mapped model. Six
+  stops let every request out that had passed its check: 25 of 25 in the test. The way from the hold to the mark takes 14 to 20 ms for one client and up to
+  0.85 s with 60 clients; a request that hangs there can still leave until its hold runs out (659 s of 660 s measured on the test clock).
+  Routing off and a removed credential stop it in every tested moment. 20 cases of `late-stop.test.ts` fail until that is fixed.
+- Weight 0 is standby: a request on its way still leaves, the next one goes elsewhere.
+- (g) nothing found. (h) weights hold within 2 of 100 with 20 clients at once; a preview changes no table and no Redis key.
+- Known limit: the reserve of an account is compared by the planner and unknown to the engine. 60 requests planned at the same moment made 58 holds
+  of 86 tokens against 2000 open ones: all of the reserve can go. Only the seller's limit ends it.
+- A preview takes the most a request can use, so a small bundle lasts longer than it says (22 foreseen, 30 real).
+- Next: the fix in `markDispatched`, when ASTRA gives the source back.
+
+## VEGA report — Phase 3: late stop closed, account reserve in the engine (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- `markDispatched` also refuses, in its one statement: the pool not ACTIVE, the workspace or the model off its list, the pool or the account
+  dedicated to another workspace, the member switched off or removed, the connection off, the mapped model off. Weight 0 is no stop.
+  Columns of others it reads: `supply_pools` (status, workspaces_restricted, authorized_workspace_ids, models_restricted, model_ids,
+  dedicated_workspace_id, shared_overflow_allowed), `supply_pool_members` (pool_id, account_id, enabled), `supply_accounts`
+  (dedicated_workspace_id, routing_enabled, state), `gateway_providers` (id, enabled), `provider_routes` (id, enabled).
+- What remains: a request whose mark was committed before the stop is in flight.
+- Size of the window that was open, from the start of the hold to the mark, on this machine with everything in one process:
+
+  | Clients at once | run 1 median / longest | run 2 | run 3 |
+  |---|---|---|---|
+  | 1 | 20 / 22 ms | 14 / 23 ms | 20 / 23 ms |
+  | 20 | 100 / 154 ms | 92 / 192 ms | 110 / 143 ms |
+  | 60 | 484 / 762 ms | 565 / 847 ms | 512 / 779 ms |
+
+  Runs 1 and 2 before the fix, run 3 with it. Two later runs had 537 / 876 ms and 1008 / 1841 ms with 60 clients; other work ran on the
+  machine beside them. At worst a hanging request could leave until its hold ran out: 659 s of 660 s, measured on the test clock.
+- `keepBack` (contracts 0.3.10, 0.3.11): `reserveRefusal` in `admission.ts`, on the locked counters, against all that the request would take,
+  before any overflow is considered; share and amount are each checked. An invalid value is an error (`INVALID_KEEP_BACK`), never no reserve.
+- The known limit "a burst can take the whole reserve" of part 3 is closed.
+- A database left over from other runs hid nothing here, but Redis keys that run out during a preview had to be told from a trace.
+
+## VEGA report — Phase 3 after gate p3-g1: leftovers, exact witness, author names, engine fix (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- `World.stop()` closes open overflows (`capacity/leftovers.ts`: clock past every hold, sweep, TERRA's `closeOpenOverflows`), and the capacity
+  harness does the same with the whole application before it empties the engine's tables. After every changed file: 0 open.
+- `addresses`: a race in the witness, no product defect. The health check calls the active accounts of earlier files at the same address;
+  with more of them than idle connections, new sockets opened and counted. Reproduced with 96 such accounts. The old witness also missed requests on
+  a connection that was open already. Now every request and socket is attributed to the account under check; the file makes 8 others itself.
+- Engine defect found by attacking TERRA's change, fixed: a request sent beyond a limit was closed as NONE when the limit had new room before the
+  result was booked (next window, top-up, rolling use aged out). Its cost left the cap. It is UNKNOWN now, with its worst case or measured
+  cost open. On a rolling limit this also holds when others only gave capacity back.
+- Open, for ASTRA: while others hold the rest of a bundle, a request settles as KNOWN metered; when they then fail, the seller had it on the bundle.
+  The caps are never too low by it, the bundle shows too little. `expectOneTruth(…, { atOnce: true })` compares the sum there.
+- `createdBy: { userId, name }` on `SellerStopConfirmationDto` and `OverflowCapDto` (there nullable). Web fixtures need it.
+- `one-seller-account`: the loser's code is asserted, `REFERENCE_TAKEN`.
+
+## VEGA report — Phase 3, D-P3-17: a split is known only when nothing open can change it (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- `partOf` in `capacity-reservations.service.ts`: certainly prepaid is what fits beside the holds of others; KNOWN needs a limit that is consumed;
+  what lies between is UNKNOWN with its worst case open on the cap. That part is taken off the bundle too, so the bundle never shows more
+  than the seller has left. Without that, a bill of 0 for the first request would have let later metered use pass as prepaid, off the cap.
+- The request that held the rest is UNKNOWN as well when its use no longer fits beside what was served meanwhile.
+- `expectOneTruth`: the bundle check stands again for all callers, `atOnce` is gone, and there are bounds from the other side.
+- Reproduced and fixed: use beyond a metered limit by a request without an overflow row was silently prepaid. It is UNKNOWN now.
+  Still open: its cost never reaches the cap (no rate, no hold), and the exposure shown is 0.
+- Reproduced and fixed: a result that comes after billing closed the request as prepaid opened an exposure nobody could close. The
+  decision stands now.
+- Open: the estimate of a swept request counts as consumed. A later request can be KNOWN, and the estimate be corrected down afterwards.
+- Capacity 279, economics overflow 51, routing/contracted 13, adversarial 505, billing waiting-holds 6, billing package 90: all passed.
+
+## VEGA report — Phase 3, no overflow without a computable worst case (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- Before: a hybrid account with a cap but no metered rate, or a request with an unpriced dimension, was under no gate and served what fitted.
+  Without a cap it was refused, unless the seller's stop was confirmed.
+- Now `needsWorstCase` (`overage-gate.ts`): a limit with `overflowMetered`, or a hybrid agreement with a cap, needs a worst case. Without one
+  `reserve` answers `overage_uncontrolled`, also for what fits and whatever was confirmed about the seller. `availability` and
+  `overageControlGaps` (`NO_SUPPLIER_HARD_STOP`) say the same from the rate card in force.
+- Activation and the Service tab do not ask yet for hybrid accounts with a cap (`needsOverageControl`, ORION).
+- Still possible without an overflow row: a request already sent when a metered limit is defined for it, or sent before this change.
+- KNOWN LIMIT, reproduced: an estimate of a swept request that is corrected down leaves room in the bundle that the seller has not. A dearer
+  request after it is taken as prepaid: the seller bills 160, the cap has 100. Pinned in `capacity/unpriced-overflow.test.ts`.
+- Capacity 293, routing 183, adversarial 506, waiting-holds 6 (twice), billing package 90: all passed. Economics 150 of 152: two cases
+  of `engine-overflow.test.ts` (TERRA) arrange the state that is refused now.
+
+## VEGA report — Phase 3, D-P3-18 and lost requests as open amounts (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- `overageControlGaps`: `NO_OVERFLOW_RATE` where the metered rate is missing, `NO_SUPPLIER_HARD_STOP` where the authorization or a stop is, both
+  where both are.
+- D-P3-17 extended (`openEstimates`, `partOf`): what other requests in RECONCILE are counted with may not have been used. A request that takes
+  that room is UNKNOWN and counted on the bundle as well, so `consumed` can pass the allowance until the lost one is closed. A newer figure
+  of the seller replaces the estimates.
+- A request that had a hold or an estimate on the limit itself is never KNOWN metered because others took its room; it is UNKNOWN.
+  This was wrong for running requests too: reproduced with two parallel requests, fixed.
+- An operator who resolves a lost request that was prepaid opens its cost when its room has been used since (it stayed NONE before).
+- The understatement reported before (160 billed, 100 on the cap) is closed: tests for a late result below and at the estimate, both operator
+  answers, and 40 random runs against a seller with an order of its own. Once with 400 runs, by hand: passed.
+- KNOWN LIMITS: a cost stated in billing for a lost request that still stands as prepaid in the engine does not reach the cap (resolve the
+  capacity first); the two ways to a request without an overflow row (see the entry before).
+- Changed files 73, capacity 300, adversarial 506: all passed on fresh databases, first run.
+
+## VEGA report — Phase 3, cost after capacity: tests and attack on the guard of billing (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- `books`: the late result after an operator's decision is still reachable after `NOT_SENT` (RELEASED); arranged that way, with the early 409.
+- `overflow-money`: four parallel costs while the capacity is in RECONCILE are four `CAPACITY_IN_RECONCILE`, both books unchanged; then
+  the capacity is resolved, and one of four is taken. `waiting-holds`: capacity is decided before billing.
+- `leftovers.ts` and `World.stop()` agree with TERRA's `open-overflows.ts`; no change. No route-classes change: the guard answers after the second factor.
+- Found in billing, for TERRA: (1) a hold of a request that died before its settlement has no usage record or attempts, so the guard never runs:
+  the cost is taken in RECONCILE and the open worst case stays on the cap for good; with `release` the stated cost is booked nowhere.
+  (2) A late result between the guard's read and the commit, after `NOT_SENT`, opens a cost nobody can close.
+  (3) A cost is taken for a request that is still HELD if it has no overflow row.
+- 57 tests in the six files, billing waiting-holds 6: all passed.
+
+## VEGA report — Phase 3, permanent tests for three defects of billing (Opus 5.6, claude-opus-5-6), 2026-12-24
+
+- `crash.test.ts`, last describe: API process killed beyond a bundle, no settlement; a stated cost (settle, release, release without one)
+  is refused while the capacity is undecided, then in the books once, on the engine's row and on the cap. Also where the engine had settled itself.
+- `books.test.ts`: a late result during billing's transaction waits and leaves the decision; no cost for a request without a rate while HELD.
+- `leftovers.ts` sees and closes open rows without a usage attempt (joined by `request_id`), and names what nobody can close.
+- New, part of defect 1: `release` without a cost answered 200 and left no usage record, so the open worst case could not be closed.
+- Before TERRA's fix: all six tests failed on the defects (the "engine had settled itself" case only after its figures were made to differ).
+- On TERRA's fix (file unchanged during the run): crash 44, books 8, overflow-money, open-split and waiting-holds 18: all passed, fresh databases.

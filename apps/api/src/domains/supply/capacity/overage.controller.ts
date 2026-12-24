@@ -49,6 +49,7 @@ import {
 import { OperatorTextPipe } from '../../../common/http/operator-text.pipe.ts';
 import { ZodPipe } from '../../../common/http/zod.pipe.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
+import { AuthorsService } from './authors.service.ts';
 import { BalanceThresholdsService } from './balance-thresholds.service.ts';
 import { confirmationDto } from './capacity.dto.ts';
 import { OverageViewService } from './overage-view.service.ts';
@@ -69,6 +70,7 @@ export class SupplyOverageController {
     private readonly stops: SellerStopsService,
     private readonly caps: OverflowCapsService,
     private readonly thresholds: BalanceThresholdsService,
+    private readonly authors: AuthorsService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -89,8 +91,11 @@ export class SupplyOverageController {
       ...paging(query),
     });
     const newest = new Map((await this.views.newest(accountId)).map(({ kind, id }) => [kind, id]));
+    const authorOf = await this.authors.of(rows.map((row) => row.createdByUserId));
     const now = this.clock.now();
-    return toPage(rows, query.limit, (row) => confirmationDto(row, newest.get(row.kind), now));
+    return toPage(rows, query.limit, (row) =>
+      confirmationDto(row, newest.get(row.kind), authorOf(row.createdByUserId)!, now),
+    );
   }
 
   @RequireSecondFactor()

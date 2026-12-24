@@ -12,6 +12,7 @@ import type {
 import type { SupplyOverageControl } from '@muxai/database';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
+import { AuthorsService } from './authors.service.ts';
 import { BalanceThresholdsService } from './balance-thresholds.service.ts';
 import { confirmationDto, overflowCapDto } from './capacity.dto.ts';
 import { OverageService, sellerSide } from './overage.service.ts';
@@ -23,6 +24,7 @@ export class OverageViewService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly scopes: AccountScopesService,
+    private readonly authors: AuthorsService,
     private readonly overage: OverageService,
     private readonly thresholds: BalanceThresholdsService,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -40,6 +42,10 @@ export class OverageViewService {
     const controls = await this.newest(accountId);
     const authorized = facts?.commercialMode === 'HYBRID' ? facts.overflowCap : null;
     const caps = authorized === null ? [] : await readCaps(this.prisma.client, scopes, authorized);
+    const authorOf = await this.authors.of([
+      ...controls.map((row) => row.createdByUserId),
+      ...caps.map(({ row }) => row?.createdByUserId ?? null),
+    ]);
     const now = this.clock.now();
     const action = (name: string, code: string | null): AllowedAction => ({
       action: name,
@@ -53,9 +59,13 @@ export class OverageViewService {
       accountId,
       underGate: gaps !== undefined,
       gaps: gaps ?? [],
-      confirmations: controls.map((row) => confirmationDto(row, row.id, now)),
+      confirmations: controls.map((row) =>
+        confirmationDto(row, row.id, authorOf(row.createdByUserId)!, now),
+      ),
       // Before the first overflow the agreement has no counters, only its figure.
-      caps: caps.flatMap(({ row, limit }) => (row ? [overflowCapDto(row, limit, now)] : [])),
+      caps: caps.flatMap(({ row, limit }) =>
+        row ? [overflowCapDto(row, limit, authorOf(row.createdByUserId), now)] : [],
+      ),
       agreementCap: authorized === null ? null : money(authorized),
       balanceThresholds: await this.thresholds.list(accountId),
       allowedActions: [
@@ -85,9 +95,15 @@ export class OverageViewService {
       const approved = agreement?.status === 'APPROVED';
       figures.set(scopeId, approved ? (agreement.overflowCap ?? null) : null);
     }
+    const authorOf = await this.authors.of(rows.map((row) => row.createdByUserId));
     const now = this.clock.now();
     return toPage(rows, query.limit, (row) =>
-      overflowCapDto(row, row.capCost ?? figures.get(row.scopeId) ?? null, now),
+      overflowCapDto(
+        row,
+        row.capCost ?? figures.get(row.scopeId) ?? null,
+        authorOf(row.createdByUserId),
+        now,
+      ),
     );
   }
 }

@@ -15,6 +15,7 @@ import type { SupplyOverflowCap } from '@muxai/database';
 import { asSession } from '../../../common/auth/decorators.ts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { AccountScopesService } from './account-scopes.service.ts';
+import { AuthorsService } from './authors.service.ts';
 import { overflowCapDto } from './capacity.dto.ts';
 import { inTransaction, isUniqueViolation, type Tx } from './database.ts';
 import { usedOf } from './overflow.ts';
@@ -24,6 +25,7 @@ export class OverflowCapsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly scopes: AccountScopesService,
+    private readonly authors: AuthorsService,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
@@ -33,6 +35,7 @@ export class OverflowCapsService {
     const { userId } = asSession(principal);
     const figures = await this.agreementFigures(scope, scopeId);
     const capCost = parseNanoUsd(input.cap);
+    const author = await this.authors.one(userId);
     try {
       return await inTransaction(this.prisma.client, async (tx) => {
         const open = await lockOpen(tx, scope, scopeId);
@@ -64,7 +67,7 @@ export class OverflowCapsService {
         await this.note(tx, principal, 'created', created, reason, {
           replaces: open?.id ?? null,
         });
-        return overflowCapDto(created, capCost, now);
+        return overflowCapDto(created, capCost, author, now);
       });
     } catch (error) {
       if (isUniqueViolation(error)) throw exists(null);
@@ -121,7 +124,7 @@ export class OverflowCapsService {
     return found;
   }
 
-  private change(
+  private async change(
     principal: Principal,
     id: string,
     what: string,
@@ -132,10 +135,12 @@ export class OverflowCapsService {
       now: Date,
     ) => Promise<Partial<Pick<SupplyOverflowCap, 'capCost' | 'validTo' | 'archivedAt'>>>,
   ): Promise<OverflowCapDto> {
+    // The author of a cap never changes, so it can be read before the lock.
+    const { createdByUserId } = await this.get(id);
+    const author = (await this.authors.of([createdByUserId]))(createdByUserId);
     return inTransaction(this.prisma.client, async (tx) => {
       await tx.$queryRaw`SELECT id FROM supply_overflow_caps WHERE id = ${id} FOR UPDATE`;
-      const row = await tx.supplyOverflowCap.findUnique({ where: { id } });
-      if (!row) throw AppError.notFound('Overflow cap not found');
+      const row = await tx.supplyOverflowCap.findUniqueOrThrow({ where: { id } });
       if (row.scope === 'AGREEMENT') throw ofAgreement();
       if (row.archivedAt) {
         throw AppError.conflict('OVERFLOW_CAP_ARCHIVED', 'An archived cap does not change');
@@ -149,7 +154,7 @@ export class OverflowCapsService {
         previousCap: row.capCost!.toString(),
         previousValidTo: row.validTo?.toISOString() ?? null,
       });
-      return overflowCapDto(updated, updated.capCost, now);
+      return overflowCapDto(updated, updated.capCost, author, now);
     });
   }
 

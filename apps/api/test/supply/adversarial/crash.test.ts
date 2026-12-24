@@ -15,6 +15,7 @@ import { ReservationsService } from '../../../src/domains/billing/charging/reser
 import { GatewayJobsService } from '../../../src/domains/gateway/jobs/gateway-jobs.service.ts';
 import { InterruptedRequestsJob } from '../../../src/domains/gateway/jobs/interrupted-requests.job.ts';
 import { CapacityReservationsService } from '../../../src/domains/supply/capacity/capacity-reservations.service.ts';
+import { atMuxai, atSeller, contracted, syntheticModel } from './contracted-world.ts';
 import { plainRoute, type PlainRoute } from './plain-route.ts';
 import { chatBody, DAY, World, type Customer } from './world.ts';
 
@@ -479,4 +480,186 @@ describe.each<[Order, Meeting]>([
     },
     180_000,
   );
+});
+
+// Billing never heard of the attempt, so nothing in its books names the capacity reservation. Beyond a
+// bundle the seller charges for it all the same, and the figure an operator reads on the invoice has to
+// reach the books and the cap, once, or neither.
+describe('killed beyond a bundle, without a settlement: a stated cost', () => {
+  const LOST: [string, string, string] = [CAPACITY, 'UPDATE', "NEW.state = 'SETTLED'"];
+  const SETTLED: [string, string, string] = ['gateway_attempts', 'INSERT', 'true'];
+
+  async function killed(moment: typeof LOST) {
+    const { db } = w.t;
+    customer = await w.customer();
+    const model = await syntheticModel(w);
+    const own = await contracted(w, {
+      customers: [customer],
+      modelId: model,
+      bundle: 1,
+      mode: 'HYBRID',
+    });
+    // Uses up the bundle; its own cost is settled here and stays out of the way.
+    const first = await w.chat(customer, { model });
+    expect(first.statusCode, first.body).toBe(200);
+    const usage = await db.usageRecord.findFirstOrThrow({
+      where: { workspaceId: customer.workspaceId },
+    });
+    const bill = async () => BigInt((await atSeller(w, own.accountId)).overflow.costNanoUsd);
+    const before = await bill();
+    const usd = (nano: bigint) => `0.${String(nano).padStart(9, '0')}`;
+    const settled = await w.operator.request(
+      'POST',
+      `/api/admin/billing/reconciliation/usage/${usage.id}/resolve`,
+      { supplierCost: usd(before), reason: 'invoice of the seller' },
+    );
+    expect(settled.statusCode, settled.body).toBe(200);
+
+    await startApi();
+    await closeGate(...moment);
+    const answer = send(randomUUID(), { model }).then(
+      () => null,
+      () => null,
+    );
+    await until('the gate', async () => (await waiting()).length > 0);
+    const blocked = await waiting();
+    await killApi();
+    await gate.query('SELECT pg_terminate_backend(pid) FROM unnest($1::int[]) AS pid', [blocked]);
+    await until('no statement of the dead process', async () => (await waiting()).length === 0);
+    await openGate();
+    await answer;
+    await recover('capacity first');
+
+    const cost = (await bill()) - before;
+    expect(cost).toBeGreaterThan(0n);
+    const hold = await db.reservation.findFirstOrThrow({
+      where: { workspaceId: customer.workspaceId, status: 'RECONCILE' },
+    });
+    const { requestId } = hold;
+    const capacity = await db.supplyCapacityReservation.findFirstOrThrow({ where: { requestId } });
+    const row = () =>
+      db.supplyOverflowUsage.findUniqueOrThrow({ where: { reservationId: capacity.id } });
+    const record = () => db.usageRecord.findUnique({ where: { requestId } });
+    const books = async () => ({
+      record: await record(),
+      hold: await db.reservation.findUniqueOrThrow({ where: { id: hold.id } }),
+      row: await row(),
+      cap: await atMuxai(w, own),
+    });
+    expect(await record()).toBeNull();
+    const post = (body: object) =>
+      w.operator.request('POST', `/api/admin/billing/reconciliation/holds/${hold.id}/resolve`, {
+        confirmAboveBound: true,
+        reason: 'invoice of the seller',
+        ...body,
+      });
+    const settle = { action: 'settle', usage: { inputTokens: 10, outputTokens: 5, requests: 1 } };
+    const four = async (body: object, more = 0n) => {
+      const answers = await Promise.all([
+        post({ ...body, supplierCost: usd(cost + more) }),
+        post({ ...body, supplierCost: usd(cost + more + 100n) }),
+        post({ ...body, supplierCost: usd(cost + more) }),
+        post({ ...body, supplierCost: usd(cost + more + 200n) }),
+      ]);
+      return answers.map((res) => ({
+        status: res.statusCode,
+        code: res.statusCode < 300 ? 'OK' : res.json<{ error: { code: string } }>().error.code,
+      }));
+    };
+    const decide = () =>
+      w.ok('POST', `/capacity/reservations/${capacity.id}/resolve`, {
+        outcome: 'KEEP_ESTIMATE',
+        reason: 'the process was killed',
+      });
+    /** One figure: in the books, on the row of the engine, and on the cap beside the first request. */
+    const expectOneFigure = async () => {
+      const { record: booked, row: engine, cap } = await books();
+      expect(booked).not.toBeNull();
+      expect(booked!.supplierCost).toBeGreaterThanOrEqual(cost);
+      expect(engine.cost, 'the engine has the figure of the books').toBe(booked!.supplierCost);
+      expect(cap).toMatchObject({ held: [0n], counted: [before + booked!.supplierCost!] });
+      const spent = (await w.capacity.overflow([own.accountId])).get(own.accountId)!;
+      expect(spent, 'nothing is left open').toMatchObject({
+        openCost: 0n,
+        spentCost: before + booked!.supplierCost!,
+      });
+      await w.expectClosedBooks(customer, [own.accountId]);
+    };
+    return { own, cost, usd, capacity, books, record, post, settle, four, decide, expectOneFigure };
+  }
+  type Killed = Awaited<ReturnType<typeof killed>>;
+
+  it('is refused while the capacity is undecided, then booked once and on the cap', async () => {
+    const { capacity, books, settle, four, decide, expectOneFigure } = await killed(LOST);
+    expect(capacity.state).toBe('RECONCILE');
+    const untouched = await books();
+    expect((await four(settle)).map(({ code }) => code)).toEqual(
+      Array(4).fill('CAPACITY_IN_RECONCILE'),
+    );
+    expect(await books()).toEqual(untouched);
+    await decide();
+    expect((await four(settle)).map(({ status }) => status).sort()).toEqual([200, 409, 409, 409]);
+    await expectOneFigure();
+  }, 180_000);
+
+  it('has the same figure on the cap when the engine had settled the request itself', async () => {
+    const { cost, usd, capacity, books, post, settle, four, expectOneFigure } =
+      await killed(SETTLED);
+    expect(capacity.state).toBe('SETTLED');
+    const untouched = await books();
+    expect(untouched.row).toMatchObject({ split: 'KNOWN', cost });
+    // Every figure differs from what the engine measured: taken by both sides or by neither.
+    const taken = (await four(settle, 50n)).filter(({ status }) => status === 200);
+    expect(taken.length).toBeLessThanOrEqual(1);
+    if (taken.length === 0) {
+      expect(await books(), 'refused with nothing changed').toEqual(untouched);
+      const res = await post({ ...settle, supplierCost: usd(cost) });
+      expect(res.statusCode, res.body).toBe(200);
+    }
+    await expectOneFigure();
+  }, 180_000);
+
+  it('is never only in the audit log when the hold is given back', async () => {
+    const all = await killed(LOST);
+    const { cost, usd, books, post, settle, four, decide, expectOneFigure } = all;
+    const untouched = await books();
+    for (const { status } of await four({ action: 'release' }))
+      expect(status, 'the capacity is undecided').toBeGreaterThanOrEqual(400);
+    expect(await books()).toEqual(untouched);
+    await decide();
+    const decided = await books();
+    const taken = (await four({ action: 'release' })).filter(({ status }) => status === 200);
+    expect(taken.length).toBeLessThanOrEqual(1);
+    if (taken.length === 0) {
+      expect(await books(), 'refused with nothing changed').toEqual(decided);
+      const res = await post({ ...settle, supplierCost: usd(cost) });
+      expect(res.statusCode, res.body).toBe(200);
+    }
+    await expectOneFigure();
+  }, 180_000);
+
+  it('can still be made after the hold was given back without one', async () => {
+    const { cost, usd, record, books, post, settle, decide, expectOneFigure }: Killed =
+      await killed(LOST);
+    await decide();
+    const decided = await books();
+    const given = await post({ action: 'release', supplierCost: null });
+    if (given.statusCode === 200) {
+      const waits = await record();
+      expect(waits, 'the open cost waits for an answer').toMatchObject({
+        reconciliation: 'PENDING',
+      });
+      const res = await w.operator.request(
+        'POST',
+        `/api/admin/billing/reconciliation/usage/${waits!.id}/resolve`,
+        { supplierCost: usd(cost), confirmAboveBound: true, reason: 'invoice of the seller' },
+      );
+      expect(res.statusCode, res.body).toBe(200);
+    } else {
+      expect(await books(), 'refused with nothing changed').toEqual(decided);
+      const res = await post({ ...settle, supplierCost: usd(cost) });
+      expect(res.statusCode, res.body).toBe(200);
+    }
+    await expectOneFigure();
+  }, 180_000);
 });

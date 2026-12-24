@@ -37,6 +37,13 @@ export interface PoolLoad {
 
 const NONE: QuotaRef = { kind: 'none' };
 
+/** The seller can charge beyond the prepaid amount, and nothing bounds that. */
+export const uncontrolled = (): Refusal => ({
+  reason: 'overage_uncontrolled',
+  limitedBy: NONE,
+  resetsAt: null,
+});
+
 export function refusal(facts: AdmissionFacts): Refusal | null {
   const { scopes, holds, scopeStates, demands, now } = facts;
   const [held] = holds;

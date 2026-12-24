@@ -10,6 +10,7 @@ import { loadEnv } from '@muxai/config';
 import {
   AUDIT_PORT,
   CLOCK,
+  DIRECTORY_PORT,
   emptyUsage,
   EVENT_BUS,
   JOB_REGISTRY,
@@ -25,6 +26,7 @@ import type {
   CapacityReserveResult,
   CapacityScopes,
   CapacitySettleInput,
+  DirectoryPort,
   DomainEvent,
   JobEnvelope,
   NormalizedUsage,
@@ -36,6 +38,7 @@ import type {
   SupplyAccountState,
   SupplyCapacityPort,
   SupplyDirectoryPort,
+  UserSummary,
 } from '@muxai/contracts';
 import type { Prisma, PrismaClient, SupplyQuotaDefinition } from '@muxai/database';
 import { PrincipalResolver } from '../../../src/common/auth/principal-resolver.ts';
@@ -43,7 +46,9 @@ import { CommonModule } from '../../../src/common/common.module.ts';
 import { configureApp, createHttpStack } from '../../../src/common/http/configure-app.ts';
 import { PrismaService } from '../../../src/common/prisma.service.ts';
 import { PROCESS_ROLE, type ProcessRole } from '../../../src/common/tokens.ts';
+import { createUser, startTestApp } from '../../identity/helpers.ts';
 import { withSingleConnection } from '../../single-connection.ts';
+import { closeLeftovers, openOverflows } from './leftovers.ts';
 import { SupplyCapacityModule } from '../../../src/domains/supply/capacity/capacity.module.ts';
 import { SUPPLY_BALANCE_PORT } from '../../../src/domains/supply/economics/balance-port.ts';
 import { SellerBalancesService } from '../../../src/domains/supply/economics/seller-balances.service.ts';
@@ -111,6 +116,15 @@ export class World {
       void this.jobs.set(name, handler),
     enqueue: async () => undefined,
     schedule: (name: string, seconds: number) => void this.schedules.set(name, seconds),
+  };
+  readonly people: Partial<DirectoryPort> = {
+    getUsers: async (ids) => {
+      await this.ask();
+      // Somebody who left has no entry.
+      return ids
+        .filter((id) => id !== 'gone')
+        .map((id) => ({ id, name: `name of ${id}` })) as UserSummary[];
+    },
   };
   readonly directory: Partial<SupplyDirectoryPort> = {
     capacityScopes: async (id) => {
@@ -232,6 +246,7 @@ export async function startEngine(
     { provide: AUDIT_PORT, useValue: world.audit },
     { provide: SUPPLY_DIRECTORY_PORT, useValue: world.directory },
     { provide: SUPPLY_CONNECTION_PORT, useValue: world.connection },
+    { provide: DIRECTORY_PORT, useValue: world.people },
     // The store of economics, the real one.
     { provide: SUPPLY_BALANCE_PORT, useClass: SellerBalancesService },
   ];
@@ -271,6 +286,21 @@ export async function startEngine(
   };
 }
 
+/**
+ * Emptying the tables below would leave billing with requests that wait for a split nobody has any
+ * more, a state that no installation can reach. They are closed first, by the whole application.
+ */
+async function settleWithBilling(db: PrismaClient): Promise<void> {
+  if ((await openOverflows(db)) === 0) return;
+  const t = await startTestApp();
+  try {
+    const { userId } = await createUser(t, { isPlatformOperator: true });
+    await closeLeftovers(t, userId);
+  } finally {
+    await t.app.close();
+  }
+}
+
 export async function clear(db: PrismaClient): Promise<void> {
   // Attempts of end-to-end suites in the same database belong to the reservations removed below;
   // alone they would be differences, here and in every suite that runs afterwards.
@@ -298,6 +328,7 @@ export function useEngine(options: { singleConnection?: boolean } = {}): {
   };
   beforeAll(async () => {
     engine = await startEngine(world, 'worker', options);
+    await settleWithBilling(engine.db);
   });
   beforeEach(async () => {
     world.now = START;

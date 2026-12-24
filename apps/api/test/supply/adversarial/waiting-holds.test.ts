@@ -60,14 +60,15 @@ beforeEach(async () => {
   if (left < 15 * MINUTE) t.clock.advance(left + MINUTE);
   await t.app.get(BillingJobs).sweepReservations();
   await t.app.get<InProcessEventBus>(EVENT_BUS).drain();
-  for (const { id } of await t.db.reservation.findMany({ where: { status: 'RECONCILE' } }))
-    await decide(id);
-  for (const { id } of await t.db.usageRecord.findMany({ where: { reconciliation: 'PENDING' } }))
-    await decideUsage(id);
+  // Billing takes no cost of a request whose capacity is undecided.
   for (const { id } of await t.db.supplyCapacityReservation.findMany({
     where: { state: 'RECONCILE' },
   }))
     await decideCapacity(id);
+  for (const { id } of await t.db.reservation.findMany({ where: { status: 'RECONCILE' } }))
+    await decide(id);
+  for (const { id } of await t.db.usageRecord.findMany({ where: { reconciliation: 'PENDING' } }))
+    await decideUsage(id);
   actor = await createUser(t, { isPlatformOperator: true });
   operator = await login(t, actor);
 });
@@ -81,11 +82,13 @@ const decide = (id: string, supplierCost: bigint | null = 1n) =>
   t.app.get(ReservationsService).resolveHold(deciding, id, {
     action: 'release',
     supplierCost,
+    confirmAboveBound: true, // the worst case of a leftover can be zero
     reason: 'provider console',
   });
 const decideUsage = (id: string) =>
   t.app.get(ReservationsService).resolveUsage(deciding, id, {
     supplierCost: 1n,
+    confirmAboveBound: true,
     collectUncharged: false,
     reason: 'provider console',
   });

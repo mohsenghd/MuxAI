@@ -168,6 +168,7 @@ function windowDto(w: QuotaWindowDetail, syncSources: SyncSources): QuotaWindowD
 export function confirmationDto(
   c: SupplyOverageControl,
   newestId: string | undefined,
+  createdBy: SellerStopConfirmationDto['createdBy'],
   now: Date,
 ): SellerStopConfirmationDto {
   const { inForce, exposureCost } = c;
@@ -191,6 +192,7 @@ export function confirmationDto(
     validUntil: c.validUntil.toISOString(),
     reason: c.reason,
     byUserId: c.createdByUserId,
+    createdBy,
     createdAt: c.createdAt.toISOString(),
   };
 }
@@ -199,6 +201,7 @@ export function confirmationDto(
 export function overflowCapDto(
   row: SupplyOverflowCap,
   limit: bigint | null,
+  createdBy: OverflowCapDto['createdBy'],
   now: Date,
 ): OverflowCapDto {
   const { scope, scopeId } = row;
@@ -222,6 +225,7 @@ export function overflowCapDto(
     validTo: iso(row.validTo),
     reason: row.reason,
     createdByUserId: row.createdByUserId,
+    createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     archivedAt: iso(row.archivedAt),
