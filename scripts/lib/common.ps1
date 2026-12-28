@@ -191,7 +191,9 @@ function Get-EnvironmentSnapshot { return [Environment]::GetEnvironmentVariables
 
 function Restore-Environment($Snapshot) {
     foreach ($name in @([Environment]::GetEnvironmentVariables('Process').Keys)) {
-        if (-not $Snapshot.Contains($name)) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
+        # In PowerShell 7.5+ a typed string parameter can turn $null into an empty
+        # string. Remove the entry so Node's environment defaults apply again.
+        if (-not $Snapshot.Contains($name)) { Remove-Item -LiteralPath "Env:\$name" -ErrorAction Stop }
     }
     foreach ($name in @($Snapshot.Keys)) {
         if ([string][Environment]::GetEnvironmentVariable($name, 'Process') -cne [string]$Snapshot[$name]) {

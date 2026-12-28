@@ -2,6 +2,7 @@
 // A profile exists only as a file in this directory, reviewed like any other code. A changed fact
 // gets a new version; the old one stays, because connections keep the version they were approved
 // with.
+import { isIP } from 'node:net';
 import {
   BALANCE_PARSERS,
   ERROR_PARSERS,
@@ -15,11 +16,18 @@ import { CONTRACTED_FIXTURE_PROFILES } from './contracted-fixture.ts';
 import { DEEPSEEK_PROFILES } from './deepseek.ts';
 import { GLM_PROFILES } from './glm.ts';
 import { KIMI_PROFILES } from './kimi.ts';
+import { NEGOTIATED_CHAT } from './negotiated.ts';
 import { QWEN_PROFILES } from './qwen.ts';
 
 /** What this mode knows. A fixture profile does not exist in live mode, whatever a row says. */
 export function supplierProfiles(mode: GatewayMode): readonly SupplierProfile[] {
-  const profiles = [...GLM_PROFILES, ...DEEPSEEK_PROFILES, ...QWEN_PROFILES, ...KIMI_PROFILES];
+  const profiles = [
+    ...GLM_PROFILES,
+    ...DEEPSEEK_PROFILES,
+    ...QWEN_PROFILES,
+    ...KIMI_PROFILES,
+    NEGOTIATED_CHAT,
+  ];
   return mode === 'live'
     ? profiles.filter(({ channel }) => channel !== 'SYNTHETIC')
     : [...profiles, ...CONTRACTED_FIXTURE_PROFILES];
@@ -111,6 +119,25 @@ export function allowsBaseUrl(
   const url = parsed(address);
   if (!url || url.username || url.password || url.search || url.hash) return false;
   if (isPlanAddressFor(profile, address)) return false;
+  // This preset targets independent sellers only. Do not allow a typed-in origin to
+  // silently turn an official product into a second capacity source.
+  if (profile.id === NEGOTIATED_CHAT.id) {
+    const host = url.hostname;
+    return (
+      regionId === null &&
+      url.protocol === 'https:' &&
+      url.origin === baseUrl &&
+      host.length <= 253 &&
+      host.includes('.') &&
+      host.split('.').every((label) => DNS_LABEL.test(label)) &&
+      !isIP(host) &&
+      !/\.(localhost|local|internal)$/.test(host) &&
+      !['open.bigmodel.cn', 'api.moonshot.cn'].includes(host) &&
+      ![...GLM_PROFILES, ...DEEPSEEK_PROFILES, ...QWEN_PROFILES, ...KIMI_PROFILES].some((vendor) =>
+        isAddressOfSeller(vendor.seller, baseUrl),
+      )
+    );
+  }
   if (profile.regions.length === 0) return url.protocol === 'https:';
   const region = profile.regions.find(({ id }) => id === regionId);
   return (region?.baseUrls ?? []).some((template) => {

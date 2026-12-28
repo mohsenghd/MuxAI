@@ -211,6 +211,9 @@ export function ConnectionWizard({ profiles }: { profiles: SupplierProfileDto[] 
             </label>
           ))}
         </fieldset>
+        {profile?.id === 'contracted-chat-v1' && (
+          <Note>{t('contractedChatHint')}</Note>
+        )}
         {profile && <Product profile={profile} />}
       </Step>
 

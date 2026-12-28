@@ -33,7 +33,7 @@ import { DataTable } from '@/components/data-table';
 import { QueryState } from '@/components/page';
 import { Status } from '@/components/status';
 import { ViewDialog } from '@/components/view-dialog';
-import { apiData, apiPage } from '@/lib/api/client';
+import { apiAllPages, apiData } from '@/lib/api/client';
 import { useUiLocale } from '@/lib/locale';
 
 export function useAdminModels() {
@@ -230,10 +230,10 @@ function CapacityCost({ route }: { route: AdminRouteDto }) {
   const locale = useUiLocale();
   const rates = useQuery({
     queryKey: ['admin', 'supply', 'planning-rates', route.modelId, route.providerId],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const [accounts, page] = await Promise.all([
-        apiPage(`${SUPPLY_ADMIN_BASE}/accounts`, supplyAccountSchema, { limit: 100 }),
-        apiPage(`${SUPPLY_ADMIN_BASE}/cost-rates`, supplyCostRateSchema, { current: 'true', modelId: route.modelId, limit: 100 }),
+        apiAllPages(`${SUPPLY_ADMIN_BASE}/accounts`, supplyAccountSchema, { providerId: route.providerId }, signal),
+        apiAllPages(`${SUPPLY_ADMIN_BASE}/cost-rates`, supplyCostRateSchema, { current: 'true', modelId: route.modelId }, signal),
       ]);
       // Per account of this provider: the model's own row, otherwise the account's default row.
       return accounts.data

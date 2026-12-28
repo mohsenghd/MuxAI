@@ -644,14 +644,38 @@ describe('planning rate form', () => {
       view(<PlanningRates accountId="a1" />, withRates([stored(null, '3.000000000'), stored('m1', '5.000000000'), stored('m2', '3.000000000')], created, posted), locale);
       await start();
       expect((screen.getByLabelText(words.hasOverflow) as HTMLInputElement).checked).toBe(true);
-      expect(field('input', 0).value).toBe('3.000000000');
-      expect(field('input', 1).value).toBe('5.000000000');
+      expect(field('input', 0).value).toBe('0.000000000'); // The account also has an output fee.
+      expect(field('input', 1).value).toBe('3.000000000');
+      expect(field('input', 2).value).toBe('5.000000000');
       publish();
       await vi.waitFor(() => expect(posted).toHaveLength(1));
       expect(posted[0]).toMatchObject({
         overflowUnitCosts: prices('3.000000000'),
         // m2 costs what the account does, so it needs no row.
         models: [{ modelId: 'm1', overflowUnitCosts: prices('5.000000000') }],
+      });
+    });
+
+    it('preserves model-only scope, stated rates and fees on later pages when republishing', async () => {
+      const posted: Record<string, unknown>[] = [];
+      const first = stored('m1', null);
+      const second = stored('m2', '5.000000000', { overridden: true, incrementalUnitCosts: prices('0.500000000') });
+      view(<PlanningRates accountId="a1" />, async (url: string, init?: RequestInit) => {
+        if (url.includes('supply/cost-rates') && init?.method !== 'POST') {
+          const more = url.includes('cursor=next');
+          return new Response(JSON.stringify({ data: [more ? second : first], nextCursor: more ? null : 'next' }));
+        }
+        return server(created, posted)(url, init);
+      }, locale);
+      await open();
+      publish();
+      await vi.waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({
+        allModels: false, allowance: '1000', targetUtilizationBps: 8000,
+        models: [
+          { modelId: 'm1' },
+          { modelId: 'm2', unitCosts: prices('1.000000000'), incrementalUnitCosts: prices('0.500000000'), overflowUnitCosts: prices('5.000000000') },
+        ],
       });
     });
 

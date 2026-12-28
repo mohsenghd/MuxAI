@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   SUPPLY_CAPACITY_PORT,
+  type ReconciliationHoldDto,
   type ReconciliationUsageDto,
   type RouteAttempt,
   type SupplyCapacityPort,
@@ -537,22 +538,107 @@ describe('an overflow billing takes for open and the engine does not', () => {
     const { on, record, reservationId } = await arrange();
     const { status, error } = await resolve(record.id, stated, { confirmAboveBound: true });
     expect([status, error]).toEqual([200, undefined]);
-    // The money is in the books in full; none of it is overflow, so the cap does not move.
+    // A real supplier charge overrides the prepaid estimate without inventing a unit split.
     expect(await recordOf(record.reservationId)).toMatchObject({
       reconciliation: 'RESOLVED',
       supplierCost: cost,
-      attempts: [{ overflowSplit: 'UNKNOWN', overflowResolvedCost: 0n }],
+      attempts: [{ overflowSplit: 'UNKNOWN', overflowResolvedCost: cost }],
     });
-    expect(await state(on)).toMatchObject({ spentCost: 0n, heldCost: 0n, openCost: 0n });
-    expect(h.fakes.audits.at(-1)).toMatchObject({
-      action: 'reconciliation.usage_resolved',
-      metadata: { supplierCost: String(cost), prepaidReservations: [reservationId] },
-    });
+    expect(await state(on)).toMatchObject({ spentCost: cost, heldCost: 0n, openCost: 0n });
+    if (cost) {
+      expect(await rowOf(reservationId)).toMatchObject({
+        split: 'UNKNOWN',
+        cost,
+        openCost: 0n,
+        overflowUsage: null,
+        resolvedByUserId: 'operator',
+        resolutionReason: 'invoice',
+      });
+      expect(h.fakes.audits.at(-1)?.metadata).not.toHaveProperty('prepaidReservations');
+    } else {
+      expect(h.fakes.audits.at(-1)?.metadata).toMatchObject({
+        prepaidReservations: [reservationId],
+      });
+    }
+    const amount = stated === '0' ? '0.000000000' : '0.400000000';
     const sides = await read<SupplyThreeWayDto>(h, `/accounts/${on.accountId}/reconciliation`);
     expect(sides.cost).toMatchObject({
-      bookedUsage: stated === '0' ? '0.000000000' : '0.400000000',
-      overflow: { booked: '0.000000000', engine: '0.000000000', openRequests: 0 },
+      bookedUsage: amount,
+      overflow: { booked: amount, engine: amount, openRequests: 0, differingCount: 0 },
     });
+    await noDifference();
+  });
+
+  it.each([true, false])(
+    'posts once on the original caps even after replacement (rated %s)',
+    async (rated) => {
+      const on = await hybrid({ stops: !rated });
+      const makeCap = (date: Date) =>
+        h.prisma.supplyOverflowCap.create({
+          data: {
+            scope: 'ACCOUNT',
+            scopeId: on.accountId,
+            capCost: 400_000_000n,
+            createdAt: date,
+            updatedAt: date,
+            validFrom: date,
+            validTo: new Date(date.getTime() + DAY),
+            reason: 'test',
+            createdByUserId: 'operator',
+          },
+        });
+      const first = await makeCap(h.fakes.now!);
+      const { record, reservationId, settle } = await serve(on, 400_000, {
+        rated,
+        settles: !rated,
+        ...(rated ? {} : { onTheWay: () => meteredLimit(on.accountId, 100_000) }),
+      });
+      if (rated) expect((await settle())?.split).toBe('NONE');
+      const now = new Date(h.fakes.now!.getTime() + DAY);
+      h.fakes.now = now;
+      await h.prisma.supplyOverflowCap.update({
+        where: { id: first.id },
+        data: { archivedAt: now },
+      });
+      const next = await makeCap(now);
+      const post = () => resolve(record.id, '0.4', { confirmAboveBound: true });
+      h.fakes.auditFails = true;
+      try {
+        expect((await post()).status).toBe(500);
+      } finally {
+        h.fakes.auditFails = false;
+      }
+      expect((await rowOf(reservationId))?.cost ?? 0n).toBe(0n);
+      expect((await recordOf(record.reservationId)).reconciliation).toBe('PENDING');
+      const parallel = await Promise.all([post(), post(), post(), post()]);
+      expect(parallel.map(({ status }) => status).sort()).toEqual([200, 409, 409, 409]);
+      const amount = 400_000_000n;
+      const row = await rowOf(reservationId);
+      expect(row?.capIds).toHaveLength(2);
+      expect(row?.capIds).toContain(first.id);
+      const caps = await h.prisma.supplyOverflowCap.findMany({
+        where: { id: { in: row!.capIds } },
+      });
+      expect(caps.map(({ spentCost }) => spentCost)).toEqual([amount, amount]);
+      expect(
+        await h.prisma.supplyOverflowCap.findUniqueOrThrow({ where: { id: next.id } }),
+      ).toMatchObject({
+        spentCost: 0n,
+        openCost: 0n,
+        heldCost: 0n,
+      });
+      expect((await settle())?.split).toBe('UNKNOWN');
+      expect(await rowOf(reservationId)).toEqual(row);
+      await noDifference();
+    },
+  );
+
+  it('retains the invoiced cost if an unpriced dispatch previously marked not sent replies late', async () => {
+    const { on, record, reservationId, settle } = await lostUnrated();
+    await decide(reservationId, { outcome: 'NOT_SENT' });
+    expect((await resolve(record.id, '0.4')).status).toBe(200);
+    expect((await settle())?.split).toBe('UNKNOWN');
+    expect(await state(on)).toMatchObject({ spentCost: 400_000_000n, heldCost: 0n, openCost: 0n });
     await noDifference();
   });
 
@@ -603,16 +689,22 @@ describe('a request whose process died before billing heard of the attempt', () 
   const usage = { inputTokens: 0, outputTokens: 500_000 };
 
   /** Beyond a used-up bundle. Both holds ran out, and no usage record names the reservation. */
-  async function killed({ settled = false, tokens = 500_000, bundle = BUNDLE } = {}) {
-    const on = await hybrid();
+  async function killed({
+    settled = false,
+    tokens = 500_000,
+    bundle = BUNDLE,
+    unpriced = false,
+  } = {}) {
+    const on = await hybrid({ stops: unpriced });
     if (bundle > 0) await serve(on, bundle);
     const input = authorizeInput(on.ws, model, tokens);
     const auth = await h.billing.authorize(input);
     const { reservationId, settle } = await attemptOn(on, input.requestId, tokens, {
       settles: settled,
+      rated: !unpriced,
     });
     h.fakes.now = new Date(h.fakes.now!.getTime() + DAY);
-    if (!settled) expect(await sweep(reservationId)).toBe('reconciled');
+    if (!settled && !unpriced) expect(await sweep(reservationId)).toBe('reconciled');
     await h.app.get(ReservationsService).sweepExpired();
     const record = () =>
       h.prisma.usageRecord.findUnique({
@@ -667,6 +759,19 @@ describe('a request whose process died before billing heard of the attempt', () 
     const { reservationId, books, resolveHold, expectBooked } = await killed();
     const untouched = await books();
     expect(untouched.cap).toMatchObject({ openCost: COST });
+    const holds = await call<ReconciliationHoldDto[]>(
+      h,
+      operator,
+      'GET',
+      '/api/admin/billing/reconciliation/holds?limit=100',
+    );
+    expect(
+      holds.data.find(({ reservationId }) => reservationId === untouched.hold.id),
+    ).toMatchObject({
+      usageRecordId: null,
+      overflowExposure: '1.500000000',
+      supplierCostBound: '1.500000000',
+    });
     const refused = await resolveHold({ ...action, supplierCost: '1.5' });
     expect(refused).toMatchObject({
       status: 409,
@@ -712,6 +817,42 @@ describe('a request whose process died before billing heard of the attempt', () 
     const { status } = await resolveHold({ action: 'release', supplierCost: '1.5' });
     expect(status).toBe(200);
     await expectBooked(0n);
+  });
+
+  it('refuses a cost when billing swept first and the killed dispatch has no overflow row', async () => {
+    const { reservationId, record, resolveHold } = await killed({ bundle: 0, unpriced: true });
+    const decision = { action: 'release', supplierCost: '0.4' };
+    expect(await stateOf(reservationId)).toBe('HELD');
+    expect(await rowOf(reservationId)).toBeNull();
+    expect((await resolveHold(decision)).error?.code).toBe('OVERFLOW_NOT_OPEN');
+    expect(await record()).toBeNull();
+    expect(await sweep(reservationId)).toBe('reconciled');
+    expect((await resolveHold(decision)).error?.code).toBe('CAPACITY_IN_RECONCILE');
+    expect(await record()).toBeNull();
+    await decide(reservationId, KEEP);
+    expect((await resolveHold(decision)).status).toBe(200);
+    expect(await record()).toMatchObject({ supplierCost: 400_000_000n, charged: 0n });
+    await noDifference();
+  });
+
+  it('allows a refund before the unpriced capacity sweep without losing the invoice', async () => {
+    const { reservationId, record, resolveHold, on } = await killed({ bundle: 0, unpriced: true });
+    expect((await resolveHold({ action: 'release', supplierCost: null })).status).toBe(200);
+    const waiting = (await record())!;
+    expect(waiting).toMatchObject({ charged: 0n, reconciliation: 'PENDING', supplierCost: null });
+    expect((await resolve(waiting.id, '0.4')).error?.code).toBe('OVERFLOW_NOT_OPEN');
+    await meteredLimit(on.accountId, 100_000);
+    expect(await sweep(reservationId)).toBe('reconciled');
+    expect((await resolve(waiting.id, '0.4')).error?.code).toBe('CAPACITY_IN_RECONCILE');
+    await decide(reservationId, KEEP);
+    expect((await resolve(waiting.id, '0.4')).status).toBe(200);
+    expect(await record()).toMatchObject({
+      charged: 0n,
+      supplierCost: 400_000_000n,
+      reconciliation: 'RESOLVED',
+    });
+    expect(await state(on)).toMatchObject({ spentCost: 400_000_000n, heldCost: 0n, openCost: 0n });
+    await noDifference();
   });
 
   it('leaves no question when the engine measured it inside the bundle', async () => {

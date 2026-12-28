@@ -13,7 +13,7 @@ recorded wire fixtures of the documented protocols.
 
 Phase 3 ran from 2026-12-24T00:07Z. Times are UTC.
 
-## 1. Who did what (actual models)
+## 1. Original Phase 3 team (before the independent Codex review in §9)
 
 | Name | Role in Phase 3 | Model reported by the agent |
 |---|---|---|
@@ -189,7 +189,7 @@ No test was deleted or weakened. Changed, each read by ASTRA:
   database (`test/supply/open-overflows.ts`, `capacity/leftovers.ts`, `World.stop()`); a leftover
   that nobody can close throws with its ids.
 
-## 8. Known limits
+## 8. Known limits after local follow-up
 
 - A reference written in look-alike letters of another script counts as another reference; a reference rests on the operator's word.
 - A second key of a seller account entered under Providers is not recognizable unless the inventory knows it.
@@ -199,7 +199,8 @@ No test was deleted or weakened. Changed, each read by ASTRA:
 - The model list does not ask the quota engine; a model switched off in the catalogue itself does not stop requests already past their check and is no stop cause in the drain view.
 - For units the gateway cannot convert (credits, a seller's own units) the engine can refuse what the planner accepted.
 - `https://api.z.ai` is accepted as an approved origin (the ordinary API shares the host with the Coding Plan); the adapter checks the full address at call time.
-- If a seller really metered a request that the engine counted as prepaid, the stated cost is in the books but not against the overflow cap; the usage reconciliation shows the difference.
+- A seller invoice can establish an unexpected charge without revealing the split of units.
+  Reconciliation can still flag differences in the units even after the money has been recorded.
 - Between hold and dispatch a stop takes effect at `markDispatched`; measured window on this machine: 1 client 14–24 ms, 20 clients 92–154 ms median, 60 clients 484–842 ms median, longest 1286 ms. A local figure, not a guarantee.
 - The account list reads the capacity view per account.
 - Hybrid supply costs manual work by design (D-P3-17): while a bundle runs out under concurrent
@@ -207,26 +208,80 @@ No test was deleted or weakened. Changed, each read by ASTRA:
   seller's cost; an `UNKNOWN` request counts with all its usage against the seller's quota figure,
   so the three-way comparison shows `DIFFERENCES` where the seller metered part of it. How many
   more requests become `UNKNOWN` under load was not measured.
-- A quota marked metered while an unpriced request is already on its way, and reservations made
-  before D-P3-18 was deployed, can end `UNKNOWN` with no row on any cap: the stated cost is booked
-  on the request, not on a cap.
-- An account without a profile whose quota is marked metered can still be activated; its requests
-  are refused and the Service tab says it is not eligible. A single unpriced kind of usage (an
-  image) is found only when a request arrives.
+- A single unpriced kind of usage (for example an image) is found only when a request arrives.
 - The metered marking of a quota cannot be changed after creation (archive and add again).
-- "Set planning rate" does not pre-fill stated planning rates or per-model fees, and pre-fills
-  overflow rates from the first 100 rate rows only.
 - The reconciliation list does not show in advance that a request waits for its capacity
-  reservation; the operator learns it from the refusal, which links to the place. The list of
-  parked holds shows no worst case for a request of a killed process.
+  reservation. The operator learns this from the refusal, which links to the relevant entry.
+  An unpriced attempt can still make the worst-case cost unknowable.
 - A hold of a killed request that was released before D-24 was fixed leaves its open cost on the
   cap with nothing to close it through (old data only; none exists outside test databases).
-- From reading only, not reproduced (VEGA): if billing's sweep runs before the capacity sweep, a
-  killed request without an overflow row can still be HELD in the engine while a cost is taken.
 - A release with a supplier cost above zero now writes a usage record (outcome FAILED, charge 0),
   also on ordinary accounts: the cost of supply is booked once instead of living in the audit log.
 - Many web files do not pass `prettier --check`; formatting was never part of the gate.
 
 ## 9. Final gate and final acceptance
 
-To be filled from the final runs.
+### Independent local review of 54686d6
+
+The earlier full run in `.local/gates/p3-final-0957` recorded successful type checking, lint and
+Prisma validation. Its API test log stops mid-run. No complete suite result is recorded there.
+The independent checks below use isolated databases, a separate Redis prefix and synthetic upstream
+services. They do not establish that a live seller accepts these requests.
+
+| Local review started at 54686d6 | Result | Evidence |
+|---|---|---|
+| API, isolated migrated PostgreSQL database `muxai_test_astra_review_02` | 229 passed in 15 files | `.local/astra_review_02.txt`. Includes the previously failing planning-rates check, contracted routing, Studio, account identity, seller stop, late stop, open splits, overflow money, unpriced overflow, engine and bundle costs, waiting holds, write-ahead, credentials and weighted distribution. |
+| Browser, isolated database `muxai_test_astqa03`, ports 3222/4242/4241 | 28 passed in 5.3 minutes | `.local/astqa03.log`. Playwright `connections.spec.ts` and `journeys.spec.ts`, English and Persian, desktop and mobile. Covers enrolment, pending technical access, bundle, capped hybrid, a split settled by an operator and a missing seller reference. The Persian 375 px wizard screenshot was also inspected. |
+
+Both runs began before the handoff edits. They are a baseline for comparison. The demo jobs used
+synthetic accounts only. Logs in `.local` are machine-local and excluded from source control.
+
+### Follow-up on the working tree, 2026-12-24
+
+| Check | Result | Local evidence |
+|---|---|---|
+| Playwright, isolated `muxai_test_astqa04` | 28/28 in 5.3 minutes | `.local/astqa04_pw.log`. Both supply specs, both languages, mobile and desktop. The isolated stack exited cleanly. This browser run predates the last planning-rate, selector, route-cost and subscription pagination changes. Those changes were reviewed separately. |
+| Mobile operator wizard | Passed, Persian and English | Inspected the new `contracted-chat-v1` choice and fixed, bundle and hybrid controls at 375 px with no horizontal page overflow. Captures in `.local/astqa04-wizard-{fa,en}.png`. |
+| API while changes were in progress | 322 passed, 9 failed in 31 files | `.local/astra_review_05.txt`. All 17 inventory files passed. A late invoice after `NOT_SENT` returned 404. Open records then broke suite cleanup and hold checks. This run started before the change to accept a closed `RELEASED` dispatch. |
+| Routing and accounting after the last capacity query adjustment | 98/98 in four files | `.local/astra_review_07.txt`. Inventory connections, routing slice, capacity books and engine overflow. The query test measured 121 queries for one account and 122 for four. This reruns some earlier checks. |
+| Affected API files on fresh databases after edits | 34/34 alone, then 78/78 together | `.local/astra_review_08.txt` and `.local/astra_review_10.txt`. The late-invoice case passed. The combined run includes engine overflow, bundle overflow and waiting holds with all cleanups. |
+| Broader repeat on the final API changes | 152/152 in 10 files | `.local/astra_review_09.txt`. The same three files also passed alongside capacity books, overflow accounting, unpriced overflow, open split, write-ahead, single-seller identity and credential tests. |
+| Connection list and landing page, reported by the web implementer | 36/36 | `render-all.test.tsx` and `home.test.tsx`, including both locales for the subscription paging regression. |
+
+What changed since the earlier review:
+
+- The independent-seller preset requires an approved agreement origin and explicit model
+  mappings. The test creates a disabled connection, maps a model and verifies that an unrelated
+  address is rejected. A portal password alone still supplies no inference access.
+- A metered quota without a supplier profile now blocks activation. For a lost request the
+  parked-hold list uses recorded exposure where available. The tests cover billing sweeping
+  first, refusing premature cost entry and allowing a refund without losing the later invoice.
+- An unexpected invoice on an eligible closed attempt can update the cap even without a rate
+  at dispatch. This does not backfill old data or infer metered units.
+- The planning editor reads the remaining current-rate pages and carries forward the scope,
+  model fees and explicit rates. The subscription list queries each connection by provider ID
+  and retains earlier pages. Commit `6608426` had already fixed the first-load stale read by
+  cancelling pending reads on invalidation.
+- The shared page reader preserves filters and abort signals across cursors and rejects a
+  repeated cursor. The supply selectors and route cost display use this reader. Large catalogues
+  can require several requests before all options or rates are available.
+- A PowerShell 7 restore check confirmed that a previously absent synthetic URL remained
+  absent in a child Node process after restoring the environment.
+
+### Acceptance decision
+
+**Approved for local demonstration with synthetic supply.** The integration lead also reported
+successful type checking, lint, build and the following suites on the handoff tree: gateway 598,
+billing 90, UI 21, contracts 6, web 281 in 25 files (including the final edits to planning
+and pagination, verified in `.local/root-web-final.log`).
+The ordinary local stack restarted via PowerShell 7 and its verification script passed all 16
+checks with zero reported ledger, procurement, capacity or inventory discrepancies.
+After the final pagination build the integration lead repeated the 16 checks and ran a headless
+Chrome smoke test on the main demo in Persian at 375 px and English at 1440 px. The operator
+selected `contracted-chat-v1`, saw exactly FIXED, BUNDLE and HYBRID enabled, and observed no
+wizard overflow. Subscriptions, economics, admin models and the landing page opened without
+JavaScript page errors or HTTP 5xx responses.
+
+Results overlap and must not be summed. This review did not rerun every repository test in one
+clean pass. It did not authorize deployment, verify any provider account or validate an invoice
+against actual supplier records. Production acceptance remains open.

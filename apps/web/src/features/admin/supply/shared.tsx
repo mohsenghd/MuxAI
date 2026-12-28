@@ -17,7 +17,7 @@ import { useTranslations } from 'next-intl';
 import { useId, type ReactNode } from 'react';
 import { z } from 'zod';
 import { text, type Values } from '@/components/action-dialog';
-import { apiData, apiPage } from '@/lib/api/client';
+import { apiAllPages, apiData } from '@/lib/api/client';
 import { useReason } from '@/lib/reasons';
 
 export const BASE = SUPPLY_ADMIN_BASE;
@@ -105,20 +105,19 @@ export function localInput(iso: string | null): string {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-// Option lists for selects. The first 100 entries; the server lists newest first.
-const LIMIT = { limit: 100 };
+// Keep older suppliers, agreements and accounts selectable across page boundaries.
 export const useSuppliers = () =>
-  useQuery({ queryKey: ['admin', 'supply', 'supplier-options'], queryFn: async () => (await apiPage(`${BASE}/suppliers`, supplierSchema, LIMIT)).data });
+  useQuery({ queryKey: ['admin', 'supply', 'supplier-options'], queryFn: async ({ signal }) => (await apiAllPages(`${BASE}/suppliers`, supplierSchema, {}, signal)).data });
 export const useAgreements = () =>
-  useQuery({ queryKey: ['admin', 'supply', 'agreement-options'], queryFn: async () => (await apiPage(`${BASE}/agreements`, supplierAgreementSchema, LIMIT)).data });
+  useQuery({ queryKey: ['admin', 'supply', 'agreement-options'], queryFn: async ({ signal }) => (await apiAllPages(`${BASE}/agreements`, supplierAgreementSchema, {}, signal)).data });
 export const useAccountOptions = () =>
-  useQuery({ queryKey: ['admin', 'supply', 'account-options'], queryFn: async () => (await apiPage(`${BASE}/accounts`, supplyAccountSchema, LIMIT)).data });
+  useQuery({ queryKey: ['admin', 'supply', 'account-options'], queryFn: async ({ signal }) => (await apiAllPages(`${BASE}/accounts`, supplyAccountSchema, {}, signal)).data });
 export const useProviders = () =>
   useQuery({ queryKey: ['admin', 'providers'], queryFn: () => apiData('/api/admin/providers', z.array(providerDtoSchema)) });
 export const useAdminModels = () =>
   useQuery({ queryKey: ['admin', 'models'], queryFn: () => apiData('/api/admin/models', z.array(adminModelDtoSchema)) });
 export const useWorkspaces = () =>
-  useQuery({ queryKey: ['admin', 'supply', 'workspace-options'], queryFn: async () => (await apiPage('/api/admin/workspaces', adminWorkspaceDtoSchema, LIMIT)).data });
+  useQuery({ queryKey: ['admin', 'supply', 'workspace-options'], queryFn: async ({ signal }) => (await apiAllPages('/api/admin/workspaces', adminWorkspaceDtoSchema, {}, signal)).data });
 
 /** Supply behind the synthetic (or a demo) connection is always labelled, wherever it is listed. */
 export function SyntheticBadge({ providerId }: { providerId: string }) {

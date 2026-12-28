@@ -151,8 +151,13 @@ export const isPending = (facts: ConnectionFacts | null): boolean =>
   facts?.accessMethod === 'PORTAL_LOGIN_ONLY';
 
 /** The party that issued the accounts behind it. */
-export const sellerOf = (facts: ConnectionFacts | null | undefined): string | null =>
-  facts?.profile?.seller ?? null;
+export const sellerOf = (facts: ConnectionFacts | null | undefined): string | null => {
+  // Generic protocol labels are not seller identifiers. Keep the normal supplier ID
+  // scope, plus a shared origin scope across duplicate records for that same supplier.
+  if (facts?.profile?.id === 'contracted-chat-v1')
+    return facts.baseUrl ? `origin:${facts.baseUrl}` : null;
+  return facts?.profile?.seller ?? null;
+};
 
 function profileRefusal({ accessMethod, profile, unrecorded }: ConnectionFacts): ReasonCode | null {
   if (unrecorded) return { code: 'CONNECTION_NOT_RECORDED' };

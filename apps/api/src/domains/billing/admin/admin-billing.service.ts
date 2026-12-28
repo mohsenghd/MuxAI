@@ -15,7 +15,7 @@ import {
 } from '@muxai/contracts';
 import { PrismaService } from '../../../common/prisma.service.ts';
 import { afterCursor, NEWEST_FIRST, toPage } from '../database.ts';
-import { BOUND_COLUMNS, boundFields } from '../charging/cost-bound.ts';
+import { BOUND_COLUMNS, boundFields, lostBounds } from '../charging/cost-bound.ts';
 import type { PostedTransaction } from '../ledger/ledger.service.ts';
 import { ReconciliationService } from '../ledger/reconciliation.service.ts';
 import { WalletReportsService } from '../reports/wallet-reports.service.ts';
@@ -100,20 +100,31 @@ export class AdminBillingService {
       orderBy: NEWEST_FIRST,
       take: query.limit + 1,
     });
-    const names = await this.names(rows);
-    return toPage(rows, query.limit, (row) => ({
-      reservationId: row.id,
-      requestId: row.requestId,
-      workspaceId: row.workspaceId,
-      workspaceName: names.get(row.workspaceId) ?? row.workspaceId,
-      modelId: row.modelId,
-      funding: FUNDING[row.funding],
-      held: formatNanoUsd(row.amount),
-      reason: row.statusReason,
-      createdAt: row.createdAt.toISOString(),
-      usageRecordId: row.usageRecord?.id ?? null,
-      ...boundFields(row.usageRecord?.attempts ?? []),
-    }));
+    const lost = rows
+      .filter((row) => !row.usageRecord?.attempts.length)
+      .map((row) => row.requestId);
+    const [names, bounds] = await Promise.all([
+      this.names(rows),
+      lostBounds(this.prisma.client, lost),
+    ]);
+    return toPage(rows, query.limit, (row) => {
+      const bound = bounds.get(row.requestId);
+      return {
+        reservationId: row.id,
+        requestId: row.requestId,
+        workspaceId: row.workspaceId,
+        workspaceName: names.get(row.workspaceId) ?? row.workspaceId,
+        modelId: row.modelId,
+        funding: FUNDING[row.funding],
+        held: formatNanoUsd(row.amount),
+        reason: row.statusReason,
+        createdAt: row.createdAt.toISOString(),
+        usageRecordId: row.usageRecord?.id ?? null,
+        ...(bound === undefined || bound === null
+          ? boundFields(row.usageRecord?.attempts ?? [])
+          : { overflowExposure: formatNanoUsd(bound), supplierCostBound: formatNanoUsd(bound) }),
+      };
+    });
   }
 
   /** Closed requests with an open question. Parked holds are listed separately. */

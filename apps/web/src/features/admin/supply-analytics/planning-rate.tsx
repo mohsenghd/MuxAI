@@ -22,7 +22,7 @@ import { z } from 'zod';
 import { bps, digits } from '@/components/action-dialog';
 import { DataTable } from '@/components/data-table';
 import { QueryState } from '@/components/page';
-import { ApiError, apiData, apiPage } from '@/lib/api/client';
+import { ApiError, apiAllPages, apiData, apiPage } from '@/lib/api/client';
 import { invalidPaths, useErrorMessage } from '@/lib/errors';
 import { useUiLocale } from '@/lib/locale';
 import { BASE, seg, useAdminModels, useValueLabel } from '../supply/shared.tsx';
@@ -52,27 +52,39 @@ interface ModelDraft {
   overflow: PriceDraft;
 }
 
-/**
- * The metered overflow rates in force, as a draft. A new version replaces the whole rate card, so a
- * rate that is not carried over would be gone and a hybrid account would stop serving.
- */
-function overflowInForce(rows: SupplyCostRateDto[]) {
-  const draft = (row: SupplyCostRateDto | undefined): PriceDraft => ({ ...row?.overflowUnitCosts });
-  const current = rows.filter((row) => row.current);
-  const account = draft(current.find((row) => row.modelId === null));
-  const same = (other: PriceDraft) => PRICE_KEYS.every((key) => other[key] === account[key]);
-  const models = current.flatMap((row) =>
-    row.modelId === null || !rated(row) || !row.overflowUnitCosts || same(draft(row))
-      ? []
-      : [{ modelId: row.modelId, overflow: draft(row) }],
-  );
-  return { account, models };
+/** Publishing replaces the whole card. Preserve model-only scope, explicit rates and fees. */
+function ratesInForce(rows: SupplyCostRateDto[]) {
+  const current = rows.filter((row) => row.current && rated(row));
+  const base = current.find((row) => row.modelId === null);
+  const allModels = !!base || !current.length;
+  const fees: PriceDraft = { ...base?.incrementalUnitCosts };
+  const account: PriceDraft = { ...base?.overflowUnitCosts };
+  const same = (a: PriceDraft, b: PriceDraft) => PRICE_KEYS.every((key) => a[key] === b[key]);
+  const models: ModelDraft[] = [];
+  for (const row of current) {
+    if (row.modelId === null) continue;
+    const ownFees = !same(row.incrementalUnitCosts, fees);
+    const ownOverflow = !!row.overflowUnitCosts && !same(row.overflowUnitCosts, account);
+    if (allModels && !row.overridden && !ownFees && !ownOverflow) continue;
+    models.push({
+      id: models.length + 1, modelId: row.modelId,
+      ownRate: row.overridden, unitCosts: { ...row.unitCosts },
+      ownFees, fees: { ...row.incrementalUnitCosts },
+      ownOverflow, overflow: { ...row.overflowUnitCosts },
+    });
+  }
+  return { account, models, fees, allModels, inputs: current[0]?.inputs };
 }
 
 function useRates(accountId: string, current: boolean) {
   return useQuery({
     queryKey: [...KEY, 'rates', accountId, current ? 'current' : 'all'],
-    queryFn: () => apiPage(`${BASE}/cost-rates`, supplyCostRateSchema, { accountId, current: current ? 'true' : undefined, limit: 100 }),
+    queryFn: async ({ signal }) => {
+      if (!current) return apiPage(`${BASE}/cost-rates`, supplyCostRateSchema, { accountId, limit: 100 }, signal);
+      const { data } = await apiAllPages(`${BASE}/cost-rates`, supplyCostRateSchema, { accountId, current: 'true' }, signal);
+      if (data.some((row) => row.versionId !== data[0]?.versionId)) throw new Error('Rate version changed while loading');
+      return { data, nextCursor: null };
+    },
     retry: false,
   });
 }
@@ -147,18 +159,16 @@ function RateForm({
   const next = terms.findLast((term) => Date.parse(term.startsAt) > now);
   /** A refusal about when the rate would start, shown at the field it names. */
   const [refused, setRefused] = useState<{ at: 'validFrom' | 'termId'; text: string; covering?: string } | null>(null);
-  const [allowance, setAllowance] = useState('');
-  const [unit, setUnit] = useState<QuotaUnit>('TOKENS_TOTAL');
-  const [target, setTarget] = useState('');
-  const [hasFees, setHasFees] = useState(false);
-  const [fees, setFees] = useState<PriceDraft>({});
-  const [allModels, setAllModels] = useState(true);
-  const [prefill] = useState(() => overflowInForce(inForce));
+  const [prefill] = useState(() => ratesInForce(inForce));
+  const [allowance, setAllowance] = useState(prefill.inputs?.allowance ?? '');
+  const [unit, setUnit] = useState<QuotaUnit>(prefill.inputs?.allowanceUnit ?? 'TOKENS_TOTAL');
+  const [target, setTarget] = useState(prefill.inputs ? String(prefill.inputs.targetUtilizationBps / 100) : '');
+  const [hasFees, setHasFees] = useState(PRICE_KEYS.some((key) => Number(prefill.fees[key] ?? 0) > 0));
+  const [fees, setFees] = useState<PriceDraft>(prefill.fees);
+  const [allModels, setAllModels] = useState(prefill.allModels);
   const [hasOverflow, setHasOverflow] = useState(Object.keys(prefill.account).length > 0);
   const [overflow, setOverflow] = useState<PriceDraft>(prefill.account);
-  const [rows, setRows] = useState<ModelDraft[]>(() =>
-    prefill.models.map((model, i) => ({ id: i + 1, modelId: model.modelId, ownRate: false, unitCosts: {}, ownFees: false, fees: {}, ownOverflow: true, overflow: model.overflow })),
-  );
+  const [rows, setRows] = useState<ModelDraft[]>(prefill.models);
   const [nextRow, setNextRow] = useState(prefill.models.length + 1);
   const [validFrom, setValidFrom] = useState('');
   const [note, setNote] = useState('');

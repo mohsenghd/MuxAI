@@ -226,7 +226,12 @@ export function createContractedSupplierAdapter(
         usageInResponse: usable && profile.usage.inResponse,
         nonBillableHealthCheck: usable && profile.connectionCheck?.free === true,
         balanceReport: usable && profile.balance?.free === true,
-        streaming: usable && profile.models.some(({ streaming }) => streaming),
+        streaming:
+          usable &&
+          (profile.models.some(({ streaming }) => streaming) ||
+            (profile.channel === 'NEGOTIATED_CAPACITY' &&
+              profile.models.length === 0 &&
+              profile.usage.inStream)),
         overage: profile?.overage ?? 'UNKNOWN',
         supplierHardStopAvailable: profile?.supplierHardStopAvailable ?? false,
       };

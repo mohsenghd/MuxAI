@@ -3,8 +3,8 @@
 **No real supplier is integrated or verified live.** The owner reports agreements with independent
 suppliers to distribute subscription capacity through MuxAI keys; none has been entered into this
 installation as an agreement record, and no seller's technical specification (address,
-authentication, models, usage report, reset, overage rule) has been given to the build, so no
-negotiated profile exists yet. No credential or account of any seller is on file and no seller's
+authentication, models, usage report, reset, overage rule) has been given to the build. No
+seller-specific negotiated integration has been tested. No seller's
 API was called. Profiles of some official products were written
 from their public documentation ([PROVIDER_MATRIX.md](PROVIDER_MATRIX.md)); that is not an
 integration. The capacity sources that work today are local synthetic fixtures
@@ -21,6 +21,28 @@ integration. The capacity sources that work today are local synthetic fixtures
 - One account at the supplier is one subscription in MuxAI. A key belongs to one subscription only;
   several keys of one account never add capacity.
 - If a supplier offers no programmatic interface, its capacity cannot be integrated.
+
+## Independent seller setup without a code change
+
+Use **Admin → Supply → Connections → Add connection → Contracted supplier** for a seller
+whose written terms permit distribution and whose API exactly matches `contracted-chat-v1@1`.
+The seller must accept a Bearer API key at `POST /v1/chat/completions` and return OpenAI usage
+in responses and the last streamed chunk. Use the official product for a direct vendor API.
+
+1. Record the seller, rights, customer scope and exact HTTPS origin on the agreement. Approve
+   it. Enter the public hostname with no path or trailing slash. The preset excludes literal IPs,
+   local names and known official endpoints.
+2. Choose the contracted chat preset and the actual FIXED, BUNDLE or HYBRID terms. Create
+   disabled. Explicitly map the allowed catalogue models to the seller's exact model IDs.
+3. Add one subscription per seller account and record its reference, credential, term, quotas,
+   planning rates and reset rules. Keys on the same account share one allowance.
+4. Verification stays pending without an independently documented check. Record evidence using
+   the attestation flow. No balance or quota is fetched. Follow the overage controls below.
+5. Preview distribution locally. A real pilot needs separate authorization, a cost ceiling
+   and comparison against supplier usage and invoice. Demo mode never calls a remote supplier.
+
+For other paths, authentication schemes, usage formats or automated seller checks, add a reviewed
+profile or adapter. A portal login alone stays in inventory.
 
 ## Supplier profiles
 
@@ -307,15 +329,13 @@ the items of the table above. A later delivery of a portal login only is its own
 - `https://api.z.ai` is accepted as an approved origin because the ordinary API shares the host with
   the Coding Plan; the adapter checks the full address at call time.
 - The account list reads the capacity view account by account.
-- A quota marked metered while an unpriced request is already on its way, and reservations made
-  before D-P3-18, can still end `UNKNOWN` with no amount on any cap; the stated cost is booked on
-  the request, not on a cap.
-- An account without a supplier profile that has a metered-marked quota can still be activated; its
-  requests are refused and the Service tab says it is not eligible.
+- A seller invoice can require manual reconciliation even when dispatch looked prepaid. New
+  settlements account for the supplier cost against applicable caps. Closed historical entries
+  have not been backfilled. Accounts with metered overflow require a profile before activation.
 - A single unpriced kind of usage (an image, for example) is found only when a request arrives.
 - A quota's "charges beyond this limit" marking cannot be changed; archive it and add it again.
-- "Set planning rate" does not pre-fill stated planning rates or per-model fees, and pre-fills
-  overflow rates from the first 100 rate rows only.
+- Publishing a new rate replaces the full card. Review the prefilled active version, including
+  model scope, stated prices, incremental fees and metered rates, before publishing.
 - After several lost requests on one bundle more requests are `UNKNOWN` than strictly needed (the
   safe side).
 

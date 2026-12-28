@@ -21,7 +21,7 @@ import {
   type UpdateSupplyConnection,
 } from '@muxai/contracts';
 import type { Prisma } from '@muxai/database';
-import { resolveBaseUrl, SYNTHETIC_MODEL_PREFIX } from '@muxai/gateway';
+import { allowsBaseUrl, resolveBaseUrl, SYNTHETIC_MODEL_PREFIX } from '@muxai/gateway';
 import { afterCursor, toPage } from '../../../common/http/keyset.ts';
 import {
   addressApproved,
@@ -568,7 +568,12 @@ function addressOf(
     if (hostLabels && Object.keys(hostLabels).length > 0) throw notAllowed('hostLabels');
     const wanted = address ?? (approvedOrigins.length === 1 ? approvedOrigins[0] : undefined);
     const origin = wanted?.replace(/\/$/, '').toLowerCase();
-    if (origin === undefined || !approvedOrigins.includes(origin)) throw notAllowed('address');
+    if (
+      origin === undefined ||
+      !approvedOrigins.includes(origin) ||
+      !allowsBaseUrl(profile, null, origin)
+    )
+      throw notAllowed('address');
     return { region: null, baseUrl: origin };
   }
   if (address) throw notAllowed('address');

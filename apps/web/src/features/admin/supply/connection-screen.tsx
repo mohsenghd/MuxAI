@@ -13,7 +13,7 @@ import {
   type SupplyConnectionDto,
 } from '@muxai/contracts';
 import { Badge, Button, Card, CardBody, CardHeader, Checkbox, formatDate, formatInteger, formatList, formatUsd, Input, Ltr, Select, SkeletonRows, toast } from '@muxai/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import { useState, type ReactNode } from 'react';
 import { ActionDialog, text, type FieldDef } from '@/components/action-dialog';
@@ -23,6 +23,7 @@ import { PageHeader, QueryState } from '@/components/page';
 import { RequireOperator } from '@/components/require';
 import { Link } from '@/i18n/navigation';
 import { apiData, apiPage } from '@/lib/api/client';
+import { usePagedList } from '@/lib/api/queries';
 import { useErrorMessage } from '@/lib/errors';
 import { useUiLocale } from '@/lib/locale';
 import { AccountActions } from './account-actions.tsx';
@@ -45,13 +46,9 @@ function Step({ n, title, hint, children }: { n: number; title: string; hint?: s
 }
 
 const useConnectionAccounts = (id: string) =>
-  useQuery({
-    queryKey: ['admin', 'supply', 'connection-accounts', id],
-    queryFn: async () => {
-      const page = await apiPage(`${BASE}/accounts`, supplyAccountSchema, { limit: 100 });
-      return { accounts: page.data.filter((a) => a.providerId === id), more: page.nextCursor !== null };
-    },
-  });
+  usePagedList(['admin', 'supply', 'connection-accounts', id], (cursor) =>
+    apiPage(`${BASE}/accounts`, supplyAccountSchema, { providerId: id, limit: 100, cursor }),
+  );
 
 /** A portal login becomes a connection only once the seller has issued a key, with its address. */
 function ReceiveKey({ connection: c, profile }: { connection: SupplyConnectionDto; profile: SupplierProfileDto }) {
@@ -319,7 +316,7 @@ export function ConnectionView({ connection: c }: { connection: SupplyConnection
   const accounts = useConnectionAccounts(c.id);
   const profiles = useProfiles();
   const profile = profiles.data?.find((p) => p.id === c.profile.id);
-  const rows = accounts.data?.accounts ?? [];
+  const rows = accounts.rows ?? [];
   const tl = useTranslations('common');
   // Steps 7 to 9 say an account is needed only once the list has been read and is empty.
   const noRows = accounts.data ? rows.length === 0 && <Note>{t('needsAccount')}</Note> : !accounts.error && <SkeletonRows rows={1} label={tl('loading')} />;
@@ -352,8 +349,14 @@ export function ConnectionView({ connection: c }: { connection: SupplyConnection
         </CardBody>
       </Card>
 
-      {accounts.error ? <Absent error={accounts.error} retry={() => void accounts.refetch()} /> : <Accounts connection={c} accounts={accounts.data?.accounts} />}
-      {accounts.data?.more && <Note tone="warning">{t('moreAccounts')}</Note>}
+      {(!accounts.error || accounts.data) && <Accounts connection={c} accounts={accounts.rows} />}
+      {accounts.error ? (
+        <Absent error={accounts.error} retry={() => void (accounts.isFetchNextPageError ? accounts.fetchNextPage() : accounts.refetch())} />
+      ) : accounts.hasNextPage && (
+        <Button type="button" variant="secondary" data-testid="connection-accounts-more" loading={accounts.isFetchingNextPage} disabled={accounts.isFetching} onClick={() => void accounts.fetchNextPage()}>
+          {tl('loadMore')}
+        </Button>
+      )}
 
       <ModelMapping key={c.updatedAt} connection={c} profile={profile} />
 

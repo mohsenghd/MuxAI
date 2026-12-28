@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CSRF_HEADER } from '@muxai/contracts';
-import { ApiError, apiData, apiPage, setCsrfToken, setStepUpHandler } from '../src/lib/api/client.ts';
+import { ApiError, apiAllPages, apiData, apiPage, setCsrfToken, setStepUpHandler } from '../src/lib/api/client.ts';
 import { z } from 'zod';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -12,6 +12,17 @@ afterEach(() => {
 });
 
 describe('api client', () => {
+  it('keeps the provider filter on later pages and rejects repeated cursors', async () => {
+    const first = () => json({ data: ['one'], nextCursor: 'cursor2' });
+    const fetchMock = vi.fn().mockResolvedValueOnce(first()).mockResolvedValueOnce(json({ data: ['two'], nextCursor: null }));
+    vi.stubGlobal('fetch', fetchMock);
+    const list = () => apiAllPages('/api/accounts', z.string(), { providerId: 'seller' });
+    expect((await list()).data).toEqual(['one', 'two']);
+    expect(fetchMock.mock.calls[1]![0]).toContain('providerId=seller&limit=100&cursor=cursor2');
+    fetchMock.mockResolvedValueOnce(first()).mockResolvedValueOnce(first());
+    await expect(list()).rejects.toThrow('Repeated page cursor');
+  });
+
   it('sends credentials and the CSRF header on writes only', async () => {
     const fetchMock = vi.fn(async () => json({ data: { ok: true } }));
     vi.stubGlobal('fetch', fetchMock);

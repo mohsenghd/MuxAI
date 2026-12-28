@@ -1,6 +1,7 @@
 // The most a request can have cost at its suppliers while the split of an overflow is not known.
 import { AppError, formatNanoUsd, type NanoUsd } from '@muxai/contracts';
-import type { UsageAttempt } from '@muxai/database';
+import type { SupplyOverflowUsage, UsageAttempt } from '@muxai/database';
+import type { Tx } from '../database.ts';
 
 type CostedAttempt = Pick<
   UsageAttempt,
@@ -58,6 +59,35 @@ export function boundFields(attempts: readonly CostedAttempt[]) {
     overflowExposure: text(bound?.overflowExposure),
     supplierCostBound: text(bound?.supplierCostBound),
   };
+}
+
+/** Use the same exposure on the operator's list and when a lost attempt is recovered. */
+export const recoveredExposure = ({
+  openCost,
+  cost,
+  heldCost,
+}: Pick<SupplyOverflowUsage, 'openCost' | 'cost' | 'heldCost'>) => openCost ?? cost ?? heldCost;
+
+/** After a crash there may be no usage row yet. Read one page's dispatched attempts in bulk.
+ * A missing rate is not a zero and cannot establish a bound for the whole request. */
+export async function lostBounds(tx: Tx, requestIds: string[]) {
+  const totals = new Map<string, bigint | null>();
+  if (requestIds.length === 0) return totals;
+  const rows = await tx.supplyCapacityReservation.findMany({
+    where: { requestId: { in: requestIds }, dispatchedAt: { not: null } },
+    select: {
+      requestId: true,
+      overflow: { select: { openCost: true, cost: true, heldCost: true } },
+    },
+  });
+  for (const { requestId, overflow } of rows) {
+    const total = totals.get(requestId);
+    totals.set(
+      requestId,
+      overflow && total !== null ? (total ?? 0n) + recoveredExposure(overflow) : null,
+    );
+  }
+  return totals;
 }
 
 /**

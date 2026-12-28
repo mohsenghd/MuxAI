@@ -18,7 +18,15 @@ import { SUPPLY_BALANCE_PORT, type SupplyBalancePort } from '../economics/balanc
 import { AccountScopesService } from './account-scopes.service.ts';
 import type { Tx } from './database.ts';
 import { gapsOf, mayOverflow, needsWorstCase, underGate, type SellerSide } from './overage-gate.ts';
-import { correctKnown, inPeriod, notOpen, readCaps, resolveOpen, tightestCap } from './overflow.ts';
+import {
+  correctKnown,
+  inPeriod,
+  invoiceOnly,
+  notOpen,
+  readCaps,
+  resolveOpen,
+  tightestCap,
+} from './overflow.ts';
 import { appliesTo, type AccountScopes } from './quota-state.ts';
 
 @Injectable()
@@ -44,11 +52,15 @@ export class OverageService {
     const found = new Map<string, OverageControlGap[]>();
     for (const accountId of ids) {
       const about = facts.get(accountId);
-      if (!about) continue;
       const scopes = tx ? await scopesIn(tx, accountId) : await this.scopes.of(accountId);
       if (!scopes) continue;
       const db = tx ?? this.prisma.client;
       const definitions = await db.supplyQuotaDefinition.findMany({ where: appliesTo(scopes) });
+      // Even without a profile, an explicit metered quota can incur upstream spend.
+      if (!about) {
+        if (needsWorstCase(null, definitions)) found.set(accountId, ['NO_SUPPLIER_HARD_STOP']);
+        continue;
+      }
       const now = this.clock.now();
       const gated = underGate(about);
       const side = gated && (await sellerSide(db, accountId, await this.balanceOf(accountId, tx)));
@@ -135,16 +147,25 @@ export class OverageService {
       throw AppError.badRequest('VALIDATION_ERROR', 'A cost, an operator and a reason are needed');
     }
     // The reservation is the lock: a late settlement may be closing it at the same moment.
-    await tx.$queryRaw`
-      SELECT id FROM supply_capacity_reservations WHERE id = ${reservationId} FOR UPDATE`;
-    const row = await tx.supplyOverflowUsage.findUnique({ where: { reservationId } });
+    const [locked] = await tx.$queryRaw<{ state: string }[]>`
+      SELECT state::text AS state FROM supply_capacity_reservations WHERE id = ${reservationId} FOR UPDATE`;
+    const now = this.clock.now();
+    const existing = await tx.supplyOverflowUsage.findUnique({ where: { reservationId } });
+    // The fixed-capacity attempt can have been dispatched before the limit was marked metered.
+    const row =
+      existing ??
+      (cost > 0n && (locked?.state === 'SETTLED' || locked?.state === 'RELEASED')
+        ? await invoiceOnly(tx, reservationId, cost, now)
+        : null);
     if (!row) throw AppError.notFound('This attempt has no overflow');
+    if (row.split === 'NONE' && locked?.state === 'RECONCILE') throw notOpen(row);
+    if (row.split === 'NONE' && cost === 0n) return;
     const settled = row.split === 'KNOWN' || row.resolvedAt !== null;
     if (settled && row.cost === cost) return;
     const decision = { cost, operatorUserId, reason };
-    if (row.split === 'KNOWN') await correctKnown(tx, row, decision, this.clock.now());
-    else if (row.split === 'UNKNOWN' && row.resolvedAt === null) {
-      await resolveOpen(tx, row, decision, this.clock.now());
+    if (row.split === 'KNOWN') await correctKnown(tx, row, decision, now);
+    else if ((row.split === 'UNKNOWN' || row.split === 'NONE') && row.resolvedAt === null) {
+      await resolveOpen(tx, row, decision, now);
     } else throw notOpen(row);
     await this.audit.record(
       {
@@ -155,8 +176,9 @@ export class OverageService {
         targetId: reservationId,
         metadata: {
           accountId: row.accountId,
+          previousSplit: existing?.split ?? null,
           cost: cost.toString(),
-          previousCost: row.cost?.toString() ?? null,
+          previousCost: existing?.cost?.toString() ?? null,
           openCost: row.openCost?.toString() ?? null,
           operatorUserId,
           reason,

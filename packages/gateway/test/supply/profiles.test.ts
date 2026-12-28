@@ -182,6 +182,58 @@ describe('connection rule', () => {
     expect(refused(negotiated, 'http://capacity.seller.test', agreement)).toBe(true);
   });
 
+  it('limits the built-in independent seller preset to approved public DNS origins', async () => {
+    const p = profile('contracted-chat-v1');
+    const baseUrl = 'https://capacity.seller.test';
+    expect(p.commercialModes).toEqual(['FIXED', 'BUNDLE', 'HYBRID']);
+    expect(refused(p, baseUrl, agreement)).toBe(false);
+    expect(refused(p, baseUrl, { ...agreement, approvedOrigins: [] })).toBe(true);
+    expect(refused(p, baseUrl, { ...agreement, status: 'SUSPENDED' })).toBe(true);
+    expect(allowsBaseUrl(p, 'local', baseUrl)).toBe(false);
+    for (const address of [
+      'http://capacity.seller.test',
+      'https://localhost',
+      'https://a.localhost',
+      'https://10.1.2.3',
+      'https://[::1]',
+      'https://api.internal',
+      'https://api.deepseek.com',
+      'https://api.moonshot.cn',
+      'https://open.bigmodel.cn',
+      'https://api.z.ai',
+      'https://account@capacity.seller.test',
+      baseUrl + '/v1',
+      baseUrl + '?data=1',
+    ])
+      expect(allowsBaseUrl(p, null, address), address).toBe(false);
+    const adapter = createContractedSupplierAdapter({ mode: 'live' });
+    const ctx = {
+      providerId: 'p',
+      routeId: 'r',
+      baseUrl,
+      upstreamModel: 'vendor-model-1',
+      credentials: { apiKey: 'fixture-key' },
+      options: { profileId: p.id, profileVersion: p.version, region: null },
+      timeoutMs: 100,
+      requestId: 'req',
+    };
+    expect(adapter.capabilitiesFor(ctx)).toMatchObject({
+      streaming: true,
+      quotaReport: false,
+      balanceReport: false,
+      nonBillableHealthCheck: false,
+    });
+    expect(await adapter.checkConnection(ctx)).toMatchObject({
+      ok: false,
+      status: 'VERIFICATION_PENDING',
+    });
+    for (const apiKey of ['sk-sp-fake', 'sk-kimi-fake']) {
+      const check = await adapter.checkConnection({ ...ctx, credentials: { apiKey } });
+      expect(check.ok).toBe(false);
+      expect(check.status).not.toBe('VERIFICATION_PENDING');
+    }
+  });
+
   it('never calls an interactive product or an unknown profile', () => {
     const coding = profile('zai-coding-plan');
     expect(refused(coding, coding.regions[0]!.baseUrls[0]!, agreement, 'international')).toBe(true);

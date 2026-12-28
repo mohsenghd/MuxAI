@@ -1,9 +1,7 @@
 # BUILD_STATE
 
-Concise and current. Update after every integration milestone and before context compaction.
-Phase 1 (MVP) is complete; its final state file and QA report are archived in
-`docs/history/phase1/`. This file tracks Phase 2: the Supply Orchestrator
-(`docs/SUPPLY_SPEC.md`) and commercial hardening (`docs/planning/phase2/S08`).
+Phase 1 records are in `docs/history/phase1/`. The current decision is below.
+Earlier integration notes are retained for traceability.
 
 ## Phase 3 (current) — GLM, DeepSeek, Qwen, Kimi supply
 
@@ -19,10 +17,20 @@ Requirements: `docs/PHASE3_SPEC.md` (owner's file, copied verbatim on 2026-12-24
 | T-G1 contracts and baseline | PASSED 00:13Z | contracts 0.3.0 typecheck (contracts, gateway, api) green; profile registry scaffold; plan T01 |
 | T-G2 GLM bundle vertical slice | PASSED 04:05Z | slice over HTTP only on the contracted fixture with the real inventory, engine, billing and router; test/supply/routing 183 and test/supply/capacity inside gate p3-g1 |
 | T-G3 four families and contracted path, wire tests | PASSED 04:05Z (code and fixtures; nothing live) | gateway package 33 files 596 passed in gate p3-g1 |
-| T-G4 console journeys fa and en | | |
-| T-G5 full gate, regression, final acceptance | | |
+| T-G4 console journeys fa and en | Passed locally | Independent follow-up, desktop and mobile, 28/28 on synthetic supply. See §9 of docs/PHASE3_QA_REPORT.md. |
+| T-G5 full gate, regression, final acceptance | Partial | Prior full run ended without a final test summary. Independent targeted evidence and release decision in §9. |
 
-STATUS 00:41Z — newest; supersedes the entries below where they differ.
+**Local acceptance, 2026-12-24.** Approved for a local demo with synthetic supply only.
+The follow-up added the independent-seller chat preset, tightened activation and invoice handling,
+and corrected rate editing, subscription paging and environment restoration. The handoff run
+reported 16/16 local verification checks. The independent supply browser pass was 28/28.
+All three API files affected by an in-progress edit passed together on rerun (78/78).
+Full evidence, scope and remaining limits are in `docs/PHASE3_QA_REPORT.md` §§8–9.
+No live vendor or production signoff.
+
+## Historical integration notes
+
+STATUS 00:41Z
 HEAD 8384326. MIGRATION 20261224003850_phase3_supply_connections committed (ORION; schema of ORION, VEGA, TERRA, NOVA; all domain SQL re-applied verbatim as in earlier migrations). Proven by ASTRA: node .local/p2-upgrade.mjs astra_p3 + compare → 5 → 8 migrations, 55 tables, 828 rows, different [], typeChanges [], 162 legs total 55226631240. Two existing CHECKs re-created with every old condition kept (approved). NOT yet applied to muxai_dev: ASTRA applies it at integration.
 Integration stack STOPPED at 00:42Z (scripts/stop.ps1; data services still running) to free memory for the engineers.
 LUNA follow-up verified by ASTRA: web tests 181 passed, typecheck clean (uncommitted, waits for ORION's DTO commit). ATLAS: documents brought to D-P3-6/16; wizard journeys (tests/e2e/specs/supply/connections.spec.ts) and seed connection WRITTEN, NOT RUN — wait for ORION's routes.

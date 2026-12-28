@@ -184,6 +184,19 @@ describe('supplier profiles and connections', () => {
     return i.ok('POST', `/agreements/${id}/approve`, approval(version));
   };
 
+  it('configures an independent seller through the built-in chat preset', async () => {
+    const { id: agreementId } = await approved(i, { approvedOrigins: [ORIGIN] });
+    const preset = { profileId: 'contracted-chat-v1', profileVersion: 1, commercialMode: 'FIXED' };
+    const connection = await connect(agreementId, preset);
+    expect(connection).toMatchObject({ address: ORIGIN, enabled: false });
+    expect(await map(connection.id, true, 'real-chat', 'vendor-model-1')).toMatchObject({
+      models: [{ modelId: 'real-chat', upstreamModel: 'vendor-model-1', enabled: true }],
+    });
+    expect(
+      await refusesToConnect(agreementId, { ...preset, address: 'https://other.example' }),
+    ).toMatchObject({ code: 'ADDRESS_NOT_ALLOWED' });
+  });
+
   it('lists the profiles with what is missing, and no fixture in live mode', async () => {
     const list = () => i.ok<SupplierProfileDto[]>('GET', '/profiles');
     const profiles = await list();
@@ -1238,6 +1251,30 @@ describe('supplier profiles and connections', () => {
     // Without the clause the next approval stops the connection.
     await reapprove(agreement, { overflowCap: null });
     expect((await read(providerId)).enabled).toBe(false);
+  });
+
+  it('blocks activation with metered overflow and no supplier profile', async () => {
+    const target = i.t.app.get(OverageControlService) as unknown as { capacity: object };
+    const answers = target.capacity;
+    target.capacity = realGate;
+    try {
+      const agreement = await approved(i);
+      const plain = await readyAccount(agreement.id, `provider-${randomUUID()}`);
+      await i.ok('POST', '/quota-definitions', {
+        scope: 'ACCOUNT',
+        scopeId: plain.id,
+        unit: 'TOKENS_TOTAL',
+        window: { kind: 'FIXED', renews: false, anchorAt: i.at(0), seconds: 30 * 86_400 },
+        overflowMetered: true,
+        allowance: '1000000',
+      });
+      expect(await reason('POST', `/accounts/${plain.id}/transition`, activate)).toMatchObject({
+        code: 'OVERAGE_CONTROL',
+        params: { gaps: 'NO_SUPPLIER_HARD_STOP' },
+      });
+    } finally {
+      target.capacity = answers;
+    }
   });
 
   it('puts a hybrid with a cap into service only when its overflow has a rate', async () => {

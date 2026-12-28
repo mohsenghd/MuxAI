@@ -258,15 +258,15 @@ each on a fresh stack and database, against the synthetic supplier only, in desk
 Persian and English: `tests/e2e/specs/supply/` 80 passed, 0 failed, 0 skipped (it contains the
 connection journeys: bundle only, hybrid against a cap, a hybrid priced in the console whose unknown
 split the operator states, and the missing account reference); the Phase 1 suite 59 passed, 3
-skipped, 0 failed. Found on the way and not fixed: a subscription added while the connection page is
-still reading its accounts is not shown until a reload.
+skipped, 0 failed. The first-load subscription race found in that run was subsequently fixed
+in `6608426`. See the latest acceptance in [PHASE3_QA_REPORT.md](PHASE3_QA_REPORT.md).
 
 ### Blocked, and by what
 
 | What | Blocked by |
 |---|---|
 | Any call to a real seller, live smoke included | The owner's authorization of the same day, a credential and a budget |
-| Negotiated profiles | No seller has given a technical specification |
+| Live independent seller verification | The `contracted-chat-v1` preset supports compatible sellers. No seller specification, key or pilot result has been supplied. |
 | Verification of a GLM bundle or a Qwen key | No free check is documented; attestation only, never shown as verified |
 | Confirming that a stop of a real seller holds | No documented switch or usage call for Z.ai's bundle |
 

@@ -66,6 +66,7 @@
     "step": "{n}. {title}",
     "product": "Seller and product",
     "productHint": "Choose what you actually bought. The same model from another seller is another product.",
+    "contractedChatHint": "Use an independent supplier with a Bearer API key and POST /v1/chat/completions. Approve its HTTPS origin without /v1 on the agreement. Enter the exact model IDs and limits after creation. No automatic balance or quota sync. Portal access alone cannot serve requests.",
     "presets": "Presets",
     "noProducts": "No product of this family in this build.",
     "notConnectable": "Cannot be connected ({code})",

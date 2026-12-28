@@ -311,9 +311,9 @@ describe('the engine and the books', () => {
     const decided = await resolve(record.id, '0.0009');
     expect(decided.status, decided.body).toBeLessThan(300);
     const { overage } = await settle();
-    expect(overage).toMatchObject({ split: 'NONE' });
-    expect(await row()).toMatchObject({ split: 'NONE', cost: 0n, openCost: null });
-    expect(await state(id)).toMatchObject({ spentCost: 0n, openCost: 0n });
+    expect(overage).toMatchObject({ split: 'UNKNOWN' });
+    expect(await row()).toMatchObject({ split: 'UNKNOWN', cost: 900_000n, openCost: 0n });
+    expect(await state(id)).toMatchObject({ spentCost: 900_000n, openCost: 0n });
     await agree(record.attempts[0]!.id);
     // Without a decision the same late result opens the question, and an operator can answer it.
     expect((await open.settle()).overage).toMatchObject({ split: 'UNKNOWN' });
@@ -348,12 +348,13 @@ describe('the engine and the books', () => {
       const decided = await resolve(record.id, '0.0009');
       expect(decided.status, decided.body).toBe(200);
       expect(late, 'the result came inside the transaction').not.toBeNull();
-      expect((await late!).overage).toMatchObject({ split: 'NONE' });
+      expect((await late!).overage).toMatchObject({ split: 'UNKNOWN' });
     } finally {
       audit.mockRestore();
     }
     expect(await state(id), 'nothing that nobody can close').toMatchObject({
       heldCost: 0n,
+      spentCost: 900_000n,
       openCost: 0n,
     });
     await agree(record.attempts[0]!.id);

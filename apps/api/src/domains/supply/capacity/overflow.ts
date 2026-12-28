@@ -278,11 +278,12 @@ async function change(
   ];
   if (held === 0n && spent === 0n && open === 0n) return updated;
   await lockRows(tx, row.capIds);
-  await tx.$executeRaw`
+  const changed = await tx.$executeRaw`
     UPDATE supply_overflow_caps
        SET held_cost = held_cost + ${held}, spent_cost = spent_cost + ${spent},
            open_cost = open_cost + ${open}, updated_at = ${now}
      WHERE id = ANY(${row.capIds})`;
+  if (changed !== row.capIds.length) throw new Error('Incomplete overflow cap history');
   return updated;
 }
 
@@ -297,6 +298,64 @@ export function closeOverflow(
   return change(tx, row, { split, cost, openCost, ...overflowUsage, closedAt: now }, now);
 }
 
+/**
+ * A dispatch without a metered rate has no overflow row. Only a real disputed attempt with
+ * an invoice in this transaction can establish one. Use the original agreement and group
+ * chain, never the account's current contract or a replacement cap. This row is immediately
+ * resolved in the same transaction: no rate is inferred and it is never used to price traffic.
+ */
+export async function invoiceOnly(tx: Tx, reservationId: string, cost: bigint, now: Date) {
+  const reservation = await tx.supplyCapacityReservation.findUniqueOrThrow({
+    where: { id: reservationId },
+  });
+  const { accountId, agreementId, createdAt, closedAt, dispatchedAt } = reservation;
+  if (!dispatchedAt || !closedAt) return null;
+  const attempt = await tx.usageAttempt.findFirst({
+    where: {
+      capacityReservationId: reservationId,
+      supplyAccountId: accountId,
+      overflowSplit: 'UNKNOWN',
+      overflowResolvedCost: cost,
+    },
+    select: { id: true },
+  });
+  if (!attempt) return null;
+  await ensureAgreementRow(tx, agreementId, now);
+  const caps = await tx.supplyOverflowCap.findMany({
+    where: {
+      AND: [
+        inScopes(reservation),
+        {
+          OR: [
+            { scope: 'AGREEMENT', archivedAt: null },
+            {
+              scope: { not: 'AGREEMENT' },
+              createdAt: { lte: createdAt },
+              OR: [{ archivedAt: null }, { archivedAt: { gt: createdAt } }],
+            },
+          ],
+        },
+      ],
+    },
+    select: { id: true },
+    orderBy: { id: 'asc' },
+  });
+  return tx.supplyOverflowUsage.create({
+    data: {
+      reservationId,
+      accountId,
+      createdAt,
+      closedAt,
+      capIds: caps.map(({ id }) => id),
+      heldCost: 0n,
+      cost: 0n,
+      split: 'NONE',
+      unitCosts: {},
+      costRateId: 'invoice-only',
+    },
+  });
+}
+
 /** The cost somebody read from the seller's bill, which may be higher than what was held open. */
 export function resolveOpen(
   tx: Tx,
@@ -307,7 +366,15 @@ export function resolveOpen(
   return change(
     tx,
     row,
-    { cost, resolvedAt: now, resolvedByUserId: operatorUserId, resolutionReason: reason },
+    {
+      // An invoice can establish a charge without identifying the units metered. Keep the
+      // original zero exposure and the quota counts. Only the supplier money changes.
+      ...(row.split === 'NONE' ? { split: 'UNKNOWN', openCost: 0n } : {}),
+      cost,
+      resolvedAt: now,
+      resolvedByUserId: operatorUserId,
+      resolutionReason: reason,
+    },
     now,
   );
 }

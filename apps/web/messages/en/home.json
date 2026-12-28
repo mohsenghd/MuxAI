@@ -1,0 +1,71 @@
+{
+  "headline": "One AI gateway for your whole team",
+  "pitch": "Connect your applications to multiple models with one API. Give teammates a workspace for chat and documents, with spending limits you control.",
+  "action": "Request access",
+  "overview": "How it works",
+  "api": "For developers",
+  "pricing": "Estimate costs",
+  "faq": "Questions",
+  "routing": "Routing simulator",
+  "routingTip": "See how 100 requests to one model can split across three routes. This example runs locally.",
+  "policies": {
+    "balanced": "Round robin",
+    "weighted": "Weighted",
+    "dedicated": "Dedicated"
+  },
+  "details": {
+    "balanced": "Each route takes a turn, starting with A.",
+    "weighted": "Route A gets half the traffic. B and C share the rest.",
+    "dedicated": "Only route A handles this workspace’s requests."
+  },
+  "source": "Your app",
+  "destination": "Route",
+  "policy": "Choose a routing policy",
+  "workflow": "From the first key to the team budget",
+  "features": {
+    "api": "Connect an app",
+    "studio": "Work with documents",
+    "wallet": "Control spending",
+    "reseller": "Manage client credit"
+  },
+  "featureText": {
+    "api": "Create a key, restrict the models it can call and set a spending limit before you deploy.",
+    "studio": "Assign a seat, ask questions about a file and check answers against the original passages.",
+    "wallet": "Allocate prepaid credit by member. Review usage by key and model before you top up.",
+    "reseller": "Transfer eligible credit to a linked client workspace and track allocations without accessing conversations."
+  },
+  "codeHeading": "Use the tools you already know",
+  "codeDetail": "Point your OpenAI-compatible client to the MuxAI API. Set MUXAI_API_URL to your server origin and MUXAI_API_KEY to a workspace key. The sample model runs in demo mode only.",
+  "language": "Code sample language",
+  "copy": "Copy code",
+  "copied": "Copied",
+  "copyError": "Select the sample and copy it manually.",
+  "estimateTitle": "Plan your monthly API budget",
+  "estimateHint": "Enter your rates per million tokens in USD. These sample rates illustrate the calculation. Your agreement sets the actual price.",
+  "fields": {
+    "requests": "Requests per month",
+    "input": "Input tokens per request",
+    "output": "Output tokens per request",
+    "inputPrice": "Input rate (USD)",
+    "outputPrice": "Output rate (USD)"
+  },
+  "monthly": "Estimated monthly cost",
+  "invalid": "Use whole counts up to 9 digits and nonnegative rates with up to 6 digits on each side of the decimal point.",
+  "excluded": "Text usage only. Excludes taxes, seats, cached tokens and volume discounts.",
+  "help": "Before you get started",
+  "questions": {
+    "access": "How do I get access?",
+    "subscription": "Does a workspace seat include API credit?",
+    "models": "Which models can my team use?",
+    "privacy": "Does the calculator send any data?"
+  },
+  "answers": {
+    "access": "Send the request form with your work email. An operator reviews it and follows up with your organization.",
+    "subscription": "Workspace seats and prepaid API credit are separate. Check your plan for included tools and allowances.",
+    "models": "Your catalog lists the models configured for your workspace. Your administrator can narrow that list for each key.",
+    "privacy": "No. The calculator and routing simulator both run in your browser. Neither sends a model request or spends credit."
+  },
+  "contact": "Start with one team",
+  "contactBody": "Tell us which models you need, how many people will use the workspace and what you want to build.",
+  "top": "Back to top"
+}

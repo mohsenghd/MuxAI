@@ -9,7 +9,8 @@ the dates shown; nothing is taken from memory.
 credential was used. **The owner reports agreements with independent suppliers to distribute
 subscription capacity through MuxAI keys; none has been entered into this installation as an
 agreement record, and no seller's technical specification (address, authentication, models, usage
-report, reset, overage rule) has been given to the build, so no negotiated profile exists yet.**
+report, reset, overage rule) has been given to the build.** The independent-seller preset
+`contracted-chat-v1@1` requires those facts from the operator before any pilot.
 The "Contract" column says "None entered" for that reason. A generic OpenAI-compatible
 adapter does not verify an individual seller's subscription: it shows that MuxAI speaks a protocol,
 not that a seller's product, quota or billing behaves as recorded here.
@@ -44,10 +45,10 @@ verified live.
 
 | Family | Direct official API | Negotiated capacity | Synthetic |
 |---|---|---|---|
-| GLM (Z.ai) | Code: kind `zai`, profile `zai-api-bundle` | No profile; generic contracted path only | Contracted fixture |
-| DeepSeek | Code: kind `deepseek`, profile `deepseek-api` | No profile; generic contracted path only | Contracted fixture |
-| Qwen (Alibaba Cloud) | Code: kind `qwen`, profile `alibaba-model-studio-api` | No profile; generic contracted path only | Contracted fixture |
-| Kimi (Moonshot AI) | Code: kind `moonshot`, profile `moonshot-api` | No profile; generic contracted path only | Contracted fixture |
+| GLM (Z.ai) | Code: kind `zai`, profile `zai-api-bundle` | Compatible independent seller via `contracted-chat-v1` | Contracted fixture |
+| DeepSeek | Code: kind `deepseek`, profile `deepseek-api` | Compatible independent seller via `contracted-chat-v1` | Contracted fixture |
+| Qwen (Alibaba Cloud) | Code: kind `qwen`, profile `alibaba-model-studio-api` | Compatible independent seller via `contracted-chat-v1` | Contracted fixture |
+| Kimi (Moonshot AI) | Code: kind `moonshot`, profile `moonshot-api` | Compatible independent seller via `contracted-chat-v1` | Contracted fixture |
 
 The fixture is one synthetic product; it stands for the contracted path, not for any family's
 behaviour.
@@ -78,7 +79,7 @@ activated bundle-only without such a confirmation. Details:
 
 | Seller and product | Commercial backend | Code implemented | Tested locally | Verified live | Usage source | Beyond the prepaid amount | Contract | Missing |
 |---|---|---|---|---|---|---|---|---|
-| None. No negotiated seller of any family has documented a product, so no profile exists | Would need the written agreement | Generic path: profile-driven adapter and connections API | Gateway suite: `profiles.test.ts` (an address only from the approved agreement) | | | | None entered | Everything a seller must provide: [SUPPLIER_INTEGRATION.md](SUPPLIER_INTEGRATION.md) |
+| Independent seller, `contracted-chat-v1@1` | Requires approved agreement and exact origin | Bearer key, OpenAI chat and streaming, explicit model mapping | Profile checks and connection creation, including refusals | No | Response or final stream chunk. No balance or quota endpoint | Unknown. Require evidence of a stop or control hybrid exposure with caps and rates | None entered | [Seller specification and pilot](SUPPLIER_INTEGRATION.md) |
 
 ## 3. Interactive-only products: never routed
 

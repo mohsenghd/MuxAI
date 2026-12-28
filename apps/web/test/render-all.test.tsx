@@ -715,6 +715,26 @@ describe.each(['en', 'fa'] as const)('a connection page while its subscriptions 
     return state;
   }
 
+  it('requests subscriptions of this connection only and keeps earlier pages when loading more', async () => {
+    serve();
+    const base = globalThis.fetch;
+    const requests: (string | null)[][] = [];
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://x');
+      if (url.pathname !== '/api/admin/supply/accounts') return base(input, init);
+      const cursor = url.searchParams.get('cursor');
+      requests.push([url.searchParams.get('providerId'), cursor]);
+      const id = cursor ? 'older' : 'newer';
+      return respond(200, { data: [{ ...account, providerId: 'c1', id, displayName: id }], nextCursor: cursor ? null : 'next-2' });
+    });
+    view(locale, <ConnectionScreen id="c1" />);
+    fireEvent.click(await screen.findByTestId('connection-accounts-more'));
+    await screen.findByRole('region', { name: 'older' });
+    expect(screen.getByRole('region', { name: 'newer' })).toBeTruthy();
+    expect(screen.queryByTestId('connection-accounts-more')).toBeNull();
+    expect(requests).toEqual([['c1', null], ['c1', 'next-2']]);
+  });
+
   it('shows loading, never "none yet"', async () => {
     holdFirstRead();
     view(locale, <ConnectionScreen id="c1" />);

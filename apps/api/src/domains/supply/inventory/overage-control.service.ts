@@ -25,7 +25,7 @@ export function gapsIn(
   connection: ConnectionFacts | null,
   accountId: string,
 ): OverageControlGap[] | null {
-  if (!connection) return []; // no profile, so nothing the engine could judge
+  if (!connection) return answers && (answers.get(accountId) ?? []);
   return answers && (answers.get(accountId) ?? (needsOverageControl(connection) ? null : []));
 }
 
@@ -53,7 +53,7 @@ export class OverageControlService {
     connection: ConnectionFacts | null,
     accountIds: readonly string[],
   ): Promise<void> {
-    if (!connection || accountIds.length === 0) return;
+    if (accountIds.length === 0) return;
     const capacity = requirePort(this.capacity, 'SupplyCapacityPort');
     const found = await capacity.overageControlGaps(accountIds, { transaction: tx });
     for (const accountId of accountIds) {

@@ -123,3 +123,23 @@ export async function apiPage<T>(
   const payload = await send(`${path}${suffix}`, { signal });
   return check(z.object({ data: z.array(item), nextCursor: z.string().nullable() }), payload) as ApiPage<T>;
 }
+
+/** Complete option sets and active rate cards must not silently stop at a page boundary. */
+export async function apiAllPages<T>(
+  path: string,
+  item: z.ZodType<T>,
+  query: Record<string, string | number | undefined> = {},
+  signal?: AbortSignal,
+): Promise<ApiPage<T>> {
+  const data: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await apiPage(path, item, { ...query, limit: 100, cursor }, signal);
+    data.push(...page.data);
+    cursor = page.nextCursor ?? undefined;
+    if (cursor && seen.has(cursor)) throw new Error('Repeated page cursor');
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+  return { data, nextCursor: null };
+}

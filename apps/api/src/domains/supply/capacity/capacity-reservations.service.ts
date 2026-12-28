@@ -865,13 +865,15 @@ export class CapacityReservationsService {
   }
 
   private async lock(tx: Tx, reservationId: string): Promise<Reservation> {
-    // An overflow is stored with its reservation or never, so only those that have one read it.
-    const [locked] = await tx.$queryRaw<{ hasOverflow: boolean }[]>`
-      SELECT EXISTS (SELECT 1 FROM supply_overflow_usages u WHERE u.reservation_id = r.id) AS "hasOverflow"
+    // A posted invoice may add an overflow to a closed reservation. Always read it in a
+    // fresh statement after locking a closed row. In-flight requests still use the fast path.
+    const [locked] = await tx.$queryRaw<{ readOverflow: boolean }[]>`
+      SELECT r.state IN ('SETTLED', 'RELEASED') OR
+             EXISTS (SELECT 1 FROM supply_overflow_usages u WHERE u.reservation_id = r.id) AS "readOverflow"
         FROM supply_capacity_reservations r WHERE r.id = ${reservationId} FOR UPDATE OF r`;
     if (!locked) throw AppError.notFound('Capacity reservation not found');
     const where = { id: reservationId };
-    return locked.hasOverflow
+    return locked.readOverflow
       ? tx.supplyCapacityReservation.findUniqueOrThrow({
           where,
           include: { holds: true, overflow: true },
